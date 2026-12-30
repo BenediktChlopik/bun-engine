@@ -1,0 +1,11 @@
+{
+ "pid": 2186036,
+ "start": 132180157,
+ "boot": "095b25a7-7afe-4a86-b97d-34b2c2b9c656",
+ "port": 8092,
+ "url": "http://127.0.0.1:8092",
+ "time": 1798594173.936995,
+ "command": "/usr/bin/python3 /home/gredo11/src/bun-engine/bin/bun-engine door --port 8092",
+ "engine": null,
+ "typed": []
+}

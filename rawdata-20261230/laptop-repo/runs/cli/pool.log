@@ -1,0 +1,7 @@
+address : http://127.0.0.1:8000/v1, models: qwen4, 1660, both
+ready   : qwen4 on 127.0.0.1:8080
+ready   : 1660 on 192.168.2.100:8991
+away    : 1660 on 192.168.2.100:8991
+away    : qwen4 on 127.0.0.1:8080
+ready   : qwen4 on 127.0.0.1:8080
+stopping all pools

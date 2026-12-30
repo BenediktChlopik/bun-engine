@@ -1,0 +1,34 @@
+channel 2: open failed: connect failed: Connection refused
+channel 2: open failed: connect failed: Connection refused
+channel 2: open failed: connect failed: Connection refused
+channel 2: open failed: connect failed: Connection refused
+channel 2: open failed: connect failed: Connection refused
+channel 2: open failed: connect failed: Connection refused
+channel 2: open failed: connect failed: Connection refused
+start   : /home/gredo11/src/bun-engine/bin/bun-engine rusting run --set STRATA_CHUNK_MAX=2048 --port 39445
+channel 2: open failed: connect failed: Connection refused
+note    : the short form is now: bun-engine start qwen
+card    : 0 (NVIDIA GeForce RTX 3060)
+prompts : the CPU computes a part of the experts that are not on the card, so that it does not idle while a prompt is read. It rounds
+          differently from the card: answers can differ a little (without: --no-prefill-cpu)
+pictures: off (bin/bun-engine download vision, 614 MB)
+env     : STRATA_SAVED_HOST=1 STRATA_IQ3_FAST=1 STRATA_ROW_PF=1568 STRATA_HC_FUSE=1 STRATA_KEEP_TURNS=1 STRATA_SSD_ASK=1 STRATA_KEEP_LONG=2048 STRATA_MTP_WINDOW=32768 STRATA_PF_LEND=1 STRATA_PF_PARK_MB=0 STRATA_CHUNK_MAX=2048 STRATA_CUDA_QSA_GATHER=65536 STRATA_KEEP_THINKING=1 STRATA_READ_AHEAD=1 STRATA_LOOP_GUARD=log STRATA_TRIM_LOOPS=1 STRATA_WARM=1 STRATA_DROP_GONE=1 STRATA_CPU_STATS=1
+command : /home/gredo11/src/bun-engine/runs/rusting/target/release/rustingstrata serve --gpu --backend cuda --device 0 --model /mnt/steamlib/bantam/models/unsloth/UD-IQ3_XXS/Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf --ctx 262144 --addr 127.0.0.1:39445 --no-webui --alias qwen4 --max-body 64 --prefill-cpu --kv q8 --chunk dynamic --mtp 1 --cache-ram 1024
+[2m[18:31:08][0m [2mlistening on [0;1mhttp://127.0.0.1:39445/[0;2m (models folder: /home/gredo11/.local/share/rusting_strata/models)[0m
+[2m[18:31:08][0m [2mloading /mnt/steamlib/bantam/models/unsloth/UD-IQ3_XXS/Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf[0m
+[2m[18:31:09][0m [2mcuda device 0: NVIDIA GeForce RTX 3060, sm_86[0m
+[2m[18:31:09][0m [2msampling defaults from the GGUF: temp=1 top_k=20 top_p=0.95[0m
+[2m[18:31:09][0m [2mcuda device 0: NVIDIA GeForce RTX 3060, sm_86[0m
+[2m[18:31:09][0m [2mnote: using defaults. In the same shell as serve (same PATH and STRATA_NVRTC), run `rustingstrata calibrate --model "/mnt/steamlib/bantam/models/unsloth/UD-IQ3_XXS/Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf" --backend cuda --device 0`[0m
+[2m[18:31:10][0m [2mexpert profile: /home/gredo11/src/bun-engine/runs/rusting/tune-cache/rusting_strata/profile-qwen4exp-40x256-912.f32[0m
+[2m[18:31:29][0m [2m--chunk dynamic: arena 3991 MB of VRAM (expert pool 3924 MB; 646 MB kept outside it for the attention buffers of a deep pass), host cache 0 MB of RAM reserved; VRAM 727 MB free[0m
+[2m[18:31:29][0m [2mGPU memory: 9562 MB for weights and state (KV 2720 MB for 262144 tokens, prefill 147 MB); plus 2952 of 10496 experts on the GPU in 3924 MB[0m
+[2m[18:31:29][0m [2mprefill chunk: dynamic, 256 tokens at rest and up to 2048 for a prompt (STRATA_CHUNK_MIN/MAX bound it)[0m
+[2m[18:31:29][0m [2msettings: ctx 262144, kv q8, chunk 256 (flag), mtp 1 (flag), short 32 (default), threads 8 (default), cache-ram 1024 MB[0m
+[2m[18:31:29][0m [2mexpert slots for the prefill buffer: 39 out (the slab is covered) at 129.9 GB/s, 0 back (the pool strip is full) at 0.0 GB/s; 0 of 0 MB of host copies in use; pools end 0 MB below the slab[0m
+[2m[18:31:29][0m [2mprefill buffer: 512 tokens, 132 MB at 0x547257a60; expert slots 2913; VRAM 597 MB free (3 ms)[0m
+[2m[18:31:30][0m [2mexpert slots for the prefill buffer: 0 out (the slab is covered) at 0.0 GB/s, 39 back (the pool strip is full, 39 of them read from the model) at 4.2 GB/s; 0 of 0 MB of host copies in use; pools end 1 MB below the slab[0m
+[2m[18:31:30][0m [2mprefill buffer: 256 tokens, 66 MB at 0x54b498a60; expert slots 2952; VRAM 590 MB free (20 ms)[0m
+[2m[18:31:30][0m [2mwarm-up: 512 tokens in 1.5 s[0m
+[2m[18:31:30][0m [2mloaded qwen4[0m
+Connection to 192.168.2.133 closed.

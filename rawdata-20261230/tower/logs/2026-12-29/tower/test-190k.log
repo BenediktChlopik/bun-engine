@@ -1,0 +1,86 @@
+10:57:59 === TEST-START 190K | BASE=535500 Zeichen (~190K Tokens) ===
+10:57:59 [A-MTPan-FRISCH190K] START prompt=535500 Zeichen max_tokens=128 | GPU 5166MiB/0% | RAM 25.3Gi
+10:59:59 [A-MTPan-FRISCH190K] SAMPLER GPU 5454MiB/100% | RAM 24.5Gi
+11:01:59 [A-MTPan-FRISCH190K] SAMPLER GPU 5454MiB/100% | RAM 24.6Gi
+11:03:59 [A-MTPan-FRISCH190K] SAMPLER GPU 5454MiB/100% | RAM 24.7Gi
+11:05:59 [A-MTPan-FRISCH190K] SAMPLER GPU 5454MiB/100% | RAM 24.8Gi
+11:07:59 [A-MTPan-FRISCH190K] SAMPLER GPU 5454MiB/100% | RAM 24.8Gi
+11:09:59 [A-MTPan-FRISCH190K] SAMPLER GPU 5454MiB/100% | RAM 24.9Gi
+11:11:59 [A-MTPan-FRISCH190K] SAMPLER GPU 5454MiB/100% | RAM 24.9Gi
+11:13:59 [A-MTPan-FRISCH190K] SAMPLER GPU 5454MiB/100% | RAM 24.9Gi
+11:15:59 [A-MTPan-FRISCH190K] SAMPLER GPU 5454MiB/100% | RAM 24.9Gi
+11:17:59 [A-MTPan-FRISCH190K] SAMPLER GPU 5454MiB/100% | RAM 24.9Gi
+11:19:59 [A-MTPan-FRISCH190K] SAMPLER GPU 5454MiB/100% | RAM 24.9Gi
+11:20:44 [A-MTPan-FRISCH190K] FERTIG wall=1365s usage={"prompt_tokens": 206523, "completion_tokens": 128, "total_tokens": 206651, "prompt_tokens_details": {"cached_tokens": 0}, "completion_tokens_details": {"reasoning_tokens": 128}, "service_tier": "standard"}
+11:20:46 ENGINE: [strata] request prompt 206523 cached 0 output 128 prompt_read 1360824 ms total 1365235 ms prefill 151.8 tok/s decode 29.0 tok/s
+11:20:46 [B-MTPan-WARM190K] START prompt=535523 Zeichen max_tokens=512 | GPU 5166MiB/0% | RAM 25.3Gi
+11:22:07 [B-MTPan-WARM190K] FERTIG wall=80s usage={"prompt_tokens": 206536, "completion_tokens": 512, "total_tokens": 207048, "prompt_tokens_details": {"cached_tokens": 197120}, "completion_tokens_details": {"reasoning_tokens": 512}, "service_tier": "standard"}
+11:22:09 ENGINE: [strata] request prompt 206536 cached 197120 output 512 prompt_read 64644 ms total 80220 ms prefill 145.7 tok/s decode 32.9 tok/s
+11:22:09 [C-Stab-MTPan-1] START prompt=535527 Zeichen max_tokens=512 | GPU 5166MiB/0% | RAM 24.8Gi
+11:23:29 [C-Stab-MTPan-1] FERTIG wall=81s usage={"prompt_tokens": 206534, "completion_tokens": 512, "total_tokens": 207046, "prompt_tokens_details": {"cached_tokens": 197120}, "completion_tokens_details": {"reasoning_tokens": 474}, "service_tier": "standard"}
+11:23:31 ENGINE: [strata] request prompt 206534 cached 197120 output 512 prompt_read 64494 ms total 80423 ms prefill 146.0 tok/s decode 32.1 tok/s
+11:23:31 [C-Stab-MTPan-2] START prompt=535527 Zeichen max_tokens=512 | GPU 5166MiB/0% | RAM 25.0Gi
+11:24:52 [C-Stab-MTPan-2] FERTIG wall=81s usage={"prompt_tokens": 206534, "completion_tokens": 512, "total_tokens": 207046, "prompt_tokens_details": {"cached_tokens": 197120}, "completion_tokens_details": {"reasoning_tokens": 512}, "service_tier": "standard"}
+11:24:54 ENGINE: [strata] request prompt 206534 cached 197120 output 512 prompt_read 64455 ms total 80865 ms prefill 146.1 tok/s decode 31.2 tok/s
+11:24:54 [C-Stab-MTPan-3] START prompt=535527 Zeichen max_tokens=512 | GPU 5166MiB/0% | RAM 25.0Gi
+11:26:15 [C-Stab-MTPan-3] FERTIG wall=81s usage={"prompt_tokens": 206534, "completion_tokens": 512, "total_tokens": 207046, "prompt_tokens_details": {"cached_tokens": 197120}, "completion_tokens_details": {"reasoning_tokens": 512}, "service_tier": "standard"}
+11:26:17 ENGINE: [strata] request prompt 206534 cached 197120 output 512 prompt_read 64432 ms total 80783 ms prefill 146.1 tok/s decode 31.3 tok/s
+11:26:17 [C-Stab-MTPan-4] START prompt=535527 Zeichen max_tokens=512 | GPU 5166MiB/0% | RAM 25.0Gi
+11:27:38 [C-Stab-MTPan-4] FERTIG wall=81s usage={"prompt_tokens": 206534, "completion_tokens": 512, "total_tokens": 207046, "prompt_tokens_details": {"cached_tokens": 197120}, "completion_tokens_details": {"reasoning_tokens": 315}, "service_tier": "standard"}
+11:27:40 ENGINE: [strata] request prompt 206534 cached 197120 output 512 prompt_read 64481 ms total 80664 ms prefill 146.0 tok/s decode 31.6 tok/s
+11:27:40 [C-Stab-MTPan-5] START prompt=535527 Zeichen max_tokens=512 | GPU 5166MiB/0% | RAM 25.0Gi
+11:29:01 [C-Stab-MTPan-5] FERTIG wall=81s usage={"prompt_tokens": 206534, "completion_tokens": 512, "total_tokens": 207046, "prompt_tokens_details": {"cached_tokens": 197120}, "completion_tokens_details": {"reasoning_tokens": 407}, "service_tier": "standard"}
+11:29:03 ENGINE: [strata] request prompt 206534 cached 197120 output 512 prompt_read 64472 ms total 80718 ms prefill 146.0 tok/s decode 31.5 tok/s
+11:29:03 === RESTART MIT --draft off ===
+11:29:48 SERVER BEREIT nach ~15s (draft=off) | GPU 1MiB/0% | RAM 4.2Gi
+11:29:48 [D-MTPaus-FRISCH190K] START prompt=535500 Zeichen max_tokens=128 | GPU 1MiB/0% | RAM 4.2Gi
+11:31:48 [D-MTPaus-FRISCH190K] SAMPLER GPU 5446MiB/100% | RAM 23.1Gi
+11:33:48 [D-MTPaus-FRISCH190K] SAMPLER GPU 5446MiB/100% | RAM 23.0Gi
+11:35:48 [D-MTPaus-FRISCH190K] SAMPLER GPU 5446MiB/100% | RAM 23.0Gi
+11:37:48 [D-MTPaus-FRISCH190K] SAMPLER GPU 5446MiB/100% | RAM 23.0Gi
+11:39:48 [D-MTPaus-FRISCH190K] SAMPLER GPU 5446MiB/100% | RAM 23.0Gi
+11:41:48 [D-MTPaus-FRISCH190K] SAMPLER GPU 5446MiB/100% | RAM 23.2Gi
+11:43:49 [D-MTPaus-FRISCH190K] SAMPLER GPU 5446MiB/100% | RAM 23.2Gi
+11:45:49 [D-MTPaus-FRISCH190K] SAMPLER GPU 5446MiB/100% | RAM 23.3Gi
+11:47:49 [D-MTPaus-FRISCH190K] SAMPLER GPU 5446MiB/100% | RAM 23.3Gi
+11:49:49 [D-MTPaus-FRISCH190K] SAMPLER GPU 5446MiB/100% | RAM 23.3Gi
+11:51:49 [D-MTPaus-FRISCH190K] SAMPLER GPU 5446MiB/100% | RAM 23.3Gi
+11:53:49 [D-MTPaus-FRISCH190K] SAMPLER GPU 5158MiB/100% | RAM 23.3Gi
+11:53:51 [D-MTPaus-FRISCH190K] FERTIG wall=1442s usage={"prompt_tokens": 206523, "completion_tokens": 128, "total_tokens": 206651, "prompt_tokens_details": {"cached_tokens": 0}, "completion_tokens_details": {"reasoning_tokens": 128}, "service_tier": "standard"}
+11:53:53 ENGINE: [strata] request prompt 206523 cached 0 output 128 prompt_read 1364296 ms total 1369489 ms prefill 151.4 tok/s decode 24.7 tok/s
+11:53:53 [E-MTPaus-WARM190K] START prompt=535523 Zeichen max_tokens=512 | GPU 5158MiB/0% | RAM 23.5Gi
+11:55:19 [E-MTPaus-WARM190K] FERTIG wall=86s usage={"prompt_tokens": 206536, "completion_tokens": 512, "total_tokens": 207048, "prompt_tokens_details": {"cached_tokens": 197120}, "completion_tokens_details": {"reasoning_tokens": 382}, "service_tier": "standard"}
+11:55:21 ENGINE: [strata] request prompt 206536 cached 197120 output 512 prompt_read 64507 ms total 86236 ms prefill 146.0 tok/s decode 23.6 tok/s
+11:55:21 [F-Stab-MTPaus-1] START prompt=535527 Zeichen max_tokens=512 | GPU 5158MiB/0% | RAM 23.5Gi
+11:56:44 [F-Stab-MTPaus-1] FERTIG wall=83s usage={"prompt_tokens": 206534, "completion_tokens": 512, "total_tokens": 207046, "prompt_tokens_details": {"cached_tokens": 197120}, "completion_tokens_details": {"reasoning_tokens": 428}, "service_tier": "standard"}
+11:56:46 ENGINE: [strata] request prompt 206534 cached 197120 output 512 prompt_read 64488 ms total 82358 ms prefill 146.0 tok/s decode 28.7 tok/s
+11:56:46 [F-Stab-MTPaus-2] START prompt=535527 Zeichen max_tokens=512 | GPU 5158MiB/0% | RAM 23.5Gi
+11:58:07 [F-Stab-MTPaus-2] FERTIG wall=81s usage={"prompt_tokens": 206534, "completion_tokens": 512, "total_tokens": 207046, "prompt_tokens_details": {"cached_tokens": 197120}, "completion_tokens_details": {"reasoning_tokens": 512}, "service_tier": "standard"}
+11:58:09 ENGINE: [strata] request prompt 206534 cached 197120 output 512 prompt_read 64555 ms total 81010 ms prefill 145.8 tok/s decode 31.1 tok/s
+11:58:09 [F-Stab-MTPaus-3] START prompt=535527 Zeichen max_tokens=512 | GPU 5158MiB/0% | RAM 23.5Gi
+11:59:30 [F-Stab-MTPaus-3] FERTIG wall=81s usage={"prompt_tokens": 206534, "completion_tokens": 512, "total_tokens": 207046, "prompt_tokens_details": {"cached_tokens": 197120}, "completion_tokens_details": {"reasoning_tokens": 354}, "service_tier": "standard"}
+11:59:32 ENGINE: [strata] request prompt 206534 cached 197120 output 512 prompt_read 64526 ms total 81011 ms prefill 145.9 tok/s decode 31.1 tok/s
+11:59:32 [F-Stab-MTPaus-4] START prompt=535527 Zeichen max_tokens=512 | GPU 5158MiB/0% | RAM 23.5Gi
+12:00:52 [F-Stab-MTPaus-4] FERTIG wall=80s usage={"prompt_tokens": 206534, "completion_tokens": 512, "total_tokens": 207046, "prompt_tokens_details": {"cached_tokens": 197120}, "completion_tokens_details": {"reasoning_tokens": 400}, "service_tier": "standard"}
+12:00:54 ENGINE: [strata] request prompt 206534 cached 197120 output 512 prompt_read 64398 ms total 79821 ms prefill 146.2 tok/s decode 33.2 tok/s
+12:00:54 [F-Stab-MTPaus-5] START prompt=535527 Zeichen max_tokens=512 | GPU 5158MiB/0% | RAM 23.5Gi
+12:02:14 [F-Stab-MTPaus-5] FERTIG wall=80s usage={"prompt_tokens": 206534, "completion_tokens": 512, "total_tokens": 207046, "prompt_tokens_details": {"cached_tokens": 197120}, "completion_tokens_details": {"reasoning_tokens": 434}, "service_tier": "standard"}
+12:02:16 ENGINE: [strata] request prompt 206534 cached 197120 output 512 prompt_read 64407 ms total 79918 ms prefill 146.2 tok/s decode 33.0 tok/s
+12:02:16 === RESTORE: --draft mtp:2 (Bestconfig) ===
+12:03:01 SERVER BEREIT nach ~15s (draft=mtp:2) | GPU 1MiB/0% | RAM 4.2Gi
+12:03:01 [G-Restore-Check-WARM] START prompt=535517 Zeichen max_tokens=128 | GPU 1MiB/0% | RAM 4.2Gi
+12:05:01 [G-Restore-Check-WARM] SAMPLER GPU 5446MiB/100% | RAM 22.9Gi
+12:07:01 [G-Restore-Check-WARM] SAMPLER GPU 5446MiB/100% | RAM 23.0Gi
+12:09:01 [G-Restore-Check-WARM] SAMPLER GPU 5446MiB/100% | RAM 22.9Gi
+12:11:02 [G-Restore-Check-WARM] SAMPLER GPU 5446MiB/100% | RAM 22.9Gi
+12:13:02 [G-Restore-Check-WARM] SAMPLER GPU 5446MiB/100% | RAM 22.9Gi
+12:15:02 [G-Restore-Check-WARM] SAMPLER GPU 5446MiB/100% | RAM 23.1Gi
+12:17:02 [G-Restore-Check-WARM] SAMPLER GPU 5446MiB/100% | RAM 23.0Gi
+12:19:02 [G-Restore-Check-WARM] SAMPLER GPU 5446MiB/100% | RAM 22.8Gi
+12:21:02 [G-Restore-Check-WARM] SAMPLER GPU 5446MiB/100% | RAM 22.8Gi
+12:23:02 [G-Restore-Check-WARM] SAMPLER GPU 5446MiB/100% | RAM 22.7Gi
+12:25:02 [G-Restore-Check-WARM] SAMPLER GPU 5446MiB/100% | RAM 22.8Gi
+12:26:46 [G-Restore-Check-WARM] FERTIG wall=1425s usage={"prompt_tokens": 206529, "completion_tokens": 128, "total_tokens": 206657, "prompt_tokens_details": {"cached_tokens": 0}, "completion_tokens_details": {"reasoning_tokens": 128}, "service_tier": "standard"}
+12:26:48 ENGINE: [strata] request prompt 206529 cached 0 output 128 prompt_read 1362872 ms total 1367788 ms prefill 151.5 tok/s decode 26.0 tok/s
+12:26:48 === TEST-ENDE ===
+12:26:48 === MARKER BEENDET (atexit) ===

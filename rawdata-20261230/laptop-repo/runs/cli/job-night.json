@@ -1,0 +1,19 @@
+{
+ "kind": "night",
+ "title": "Tuning while nobody asks",
+ "steps": [
+  {
+   "words": [
+    "night",
+    "--server",
+    "qwen"
+   ]
+  }
+ ],
+ "watch": [],
+ "total": 0,
+ "time": 1798594178.5843787,
+ "pid": 2186489,
+ "start": 132180622,
+ "boot": "095b25a7-7afe-4a86-b97d-34b2c2b9c656"
+}

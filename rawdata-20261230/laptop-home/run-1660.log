@@ -1,0 +1,18 @@
+Erledigt.
+
+Was gemacht wurde:
+1. Container bun-qwen4 betreten (SSH root@192.168.2.100, docker exec). Befund: Im Container lauschte niemand mehr auf 8991 — der alte Strata war längst weg, nur der docker-proxy auf dem Host nahm Verbindungen an und resetete sie. Es gab keinen hängenden Prozess mehr, den man hätte töten müssen.
+2. Der Tune-Lauf (tune-run.sh, seit 12:50, Benchmarks) blockierte die GPU (5.3/6 GiB, 96 %) und hätte nach Ende selbst einen Start auf 8991 geplant. Er wurde gestoppt (SIGTERM ignoriert → SIGKILL), GPU ist frei. Tune war vom Nutzer verworfen; die Artefakte in runs/rusting/ bleiben erhalten.
+3. Build entfiel: Das rusting-Binär lag schon im Container (vom Laptop verteilt, Key 2a7a1d63…, 187.6 MiB, Repo @ c15f388, Key-Check ok).
+4. Dienst gestartet: `bin/bun-engine start qwen --engine rusting --port 8991` mit Q4_HOST=0.0.0.0, Q4_MODELS=/models/bantam/models/unsloth und STRATA_ALLOWED_HOSTS (inkl. 192.168.2.218 für den Laptop-Pool). Ready nach 8 s, Prozess 133145, Log /work/repo/runs/cli/qwen.log.
+5. Verifiziert von drei Seiten: /health = status ok und /v1/models enthält qwen4 — jeweils im Container (127.0.0.1:8991), über den Host (192.168.2.100:8991 via docker-proxy) und vom Laptop (192.168.2.218) aus.
+
+Messwerte:
+- Build-Dauer: 0 (kein Build nötig).
+- tok/s: 17.7 tok/s bei einem kurzen 40-Tok-Request; 28.7 tok/s im 300-Tok-Dauertest (Spitze 31 tok/s). Damit im Rahmen der Tune-Benchmarks (30–34 tok/s).
+
+Doku: /home/gredo11/Obsidian/Agent/rusting-1660/HANDOVER.md (Bedienung, Rollback, Restart nach Container-Neustart), OFFEN.md ergänzt, Agent/Changelog.md ergänzt.
+
+Prüfer-Urteil: Steht aus — a2a_call "pruefer" ist in dieser Session nicht verfügbar (Tool nicht geladen); in OFFEN.md vermerkt.
+
+Nächster Schritt: Pool auf dem Laptop (127.0.0.1:8000) darf jetzt auf 1660 zeigen; ein Pool-Test bleibt bis zur Nutzer-Freigabe aus (bestehende Anweisung). Nach einem Container-Neustart muss der Dienst mit dem in HANDOVER.md dokumentierten Befehl manuell neu gestartet werden.

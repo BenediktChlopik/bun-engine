@@ -1,0 +1,81 @@
+[
+ {
+  "answers": [
+   "The user wants a short story about a lighthouse keeper in winter. Let me write something literary, atmospheric, with emotional depth. I should aim for a complete short story with a beginning, middle, and end \u2014 not just a vignette. Let me think about what makes this interesting rather than generic.\n\nOptions: an aging keeper, isolation, a storm, a rescue, a visitor. Let me avoid clich\u00e9s or use them with a twist. Maybe something about a keeper who is counting something \u2014 days until retirement, or who keeps a log of things. Or a keeper who receives something by mail.\n\nLet me try: A keeper named Ilse or Maren on a remote rock, winter, and the routine of it. Maybe the story is about her maintaining the light for a ship that no longer comes \u2014 the light automated, the town gone \u2014 and she keeps it lit anyway. Or: a keeper who lost someone at sea.\n\nLet me go with something specific and textured. Idea: A lighthouse keeper, old, in the last winter before the light is automated. He keeps a log. A woman washes ashore, or a boy. Hmm.\n\nBetter idea, quieter: The keeper is a woman, Elske, who has taken over\u0000",
+   "The user wants a Python function that parses an ISO 8601 date without libraries, with tests. Let me write a robust implementation.\n\nISO 8601 date formats to support:\n- `YYYY-MM-DD` (calendar date)\n- `YYYY-MM` (year and month)\n- `YYYY` (year only)\n- `YYYY-DDD` (ordinal date)\n- `YYYY-Www` (week date)\n- `YYYY-Www-D` (week date with day)\n- Basic format: `YYYYMMDD`, `YYYYMM`, `YYYYDDD`, `YYYYWwwD`, `YYYYWww`\n- Time: `THH:MM:SS`, `THHMMSS`, `THH`, `THH:MM`, with fractional seconds\n- Timezone: `Z`, `+HH:MM`, `-HHMM`, `+HH`, `+HHMMSS`\n- Expanded years: `\u00b1YYYYY` (with sign, 5+ digits)\n- Interval? Probably out of scope but could mention.\n\nLet me write a clean implementation returning a datetime-like structure. Since we can't use libraries (no `datetime` module? \"without libraries\u0000",
+   "The user asks in German for an explanation of how a refrigerator works in ten sentences. I should write exactly ten sentences, in German, clear and accurate.\n\nLet me draft ten sentences covering: purpose (heat transport against temperature gradient), refrigerant, evaporator, compressor, condenser, expansion valve, cycle, heat pump principle, thermostat, insulation, door seal, defrost, etc.\n\nLet me count carefully.\n\n1. Ein K\u00fchlschrank ist im Grunde eine W\u00e4rmepumpe: Er entzieht dem Innenraum W\u00e4rme und gibt sie an die K\u00fcche ab, statt \u201eK\u00e4lte zu erzeugen\".\n2. Im Inneren zirkuliert ein K\u00e4ltemittel, eine Fl\u00fcssigkeit mit sehr niedrigem Siedepunkt (fr\u00fcher z. B. Ammoniak oder FCKW, heute oft Isobutan).\n3. Im Verdampfer, den man meist im Gefrierfach oder hinten an den K\u00fchlrippen findet, verdampft dieses K\u00e4ltemittel bei tiefen Temperaturen.\n4. Dabei entzieht es der umgebenden Luft W\u00e4rme \u2013 dadurch k\u00fchlt der K\u00fchlschrankinneren ab.\n5. Der verdampfte Gasgemisch... etc.\n\nLet me write clean 10\u0000"
+  ],
+  "gen": 23.676182919250994,
+  "prompt": 162.75785905719485,
+  "load": 14.020556211471558,
+  "graph": false,
+  "misses": false,
+  "label": "as set up",
+  "config": {
+   "args": {
+    "--main": 0,
+    "--mtp": 0
+   },
+   "set": {
+    "STRATA_CHUNK_MAX": "1024",
+    "STRATA_FIXED_EXPERTS": "1",
+    "STRATA_EXPERT_MB": "512"
+   },
+   "extra": []
+  },
+  "turn": 98.47978894180078
+ },
+ {
+  "answers": [
+   "The user wants a short story about a lighthouse keeper in winter. Let me write something literary, atmospheric, with emotional depth. I should aim for a complete short story with a beginning, middle, and end \u2014 not just a vignette. Let me think about what makes this interesting rather than generic.\n\nOptions: an aging keeper, isolation, a storm, a rescue, a visitor. Let me avoid clich\u00e9s or use them with a twist. Maybe something about a keeper who is counting something \u2014 days until retirement, or who keeps a log of things. Or a keeper who receives something by mail.\n\nLet me try: A keeper named Ilse or Maren on a remote rock, winter, and the routine of it. Maybe the story is about her maintaining the light for a ship that no longer comes \u2014 the light automated, the town gone \u2014 and she keeps it lit anyway. Or: a keeper who lost someone at sea.\n\nLet me go with something specific and textured. Idea: A lighthouse keeper, old, in the last winter before the light is automated. He keeps a log. A woman washes ashore, or a boy. Hmm.\n\nBetter idea, quieter: The keeper is a woman, Elske, who has taken over\u0000",
+   "The user wants a Python function that parses an ISO 8601 date without libraries, with tests. Let me write a robust implementation.\n\nISO 8601 date formats to support:\n- `YYYY-MM-DD` (calendar date)\n- `YYYY-MM` (year and month)\n- `YYYY` (year only)\n- `YYYY-DDD` (ordinal date)\n- `YYYY-Www` (week date)\n- `YYYY-Www-D` (week date with day)\n- Basic format: `YYYYMMDD`, `YYYYMM`, `YYYYDDD`, `YYYYWwwD`, `YYYYWww`\n- Time: `THH:MM:SS`, `THHMMSS`, `THH`, `THH:MM`, with fractional seconds\n- Timezone: `Z`, `+HH:MM`, `-HHMM`, `+HH`, `+HHMMSS`\n- Expanded years: `\u00b1YYYYY` (with sign, 5+ digits)\n- Interval? Probably out of scope but could mention.\n\nLet me write a clean implementation returning a datetime-like structure. Since we can't use libraries (no `datetime` module? \"without libraries\u0000",
+   "The user asks in German for an explanation of how a refrigerator works in ten sentences. I should write exactly ten sentences, in German, clear and accurate.\n\nLet me draft ten sentences covering: purpose (heat transport against temperature gradient), refrigerant, evaporator, compressor, condenser, expansion valve, cycle, heat pump principle, thermostat, insulation, door seal, defrost, etc.\n\nLet me count carefully.\n\n1. Ein K\u00fchlschrank ist im Grunde eine W\u00e4rmepumpe: Er entzieht dem Innenraum W\u00e4rme und gibt sie an die K\u00fcche ab, statt \u201eK\u00e4lte zu erzeugen\".\n2. Im Inneren zirkuliert ein K\u00e4ltemittel, eine Fl\u00fcssigkeit mit sehr niedrigem Siedepunkt (fr\u00fcher z. B. Ammoniak oder FCKW, heute oft Isobutan).\n3. Im Verdampfer, den man meist im Gefrierfach oder hinten an den K\u00fchlrippen findet, verdampft dieses K\u00e4ltemittel bei tiefen Temperaturen.\n4. Dabei entzieht es der umgebenden Luft W\u00e4rme \u2013 dadurch k\u00fchlt der K\u00fchlschrankinneren ab.\n5. Der verdampfte Gasgemisch... etc.\n\nLet me write clean 10\u0000"
+  ],
+  "gen": 24.45179320528439,
+  "prompt": 212.27038964844445,
+  "load": 10.43865966796875,
+  "graph": false,
+  "misses": false,
+  "label": "the same again",
+  "config": {
+   "args": {
+    "--main": 0,
+    "--mtp": 0
+   },
+   "set": {
+    "STRATA_CHUNK_MAX": "1024",
+    "STRATA_FIXED_EXPERTS": "1",
+    "STRATA_EXPERT_MB": "512"
+   },
+   "extra": []
+  },
+  "turn": 114.52628892401452
+ },
+ {
+  "answers": [
+   "The user wants a short story about a lighthouse keeper in winter. Let me write something literary, atmospheric, with emotional depth. I should aim for a complete short story with a beginning, middle, and end \u2014 not just a vignette. Let me think about what makes this interesting rather than generic.\n\nOptions: an aging keeper, isolation, a storm, a rescue, a visitor. Let me avoid clich\u00e9s or use them with a twist. Maybe something about a keeper who is counting something \u2014 days until retirement, or who keeps a log of things. Or a keeper who receives something by mail.\n\nLet me try: A keeper named Ilse or Maren on a remote rock, winter, and the routine of it. Maybe the story is about her maintaining the light for a ship that no longer comes \u2014 the light automated, the town gone \u2014 and she keeps it lit anyway. Or: a keeper who lost someone at sea.\n\nLet me go with something specific and textured. Idea: A lighthouse keeper, old, in the last winter before the light is automated. He keeps a log. A woman washes ashore, or a boy. Hmm.\n\nBetter idea, quieter: The keeper is a woman, Elske, who has taken over\u0000",
+   "The user wants a Python function that parses an ISO 8601 date without libraries, with tests. Let me write a robust implementation.\n\nISO 8601 date formats to support:\n- `YYYY-MM-DD` (calendar date)\n- `YYYY-MM` (year and month)\n- `YYYY` (year only)\n- `YYYY-DDD` (ordinal date)\n- `YYYY-Www` (week date)\n- `YYYY-Www-D` (week date with day)\n- Basic format: `YYYYMMDD`, `YYYYMM`, `YYYYDDD`, `YYYYWwwD`, `YYYYWww`\n- Time: `THH:MM:SS`, `THHMMSS`, `THH`, `THH:MM`, with fractional seconds\n- Timezone: `Z`, `+HH:MM`, `-HHMM`, `+HH`, `+HHMMSS`\n- Expanded years: `\u00b1YYYYY` (with sign, 5+ digits)\n- Interval? Probably out of scope but could mention.\n\nLet me write a clean implementation returning a datetime-like structure. Since we can't use libraries (no `datetime` module? \"without libraries\u0000",
+   "The user asks in German for an explanation of how a refrigerator works in ten sentences. I should write exactly ten sentences, in German, clear and accurate.\n\nLet me draft ten sentences covering: purpose (heat transport against temperature gradient), refrigerant, evaporator, compressor, condenser, expansion valve, cycle, heat pump principle, thermostat, insulation, door seal, defrost, etc.\n\nLet me count carefully.\n\n1. Ein K\u00fchlschrank ist im Grunde eine W\u00e4rmepumpe: Er entzieht dem Innenraum W\u00e4rme und gibt sie an die K\u00fcche ab, statt \u201eK\u00e4lte zu erzeugen\".\n2. Im Inneren zirkuliert ein K\u00e4ltemittel, eine Fl\u00fcssigkeit mit sehr niedrigem Siedepunkt (fr\u00fcher z. B. Ammoniak oder FCKW, heute oft Isobutan).\n3. Im Verdampfer, den man meist im Gefrierfach oder hinten an den K\u00fchlrippen findet, verdampft dieses K\u00e4ltemittel bei tiefen Temperaturen.\n4. Dabei entzieht es der umgebenden Luft W\u00e4rme \u2013 dadurch k\u00fchlt der K\u00fchlschrankinneren ab.\n5. Der verdampfte Gasgemisch... etc.\n\nLet me write clean 10\u0000"
+  ],
+  "gen": 26.395373488492666,
+  "prompt": 206.42321551168885,
+  "load": 10.513320922851562,
+  "graph": false,
+  "misses": false,
+  "label": "tuned, without drafts",
+  "config": {
+   "args": {
+    "--main": 0,
+    "--chunk": "dynamic",
+    "--mtp": 0
+   },
+   "set": {
+    "STRATA_CHUNK_MAX": "1024",
+    "STRATA_FIXED_EXPERTS": "1",
+    "STRATA_EXPERT_MB": "512"
+   },
+   "extra": []
+  },
+  "turn": 117.43098893011599
+ }
+]

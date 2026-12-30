@@ -1,0 +1,28 @@
+card    : 0 (NVIDIA GeForce RTX 2060)
+prompts : the CPU computes a part of the experts that are not on the card, so that it does not idle while a prompt is read. It rounds
+          differently from the card: answers can differ a little (without: --no-prefill-cpu)
+pictures: off (bin/bun-engine download vision, 614 MB)
+ram     : about 12.2 GiB of the model and its window stay in RAM, and only 0.3 GiB are left: close other programs before a long chat; chats put aside get 256 instead of 2048 MB of RAM, so that the model keeps its own (yours wins: -- --cache-ram MB)
+env     : STRATA_SAVED_HOST=1 STRATA_IQ3_FAST=1 STRATA_ROW_PF=1568 STRATA_HC_FUSE=1 STRATA_KEEP_TURNS=1 STRATA_SSD_ASK=1 STRATA_KEEP_LONG=2048 STRATA_KV_STEPS=1 STRATA_MTP_WINDOW=32768 STRATA_PF_LEND=1 STRATA_PF_PARK_MB=0 STRATA_CHUNK_MAX=1024 STRATA_KEEP_THINKING=1 STRATA_READ_AHEAD=1 STRATA_LOOP_GUARD=log STRATA_WARM=1 STRATA_DROP_GONE=1 STRATA_CPU_STATS=1
+command : /home/gredo11/src/bun-engine/runs/rusting/target/release/rustingstrata serve --gpu --backend cuda --device 0 --model /home/gredo11/bantam/models/unsloth/UD-IQ3_XXS/Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf --ctx 262144 --addr 127.0.0.1:8080 --no-webui --alias qwen4 --max-body 64 --prefill-cpu --kv q4 --kv-host all --chunk dynamic --mtp 1 --cache-ram 256
+[16:32:14] listening on http://127.0.0.1:8080/ (models folder: /home/gredo11/.local/share/rusting_strata/models)
+[16:32:14] loading /home/gredo11/bantam/models/unsloth/UD-IQ3_XXS/Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf
+[16:32:14] cuda device 0: NVIDIA GeForce RTX 2060, sm_75 (Turing, m16n8k8)
+[16:32:15] sampling defaults from the GGUF: temp=1 top_k=20 top_p=0.95
+[16:32:16] cuda device 0: NVIDIA GeForce RTX 2060, sm_75 (Turing, m16n8k8)
+[16:32:16] note: using defaults. In the same shell as serve (same PATH and STRATA_NVRTC), run `rustingstrata calibrate --model "/home/gredo11/bantam/models/unsloth/UD-IQ3_XXS/Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf" --backend cuda --device 0`
+[16:32:22] expert profile: /home/gredo11/.cache/rusting_strata/profile-qwen4exp-40x256-912.f32
+[16:32:25] --chunk dynamic: arena 2243 MB of VRAM (expert pool 2167 MB; 617 MB kept outside it for the attention buffers of a deep pass), host cache 0 MB of RAM reserved; VRAM 698 MB free
+[16:32:25] K/V in host memory: 90 MB of RAM for the first 16384 tokens of 1 slot(s), up to 1440 MB each as a chat grows
+[16:32:25] GPU memory: 5058 MB for weights and state (KV 1440 MB for 262144 tokens, prefill 147 MB); plus 1631 of 10496 experts on the GPU in 2168 MB
+[16:32:25] prefill chunk: dynamic, 256 tokens at rest and up to 1024 for a prompt (STRATA_CHUNK_MIN/MAX bound it)
+[16:32:25] settings: ctx 262144, kv q4, chunk 256 (flag), mtp 1 (flag), short 32 (default), threads 8 (default), cache-ram 256 MB
+[16:32:25] expert slots for the prefill buffer: 35 out (the slab is covered) at 7711.6 GB/s, 0 back (the pool strip is full) at 0.0 GB/s; 0 of 0 MB of host copies in use; pools end 0 MB below the slab
+[16:32:25] prefill buffer: 512 tokens, 132 MB at 0x42e88e800; expert slots 1596; VRAM 583 MB free (2 ms)
+[16:32:32] expert slots for the prefill buffer: 0 out (the slab is covered) at 0.0 GB/s, 35 back (the pool strip is full, 35 of them read from the model) at 0.5 GB/s; 0 of 0 MB of host copies in use; pools end 7 MB below the slab
+[16:32:32] prefill buffer: 256 tokens, 66 MB at 0x432acf800; expert slots 1631; VRAM 583 MB free (118 ms)
+[16:32:32] warm-up: 512 tokens in 7.7 s
+[16:32:32] loaded qwen4
+[16:32:49] warm: 5528 MB of experts read into the RAM in 16 s while nobody asked
+[16:32:57] stopped
+[16:32:57] expert hit rate 13.1% (2224 misses), cache swaps 24

@@ -1,0 +1,10 @@
+{
+ "pid": 1323563,
+ "start": 125241694,
+ "boot": "095b25a7-7afe-4a86-b97d-34b2c2b9c656",
+ "port": 8000,
+ "url": "http://127.0.0.1:8000",
+ "time": 1798524789.312011,
+ "command": "/usr/bin/python3 /home/gredo11/src/bun-engine/scripts/pools.py up /home/gredo11/src/bun-engine/runs/pools.json",
+ "engine": null
+}

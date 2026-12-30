@@ -1,0 +1,6 @@
+note    : 1660 is reached without encryption (http): the chats can be read by whoever is in that network. Outside a network you trust, use https, or an SSH tunnel: ssh -N -L 8991:127.0.0.1:8991 192.168.2.100, and "url": "http://127.0.0.1:8991"
+note    : 3060 is reached without encryption (http): the chats can be read by whoever is in that network. Outside a network you trust, use https, or an SSH tunnel: ssh -N -L 8992:127.0.0.1:8992 100.125.193.82, and "url": "http://127.0.0.1:8992"
+address : http://127.0.0.1:8000/v1, models: qwen4, 1660, 3060, both
+ready   : qwen4 on 127.0.0.1:8080
+ready   : 1660 on 192.168.2.100:8991
+stopping all pools

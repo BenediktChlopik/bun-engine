@@ -1,0 +1,23 @@
+{
+ "kind": "download",
+ "title": "Fetching Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-abliterated-00001-of-00002.gguf from SC117/Qwen4-35B-A3B-abliterated-GSQ-RCO-GGUF",
+ "steps": [
+  {
+   "words": [
+    "get",
+    "SC117/Qwen4-35B-A3B-abliterated-GSQ-RCO-GGUF",
+    "--file",
+    "Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-abliterated-00001-of-00002.gguf"
+   ]
+  }
+ ],
+ "watch": [],
+ "total": 0,
+ "time": 1798586307.950885,
+ "pid": 2128416,
+ "start": 131393559,
+ "boot": "095b25a7-7afe-4a86-b97d-34b2c2b9c656",
+ "ended": 1798586559.8048303,
+ "code": 0,
+ "stopped": false
+}

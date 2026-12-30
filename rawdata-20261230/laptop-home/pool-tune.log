@@ -1,0 +1,33 @@
+[18:16:53] POOL TUNE start (2060 lokal + 3060 remote, 1660 ausgelassen)
+qwen    : NVIDIA GeForce RTX 2060, 15.0 GiB of RAM, tuned alone
+3060    : NVIDIA GeForce RTX 3060, 23.3 GiB of RAM, tuned alone
+together: 3 long chats and 4 short questions in every try
+start   : every PC one chat at a time, requests shared out as usual. Twice
+          an answer is complete after 34.7 s, 17.0 tok/s together, a short question waits 39.5 s
+          two equal runs differ by 13 %
+try 1   : requests go where they will be done first, counted with what each PC still has to read
+          no gain: an answer is complete after 30.8 s, 19.1 tok/s together, a short question waits 32.4 s
+try 2   : qwen (NVIDIA GeForce RTX 2060) takes 2 chats at once
+          no gain: an answer is complete after 38.6 s, 14.9 tok/s together, a short question waits 26.2 s
+try 3   : 3060 (NVIDIA GeForce RTX 3060) takes 2 chats at once
+          no gain: an answer is complete after 38.7 s, 16.3 tok/s together, a short question waits 45.2 s
+try 4   : without 3060, the slowest: it may hold up more than it helps
+          no gain: an answer is complete after 38.3 s, 17.1 tok/s together, a short question waits 43.0 s
+
+best    : an answer is complete after 34.7 s, 17.0 tok/s together, a short question waits 39.5 s
+          at the start: an answer is complete after 34.7 s, 17.0 tok/s together, a short question waits 39.5 s
+          qwen     NVIDIA GeForce RTX 2060      one chat at a time
+          3060     NVIDIA GeForce RTX 3060      one chat at a time
+          requests: as usual
+note    : the pool file does not know qwen, 3060 yet, so nothing was written into it. Add them, then this command again (it measures nothing twice):
+          bin/bun-engine pool add qwen --engine rusting
+          bin/bun-engine pool add 3060 --url http://192.168.2.133:8080
+          bin/bun-engine pool add all --among qwen,3060   (if there is no such name yet)
+on 3060  : start its server as before
+then    : bin/bun-engine start pool
+[18:33:28] POOL TUNE ende rc=0
+[18:33:28] starte qwen4 auf 2060 wieder...
+qwen    : with the settings of runs/rusting/start-tuned.sh
+starting: qwen (log: runs/cli/qwen.log)
+bun-engine: qwen is not ready after 1 s. It keeps running: bun-engine logs qwen -f, or bun-engine stop qwen
+[18:33:29] FERTIG rc_tune=0

@@ -1,0 +1,376 @@
+[
+ {
+  "all": 71.44377087239839,
+  "wait": 26.319965600967407,
+  "quick": 0.037993970629021045,
+  "busy": 352.2660440510593,
+  "again": 22.82315492630005,
+  "share": 0.04381515190293255,
+  "gen": 32.15966551523544,
+  "prompt": 235.23620327768046,
+  "load": 17.609670162200928,
+  "graph": false,
+  "misses": false,
+  "label": "4 chats at once",
+  "config": {
+   "args": {
+    "--main": 0,
+    "--chunk": "dynamic",
+    "--parallel": 4
+   },
+   "set": {
+    "STRATA_CHUNK_MAX": "1024"
+   },
+   "extra": []
+  },
+  "turn": 138.24200705683498
+ },
+ {
+  "all": 66.96267632096733,
+  "wait": 23.948973417282104,
+  "quick": 0.041755443232417554,
+  "busy": 379.20366067865655,
+  "again": 21.351056814193726,
+  "share": 0.04683608913143922,
+  "gen": 32.37945410424129,
+  "prompt": 243.89440626909774,
+  "load": 15.994184732437134,
+  "graph": false,
+  "misses": false,
+  "label": "4 chats at once",
+  "config": {
+   "args": {
+    "--main": 0,
+    "--chunk": "dynamic",
+    "--parallel": 4
+   },
+   "set": {
+    "STRATA_CHUNK_MAX": "1024"
+   },
+   "extra": []
+  },
+  "turn": 141.32086787538825
+ },
+ {
+  "all": 42.747054681580806,
+  "wait": 20.50438141822815,
+  "quick": 0.0487700642903088,
+  "busy": 441.3246797061146,
+  "again": 20.859733819961548,
+  "share": 0.047939250262295216,
+  "gen": 29.161026655092268,
+  "prompt": 200.37544159437962,
+  "load": 14.822948694229126,
+  "graph": false,
+  "misses": false,
+  "label": "2 chats at once",
+  "config": {
+   "args": {
+    "--main": 0,
+    "--chunk": "dynamic",
+    "--parallel": 2
+   },
+   "set": {
+    "STRATA_CHUNK_MAX": "1024"
+   },
+   "extra": []
+  },
+  "turn": 121.26536718930436
+ },
+ {
+  "all": 129.12638335374243,
+  "wait": 25.342716217041016,
+  "quick": 0.039459069479205126,
+  "busy": 359.5911677706321,
+  "again": 21.57837700843811,
+  "share": 0.046342688312886335,
+  "gen": 31.568956314173164,
+  "prompt": 251.4729551540078,
+  "load": 18.86724281311035,
+  "graph": false,
+  "misses": false,
+  "label": "8 chats at once",
+  "config": {
+   "args": {
+    "--main": 0,
+    "--chunk": "dynamic",
+    "--parallel": 8
+   },
+   "set": {
+    "STRATA_CHUNK_MAX": "1024"
+   },
+   "extra": []
+  },
+  "turn": 141.75627105440404
+ },
+ {
+  "all": 133.16849454547602,
+  "wait": 36.402013301849365,
+  "quick": 0.02747100803760203,
+  "busy": 250.00664545992217,
+  "again": 31.291940450668335,
+  "share": 0.03195711054022033,
+  "gen": 32.6532769190625,
+  "prompt": 279.3824073975389,
+  "load": 18.134632349014282,
+  "graph": false,
+  "misses": false,
+  "label": "8 chats at once",
+  "config": {
+   "args": {
+    "--main": 0,
+    "--chunk": "dynamic",
+    "--parallel": 8
+   },
+   "set": {
+    "STRATA_CHUNK_MAX": "1024"
+   },
+   "extra": []
+  },
+  "turn": 151.87467713321752
+ },
+ {
+  "all": 126.5658419145499,
+  "wait": 24.690158367156982,
+  "quick": 0.040501967833880194,
+  "busy": 369.0526449326486,
+  "again": 21.091430187225342,
+  "share": 0.04741262167255401,
+  "gen": 29.09511042511167,
+  "prompt": 251.699814047977,
+  "load": 14.861875534057617,
+  "graph": false,
+  "misses": false,
+  "label": "short messages before long prompts (AgentServe, patch 19)",
+  "config": {
+   "args": {
+    "--main": 0,
+    "--chunk": "dynamic",
+    "--parallel": 8
+   },
+   "set": {
+    "STRATA_CHUNK_MAX": "1024",
+    "STRATA_QUEUE": "1"
+   },
+   "extra": []
+  },
+  "turn": 136.04634039546556
+ },
+ {
+  "all": 135.1673574976425,
+  "wait": 30.490626573562622,
+  "quick": 0.032796964588030664,
+  "busy": 298.1771470926856,
+  "again": 21.81213927268982,
+  "share": 0.045846030391528965,
+  "gen": 31.803649872608165,
+  "prompt": 261.93146799784665,
+  "load": 15.988019466400146,
+  "graph": false,
+  "misses": false,
+  "label": "the same, and the others write faster meanwhile (patch 19)",
+  "config": {
+   "args": {
+    "--main": 0,
+    "--chunk": "dynamic",
+    "--parallel": 8
+   },
+   "set": {
+    "STRATA_CHUNK_MAX": "1024",
+    "STRATA_QUEUE": "120"
+   },
+   "extra": []
+  },
+  "turn": 145.19578094139962
+ },
+ {
+  "all": 127.4190380214308,
+  "wait": 26.00553798675537,
+  "quick": 0.038453347918020395,
+  "busy": 347.89178981292497,
+  "again": 3.923037528991699,
+  "share": 0.2549045204410829,
+  "gen": 26.934885894655284,
+  "prompt": 192.85575678825305,
+  "load": 17.157708168029785,
+  "graph": false,
+  "misses": false,
+  "label": "each chat continues from what another has read (patch 21)",
+  "config": {
+   "args": {
+    "--main": 0,
+    "--chunk": "dynamic",
+    "--parallel": 8
+   },
+   "set": {
+    "STRATA_CHUNK_MAX": "1024",
+    "STRATA_CKPT": "1"
+   },
+   "extra": []
+  },
+  "turn": 114.49165047303975
+ },
+ {
+  "all": 124.32868652448533,
+  "wait": 29.67238450050354,
+  "quick": 0.03370136970229103,
+  "busy": 306.485986082052,
+  "again": 21.691638469696045,
+  "share": 0.046100713018845205,
+  "gen": 26.81841546883348,
+  "prompt": 252.93967167433487,
+  "load": 14.938644409179688,
+  "graph": false,
+  "misses": false,
+  "label": "the right number of chats a step (BigRabbit, patch 22)",
+  "config": {
+   "args": {
+    "--main": 0,
+    "--chunk": "dynamic",
+    "--parallel": 8
+   },
+   "set": {
+    "STRATA_CHUNK_MAX": "1024",
+    "STRATA_RIGHT_SIZE": "1"
+   },
+   "extra": []
+  },
+  "turn": 130.59394470665654
+ },
+ {
+  "all": 123.72075543047482,
+  "wait": 26.36598300933838,
+  "quick": 0.037927658515361146,
+  "busy": 343.71360758834,
+  "again": 21.82453680038452,
+  "share": 0.04581998734481188,
+  "gen": 32.6585019615277,
+  "prompt": 216.36580683557955,
+  "load": 16.459852933883667,
+  "graph": false,
+  "misses": false,
+  "label": "at most 2 chats a step",
+  "config": {
+   "args": {
+    "--main": 0,
+    "--chunk": "dynamic",
+    "--parallel": 8
+   },
+   "set": {
+    "STRATA_CHUNK_MAX": "1024",
+    "STRATA_STEP_ROWS": "2"
+   },
+   "extra": []
+  },
+  "turn": 133.1472880332381
+ },
+ {
+  "all": 127.63107403887302,
+  "wait": 30.57617497444153,
+  "quick": 0.03270520268921456,
+  "busy": 304.81131363569585,
+  "again": 22.48997950553894,
+  "share": 0.04446424683284905,
+  "gen": 31.127188830630484,
+  "prompt": 218.0707508051766,
+  "load": 16.40699315071106,
+  "graph": false,
+  "misses": false,
+  "label": "up to 8 chats a step",
+  "config": {
+   "args": {
+    "--main": 0,
+    "--chunk": "dynamic",
+    "--parallel": 8
+   },
+   "set": {
+    "STRATA_CHUNK_MAX": "1024",
+    "STRATA_STEP_ROWS": "8"
+   },
+   "extra": []
+  },
+  "turn": 130.79190806267272
+ },
+ {
+  "all": 130.02356304923686,
+  "wait": 28.249670267105103,
+  "quick": 0.03539864326007496,
+  "busy": 320.46194132651067,
+  "again": 21.876498222351074,
+  "share": 0.04571115494975821,
+  "gen": 31.090055633155306,
+  "prompt": 232.1283172218092,
+  "load": 15.689011335372925,
+  "graph": false,
+  "misses": false,
+  "label": "the prompts' kernels from 4 chats on",
+  "config": {
+   "args": {
+    "--main": 0,
+    "--chunk": "dynamic",
+    "--parallel": 8
+   },
+   "set": {
+    "STRATA_CHUNK_MAX": "1024",
+    "STRATA_BATCH_MIN": "4"
+   },
+   "extra": []
+  },
+  "turn": 135.07769128734213
+ },
+ {
+  "all": 127.9636426389057,
+  "wait": 27.826951265335083,
+  "quick": 0.03593638377646249,
+  "busy": 326.40796807947936,
+  "again": 21.759059190750122,
+  "share": 0.04595786937447666,
+  "gen": 30.5787227231678,
+  "prompt": 204.11424999791427,
+  "load": 15.520667314529419,
+  "graph": false,
+  "misses": false,
+  "label": "chats run ahead layer by layer (Bevy, patch 24)",
+  "config": {
+   "args": {
+    "--main": 0,
+    "--chunk": "dynamic",
+    "--parallel": 8
+   },
+   "set": {
+    "STRATA_CHUNK_MAX": "1024",
+    "STRATA_RUN_AHEAD": "1"
+   },
+   "extra": []
+  },
+  "turn": 125.18044477956242
+ },
+ {
+  "all": 123.09988070805188,
+  "wait": 26.980581521987915,
+  "quick": 0.03706369335238555,
+  "busy": 337.2818304626807,
+  "again": 21.363736867904663,
+  "share": 0.04680829043079668,
+  "gen": 33.425825507191945,
+  "prompt": 225.90944189266966,
+  "load": 16.365256547927856,
+  "graph": false,
+  "misses": false,
+  "label": "the same with up to 8 chats a step (patch 24)",
+  "config": {
+   "args": {
+    "--main": 0,
+    "--chunk": "dynamic",
+    "--parallel": 8
+   },
+   "set": {
+    "STRATA_CHUNK_MAX": "1024",
+    "STRATA_RUN_AHEAD": "1",
+    "STRATA_STEP_ROWS": "8"
+   },
+   "extra": []
+  },
+  "turn": 137.76338074566368
+ }
+]

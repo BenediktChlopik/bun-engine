@@ -1,0 +1,987 @@
+this derivation will be built:
+  /nix/store/vimrvkb1n3why4dp7hqwxv5prr2k03jd-cuda-merged-12.9.drv
+these 72 paths will be fetched (3.4 GiB download, 3.6 GiB unpacked):
+  /nix/store/1k286jxd3aan6y55p58fja6ya25zckv1-aria2-1.37.0
+  /nix/store/y0580df0nw8j2l0iknv41ax72js8q8i6-aria2-1.37.0-bin
+  /nix/store/jpza3zg4gmmj5kbd678nv7f71mj5xjm9-aria2-1.37.0-dev
+  /nix/store/qf2i2njd8app3z942a85crrmdzhyg5lc-cuda12.9-cuda_cccl-12.9.27
+  /nix/store/f8i63b2v2ga4vg96h5p37ldlvsam30g6-cuda12.9-cuda_cudart-12.9.79
+  /nix/store/8pysxs12hj28nbj83p1hqlbfiianak7y-cuda12.9-cuda_cuobjdump-12.9.82
+  /nix/store/vldap590hhdsp78f4rg8x60brjdhhcxh-cuda12.9-cuda_cupti-12.9.79
+  /nix/store/wcx6ji39kb8c3pxzx6fqgdbz59skn8xf-cuda12.9-cuda_cupti-12.9.79-dev
+  /nix/store/4lr6kr9fsk1qwi78qd0f0yxw0kj4k532-cuda12.9-cuda_cupti-12.9.79-include
+  /nix/store/zbvndak65lz8p2bx7kmzj6830rhz7w73-cuda12.9-cuda_cupti-12.9.79-lib
+  /nix/store/5ig6m6p3c2s8mlc6h49zghfircm44wj2-cuda12.9-cuda_cupti-12.9.79-samples
+  /nix/store/dvql4k1d8ipvifp4s2isr5ss0k8zm03l-cuda12.9-cuda_cuxxfilt-12.9.82
+  /nix/store/5zvkrl161gw4gczngr704wl40ky6lskj-cuda12.9-cuda_cuxxfilt-12.9.82-bin
+  /nix/store/443rx713lfhc5dw2vccwdgyvvpq1nqhc-cuda12.9-cuda_cuxxfilt-12.9.82-dev
+  /nix/store/48w6k0hgmr8v146mszip068db5dcyk58-cuda12.9-cuda_cuxxfilt-12.9.82-include
+  /nix/store/lbcb4p9h9w46akvlxi5clscbxjnbaz5r-cuda12.9-cuda_gdb-12.9.79
+  /nix/store/0w23q62nj4xfcp96m5shrhqz80n056nq-cuda12.9-cuda_gdb-12.9.79-bin
+  /nix/store/3dlj8c15fzdag3yz1bl4w5wvsc728mhd-cuda12.9-cuda_nvcc-12.9.86
+  /nix/store/0lqin5cdhxfhlk0cqa14wj5z65ww37hq-cuda12.9-cuda_nvdisasm-12.9.88
+  /nix/store/x98mrn54gq5nrgvyillbks5cdiwvv73c-cuda12.9-cuda_nvml_dev-12.9.79
+  /nix/store/2q107ngrcsdq2858wz49cqz4hyc4s8g9-cuda12.9-cuda_nvml_dev-12.9.79-dev
+  /nix/store/hmc17mbwh2bcafawhc6npi9cjk9jp2n3-cuda12.9-cuda_nvml_dev-12.9.79-include
+  /nix/store/yn9zalxr4rlf5q19qv26gyjhvrmmnm6m-cuda12.9-cuda_nvml_dev-12.9.79-stubs
+  /nix/store/aynxn481xymswiaiqxx4h6iv9vvx73lm-cuda12.9-cuda_nvprune-12.9.82
+  /nix/store/swmis5pmps0gp8nsfks3mc26nmhjfxm9-cuda12.9-cuda_nvrtc-12.9.86
+  /nix/store/1q80mpgj2sm7gdifb2iikrlbgc79yrfk-cuda12.9-cuda_nvrtc-12.9.86-dev
+  /nix/store/zscr5zyi87bc0mwzanrmwnizax3bpg3f-cuda12.9-cuda_nvrtc-12.9.86-include
+  /nix/store/41vvsm5645yb9mryfd3vdwwwfpnjbwnr-cuda12.9-cuda_nvrtc-12.9.86-lib
+  /nix/store/v2xxdx5fr4jdchxfa52dypvhkpz72pxd-cuda12.9-cuda_nvrtc-12.9.86-stubs
+  /nix/store/nwssylklhdfs2payavad4rmmbdkmfln5-cuda12.9-cuda_profiler_api-12.9.79
+  /nix/store/pqii8jmzslyicjflirhbbg3anh1v7kmh-cuda12.9-cuda_profiler_api-12.9.79-dev
+  /nix/store/jrndbf9zg2s34c1bs8ppchkypdhs1hqy-cuda12.9-cuda_profiler_api-12.9.79-include
+  /nix/store/z0r2ir5qvwfhw6d9mmpxxnyapzd299iq-cuda12.9-cuda_sanitizer_api-12.9.79
+  /nix/store/02d7crgvb4w9sb9mxp6q2dyfafy9493c-cuda12.9-libcublas-12.9.3.13
+  /nix/store/8kl78pgpm84sba25bldbi4iy4akpnvss-cuda12.9-libcublas-12.9.3.13-dev
+  /nix/store/5kw9frp0781h9zgk2naczh79blmjzakm-cuda12.9-libcublas-12.9.3.13-include
+  /nix/store/5y91mnwdiv4nwvncmjd5mzsnl0sdn33q-cuda12.9-libcublas-12.9.3.13-lib
+  /nix/store/4xm2mhyvn1nvh1lc1zrdmhvamx37nwmf-cuda12.9-libcublas-12.9.3.13-stubs
+  /nix/store/47zb1f52fhg335afhfm006xf3xy90yrq-cuda12.9-libcufft-11.4.1.4
+  /nix/store/xmvpvzkymahx3zxvbbvb8gxlffgqcs07-cuda12.9-libcufft-11.4.1.4-dev
+  /nix/store/1lakahbww2kf632aqny295g8aqng43g5-cuda12.9-libcufft-11.4.1.4-include
+  /nix/store/yklrqldsiv6hjpzqfzmvg7dbwzs0vg2q-cuda12.9-libcufft-11.4.1.4-lib
+  /nix/store/d7gcavsvvd75cil3gya1nnbbw8k9pwmd-cuda12.9-libcufft-11.4.1.4-stubs
+  /nix/store/8b4zqasmlxr3rf5jznqbggzzk9r6pgr8-cuda12.9-libcurand-10.3.10.19
+  /nix/store/rpn3qpx431nv0vz2iqpnk62mzfm5cwai-cuda12.9-libcurand-10.3.10.19-dev
+  /nix/store/hxxr491dn95i2y6svv1i90w2fl95h1p8-cuda12.9-libcurand-10.3.10.19-include
+  /nix/store/zqwjyfzvaman77wq03xpxacxzwf23qin-cuda12.9-libcurand-10.3.10.19-lib
+  /nix/store/fb773my42svgmz3xbclgssrxcrsalmhr-cuda12.9-libcurand-10.3.10.19-stubs
+  /nix/store/db09d7bcnv3671zp8q52s8dc22l2kyc0-cuda12.9-libcusolver-11.7.5.82
+  /nix/store/g1gbn8kxwgzhjblpqb3q2yb8nqgq102b-cuda12.9-libcusolver-11.7.5.82-dev
+  /nix/store/kxja64a6dkqzfkzfjhyzzxx3xdmh7fjw-cuda12.9-libcusolver-11.7.5.82-include
+  /nix/store/dnfan8n47s1dkpnlrppz23mp9bfjggb0-cuda12.9-libcusolver-11.7.5.82-lib
+  /nix/store/wswray4m8m176n2pq7nl0ivl985ml1ll-cuda12.9-libcusolver-11.7.5.82-stubs
+  /nix/store/lrr2yq9rfj62b5vs2cky3lkykiad6sly-cuda12.9-libcusparse-12.5.10.65
+  /nix/store/qkyd4hj7f91phk7121jy9iv8j5zkypq0-cuda12.9-libcusparse-12.5.10.65-dev
+  /nix/store/jkwf4v100lsbiwxnyyswxxsbjdk8yadz-cuda12.9-libcusparse-12.5.10.65-include
+  /nix/store/7g6xpp2s2vi2mbsv4bm9zqm8g9d8p2i3-cuda12.9-libcusparse-12.5.10.65-lib
+  /nix/store/blw5bhqpiv6hrkfj01v9b2xfd13r16k8-cuda12.9-libcusparse-12.5.10.65-stubs
+  /nix/store/l5bnqwgi535k0dzgyhm6yaw8snpkjf2s-cuda12.9-libnpp-12.4.1.87
+  /nix/store/5bxjhbmm9xgj068jjq8h8mxrxp68d2h2-cuda12.9-libnpp-12.4.1.87-dev
+  /nix/store/2jdp3b9ijb3k0lw2ab96n3sv90vmzsl6-cuda12.9-libnpp-12.4.1.87-include
+  /nix/store/5hs37yqgy38ahhi7vk07zclldb10n1rv-cuda12.9-libnpp-12.4.1.87-lib
+  /nix/store/g5irwrx439pp6z47zzam4k54d1fflmby-cuda12.9-libnpp-12.4.1.87-stubs
+  /nix/store/yx7qwsj0d2k8mcb8519014574p1fis89-cuda12.9-libnvjitlink-12.9.86-lib
+  /nix/store/qs1hzcll386abyvb8981jq692mkdwjz0-gcc-14.4.0
+  /nix/store/3w7h6slm32wn6ix8ri714sh9m9npgyp8-gcc-14.4.0-lib
+  /nix/store/gpj26vncjs6b4j8if4x2nw0qi2mbdl3b-gcc-14.4.0-libgcc
+  /nix/store/g56v5daj0wppndl8qa8fnl1x9dv83g2d-gcc-wrapper-14.4.0
+  /nix/store/awwfpcrnzd7x4c466sf8nsgvy56bxxnm-isl-0.20
+  /nix/store/rp2zh1qnaqkl41n4jlll3i9ypzvwlmxb-libmpc-1.4.1
+  /nix/store/smjfds4200mxaxn3ip1qlhc9i60s1i1g-setup-cuda-hook
+  /nix/store/0cc1fa742gvqkwiqg15na11gjsg694y6-stdenv-linux
+copying path '/nix/store/1k286jxd3aan6y55p58fja6ya25zckv1-aria2-1.37.0' from 'https://cache.nixos.org'...
+copying path '/nix/store/qf2i2njd8app3z942a85crrmdzhyg5lc-cuda12.9-cuda_cccl-12.9.27' from 'https://cache.nixos-cuda.org'...
+copying path '/nix/store/4lr6kr9fsk1qwi78qd0f0yxw0kj4k532-cuda12.9-cuda_cupti-12.9.79-include' from 'https://cache.nixos-cuda.org'...
+copying path '/nix/store/5ig6m6p3c2s8mlc6h49zghfircm44wj2-cuda12.9-cuda_cupti-12.9.79-samples' from 'https://cache.nixos-cuda.org'...
+copying path '/nix/store/48w6k0hgmr8v146mszip068db5dcyk58-cuda12.9-cuda_cuxxfilt-12.9.82-include' from 'https://cache.nixos-cuda.org'...
+copying path '/nix/store/hmc17mbwh2bcafawhc6npi9cjk9jp2n3-cuda12.9-cuda_nvml_dev-12.9.79-include' from 'https://cache.nixos-cuda.org'...
+copying path '/nix/store/zscr5zyi87bc0mwzanrmwnizax3bpg3f-cuda12.9-cuda_nvrtc-12.9.86-include' from 'https://cache.nixos-cuda.org'...
+copying path '/nix/store/jrndbf9zg2s34c1bs8ppchkypdhs1hqy-cuda12.9-cuda_profiler_api-12.9.79-include' from 'https://cache.nixos-cuda.org'...
+copying path '/nix/store/5kw9frp0781h9zgk2naczh79blmjzakm-cuda12.9-libcublas-12.9.3.13-include' from 'https://cache.nixos-cuda.org'...
+copying path '/nix/store/1lakahbww2kf632aqny295g8aqng43g5-cuda12.9-libcufft-11.4.1.4-include' from 'https://cache.nixos-cuda.org'...
+copying path '/nix/store/jkwf4v100lsbiwxnyyswxxsbjdk8yadz-cuda12.9-libcusparse-12.5.10.65-include' from 'https://cache.nixos-cuda.org'...
+copying path '/nix/store/hxxr491dn95i2y6svv1i90w2fl95h1p8-cuda12.9-libcurand-10.3.10.19-include' from 'https://cache.nixos-cuda.org'...
+copying path '/nix/store/2jdp3b9ijb3k0lw2ab96n3sv90vmzsl6-cuda12.9-libnpp-12.4.1.87-include' from 'https://cache.nixos-cuda.org'...
+copying path '/nix/store/kxja64a6dkqzfkzfjhyzzxx3xdmh7fjw-cuda12.9-libcusolver-11.7.5.82-include' from 'https://cache.nixos-cuda.org'...
+copying path '/nix/store/8pysxs12hj28nbj83p1hqlbfiianak7y-cuda12.9-cuda_cuobjdump-12.9.82' from 'https://cache.nixos-cuda.org'...
+copying path '/nix/store/zbvndak65lz8p2bx7kmzj6830rhz7w73-cuda12.9-cuda_cupti-12.9.79-lib' from 'https://cache.nixos-cuda.org'...
+copying path '/nix/store/0lqin5cdhxfhlk0cqa14wj5z65ww37hq-cuda12.9-cuda_nvdisasm-12.9.88' from 'https://cache.nixos-cuda.org'...
+copying path '/nix/store/5zvkrl161gw4gczngr704wl40ky6lskj-cuda12.9-cuda_cuxxfilt-12.9.82-bin' from 'https://cache.nixos-cuda.org'...
+copying path '/nix/store/41vvsm5645yb9mryfd3vdwwwfpnjbwnr-cuda12.9-cuda_nvrtc-12.9.86-lib' from 'https://cache.nixos-cuda.org'...
+copying path '/nix/store/z0r2ir5qvwfhw6d9mmpxxnyapzd299iq-cuda12.9-cuda_sanitizer_api-12.9.79' from 'https://cache.nixos-cuda.org'...
+copying path '/nix/store/0w23q62nj4xfcp96m5shrhqz80n056nq-cuda12.9-cuda_gdb-12.9.79-bin' from 'https://cache.nixos-cuda.org'...
+copying path '/nix/store/5hs37yqgy38ahhi7vk07zclldb10n1rv-cuda12.9-libnpp-12.4.1.87-lib' from 'https://cache.nixos-cuda.org'...
+copying path '/nix/store/aynxn481xymswiaiqxx4h6iv9vvx73lm-cuda12.9-cuda_nvprune-12.9.82' from 'https://cache.nixos-cuda.org'...
+copying path '/nix/store/v2xxdx5fr4jdchxfa52dypvhkpz72pxd-cuda12.9-cuda_nvrtc-12.9.86-stubs' from 'https://cache.nixos-cuda.org'...
+copying path '/nix/store/yn9zalxr4rlf5q19qv26gyjhvrmmnm6m-cuda12.9-cuda_nvml_dev-12.9.79-stubs' from 'https://cache.nixos-cuda.org'...
+copying path '/nix/store/fb773my42svgmz3xbclgssrxcrsalmhr-cuda12.9-libcurand-10.3.10.19-stubs' from 'https://cache.nixos-cuda.org'...
+copying path '/nix/store/yx7qwsj0d2k8mcb8519014574p1fis89-cuda12.9-libnvjitlink-12.9.86-lib' from 'https://cache.nixos-cuda.org'...
+copying path '/nix/store/g5irwrx439pp6z47zzam4k54d1fflmby-cuda12.9-libnpp-12.4.1.87-stubs' from 'https://cache.nixos-cuda.org'...
+copying path '/nix/store/wswray4m8m176n2pq7nl0ivl985ml1ll-cuda12.9-libcusolver-11.7.5.82-stubs' from 'https://cache.nixos-cuda.org'...
+copying path '/nix/store/zqwjyfzvaman77wq03xpxacxzwf23qin-cuda12.9-libcurand-10.3.10.19-lib' from 'https://cache.nixos-cuda.org'...
+copying path '/nix/store/awwfpcrnzd7x4c466sf8nsgvy56bxxnm-isl-0.20' from 'https://cache.nixos.org'...
+copying path '/nix/store/gpj26vncjs6b4j8if4x2nw0qi2mbdl3b-gcc-14.4.0-libgcc' from 'https://cache.nixos.org'...
+copying path '/nix/store/rp2zh1qnaqkl41n4jlll3i9ypzvwlmxb-libmpc-1.4.1' from 'https://cache.nixos.org'...
+copying path '/nix/store/3w7h6slm32wn6ix8ri714sh9m9npgyp8-gcc-14.4.0-lib' from 'https://cache.nixos.org'...
+copying path '/nix/store/dvql4k1d8ipvifp4s2isr5ss0k8zm03l-cuda12.9-cuda_cuxxfilt-12.9.82' from 'https://cache.nixos-cuda.org'...
+copying path '/nix/store/443rx713lfhc5dw2vccwdgyvvpq1nqhc-cuda12.9-cuda_cuxxfilt-12.9.82-dev' from 'https://cache.nixos-cuda.org'...
+copying path '/nix/store/nwssylklhdfs2payavad4rmmbdkmfln5-cuda12.9-cuda_profiler_api-12.9.79' from 'https://cache.nixos-cuda.org'...
+copying path '/nix/store/pqii8jmzslyicjflirhbbg3anh1v7kmh-cuda12.9-cuda_profiler_api-12.9.79-dev' from 'https://cache.nixos-cuda.org'...
+copying path '/nix/store/y0580df0nw8j2l0iknv41ax72js8q8i6-aria2-1.37.0-bin' from 'https://cache.nixos.org'...
+copying path '/nix/store/jpza3zg4gmmj5kbd678nv7f71mj5xjm9-aria2-1.37.0-dev' from 'https://cache.nixos.org'...
+copying path '/nix/store/qs1hzcll386abyvb8981jq692mkdwjz0-gcc-14.4.0' from 'https://cache.nixos.org'...
+copying path '/nix/store/x98mrn54gq5nrgvyillbks5cdiwvv73c-cuda12.9-cuda_nvml_dev-12.9.79' from 'https://cache.nixos-cuda.org'...
+copying path '/nix/store/2q107ngrcsdq2858wz49cqz4hyc4s8g9-cuda12.9-cuda_nvml_dev-12.9.79-dev' from 'https://cache.nixos-cuda.org'...
+copying path '/nix/store/vldap590hhdsp78f4rg8x60brjdhhcxh-cuda12.9-cuda_cupti-12.9.79' from 'https://cache.nixos-cuda.org'...
+copying path '/nix/store/wcx6ji39kb8c3pxzx6fqgdbz59skn8xf-cuda12.9-cuda_cupti-12.9.79-dev' from 'https://cache.nixos-cuda.org'...
+copying path '/nix/store/f8i63b2v2ga4vg96h5p37ldlvsam30g6-cuda12.9-cuda_cudart-12.9.79' from 'https://cache.nixos-cuda.org'...
+copying path '/nix/store/lbcb4p9h9w46akvlxi5clscbxjnbaz5r-cuda12.9-cuda_gdb-12.9.79' from 'https://cache.nixos-cuda.org'...
+copying path '/nix/store/g56v5daj0wppndl8qa8fnl1x9dv83g2d-gcc-wrapper-14.4.0' from 'https://cache.nixos-cuda.org'...
+copying path '/nix/store/smjfds4200mxaxn3ip1qlhc9i60s1i1g-setup-cuda-hook' from 'https://cache.nixos-cuda.org'...
+copying path '/nix/store/0cc1fa742gvqkwiqg15na11gjsg694y6-stdenv-linux' from 'https://cache.nixos-cuda.org'...
+copying path '/nix/store/3dlj8c15fzdag3yz1bl4w5wvsc728mhd-cuda12.9-cuda_nvcc-12.9.86' from 'https://cache.nixos-cuda.org'...
+copying path '/nix/store/8b4zqasmlxr3rf5jznqbggzzk9r6pgr8-cuda12.9-libcurand-10.3.10.19' from 'https://cache.nixos-cuda.org'...
+copying path '/nix/store/rpn3qpx431nv0vz2iqpnk62mzfm5cwai-cuda12.9-libcurand-10.3.10.19-dev' from 'https://cache.nixos-cuda.org'...
+copying path '/nix/store/swmis5pmps0gp8nsfks3mc26nmhjfxm9-cuda12.9-cuda_nvrtc-12.9.86' from 'https://cache.nixos-cuda.org'...
+copying path '/nix/store/1q80mpgj2sm7gdifb2iikrlbgc79yrfk-cuda12.9-cuda_nvrtc-12.9.86-dev' from 'https://cache.nixos-cuda.org'...
+copying path '/nix/store/5y91mnwdiv4nwvncmjd5mzsnl0sdn33q-cuda12.9-libcublas-12.9.3.13-lib' from 'https://cache.nixos-cuda.org'...
+copying path '/nix/store/4xm2mhyvn1nvh1lc1zrdmhvamx37nwmf-cuda12.9-libcublas-12.9.3.13-stubs' from 'https://cache.nixos-cuda.org'...
+copying path '/nix/store/yklrqldsiv6hjpzqfzmvg7dbwzs0vg2q-cuda12.9-libcufft-11.4.1.4-lib' from 'https://cache.nixos-cuda.org'...
+copying path '/nix/store/d7gcavsvvd75cil3gya1nnbbw8k9pwmd-cuda12.9-libcufft-11.4.1.4-stubs' from 'https://cache.nixos-cuda.org'...
+copying path '/nix/store/7g6xpp2s2vi2mbsv4bm9zqm8g9d8p2i3-cuda12.9-libcusparse-12.5.10.65-lib' from 'https://cache.nixos-cuda.org'...
+copying path '/nix/store/blw5bhqpiv6hrkfj01v9b2xfd13r16k8-cuda12.9-libcusparse-12.5.10.65-stubs' from 'https://cache.nixos-cuda.org'...
+copying path '/nix/store/lrr2yq9rfj62b5vs2cky3lkykiad6sly-cuda12.9-libcusparse-12.5.10.65' from 'https://cache.nixos-cuda.org'...
+copying path '/nix/store/qkyd4hj7f91phk7121jy9iv8j5zkypq0-cuda12.9-libcusparse-12.5.10.65-dev' from 'https://cache.nixos-cuda.org'...
+copying path '/nix/store/5bxjhbmm9xgj068jjq8h8mxrxp68d2h2-cuda12.9-libnpp-12.4.1.87-dev' from 'https://cache.nixos-cuda.org'...
+copying path '/nix/store/l5bnqwgi535k0dzgyhm6yaw8snpkjf2s-cuda12.9-libnpp-12.4.1.87' from 'https://cache.nixos-cuda.org'...
+copying path '/nix/store/47zb1f52fhg335afhfm006xf3xy90yrq-cuda12.9-libcufft-11.4.1.4' from 'https://cache.nixos-cuda.org'...
+copying path '/nix/store/xmvpvzkymahx3zxvbbvb8gxlffgqcs07-cuda12.9-libcufft-11.4.1.4-dev' from 'https://cache.nixos-cuda.org'...
+copying path '/nix/store/02d7crgvb4w9sb9mxp6q2dyfafy9493c-cuda12.9-libcublas-12.9.3.13' from 'https://cache.nixos-cuda.org'...
+copying path '/nix/store/8kl78pgpm84sba25bldbi4iy4akpnvss-cuda12.9-libcublas-12.9.3.13-dev' from 'https://cache.nixos-cuda.org'...
+copying path '/nix/store/dnfan8n47s1dkpnlrppz23mp9bfjggb0-cuda12.9-libcusolver-11.7.5.82-lib' from 'https://cache.nixos-cuda.org'...
+copying path '/nix/store/db09d7bcnv3671zp8q52s8dc22l2kyc0-cuda12.9-libcusolver-11.7.5.82' from 'https://cache.nixos-cuda.org'...
+copying path '/nix/store/g1gbn8kxwgzhjblpqb3q2yb8nqgq102b-cuda12.9-libcusolver-11.7.5.82-dev' from 'https://cache.nixos-cuda.org'...
+building '/nix/store/vimrvkb1n3why4dp7hqwxv5prr2k03jd-cuda-merged-12.9.drv'...
+/nix/store/lbcb4p9h9w46akvlxi5clscbxjnbaz5r-cuda12.9-cuda_gdb-12.9.79/nix-support:
+include-in-cudatoolkit-root: Keeping existing link to /nix/store/8pysxs12hj28nbj83p1hqlbfiianak7y-cuda12.9-cuda_cuobjdump-12.9.82/nix-support/include-in-cudatoolkit-root
+LICENSE: Keeping existing link to /nix/store/8pysxs12hj28nbj83p1hqlbfiianak7y-cuda12.9-cuda_cuobjdump-12.9.82/LICENSE
+/nix/store/0w23q62nj4xfcp96m5shrhqz80n056nq-cuda12.9-cuda_gdb-12.9.79-bin/nix-support:
+include-in-cudatoolkit-root: Keeping existing link to /nix/store/8pysxs12hj28nbj83p1hqlbfiianak7y-cuda12.9-cuda_cuobjdump-12.9.82/nix-support/include-in-cudatoolkit-root
+/nix/store/3dlj8c15fzdag3yz1bl4w5wvsc728mhd-cuda12.9-cuda_nvcc-12.9.86/nix-support:
+propagated-build-inputs: Keeping existing link to /nix/store/lbcb4p9h9w46akvlxi5clscbxjnbaz5r-cuda12.9-cuda_gdb-12.9.79/nix-support/propagated-build-inputs
+include-in-cudatoolkit-root: Keeping existing link to /nix/store/8pysxs12hj28nbj83p1hqlbfiianak7y-cuda12.9-cuda_cuobjdump-12.9.82/nix-support/include-in-cudatoolkit-root
+LICENSE: Keeping existing link to /nix/store/8pysxs12hj28nbj83p1hqlbfiianak7y-cuda12.9-cuda_cuobjdump-12.9.82/LICENSE
+LICENSE: Keeping existing link to /nix/store/8pysxs12hj28nbj83p1hqlbfiianak7y-cuda12.9-cuda_cuobjdump-12.9.82/LICENSE
+/nix/store/0lqin5cdhxfhlk0cqa14wj5z65ww37hq-cuda12.9-cuda_nvdisasm-12.9.88/nix-support:
+include-in-cudatoolkit-root: Keeping existing link to /nix/store/8pysxs12hj28nbj83p1hqlbfiianak7y-cuda12.9-cuda_cuobjdump-12.9.82/nix-support/include-in-cudatoolkit-root
+LICENSE: Keeping existing link to /nix/store/8pysxs12hj28nbj83p1hqlbfiianak7y-cuda12.9-cuda_cuobjdump-12.9.82/LICENSE
+/nix/store/aynxn481xymswiaiqxx4h6iv9vvx73lm-cuda12.9-cuda_nvprune-12.9.82/nix-support:
+include-in-cudatoolkit-root: Keeping existing link to /nix/store/8pysxs12hj28nbj83p1hqlbfiianak7y-cuda12.9-cuda_cuobjdump-12.9.82/nix-support/include-in-cudatoolkit-root
+LICENSE: Keeping existing link to /nix/store/8pysxs12hj28nbj83p1hqlbfiianak7y-cuda12.9-cuda_cuobjdump-12.9.82/LICENSE
+/nix/store/qf2i2njd8app3z942a85crrmdzhyg5lc-cuda12.9-cuda_cccl-12.9.27/nix-support:
+include-in-cudatoolkit-root: Keeping existing link to /nix/store/8pysxs12hj28nbj83p1hqlbfiianak7y-cuda12.9-cuda_cuobjdump-12.9.82/nix-support/include-in-cudatoolkit-root
+/nix/store/f8i63b2v2ga4vg96h5p37ldlvsam30g6-cuda12.9-cuda_cudart-12.9.79/nix-support:
+propagated-build-inputs: Keeping existing link to /nix/store/lbcb4p9h9w46akvlxi5clscbxjnbaz5r-cuda12.9-cuda_gdb-12.9.79/nix-support/propagated-build-inputs
+include-in-cudatoolkit-root: Keeping existing link to /nix/store/8pysxs12hj28nbj83p1hqlbfiianak7y-cuda12.9-cuda_cuobjdump-12.9.82/nix-support/include-in-cudatoolkit-root
+LICENSE: Keeping existing link to /nix/store/8pysxs12hj28nbj83p1hqlbfiianak7y-cuda12.9-cuda_cuobjdump-12.9.82/LICENSE
+/nix/store/vldap590hhdsp78f4rg8x60brjdhhcxh-cuda12.9-cuda_cupti-12.9.79/nix-support:
+propagated-build-inputs: Keeping existing link to /nix/store/lbcb4p9h9w46akvlxi5clscbxjnbaz5r-cuda12.9-cuda_gdb-12.9.79/nix-support/propagated-build-inputs
+include-in-cudatoolkit-root: Keeping existing link to /nix/store/8pysxs12hj28nbj83p1hqlbfiianak7y-cuda12.9-cuda_cuobjdump-12.9.82/nix-support/include-in-cudatoolkit-root
+LICENSE: Keeping existing link to /nix/store/8pysxs12hj28nbj83p1hqlbfiianak7y-cuda12.9-cuda_cuobjdump-12.9.82/LICENSE
+/nix/store/5ig6m6p3c2s8mlc6h49zghfircm44wj2-cuda12.9-cuda_cupti-12.9.79-samples/nix-support:
+include-in-cudatoolkit-root: Keeping existing link to /nix/store/8pysxs12hj28nbj83p1hqlbfiianak7y-cuda12.9-cuda_cuobjdump-12.9.82/nix-support/include-in-cudatoolkit-root
+/nix/store/wcx6ji39kb8c3pxzx6fqgdbz59skn8xf-cuda12.9-cuda_cupti-12.9.79-dev/nix-support:
+propagated-build-inputs: Keeping existing link to /nix/store/lbcb4p9h9w46akvlxi5clscbxjnbaz5r-cuda12.9-cuda_gdb-12.9.79/nix-support/propagated-build-inputs
+include-in-cudatoolkit-root: Keeping existing link to /nix/store/8pysxs12hj28nbj83p1hqlbfiianak7y-cuda12.9-cuda_cuobjdump-12.9.82/nix-support/include-in-cudatoolkit-root
+/nix/store/4lr6kr9fsk1qwi78qd0f0yxw0kj4k532-cuda12.9-cuda_cupti-12.9.79-include/nix-support:
+include-in-cudatoolkit-root: Keeping existing link to /nix/store/8pysxs12hj28nbj83p1hqlbfiianak7y-cuda12.9-cuda_cuobjdump-12.9.82/nix-support/include-in-cudatoolkit-root
+/nix/store/zbvndak65lz8p2bx7kmzj6830rhz7w73-cuda12.9-cuda_cupti-12.9.79-lib/nix-support:
+include-in-cudatoolkit-root: Keeping existing link to /nix/store/8pysxs12hj28nbj83p1hqlbfiianak7y-cuda12.9-cuda_cuobjdump-12.9.82/nix-support/include-in-cudatoolkit-root
+/nix/store/dvql4k1d8ipvifp4s2isr5ss0k8zm03l-cuda12.9-cuda_cuxxfilt-12.9.82/nix-support:
+propagated-build-inputs: Keeping existing link to /nix/store/lbcb4p9h9w46akvlxi5clscbxjnbaz5r-cuda12.9-cuda_gdb-12.9.79/nix-support/propagated-build-inputs
+include-in-cudatoolkit-root: Keeping existing link to /nix/store/8pysxs12hj28nbj83p1hqlbfiianak7y-cuda12.9-cuda_cuobjdump-12.9.82/nix-support/include-in-cudatoolkit-root
+LICENSE: Keeping existing link to /nix/store/8pysxs12hj28nbj83p1hqlbfiianak7y-cuda12.9-cuda_cuobjdump-12.9.82/LICENSE
+/nix/store/5zvkrl161gw4gczngr704wl40ky6lskj-cuda12.9-cuda_cuxxfilt-12.9.82-bin/nix-support:
+include-in-cudatoolkit-root: Keeping existing link to /nix/store/8pysxs12hj28nbj83p1hqlbfiianak7y-cuda12.9-cuda_cuobjdump-12.9.82/nix-support/include-in-cudatoolkit-root
+/nix/store/443rx713lfhc5dw2vccwdgyvvpq1nqhc-cuda12.9-cuda_cuxxfilt-12.9.82-dev/nix-support:
+propagated-build-inputs: Keeping existing link to /nix/store/lbcb4p9h9w46akvlxi5clscbxjnbaz5r-cuda12.9-cuda_gdb-12.9.79/nix-support/propagated-build-inputs
+include-in-cudatoolkit-root: Keeping existing link to /nix/store/8pysxs12hj28nbj83p1hqlbfiianak7y-cuda12.9-cuda_cuobjdump-12.9.82/nix-support/include-in-cudatoolkit-root
+/nix/store/48w6k0hgmr8v146mszip068db5dcyk58-cuda12.9-cuda_cuxxfilt-12.9.82-include/nix-support:
+include-in-cudatoolkit-root: Keeping existing link to /nix/store/8pysxs12hj28nbj83p1hqlbfiianak7y-cuda12.9-cuda_cuobjdump-12.9.82/nix-support/include-in-cudatoolkit-root
+/nix/store/x98mrn54gq5nrgvyillbks5cdiwvv73c-cuda12.9-cuda_nvml_dev-12.9.79/nix-support:
+propagated-build-inputs: Keeping existing link to /nix/store/lbcb4p9h9w46akvlxi5clscbxjnbaz5r-cuda12.9-cuda_gdb-12.9.79/nix-support/propagated-build-inputs
+include-in-cudatoolkit-root: Keeping existing link to /nix/store/8pysxs12hj28nbj83p1hqlbfiianak7y-cuda12.9-cuda_cuobjdump-12.9.82/nix-support/include-in-cudatoolkit-root
+LICENSE: Keeping existing link to /nix/store/8pysxs12hj28nbj83p1hqlbfiianak7y-cuda12.9-cuda_cuobjdump-12.9.82/LICENSE
+/nix/store/2q107ngrcsdq2858wz49cqz4hyc4s8g9-cuda12.9-cuda_nvml_dev-12.9.79-dev/nix-support:
+propagated-build-inputs: Keeping existing link to /nix/store/lbcb4p9h9w46akvlxi5clscbxjnbaz5r-cuda12.9-cuda_gdb-12.9.79/nix-support/propagated-build-inputs
+include-in-cudatoolkit-root: Keeping existing link to /nix/store/8pysxs12hj28nbj83p1hqlbfiianak7y-cuda12.9-cuda_cuobjdump-12.9.82/nix-support/include-in-cudatoolkit-root
+/nix/store/hmc17mbwh2bcafawhc6npi9cjk9jp2n3-cuda12.9-cuda_nvml_dev-12.9.79-include/nix-support:
+include-in-cudatoolkit-root: Keeping existing link to /nix/store/8pysxs12hj28nbj83p1hqlbfiianak7y-cuda12.9-cuda_cuobjdump-12.9.82/nix-support/include-in-cudatoolkit-root
+/nix/store/yn9zalxr4rlf5q19qv26gyjhvrmmnm6m-cuda12.9-cuda_nvml_dev-12.9.79-stubs/nix-support:
+include-in-cudatoolkit-root: Keeping existing link to /nix/store/8pysxs12hj28nbj83p1hqlbfiianak7y-cuda12.9-cuda_cuobjdump-12.9.82/nix-support/include-in-cudatoolkit-root
+propagated-build-inputs: Keeping existing link to /nix/store/lbcb4p9h9w46akvlxi5clscbxjnbaz5r-cuda12.9-cuda_gdb-12.9.79/nix-support/propagated-build-inputs
+/nix/store/swmis5pmps0gp8nsfks3mc26nmhjfxm9-cuda12.9-cuda_nvrtc-12.9.86/nix-support:
+propagated-build-inputs: Keeping existing link to /nix/store/lbcb4p9h9w46akvlxi5clscbxjnbaz5r-cuda12.9-cuda_gdb-12.9.79/nix-support/propagated-build-inputs
+include-in-cudatoolkit-root: Keeping existing link to /nix/store/8pysxs12hj28nbj83p1hqlbfiianak7y-cuda12.9-cuda_cuobjdump-12.9.82/nix-support/include-in-cudatoolkit-root
+LICENSE: Keeping existing link to /nix/store/8pysxs12hj28nbj83p1hqlbfiianak7y-cuda12.9-cuda_cuobjdump-12.9.82/LICENSE
+/nix/store/1q80mpgj2sm7gdifb2iikrlbgc79yrfk-cuda12.9-cuda_nvrtc-12.9.86-dev/nix-support:
+propagated-build-inputs: Keeping existing link to /nix/store/lbcb4p9h9w46akvlxi5clscbxjnbaz5r-cuda12.9-cuda_gdb-12.9.79/nix-support/propagated-build-inputs
+include-in-cudatoolkit-root: Keeping existing link to /nix/store/8pysxs12hj28nbj83p1hqlbfiianak7y-cuda12.9-cuda_cuobjdump-12.9.82/nix-support/include-in-cudatoolkit-root
+/nix/store/zscr5zyi87bc0mwzanrmwnizax3bpg3f-cuda12.9-cuda_nvrtc-12.9.86-include/nix-support:
+include-in-cudatoolkit-root: Keeping existing link to /nix/store/8pysxs12hj28nbj83p1hqlbfiianak7y-cuda12.9-cuda_cuobjdump-12.9.82/nix-support/include-in-cudatoolkit-root
+/nix/store/41vvsm5645yb9mryfd3vdwwwfpnjbwnr-cuda12.9-cuda_nvrtc-12.9.86-lib/nix-support:
+include-in-cudatoolkit-root: Keeping existing link to /nix/store/8pysxs12hj28nbj83p1hqlbfiianak7y-cuda12.9-cuda_cuobjdump-12.9.82/nix-support/include-in-cudatoolkit-root
+/nix/store/v2xxdx5fr4jdchxfa52dypvhkpz72pxd-cuda12.9-cuda_nvrtc-12.9.86-stubs/nix-support:
+include-in-cudatoolkit-root: Keeping existing link to /nix/store/8pysxs12hj28nbj83p1hqlbfiianak7y-cuda12.9-cuda_cuobjdump-12.9.82/nix-support/include-in-cudatoolkit-root
+propagated-build-inputs: Keeping existing link to /nix/store/lbcb4p9h9w46akvlxi5clscbxjnbaz5r-cuda12.9-cuda_gdb-12.9.79/nix-support/propagated-build-inputs
+/nix/store/7a3nvqkvsipgr074c1nh4kmzj7zd2bfb-nvtx-3.7.0/nix-support:
+include-in-cudatoolkit-root: Keeping existing link to /nix/store/8pysxs12hj28nbj83p1hqlbfiianak7y-cuda12.9-cuda_cuobjdump-12.9.82/nix-support/include-in-cudatoolkit-root
+/nix/store/s140na4rpswxm4ar5l2qbyii7l4ki041-nvtx-3.7.0-dev/nix-support:
+propagated-build-inputs: Keeping existing link to /nix/store/lbcb4p9h9w46akvlxi5clscbxjnbaz5r-cuda12.9-cuda_gdb-12.9.79/nix-support/propagated-build-inputs
+include-in-cudatoolkit-root: Keeping existing link to /nix/store/8pysxs12hj28nbj83p1hqlbfiianak7y-cuda12.9-cuda_cuobjdump-12.9.82/nix-support/include-in-cudatoolkit-root
+/nix/store/inlg4css35d6gshahwasj8hrz4a33jx7-nvtx-3.7.0-include/nix-support:
+include-in-cudatoolkit-root: Keeping existing link to /nix/store/8pysxs12hj28nbj83p1hqlbfiianak7y-cuda12.9-cuda_cuobjdump-12.9.82/nix-support/include-in-cudatoolkit-root
+/nix/store/7ndrbh6n3j50p9kv9gidrf3j1wgcaa87-nvtx-3.7.0-lib/nix-support:
+include-in-cudatoolkit-root: Keeping existing link to /nix/store/8pysxs12hj28nbj83p1hqlbfiianak7y-cuda12.9-cuda_cuobjdump-12.9.82/nix-support/include-in-cudatoolkit-root
+/nix/store/nwssylklhdfs2payavad4rmmbdkmfln5-cuda12.9-cuda_profiler_api-12.9.79/nix-support:
+propagated-build-inputs: Keeping existing link to /nix/store/lbcb4p9h9w46akvlxi5clscbxjnbaz5r-cuda12.9-cuda_gdb-12.9.79/nix-support/propagated-build-inputs
+include-in-cudatoolkit-root: Keeping existing link to /nix/store/8pysxs12hj28nbj83p1hqlbfiianak7y-cuda12.9-cuda_cuobjdump-12.9.82/nix-support/include-in-cudatoolkit-root
+LICENSE: Keeping existing link to /nix/store/8pysxs12hj28nbj83p1hqlbfiianak7y-cuda12.9-cuda_cuobjdump-12.9.82/LICENSE
+/nix/store/pqii8jmzslyicjflirhbbg3anh1v7kmh-cuda12.9-cuda_profiler_api-12.9.79-dev/nix-support:
+propagated-build-inputs: Keeping existing link to /nix/store/lbcb4p9h9w46akvlxi5clscbxjnbaz5r-cuda12.9-cuda_gdb-12.9.79/nix-support/propagated-build-inputs
+include-in-cudatoolkit-root: Keeping existing link to /nix/store/8pysxs12hj28nbj83p1hqlbfiianak7y-cuda12.9-cuda_cuobjdump-12.9.82/nix-support/include-in-cudatoolkit-root
+/nix/store/jrndbf9zg2s34c1bs8ppchkypdhs1hqy-cuda12.9-cuda_profiler_api-12.9.79-include/nix-support:
+include-in-cudatoolkit-root: Keeping existing link to /nix/store/8pysxs12hj28nbj83p1hqlbfiianak7y-cuda12.9-cuda_cuobjdump-12.9.82/nix-support/include-in-cudatoolkit-root
+/nix/store/z0r2ir5qvwfhw6d9mmpxxnyapzd299iq-cuda12.9-cuda_sanitizer_api-12.9.79/nix-support:
+include-in-cudatoolkit-root: Keeping existing link to /nix/store/8pysxs12hj28nbj83p1hqlbfiianak7y-cuda12.9-cuda_cuobjdump-12.9.82/nix-support/include-in-cudatoolkit-root
+LICENSE: Keeping existing link to /nix/store/8pysxs12hj28nbj83p1hqlbfiianak7y-cuda12.9-cuda_cuobjdump-12.9.82/LICENSE
+/nix/store/02d7crgvb4w9sb9mxp6q2dyfafy9493c-cuda12.9-libcublas-12.9.3.13/nix-support:
+propagated-build-inputs: Keeping existing link to /nix/store/lbcb4p9h9w46akvlxi5clscbxjnbaz5r-cuda12.9-cuda_gdb-12.9.79/nix-support/propagated-build-inputs
+include-in-cudatoolkit-root: Keeping existing link to /nix/store/8pysxs12hj28nbj83p1hqlbfiianak7y-cuda12.9-cuda_cuobjdump-12.9.82/nix-support/include-in-cudatoolkit-root
+LICENSE: Keeping existing link to /nix/store/8pysxs12hj28nbj83p1hqlbfiianak7y-cuda12.9-cuda_cuobjdump-12.9.82/LICENSE
+/nix/store/8kl78pgpm84sba25bldbi4iy4akpnvss-cuda12.9-libcublas-12.9.3.13-dev/nix-support:
+propagated-build-inputs: Keeping existing link to /nix/store/lbcb4p9h9w46akvlxi5clscbxjnbaz5r-cuda12.9-cuda_gdb-12.9.79/nix-support/propagated-build-inputs
+include-in-cudatoolkit-root: Keeping existing link to /nix/store/8pysxs12hj28nbj83p1hqlbfiianak7y-cuda12.9-cuda_cuobjdump-12.9.82/nix-support/include-in-cudatoolkit-root
+/nix/store/5kw9frp0781h9zgk2naczh79blmjzakm-cuda12.9-libcublas-12.9.3.13-include/nix-support:
+include-in-cudatoolkit-root: Keeping existing link to /nix/store/8pysxs12hj28nbj83p1hqlbfiianak7y-cuda12.9-cuda_cuobjdump-12.9.82/nix-support/include-in-cudatoolkit-root
+/nix/store/5y91mnwdiv4nwvncmjd5mzsnl0sdn33q-cuda12.9-libcublas-12.9.3.13-lib/nix-support:
+include-in-cudatoolkit-root: Keeping existing link to /nix/store/8pysxs12hj28nbj83p1hqlbfiianak7y-cuda12.9-cuda_cuobjdump-12.9.82/nix-support/include-in-cudatoolkit-root
+/nix/store/4xm2mhyvn1nvh1lc1zrdmhvamx37nwmf-cuda12.9-libcublas-12.9.3.13-stubs/nix-support:
+include-in-cudatoolkit-root: Keeping existing link to /nix/store/8pysxs12hj28nbj83p1hqlbfiianak7y-cuda12.9-cuda_cuobjdump-12.9.82/nix-support/include-in-cudatoolkit-root
+propagated-build-inputs: Keeping existing link to /nix/store/lbcb4p9h9w46akvlxi5clscbxjnbaz5r-cuda12.9-cuda_gdb-12.9.79/nix-support/propagated-build-inputs
+/nix/store/47zb1f52fhg335afhfm006xf3xy90yrq-cuda12.9-libcufft-11.4.1.4/nix-support:
+propagated-build-inputs: Keeping existing link to /nix/store/lbcb4p9h9w46akvlxi5clscbxjnbaz5r-cuda12.9-cuda_gdb-12.9.79/nix-support/propagated-build-inputs
+include-in-cudatoolkit-root: Keeping existing link to /nix/store/8pysxs12hj28nbj83p1hqlbfiianak7y-cuda12.9-cuda_cuobjdump-12.9.82/nix-support/include-in-cudatoolkit-root
+LICENSE: Keeping existing link to /nix/store/8pysxs12hj28nbj83p1hqlbfiianak7y-cuda12.9-cuda_cuobjdump-12.9.82/LICENSE
+/nix/store/xmvpvzkymahx3zxvbbvb8gxlffgqcs07-cuda12.9-libcufft-11.4.1.4-dev/nix-support:
+propagated-build-inputs: Keeping existing link to /nix/store/lbcb4p9h9w46akvlxi5clscbxjnbaz5r-cuda12.9-cuda_gdb-12.9.79/nix-support/propagated-build-inputs
+include-in-cudatoolkit-root: Keeping existing link to /nix/store/8pysxs12hj28nbj83p1hqlbfiianak7y-cuda12.9-cuda_cuobjdump-12.9.82/nix-support/include-in-cudatoolkit-root
+/nix/store/1lakahbww2kf632aqny295g8aqng43g5-cuda12.9-libcufft-11.4.1.4-include/nix-support:
+include-in-cudatoolkit-root: Keeping existing link to /nix/store/8pysxs12hj28nbj83p1hqlbfiianak7y-cuda12.9-cuda_cuobjdump-12.9.82/nix-support/include-in-cudatoolkit-root
+/nix/store/yklrqldsiv6hjpzqfzmvg7dbwzs0vg2q-cuda12.9-libcufft-11.4.1.4-lib/nix-support:
+include-in-cudatoolkit-root: Keeping existing link to /nix/store/8pysxs12hj28nbj83p1hqlbfiianak7y-cuda12.9-cuda_cuobjdump-12.9.82/nix-support/include-in-cudatoolkit-root
+/nix/store/d7gcavsvvd75cil3gya1nnbbw8k9pwmd-cuda12.9-libcufft-11.4.1.4-stubs/nix-support:
+include-in-cudatoolkit-root: Keeping existing link to /nix/store/8pysxs12hj28nbj83p1hqlbfiianak7y-cuda12.9-cuda_cuobjdump-12.9.82/nix-support/include-in-cudatoolkit-root
+propagated-build-inputs: Keeping existing link to /nix/store/lbcb4p9h9w46akvlxi5clscbxjnbaz5r-cuda12.9-cuda_gdb-12.9.79/nix-support/propagated-build-inputs
+/nix/store/8b4zqasmlxr3rf5jznqbggzzk9r6pgr8-cuda12.9-libcurand-10.3.10.19/nix-support:
+propagated-build-inputs: Keeping existing link to /nix/store/lbcb4p9h9w46akvlxi5clscbxjnbaz5r-cuda12.9-cuda_gdb-12.9.79/nix-support/propagated-build-inputs
+include-in-cudatoolkit-root: Keeping existing link to /nix/store/8pysxs12hj28nbj83p1hqlbfiianak7y-cuda12.9-cuda_cuobjdump-12.9.82/nix-support/include-in-cudatoolkit-root
+LICENSE: Keeping existing link to /nix/store/8pysxs12hj28nbj83p1hqlbfiianak7y-cuda12.9-cuda_cuobjdump-12.9.82/LICENSE
+/nix/store/rpn3qpx431nv0vz2iqpnk62mzfm5cwai-cuda12.9-libcurand-10.3.10.19-dev/nix-support:
+propagated-build-inputs: Keeping existing link to /nix/store/lbcb4p9h9w46akvlxi5clscbxjnbaz5r-cuda12.9-cuda_gdb-12.9.79/nix-support/propagated-build-inputs
+include-in-cudatoolkit-root: Keeping existing link to /nix/store/8pysxs12hj28nbj83p1hqlbfiianak7y-cuda12.9-cuda_cuobjdump-12.9.82/nix-support/include-in-cudatoolkit-root
+/nix/store/hxxr491dn95i2y6svv1i90w2fl95h1p8-cuda12.9-libcurand-10.3.10.19-include/nix-support:
+include-in-cudatoolkit-root: Keeping existing link to /nix/store/8pysxs12hj28nbj83p1hqlbfiianak7y-cuda12.9-cuda_cuobjdump-12.9.82/nix-support/include-in-cudatoolkit-root
+/nix/store/zqwjyfzvaman77wq03xpxacxzwf23qin-cuda12.9-libcurand-10.3.10.19-lib/nix-support:
+include-in-cudatoolkit-root: Keeping existing link to /nix/store/8pysxs12hj28nbj83p1hqlbfiianak7y-cuda12.9-cuda_cuobjdump-12.9.82/nix-support/include-in-cudatoolkit-root
+/nix/store/fb773my42svgmz3xbclgssrxcrsalmhr-cuda12.9-libcurand-10.3.10.19-stubs/nix-support:
+include-in-cudatoolkit-root: Keeping existing link to /nix/store/8pysxs12hj28nbj83p1hqlbfiianak7y-cuda12.9-cuda_cuobjdump-12.9.82/nix-support/include-in-cudatoolkit-root
+propagated-build-inputs: Keeping existing link to /nix/store/lbcb4p9h9w46akvlxi5clscbxjnbaz5r-cuda12.9-cuda_gdb-12.9.79/nix-support/propagated-build-inputs
+/nix/store/db09d7bcnv3671zp8q52s8dc22l2kyc0-cuda12.9-libcusolver-11.7.5.82/nix-support:
+propagated-build-inputs: Keeping existing link to /nix/store/lbcb4p9h9w46akvlxi5clscbxjnbaz5r-cuda12.9-cuda_gdb-12.9.79/nix-support/propagated-build-inputs
+include-in-cudatoolkit-root: Keeping existing link to /nix/store/8pysxs12hj28nbj83p1hqlbfiianak7y-cuda12.9-cuda_cuobjdump-12.9.82/nix-support/include-in-cudatoolkit-root
+LICENSE: Keeping existing link to /nix/store/8pysxs12hj28nbj83p1hqlbfiianak7y-cuda12.9-cuda_cuobjdump-12.9.82/LICENSE
+/nix/store/g1gbn8kxwgzhjblpqb3q2yb8nqgq102b-cuda12.9-libcusolver-11.7.5.82-dev/nix-support:
+propagated-build-inputs: Keeping existing link to /nix/store/lbcb4p9h9w46akvlxi5clscbxjnbaz5r-cuda12.9-cuda_gdb-12.9.79/nix-support/propagated-build-inputs
+include-in-cudatoolkit-root: Keeping existing link to /nix/store/8pysxs12hj28nbj83p1hqlbfiianak7y-cuda12.9-cuda_cuobjdump-12.9.82/nix-support/include-in-cudatoolkit-root
+/nix/store/kxja64a6dkqzfkzfjhyzzxx3xdmh7fjw-cuda12.9-libcusolver-11.7.5.82-include/nix-support:
+include-in-cudatoolkit-root: Keeping existing link to /nix/store/8pysxs12hj28nbj83p1hqlbfiianak7y-cuda12.9-cuda_cuobjdump-12.9.82/nix-support/include-in-cudatoolkit-root
+/nix/store/dnfan8n47s1dkpnlrppz23mp9bfjggb0-cuda12.9-libcusolver-11.7.5.82-lib/nix-support:
+include-in-cudatoolkit-root: Keeping existing link to /nix/store/8pysxs12hj28nbj83p1hqlbfiianak7y-cuda12.9-cuda_cuobjdump-12.9.82/nix-support/include-in-cudatoolkit-root
+/nix/store/wswray4m8m176n2pq7nl0ivl985ml1ll-cuda12.9-libcusolver-11.7.5.82-stubs/nix-support:
+include-in-cudatoolkit-root: Keeping existing link to /nix/store/8pysxs12hj28nbj83p1hqlbfiianak7y-cuda12.9-cuda_cuobjdump-12.9.82/nix-support/include-in-cudatoolkit-root
+propagated-build-inputs: Keeping existing link to /nix/store/lbcb4p9h9w46akvlxi5clscbxjnbaz5r-cuda12.9-cuda_gdb-12.9.79/nix-support/propagated-build-inputs
+/nix/store/lrr2yq9rfj62b5vs2cky3lkykiad6sly-cuda12.9-libcusparse-12.5.10.65/nix-support:
+propagated-build-inputs: Keeping existing link to /nix/store/lbcb4p9h9w46akvlxi5clscbxjnbaz5r-cuda12.9-cuda_gdb-12.9.79/nix-support/propagated-build-inputs
+include-in-cudatoolkit-root: Keeping existing link to /nix/store/8pysxs12hj28nbj83p1hqlbfiianak7y-cuda12.9-cuda_cuobjdump-12.9.82/nix-support/include-in-cudatoolkit-root
+LICENSE: Keeping existing link to /nix/store/8pysxs12hj28nbj83p1hqlbfiianak7y-cuda12.9-cuda_cuobjdump-12.9.82/LICENSE
+/nix/store/qkyd4hj7f91phk7121jy9iv8j5zkypq0-cuda12.9-libcusparse-12.5.10.65-dev/nix-support:
+propagated-build-inputs: Keeping existing link to /nix/store/lbcb4p9h9w46akvlxi5clscbxjnbaz5r-cuda12.9-cuda_gdb-12.9.79/nix-support/propagated-build-inputs
+include-in-cudatoolkit-root: Keeping existing link to /nix/store/8pysxs12hj28nbj83p1hqlbfiianak7y-cuda12.9-cuda_cuobjdump-12.9.82/nix-support/include-in-cudatoolkit-root
+/nix/store/jkwf4v100lsbiwxnyyswxxsbjdk8yadz-cuda12.9-libcusparse-12.5.10.65-include/nix-support:
+include-in-cudatoolkit-root: Keeping existing link to /nix/store/8pysxs12hj28nbj83p1hqlbfiianak7y-cuda12.9-cuda_cuobjdump-12.9.82/nix-support/include-in-cudatoolkit-root
+/nix/store/7g6xpp2s2vi2mbsv4bm9zqm8g9d8p2i3-cuda12.9-libcusparse-12.5.10.65-lib/nix-support:
+include-in-cudatoolkit-root: Keeping existing link to /nix/store/8pysxs12hj28nbj83p1hqlbfiianak7y-cuda12.9-cuda_cuobjdump-12.9.82/nix-support/include-in-cudatoolkit-root
+/nix/store/blw5bhqpiv6hrkfj01v9b2xfd13r16k8-cuda12.9-libcusparse-12.5.10.65-stubs/nix-support:
+include-in-cudatoolkit-root: Keeping existing link to /nix/store/8pysxs12hj28nbj83p1hqlbfiianak7y-cuda12.9-cuda_cuobjdump-12.9.82/nix-support/include-in-cudatoolkit-root
+propagated-build-inputs: Keeping existing link to /nix/store/lbcb4p9h9w46akvlxi5clscbxjnbaz5r-cuda12.9-cuda_gdb-12.9.79/nix-support/propagated-build-inputs
+/nix/store/l5bnqwgi535k0dzgyhm6yaw8snpkjf2s-cuda12.9-libnpp-12.4.1.87/nix-support:
+propagated-build-inputs: Keeping existing link to /nix/store/lbcb4p9h9w46akvlxi5clscbxjnbaz5r-cuda12.9-cuda_gdb-12.9.79/nix-support/propagated-build-inputs
+include-in-cudatoolkit-root: Keeping existing link to /nix/store/8pysxs12hj28nbj83p1hqlbfiianak7y-cuda12.9-cuda_cuobjdump-12.9.82/nix-support/include-in-cudatoolkit-root
+LICENSE: Keeping existing link to /nix/store/8pysxs12hj28nbj83p1hqlbfiianak7y-cuda12.9-cuda_cuobjdump-12.9.82/LICENSE
+/nix/store/5bxjhbmm9xgj068jjq8h8mxrxp68d2h2-cuda12.9-libnpp-12.4.1.87-dev/nix-support:
+propagated-build-inputs: Keeping existing link to /nix/store/lbcb4p9h9w46akvlxi5clscbxjnbaz5r-cuda12.9-cuda_gdb-12.9.79/nix-support/propagated-build-inputs
+include-in-cudatoolkit-root: Keeping existing link to /nix/store/8pysxs12hj28nbj83p1hqlbfiianak7y-cuda12.9-cuda_cuobjdump-12.9.82/nix-support/include-in-cudatoolkit-root
+/nix/store/2jdp3b9ijb3k0lw2ab96n3sv90vmzsl6-cuda12.9-libnpp-12.4.1.87-include/nix-support:
+include-in-cudatoolkit-root: Keeping existing link to /nix/store/8pysxs12hj28nbj83p1hqlbfiianak7y-cuda12.9-cuda_cuobjdump-12.9.82/nix-support/include-in-cudatoolkit-root
+/nix/store/5hs37yqgy38ahhi7vk07zclldb10n1rv-cuda12.9-libnpp-12.4.1.87-lib/nix-support:
+include-in-cudatoolkit-root: Keeping existing link to /nix/store/8pysxs12hj28nbj83p1hqlbfiianak7y-cuda12.9-cuda_cuobjdump-12.9.82/nix-support/include-in-cudatoolkit-root
+/nix/store/g5irwrx439pp6z47zzam4k54d1fflmby-cuda12.9-libnpp-12.4.1.87-stubs/nix-support:
+include-in-cudatoolkit-root: Keeping existing link to /nix/store/8pysxs12hj28nbj83p1hqlbfiianak7y-cuda12.9-cuda_cuobjdump-12.9.82/nix-support/include-in-cudatoolkit-root
+propagated-build-inputs: Keeping existing link to /nix/store/lbcb4p9h9w46akvlxi5clscbxjnbaz5r-cuda12.9-cuda_gdb-12.9.79/nix-support/propagated-build-inputs
+-- The C compiler identification is GNU 14.4.0
+-- The CXX compiler identification is GNU 14.4.0
+-- Detecting C compiler ABI info
+-- Detecting C compiler ABI info - done
+-- Check for working C compiler: /nix/store/g56v5daj0wppndl8qa8fnl1x9dv83g2d-gcc-wrapper-14.4.0/bin/gcc - skipped
+-- Detecting C compile features
+-- Detecting C compile features - done
+-- Detecting CXX compiler ABI info
+-- Detecting CXX compiler ABI info - done
+-- Check for working CXX compiler: /nix/store/g56v5daj0wppndl8qa8fnl1x9dv83g2d-gcc-wrapper-14.4.0/bin/g++ - skipped
+-- Detecting CXX compile features
+-- Detecting CXX compile features - done
+-- llama.cpp version: 1.2.0-dev
+CMAKE_BUILD_TYPE=Release
+-- Found Git: /nix/store/j0vn7d8954pp81bykljvav4vnd4mlwfd-git-2.56.1/bin/git (found version "2.56.1")
+-- The ASM compiler identification is GNU
+-- Found assembler: /nix/store/g56v5daj0wppndl8qa8fnl1x9dv83g2d-gcc-wrapper-14.4.0/bin/gcc
+-- Setting GGML_NATIVE_DEFAULT to OFF
+-- Performing Test CMAKE_HAVE_LIBC_PTHREAD
+-- Performing Test CMAKE_HAVE_LIBC_PTHREAD - Success
+-- Found Threads: TRUE
+-- Warning: ccache not found - consider installing it for faster compilation or disable this warning with GGML_CCACHE=OFF
+-- CMAKE_SYSTEM_PROCESSOR: x86_64
+-- GGML_SYSTEM_ARCH: x86
+-- Found OpenMP_C: -fopenmp (found version "4.5")
+-- Found OpenMP_CXX: -fopenmp (found version "4.5")
+-- Found OpenMP: TRUE (found version "4.5")
+-- Including CPU backend
+-- x86 detected
+-- Adding CPU backend variant ggml-cpu:  
+-- Found CUDAToolkit: /nix/store/3dlj8c15fzdag3yz1bl4w5wvsc728mhd-cuda12.9-cuda_nvcc-12.9.86/include (found version "12.9.86")
+-- CUDA Toolkit found
+-- The CUDA compiler identification is NVIDIA 12.9.86 with host compiler GNU 14.4.0
+-- Detecting CUDA compiler ABI info
+-- Detecting CUDA compiler ABI info - done
+-- Check for working CUDA compiler: /nix/store/yszvw9sy4c0rsnlhj0sxhhc8mdh7h17p-cuda-merged-12.9/bin/nvcc - skipped
+-- Detecting CUDA compile features
+-- Detecting CUDA compile features - done
+-- Using CMAKE_CUDA_ARCHITECTURES=61-virtual;80-virtual CMAKE_CUDA_ARCHITECTURES_NATIVE=86-real
+-- FlashAttention K-V type combinations: f16-f16;q4_0-q4_0;q8_0-q8_0;bf16-bf16;f8_e4m3-f8_e4m3
+-- Could NOT find NCCL (missing: NCCL_LIBRARY NCCL_INCLUDE_DIR) 
+-- Warning: NCCL not found, performance for multiple CUDA GPUs will be suboptimal
+-- CUDA host compiler is GNU 14.4.0
+-- Including CUDA backend
+-- Using RPC backend
+--   RDMA transport disabled
+-- Including RPC backend
+-- ggml version: 1.3.0
+-- ggml commit:  38eff1303-dirty
+-- Found OpenSSL: /nix/store/riyapa7ii5bv910nr7gcdb5qz37371zw-openssl-3.5.9/lib/libcrypto.so (found version "3.5.9")
+-- Performing Test OPENSSL_VERSION_SUPPORTED
+-- Performing Test OPENSSL_VERSION_SUPPORTED - Success
+-- OpenSSL found: 3.5.9
+-- Generating embedded license file for target: llama-app
+-- Configuring done (4.9s)
+-- Generating done (0.2s)
+-- Build files have been written to: /home/gredo11/src/bun-engine/runs/bantam/llama.cpp-fast/build
+[  0%] Building C object vendor/wuffs/CMakeFiles/vendor-wuffs.dir/wuffs-image.c.o
+[  2%] Building CXX object ggml/src/CMakeFiles/ggml-base.dir/ggml-threading.cpp.o
+[  0%] Building CXX object vendor/hash/CMakeFiles/vendor-hash.dir/sha1/sha1.c.o
+[  1%] Building C object vendor/hash/CMakeFiles/vendor-hash.dir/sha256/sha256.c.o
+[  0%] Building CXX object vendor/hash/CMakeFiles/vendor-hash.dir/hash.cpp.o
+[  0%] Building CXX object common/CMakeFiles/llama-common-base.dir/build-info.cpp.o
+[  0%] Building CXX object ggml/src/CMakeFiles/ggml-base.dir/ggml.cpp.o
+[  2%] Linking CXX static library libllama-common-base.a
+[  2%] Built target llama-common-base
+[  0%] Building C object ggml/src/CMakeFiles/ggml-base.dir/ggml-alloc.c.o
+[  0%] Building C object vendor/hash/CMakeFiles/vendor-hash.dir/xxhash/xxhash.c.o
+[  2%] Linking CXX static library libvendor-hash.a
+[  2%] Built target vendor-hash
+[  2%] Building CXX object ggml/src/CMakeFiles/ggml-base.dir/ggml-opt.cpp.o
+[  0%] Building C object ggml/src/CMakeFiles/ggml-base.dir/ggml.c.o
+[  0%] Building CXX object ggml/src/CMakeFiles/ggml-base.dir/ggml-backend.cpp.o
+[  2%] Building CXX object ggml/src/CMakeFiles/ggml-base.dir/gguf.cpp.o
+[  2%] Building CXX object ggml/src/CMakeFiles/ggml-base.dir/ggml-backend-meta.cpp.o
+[  2%] Building C object ggml/src/CMakeFiles/ggml-base.dir/ggml-quants.c.o
+[  4%] Linking CXX shared library ../../bin/libggml-base.so
+[  4%] Built target ggml-base
+[  6%] Building CXX object ggml/src/CMakeFiles/ggml-cpu.dir/ggml-cpu/hbm.cpp.o
+[  0%] Provisioning UI assets
+-- UI: downloading from b13698: https://huggingface.co/buckets/ggml-org/llama-ui/resolve/b13698/dist.tar.gz
+-- UI: archive verified and extracted
+-- UI: HF download succeeded, stamp updated (ggml-org/llama-ui|b13698, resolved: b13698)
+-- UI: gzip compression applied (/home/gredo11/src/bun-engine/runs/bantam/llama.cpp-fast/build/ui/apps/chat/ui-gzip/_gzip)
+-- UI: embedded 301 assets
+[  8%] Built target llama-ui-assets
+[  5%] Building CXX object ggml/src/ggml-rpc/CMakeFiles/ggml-rpc.dir/log.cpp.o
+[  5%] Building CXX object ggml/src/ggml-rpc/CMakeFiles/ggml-rpc.dir/transport.cpp.o
+[  8%] Building CXX object ggml/src/CMakeFiles/ggml-cpu.dir/ggml-cpu/traits.cpp.o
+[  5%] Building CXX object ggml/src/CMakeFiles/ggml-cpu.dir/ggml-cpu/ggml-cpu.cpp.o
+[  4%] Building C object ggml/src/CMakeFiles/ggml-cpu.dir/ggml-cpu/ggml-cpu.c.o
+[  8%] Building C object ggml/src/CMakeFiles/ggml-cpu.dir/ggml-cpu/quants.c.o
+[  9%] Building CXX object ggml/src/CMakeFiles/ggml-cpu.dir/ggml-cpu/amx/amx.cpp.o
+[  9%] Building CXX object ggml/src/CMakeFiles/ggml-cpu.dir/ggml-cpu/amx/mmq.cpp.o
+[  6%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/add-id.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[  5%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/acc.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[  8%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/arange.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[  9%] Building CXX object ggml/src/CMakeFiles/ggml-cpu.dir/ggml-cpu/tiled/tiled.cpp.o
+[  8%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/argmax.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 10%] Building CXX object ggml/src/CMakeFiles/ggml-cpu.dir/ggml-cpu/tiled/tiled-kernel.cpp.o
+[  9%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/batch-copy.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[  6%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/allreduce.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[  4%] Building CXX object ggml/src/ggml-rpc/CMakeFiles/ggml-rpc.dir/ggml-rpc.cpp.o
+[  9%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/clamp.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 12%] Linking CXX shared library ../../../bin/libggml-rpc.so
+[ 12%] Built target ggml-rpc
+[  0%] Building C object vendor/wuffs/CMakeFiles/vendor-wuffs.dir/wuffs-v0.4-impl.c.o
+[ 13%] Linking C static library libvendor-wuffs.a
+[ 13%] Built target vendor-wuffs
+[ 10%] Building CXX object ggml/src/CMakeFiles/ggml-cpu.dir/ggml-cpu/binary-ops.cpp.o
+[ 12%] Building CXX object ggml/src/CMakeFiles/ggml-cpu.dir/ggml-cpu/vec.cpp.o
+[  5%] Building CXX object ggml/src/CMakeFiles/ggml-cpu.dir/ggml-cpu/repack.cpp.o
+[  9%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/col2im-1d.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 14%] Building CXX object ggml/src/CMakeFiles/ggml-cpu.dir/ggml-cpu/llamafile/sgemm.cpp.o
+[  9%] Building CXX object ui/apps/chat/CMakeFiles/llama-ui.dir/ui.cpp.o
+[ 16%] Linking CXX static library libllama-ui.a
+[ 16%] Built target llama-ui
+[ 10%] Building CXX object ggml/src/CMakeFiles/ggml-cpu.dir/ggml-cpu/unary-ops.cpp.o
+[ 16%] Building C object ggml/src/CMakeFiles/ggml-cpu.dir/ggml-cpu/arch/x86/quants.c.o
+[ 16%] Building CXX object ggml/src/CMakeFiles/ggml-cpu.dir/ggml-cpu/arch/x86/repack.cpp.o
+[ 12%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/conv-transpose-1d.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 12%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/conv2d-dw.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 12%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/conv2d-transpose.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 12%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/concat.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 16%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/count-equal.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 12%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/conv2d.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 16%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/cross-entropy-loss.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 17%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/diag.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 17%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/fattn-tile.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 16%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/cpy.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 17%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/dsv4-hc.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 16%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/conv3d.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 16%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/convert.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 18%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/fill.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 18%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/fp8.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[  0%] Building CXX object vendor/cpp-httplib/CMakeFiles/cpp-httplib.dir/httplib.cpp.o
+[ 21%] Linking CXX static library libcpp-httplib.a
+[ 21%] Built target cpp-httplib
+[ 12%] Building CXX object ggml/src/CMakeFiles/ggml-cpu.dir/ggml-cpu/ops.cpp.o
+[ 21%] Linking CXX shared library ../../bin/libggml-cpu.so
+[ 21%] Built target ggml-cpu
+[ 18%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/fwht.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 18%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/fusion.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 20%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/gla.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 20%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/im2col.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 18%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/gated-delta-net-mma.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 21%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/inkling2.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 22%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/mm-small-k.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 17%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/cumsum.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 21%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/internal-ops.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 22%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/mmf.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 22%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/mm.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 20%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/gated_delta_net.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 20%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/ggml-cuda.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 20%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/getrows.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 24%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/moe-weighted-reduction.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[  9%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/binbcast.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 24%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/mmq.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 25%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/opt-step-adamw.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 25%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/opt-step-sgd.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 25%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/pad.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 25%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/out-prod.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 21%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/mean.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 25%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/pad_reflect_1d.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 22%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/mmid.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 27%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/pool1d.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 27%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/pool2d.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 27%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/roll.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 28%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/scale.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 21%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/lightning-indexer.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 28%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/set.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 17%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/fattn.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 28%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/sleep.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 28%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/snake.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 29%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/softcap.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 27%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/quantize.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 24%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/norm.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 28%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/set-rows.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[  9%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/argsort.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 22%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/mmq-few.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 31%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/sumrows.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 29%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/solve_tri.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 31%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/top-k-mask.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 32%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/tri.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 29%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/softmax.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 32%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/tsembd.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 32%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/upscale.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 33%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/wkv.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 32%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/topk-moe.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 27%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/rope.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 29%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/ssm-conv.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 32%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/unary.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 31%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/top-k.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 31%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/sum.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 29%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/ssm-scan.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 33%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/mmq-instance-iq1_s.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 33%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/mmq-instance-iq2_xxs.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 33%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/mmq-instance-iq2_xs.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 33%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/mmq-instance-iq2_s.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 35%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/mmq-instance-iq3_s.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 35%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/mmq-instance-iq3_xxs.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 35%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/mmq-instance-iq4_nl.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 36%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/mmq-instance-q2_0.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 36%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/mmq-instance-q1_0.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 36%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/mmq-instance-q2_k.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 36%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/mmq-instance-q3_k.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 35%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/mmq-instance-iq4_xs.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 40%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/mmf-instance-ncols_1.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 40%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/mmf-instance-ncols_10.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 35%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/mmq-instance-mxfp4.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 37%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/mmq-instance-q4_0.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 37%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/mmq-instance-q4_1.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 40%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/mmf-instance-ncols_11.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 37%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/mmq-instance-q5_0.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 40%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/mmf-instance-ncols_12.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 37%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/mmq-instance-q5_1.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 37%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/mmq-instance-q4_k.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 41%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/mmf-instance-ncols_13.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 39%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/mmq-instance-tq2_0.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 41%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/mmf-instance-ncols_14.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 39%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/mmq-instance-tq1_0.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 39%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/mmq-instance-q5_k.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 41%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/mmf-instance-ncols_15.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 41%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/mmf-instance-ncols_2.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 41%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/mmf-instance-ncols_16.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 43%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/mmf-instance-ncols_3.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 39%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/mmq-instance-q8_0.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 39%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/mmq-instance-q6_k.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 43%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/mmf-instance-ncols_4.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 43%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/mmf-instance-ncols_5.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 43%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/mmf-instance-ncols_7.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 43%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/mmf-instance-ncols_6.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 44%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/mmf-instance-ncols_8.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 44%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/mmf-instance-ncols_9.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 45%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/fattn-tile-instance-f16-f16-dkq320-dv256.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 24%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/mmvq.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+/home/gredo11/src/bun-engine/runs/bantam/llama.cpp-fast/ggml/src/ggml-cuda/mmvq.cu(130): warning #177-D: function "vec_dot_iq3_xxs_q8_1_lut" was declared but never referenced
+                                   float vec_dot_iq3_xxs_q8_1_lut(
+                                         ^
+
+Remark: The warnings can be suppressed with "-diag-suppress <warning-number>"
+
+[ 36%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/mmq-instance-nvfp4.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 44%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/fattn-tile-instance-f16-f16-dkq112-dv112.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 45%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/fattn-tile-instance-f16-f16-dkq40-dv40.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 44%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/fattn-vec-instance-f16-f16.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 47%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/fattn-tile-instance-f16-f16-dkq72-dv72.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 45%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/fattn-tile-instance-f16-f16-dkq192-dv128.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 48%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/fattn-mma-f16-instance-f16-f16-ncols1_1-ncols2_16.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 48%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/fattn-mma-f16-instance-f16-f16-ncols1_1-ncols2_32.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 47%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/fattn-tile-instance-f16-f16-dkq96-dv96.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 50%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/fattn-mma-f16-instance-f16-f16-ncols1_2-ncols2_16.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 47%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/fattn-tile-instance-f16-f16-dkq80-dv80.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 50%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/fattn-mma-f16-instance-f16-f16-ncols1_2-ncols2_32.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 47%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/fattn-tile-instance-f16-f16-dkq576-dv512.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 24%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/mmvf.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 48%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/fattn-mma-f16-instance-f16-f16-ncols1_16-ncols2_2.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 51%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/fattn-mma-f16-instance-f16-f16-ncols1_4-ncols2_16.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 47%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/fattn-tile-instance-f16-f16-dkq64-dv64.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 48%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/fattn-mma-f16-instance-f16-f16-ncols1_1-ncols2_8.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 51%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/fattn-mma-f16-instance-f16-f16-ncols1_2-ncols2_8.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 50%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/fattn-mma-f16-instance-f16-f16-ncols1_2-ncols2_4.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 50%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/fattn-mma-f16-instance-f16-f16-ncols1_16-ncols2_4.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 45%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/fattn-tile-instance-f16-f16-dkq512-dv512.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 51%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/fattn-mma-f16-instance-f16-f16-ncols1_4-ncols2_2.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 52%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/fattn-mma-f16-instance-f16-f16-ncols1_4-ncols2_8.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 52%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/fattn-mma-f16-instance-f16-f16-ncols1_4-ncols2_4.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 51%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/fattn-mma-f16-instance-f16-f16-ncols1_32-ncols2_2.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 55%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/fattn-tile-instance-q4_0-q4_0-dkq320-dv256.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 54%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/fattn-tile-instance-q4_0-q4_0-dkq192-dv128.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 52%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/fattn-mma-f16-instance-f16-f16-ncols1_8-ncols2_2.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 54%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/fattn-mma-f16-instance-f16-f16-ncols1_8-ncols2_4.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 45%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/fattn-tile-instance-f16-f16-dkq256-dv256.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 54%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/fattn-vec-instance-q4_0-q4_0.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 55%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/fattn-tile-instance-q4_0-q4_0-dkq576-dv512.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 56%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/fattn-tile-instance-q4_0-q4_0-dkq96-dv96.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 54%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/fattn-mma-f16-instance-f16-f16-ncols1_8-ncols2_8.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 44%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/fattn-tile-instance-f16-f16-dkq128-dv128.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 55%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/fattn-tile-instance-q4_0-q4_0-dkq512-dv512.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 56%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/fattn-tile-instance-q8_0-q8_0-dkq192-dv128.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 58%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/fattn-tile-instance-q8_0-q8_0-dkq320-dv256.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 48%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/fattn-mma-f16-instance-f16-f16-ncols1_16-ncols2_1.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 56%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/fattn-vec-instance-q8_0-q8_0.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 55%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/fattn-tile-instance-q4_0-q4_0-dkq256-dv256.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 58%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/fattn-tile-instance-q8_0-q8_0-dkq576-dv512.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 55%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/fattn-tile-instance-q4_0-q4_0-dkq64-dv64.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 58%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/fattn-tile-instance-q8_0-q8_0-dkq96-dv96.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 59%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/fattn-vec-instance-bf16-bf16.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 58%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/fattn-tile-instance-q8_0-q8_0-dkq512-dv512.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 51%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/fattn-mma-f16-instance-f16-f16-ncols1_32-ncols2_1.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 56%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/fattn-tile-instance-q8_0-q8_0-dkq256-dv256.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 58%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/fattn-tile-instance-q8_0-q8_0-dkq64-dv64.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 54%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/fattn-tile-instance-q4_0-q4_0-dkq128-dv128.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 56%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/fattn-tile-instance-q8_0-q8_0-dkq128-dv128.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 52%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/fattn-mma-f16-instance-f16-f16-ncols1_64-ncols2_1.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 52%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/fattn-mma-f16-instance-f16-f16-ncols1_8-ncols2_1.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 59%] Building CUDA object ggml/src/ggml-cuda/CMakeFiles/ggml-cuda.dir/template-instances/fattn-vec-instance-f8_e4m3-f8_e4m3.cu.o
+nvcc warning : Support for offline compilation for architectures prior to '<compute/sm/lto>_75' will be removed in a future release (Use -Wno-deprecated-gpu-targets to suppress warning).
+[ 59%] Linking CUDA shared library ../../../bin/libggml-cuda.so
+[ 59%] Built target ggml-cuda
+[ 59%] Building CXX object ggml/src/CMakeFiles/ggml.dir/ggml-backend-dl.cpp.o
+[ 59%] Building CXX object ggml/src/CMakeFiles/ggml.dir/ggml-backend-reg.cpp.o
+[ 60%] Linking CXX shared library ../../bin/libggml.so
+[ 60%] Built target ggml
+[ 66%] Building CXX object src/CMakeFiles/llama.dir/llama-arch.cpp.o
+[ 64%] Building CXX object src/CMakeFiles/llama.dir/llama.cpp.o
+[ 62%] Building CXX object src/CMakeFiles/llama.dir/Unity/unity_12_cxx.cxx.o
+[ 64%] Building CXX object src/CMakeFiles/llama.dir/llama-adapter.cpp.o
+[ 66%] Building CXX object src/CMakeFiles/llama.dir/llama-cparams.cpp.o
+[ 62%] Building CXX object src/CMakeFiles/llama.dir/Unity/unity_9_cxx.cxx.o
+[ 64%] Building CXX object src/CMakeFiles/llama.dir/Unity/unity_0_cxx.cxx.o
+[ 62%] Building CXX object src/CMakeFiles/llama.dir/Unity/unity_8_cxx.cxx.o
+[ 62%] Building CXX object src/CMakeFiles/llama.dir/Unity/unity_11_cxx.cxx.o
+[ 67%] Building CXX object src/CMakeFiles/llama.dir/llama-io.cpp.o
+[ 67%] Building CXX object src/CMakeFiles/llama.dir/llama-hparams.cpp.o
+[ 67%] Building CXX object src/CMakeFiles/llama.dir/llama-impl.cpp.o
+[ 63%] Building CXX object src/CMakeFiles/llama.dir/Unity/unity_6_cxx.cxx.o
+[ 64%] Building CXX object src/CMakeFiles/llama.dir/Unity/unity_1_cxx.cxx.o
+[ 63%] Building CXX object src/CMakeFiles/llama.dir/Unity/unity_7_cxx.cxx.o
+[ 66%] Building CXX object src/CMakeFiles/llama.dir/llama-batch.cpp.o
+[ 63%] Building CXX object src/CMakeFiles/llama.dir/Unity/unity_4_cxx.cxx.o
+[ 63%] Building CXX object src/CMakeFiles/llama.dir/Unity/unity_3_cxx.cxx.o
+[ 66%] Building CXX object src/CMakeFiles/llama.dir/llama-chat.cpp.o
+[ 70%] Building CXX object src/CMakeFiles/llama.dir/llama-memory.cpp.o
+[ 62%] Building CXX object src/CMakeFiles/llama.dir/Unity/unity_10_cxx.cxx.o
+[ 68%] Building CXX object src/CMakeFiles/llama.dir/llama-kv-cache-iswa.cpp.o
+[ 70%] Building CXX object src/CMakeFiles/llama.dir/llama-kv-cache-msa.cpp.o
+[ 68%] Building CXX object src/CMakeFiles/llama.dir/llama-kv-cache-dsa.cpp.o
+[ 63%] Building CXX object src/CMakeFiles/llama.dir/Unity/unity_5_cxx.cxx.o
+[ 68%] Building CXX object src/CMakeFiles/llama.dir/llama-kv-cache-dsa-iswa.cpp.o
+[ 70%] Building CXX object src/CMakeFiles/llama.dir/llama-memory-hybrid.cpp.o
+[ 71%] Building CXX object src/CMakeFiles/llama.dir/llama-mmap.cpp.o
+[ 71%] Building CXX object src/CMakeFiles/llama.dir/llama-memory-hybrid-iswa.cpp.o
+[ 64%] Building CXX object src/CMakeFiles/llama.dir/Unity/unity_2_cxx.cxx.o
+[ 72%] Building CXX object src/CMakeFiles/llama.dir/llama-model-saver.cpp.o
+[ 71%] Building CXX object src/CMakeFiles/llama.dir/llama-memory-recurrent.cpp.o
+[ 71%] Building CXX object src/CMakeFiles/llama.dir/llama-memory-hybrid-idx.cpp.o
+[ 67%] Building CXX object src/CMakeFiles/llama.dir/llama-graph.cpp.o
+[ 66%] Building CXX object src/CMakeFiles/llama.dir/llama-context.cpp.o
+[ 67%] Building CXX object src/CMakeFiles/llama.dir/llama-grammar.cpp.o
+[ 74%] Building CXX object src/CMakeFiles/llama.dir/llama-vocab-regex.cpp.o
+[ 74%] Building CXX object src/CMakeFiles/llama.dir/unicode-data.cpp.o
+[ 74%] Building CXX object src/CMakeFiles/llama.dir/unicode.cpp.o
+[ 72%] Building CXX object src/CMakeFiles/llama.dir/llama-sampler.cpp.o
+[ 70%] Building CXX object src/CMakeFiles/llama.dir/llama-kv-cache-dsv4.cpp.o
+[ 70%] Building CXX object src/CMakeFiles/llama.dir/llama-moe-cache.cpp.o
+[ 68%] Building CXX object src/CMakeFiles/llama.dir/llama-kv-cache.cpp.o
+[ 71%] Building CXX object src/CMakeFiles/llama.dir/llama-model-loader.cpp.o
+[ 72%] Building CXX object src/CMakeFiles/llama.dir/llama-model.cpp.o
+[ 72%] Building CXX object src/CMakeFiles/llama.dir/llama-vocab.cpp.o
+[ 72%] Building CXX object src/CMakeFiles/llama.dir/llama-quant.cpp.o
+[ 74%] Linking CXX shared library ../bin/libllama.so
+[ 74%] Built target llama
+[ 74%] Building CXX object common/CMakeFiles/llama-common.dir/parsers/parsers.cpp.o
+[ 74%] Building CXX object tools/mtmd/CMakeFiles/mtmd.dir/Unity/unity_4_cxx.cxx.o
+[ 75%] Building CXX object tools/mtmd/CMakeFiles/mtmd.dir/Unity/unity_1_cxx.cxx.o
+[ 77%] Building CXX object common/CMakeFiles/llama-common.dir/parsers/gigachat-v3.cpp.o
+[ 77%] Building CXX object common/CMakeFiles/llama-common.dir/parsers/functionary-v3-2.cpp.o
+[ 75%] Building CXX object common/CMakeFiles/llama-common.dir/parsers/cohere2moe.cpp.o
+[ 77%] Building CXX object tools/mtmd/CMakeFiles/mtmd.dir/mtmd-audio.cpp.o
+[ 78%] Building CXX object tools/mtmd/CMakeFiles/mtmd.dir/mtmd-image.cpp.o
+[ 75%] Building CXX object tools/mtmd/CMakeFiles/mtmd.dir/Unity/unity_0_cxx.cxx.o
+[ 75%] Building CXX object common/CMakeFiles/llama-common.dir/parsers/deepseek.cpp.o
+[ 77%] Building CXX object common/CMakeFiles/llama-common.dir/parsers/gemma4.cpp.o
+[ 75%] Building CXX object tools/mtmd/CMakeFiles/mtmd.dir/Unity/unity_2_cxx.cxx.o
+[ 75%] Building CXX object common/CMakeFiles/llama-common.dir/parsers/apertus.cpp.o
+[ 78%] Building CXX object common/CMakeFiles/llama-common.dir/parsers/gpt-oss.cpp.o
+[ 82%] Building CXX object tools/mtmd/CMakeFiles/mtmd.dir/mtmd-helper-video-ffmpeg.cpp.o
+[ 74%] Building CXX object tools/mtmd/CMakeFiles/mtmd.dir/Unity/unity_3_cxx.cxx.o
+[ 78%] Building CXX object common/CMakeFiles/llama-common.dir/parsers/harmony-xml.cpp.o
+[ 79%] Building CXX object common/CMakeFiles/llama-common.dir/parsers/inkling.cpp.o
+[ 79%] Building CXX object common/CMakeFiles/llama-common.dir/parsers/k2-horizon.cpp.o
+[ 81%] Building CXX object common/CMakeFiles/llama-common.dir/parsers/lfm2.cpp.o
+[ 79%] Building CXX object common/CMakeFiles/llama-common.dir/parsers/kimi-k2.cpp.o
+[ 79%] Building CXX object common/CMakeFiles/llama-common.dir/parsers/kimi-k3.cpp.o
+[ 79%] Building CXX object common/CMakeFiles/llama-common.dir/parsers/ling3.cpp.o
+[ 82%] Building CXX object tools/mtmd/CMakeFiles/mtmd.dir/mtmd-graph.cpp.o
+[ 82%] Building CXX object common/CMakeFiles/llama-common.dir/parsers/llm-jp-harmony.cpp.o
+[ 82%] Building CXX object common/CMakeFiles/llama-common.dir/parsers/minimax-m3.cpp.o
+[ 82%] Building CXX object common/CMakeFiles/llama-common.dir/parsers/minicpm5.cpp.o
+[ 83%] Building CXX object common/CMakeFiles/llama-common.dir/parsers/muse.cpp.o
+[ 82%] Building CXX object common/CMakeFiles/llama-common.dir/parsers/ministral3.cpp.o
+[ 85%] Building CXX object common/CMakeFiles/llama-common.dir/chat-auto-parser-helpers.cpp.o
+[ 83%] Building CXX object common/CMakeFiles/llama-common.dir/parsers/translate-gemma.cpp.o
+[ 77%] Building CXX object tools/mtmd/CMakeFiles/mtmd.dir/mtmd.cpp.o
+[ 83%] Building CXX object common/CMakeFiles/llama-common.dir/parsers/olala.cpp.o
+[ 83%] Building CXX object common/CMakeFiles/llama-common.dir/parsers/qwen3-coder.cpp.o
+[ 85%] Building CXX object common/CMakeFiles/llama-common.dir/chat-auto-parser-generator.cpp.o
+[ 87%] Building CXX object common/CMakeFiles/llama-common.dir/file-lock.cpp.o
+[ 85%] Building CXX object common/CMakeFiles/llama-common.dir/chat-tts-norm.cpp.o
+[ 86%] Building CXX object common/CMakeFiles/llama-common.dir/console.cpp.o
+[ 81%] Building CXX object tools/mtmd/CMakeFiles/mtmd.dir/mtmd-helper-gen.cpp.o
+[ 87%] Building CXX object common/CMakeFiles/llama-common.dir/imatrix-loader.cpp.o
+[ 85%] Building CXX object common/CMakeFiles/llama-common.dir/chat-peg-parser.cpp.o
+[ 81%] Building CXX object tools/mtmd/CMakeFiles/mtmd.dir/mtmd-subcontext.cpp.o
+[ 86%] Building CXX object common/CMakeFiles/llama-common.dir/debug.cpp.o
+[ 79%] Building CXX object tools/mtmd/CMakeFiles/mtmd.dir/mtmd-helper.cpp.o
+[ 90%] Building CXX object common/CMakeFiles/llama-common.dir/ngram-mod.cpp.o
+[ 89%] Building CXX object common/CMakeFiles/llama-common.dir/llguidance.cpp.o
+[ 89%] Building CXX object common/CMakeFiles/llama-common.dir/json-schema.cpp.o
+[ 89%] Building CXX object common/CMakeFiles/llama-common.dir/log.cpp.o
+[ 90%] Building CXX object common/CMakeFiles/llama-common.dir/ngram-map.cpp.o
+[ 85%] Building CXX object common/CMakeFiles/llama-common.dir/chat-diff-analyzer.cpp.o
+[ 87%] Building CXX object common/CMakeFiles/llama-common.dir/fit.cpp.o
+[ 90%] Building CXX object common/CMakeFiles/llama-common.dir/ngram-cache.cpp.o
+[ 93%] Building CXX object common/CMakeFiles/llama-common.dir/unicode.cpp.o
+[ 91%] Building CXX object common/CMakeFiles/llama-common.dir/subproc.cpp.o
+[ 87%] Building CXX object common/CMakeFiles/llama-common.dir/hf-cache.cpp.o
+[ 91%] Building CXX object common/CMakeFiles/llama-common.dir/trie.cpp.o
+[ 91%] Building CXX object common/CMakeFiles/llama-common.dir/reasoning-budget.cpp.o
+[ 86%] Building CXX object common/CMakeFiles/llama-common.dir/common.cpp.o
+[ 94%] Building CXX object common/CMakeFiles/llama-common.dir/jinja/string.cpp.o
+[ 93%] Building CXX object common/CMakeFiles/llama-common.dir/jinja/lexer.cpp.o
+[ 91%] Building CXX object common/CMakeFiles/llama-common.dir/sampling.cpp.o
+[ 86%] Building CXX object common/CMakeFiles/llama-common.dir/chat.cpp.o
+[ 89%] Building CXX object common/CMakeFiles/llama-common.dir/json-schema-to-grammar.cpp.o
+[ 89%] Building CXX object common/CMakeFiles/llama-common.dir/json.cpp.o
+[ 87%] Building CXX object common/CMakeFiles/llama-common.dir/download.cpp.o
+[ 93%] Building CXX object common/CMakeFiles/llama-common.dir/jinja/parser.cpp.o
+[ 94%] Building CXX object common/CMakeFiles/llama-common.dir/jinja/caps.cpp.o
+[ 93%] Building CXX object common/CMakeFiles/llama-common.dir/jinja/runtime.cpp.o
+[ 90%] Building CXX object common/CMakeFiles/llama-common.dir/preset.cpp.o
+[ 83%] Building CXX object common/CMakeFiles/llama-common.dir/arg.cpp.o
+[ 91%] Building CXX object common/CMakeFiles/llama-common.dir/speculative.cpp.o
+[ 81%] Building CXX object tools/mtmd/CMakeFiles/mtmd.dir/mtmd-model.cpp.o
+[ 90%] Building CXX object common/CMakeFiles/llama-common.dir/peg-parser.cpp.o
+[ 94%] Linking CXX shared library ../../bin/libmtmd.so
+[ 94%] Built target mtmd
+[ 93%] Building CXX object common/CMakeFiles/llama-common.dir/jinja/value.cpp.o
+[ 94%] Linking CXX shared library ../bin/libllama-common.so
+[ 94%] Built target llama-common
+[ 97%] Building CXX object tools/server/CMakeFiles/server-context.dir/server-storage.cpp.o
+[ 97%] Building CXX object tools/server/CMakeFiles/server-context.dir/server-stream.cpp.o
+[ 97%] Building CXX object tools/server/CMakeFiles/server-context.dir/server-mcp.cpp.o
+[ 97%] Building CXX object tools/server/CMakeFiles/server-context.dir/server-schema.cpp.o
+[ 94%] Building CXX object tools/server/CMakeFiles/server-context.dir/server-chat.cpp.o
+[ 95%] Building CXX object tools/server/CMakeFiles/server-context.dir/server-queue.cpp.o
+[ 98%] Building CXX object tools/server/CMakeFiles/server-context.dir/server-slot-sched.cpp.o
+[ 95%] Building CXX object tools/server/CMakeFiles/server-context.dir/server-realtime.cpp.o
+[ 95%] Building CXX object tools/server/CMakeFiles/server-context.dir/server-common.cpp.o
+[ 94%] Building CXX object tools/server/CMakeFiles/server-context.dir/server-task.cpp.o
+[ 95%] Building CXX object tools/server/CMakeFiles/server-context.dir/server-decision.cpp.o
+[ 97%] Building CXX object tools/server/CMakeFiles/server-context.dir/server-tools.cpp.o
+[ 95%] Building CXX object tools/server/CMakeFiles/server-context.dir/server-context.cpp.o
+[ 98%] Linking CXX static library libserver-context.a
+[ 98%] Built target server-context
+[ 98%] Building CXX object tools/server/CMakeFiles/llama-server-impl.dir/server-connect.cpp.o
+[100%] Building CXX object tools/server/CMakeFiles/llama-server-impl.dir/server-models-sched.cpp.o
+[100%] Building CXX object tools/server/CMakeFiles/llama-server-impl.dir/server-service.cpp.o
+[100%] Building CXX object tools/server/CMakeFiles/llama-server-impl.dir/server-http.cpp.o
+[ 98%] Building CXX object tools/server/CMakeFiles/llama-server-impl.dir/server.cpp.o
+[100%] Building CXX object tools/server/CMakeFiles/llama-server-impl.dir/server-models.cpp.o
+[100%] Linking CXX shared library ../../bin/libllama-server-impl.so
+[100%] Built target llama-server-impl
+[100%] Building CXX object tools/server/CMakeFiles/llama-server.dir/main.cpp.o
+[100%] Linking CXX executable ../../bin/llama-server
+[100%] Built target llama-server
+[  0%] Built target llama-common-base
+[  0%] Built target cpp-httplib
+[  3%] Built target ggml-base
+[  4%] Built target ggml-rpc
+[  9%] Built target ggml-cpu
+[ 63%] Built target ggml-cuda
+[ 65%] Built target ggml
+[ 80%] Built target llama
+[ 98%] Built target llama-common
+[100%] Building CXX object tools/fit-params/CMakeFiles/llama-fit-params-impl.dir/fit-params.cpp.o
+[100%] Linking CXX shared library ../../bin/libllama-fit-params-impl.so
+[100%] Built target llama-fit-params-impl
+[100%] Building CXX object tools/fit-params/CMakeFiles/llama-fit-params.dir/main.cpp.o
+[100%] Linking CXX executable ../../bin/llama-fit-params
+[100%] Built target llama-fit-params
+[  4%] Built target ggml-base
+[  6%] Built target ggml-rpc
+[ 13%] Built target ggml-cpu
+[ 97%] Built target ggml-cuda
+[100%] Built target ggml
+[100%] Building CXX object tools/rpc/CMakeFiles/ggml-rpc-server.dir/rpc-server.cpp.o
+[100%] Linking CXX executable ../../bin/ggml-rpc-server
+[100%] Built target ggml-rpc-server
+Available devices:
+  CUDA0: NVIDIA GeForce RTX 3060 (11909 MiB, 9818 MiB free)
+CMake Error at /nix/store/alba1v6yhnp6j9r61vi1cvvqd613l5xk-cmake-4.5.0/share/cmake-4.5/Modules/FindPackageHandleStandardArgs.cmake:290 (message):
+  Could NOT find Threads (missing: Threads_FOUND)
+Call Stack (most recent call first):
+  /nix/store/alba1v6yhnp6j9r61vi1cvvqd613l5xk-cmake-4.5.0/share/cmake-4.5/Modules/FindPackageHandleStandardArgs.cmake:654 (_FPHSA_FAILURE_MESSAGE)
+  /nix/store/alba1v6yhnp6j9r61vi1cvvqd613l5xk-cmake-4.5.0/share/cmake-4.5/Modules/FindThreads.cmake:289 (find_package_handle_standard_args)
+  CMakeLists.txt:102 (find_package)
+
+

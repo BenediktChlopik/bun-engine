@@ -1,0 +1,2 @@
+$ bun-engine night --server qwen
+night   : after 30 quiet minutes: stop qwen, "rusting tune --minutes 20", then bin/bun-engine start qwen --port 8080 --parallel 8 --model abliterated -- --kv q4 --kv-host all --cache-ram 768

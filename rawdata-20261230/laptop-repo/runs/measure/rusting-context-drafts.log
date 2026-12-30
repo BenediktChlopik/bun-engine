@@ -1,0 +1,141 @@
+card    : 0 (NVIDIA GeForce RTX 2060)
+env     : STRATA_SAVED_HOST=1 STRATA_IQ3_FAST=1 STRATA_ROW_PF=1568
+command : /home/gredo11/src/bun-engine/runs/rusting/target/release/rustingstrata serve --gpu --backend cuda --device 0 --model /home/gredo11/bantam/models/unsloth/UD-IQ3_XXS/Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf --ctx 16384 --addr 127.0.0.1:54015 --no-webui --alias qwen4 --max-body 64 --mtp 0 --spec-type ngram-mod --cache-ram 2048
+[20:46:03] listening on http://127.0.0.1:54015/ (models folder: /home/gredo11/.local/share/rusting_strata/models)
+[20:46:03] loading /home/gredo11/bantam/models/unsloth/UD-IQ3_XXS/Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf
+[20:46:04] cuda device 0: NVIDIA GeForce RTX 2060, sm_75 (Turing, m16n8k8)
+[20:46:04] sampling defaults from the GGUF: temp=1 top_k=20 top_p=0.95
+[20:46:05] cuda device 0: NVIDIA GeForce RTX 2060, sm_75 (Turing, m16n8k8)
+[20:46:05] note: using defaults. In the same shell as serve (same PATH and STRATA_NVRTC), run `rustingstrata calibrate --model "/home/gredo11/bantam/models/unsloth/UD-IQ3_XXS/Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf" --backend cuda --device 0`
+[20:46:12] expert profile: /home/gredo11/.cache/rusting_strata/profile-qwen4exp-40x256-912.f32
+[20:46:13] GPU memory: 4787 MB for weights and state (KV 320 MB for 16384 tokens, prefill 1142 MB); plus 253 of 10240 experts on the GPU in 334 MB
+[20:46:13] settings: ctx 16384, kv f16, chunk 4096 (default), mtp 0 (flag), short 32 (default), threads 8 (default), cache-ram 2048 MB
+[20:46:20] warm-up: 512 tokens in 7.1 s
+[20:46:20] loaded qwen4
+[20:46:20] request 82: POST /v1/chat/completions key=open model=qwen4 prompt=35 tok stream=false tools=0
+[20:46:20] sampling: temp=0 think_temp=None answer_temp=None top_k=20 top_p=0.95 min_p=0 presence=0 frequency=0 repeat=1/64 dry=0/1.75/2
+[20:46:22] decode: 1.5 tok/s, 3 tok
+[20:46:24] decode: 15.0 tok/s, 33 tok
+[20:46:26] decode: 18.5 tok/s, 70 tok
+[20:46:28] decode: 24.5 tok/s, 119 tok
+[20:46:30] decode: 28.5 tok/s, 176 tok
+[20:46:32] decode: 27.5 tok/s, 231 tok
+[20:46:34] decode: 30.0 tok/s, 291 tok
+[20:46:36] decode: 29.5 tok/s, 350 tok
+[20:46:38] decode: 32.0 tok/s, 414 tok
+[20:46:40] decode: 32.5 tok/s, 479 tok
+[20:46:41] request 82: done: key=open model=qwen4 prompt=35 tok (0 cached) -> 512 tok in 19.41 s, decode 26.4 tok/s, prefill 19.2 tok/s, expert hit rate 26.8%, speculative ngram drafts accepted 0/1 (0.0%), finish=length
+[20:46:41] request 83: POST /v1/chat/completions key=open model=qwen4 prompt=45 tok stream=false tools=0
+[20:46:41] sampling: temp=0 think_temp=None answer_temp=None top_k=20 top_p=0.95 min_p=0 presence=0 frequency=0 repeat=1/64 dry=0/1.75/2
+[20:46:44] decode: 1.5 tok/s, 3 tok
+[20:46:46] decode: 21.0 tok/s, 45 tok
+[20:46:48] decode: 15.5 tok/s, 76 tok
+[20:46:50] decode: 24.5 tok/s, 125 tok
+[20:46:52] decode: 23.0 tok/s, 171 tok
+[20:46:54] decode: 27.0 tok/s, 225 tok
+[20:46:56] decode: 30.0 tok/s, 285 tok
+[20:46:58] decode: 22.5 tok/s, 330 tok
+[20:47:00] decode: 21.0 tok/s, 372 tok
+[20:47:02] decode: 27.5 tok/s, 427 tok
+[20:47:04] decode: 29.0 tok/s, 485 tok
+[20:47:05] request 83: done: key=open model=qwen4 prompt=45 tok (13 cached) -> 512 tok in 21.05 s, decode 24.3 tok/s, prefill 11.7 tok/s, expert hit rate 16.6%, speculative ngram drafts accepted 10/11 (90.9%), finish=length
+[20:47:05] request 84: POST /v1/chat/completions key=open model=qwen4 prompt=66 tok stream=false tools=0
+[20:47:05] sampling: temp=0 think_temp=None answer_temp=None top_k=20 top_p=0.95 min_p=0 presence=0 frequency=0 repeat=1/64 dry=0/1.75/2
+[20:47:08] decode: 20.0 tok/s, 40 tok
+[20:47:10] decode: 30.0 tok/s, 100 tok
+[20:47:12] decode: 30.5 tok/s, 161 tok
+[20:47:14] decode: 33.0 tok/s, 227 tok
+[20:47:16] decode: 32.0 tok/s, 291 tok
+[20:47:18] decode: 25.5 tok/s, 342 tok
+[20:47:20] decode: 22.0 tok/s, 386 tok
+[20:47:22] decode: 29.0 tok/s, 444 tok
+[20:47:24] decode: 28.5 tok/s, 501 tok
+[20:47:25] request 84: done: key=open model=qwen4 prompt=66 tok (13 cached) -> 512 tok in 17.67 s, decode 29.0 tok/s, prefill 28.0 tok/s, expert hit rate 16.4%, speculative ngram drafts accepted 20/97 (20.6%), finish=length
+[20:47:25] request 85: POST /v1/chat/completions key=open model=qwen4 prompt=35 tok stream=false tools=0
+[20:47:25] sampling: temp=0 think_temp=None answer_temp=None top_k=20 top_p=0.95 min_p=0 presence=0 frequency=0 repeat=1/64 dry=0/1.75/2
+[20:47:26] decode: 11.8 tok/s, 20 tok
+[20:47:28] decode: 31.0 tok/s, 82 tok
+[20:47:30] decode: 31.5 tok/s, 145 tok
+[20:47:32] decode: 31.5 tok/s, 208 tok
+[20:47:34] decode: 32.0 tok/s, 272 tok
+[20:47:36] decode: 35.5 tok/s, 343 tok
+[20:47:38] decode: 36.0 tok/s, 415 tok
+[20:47:40] decode: 34.5 tok/s, 484 tok
+[20:47:41] request 85: done: key=open model=qwen4 prompt=35 tok (31 cached) -> 512 tok in 15.65 s, decode 32.7 tok/s, prefill 4.5 tok/s, expert hit rate 20.5%, speculative ngram drafts accepted 0/1 (0.0%), finish=length
+[20:47:41] request 86: POST /v1/chat/completions key=open model=qwen4 prompt=45 tok stream=false tools=0
+[20:47:41] sampling: temp=0 think_temp=None answer_temp=None top_k=20 top_p=0.95 min_p=0 presence=0 frequency=0 repeat=1/64 dry=0/1.75/2
+[20:47:42] decode: 5.8 tok/s, 7 tok
+[20:47:44] decode: 31.0 tok/s, 69 tok
+[20:47:46] decode: 30.0 tok/s, 129 tok
+[20:47:48] decode: 29.5 tok/s, 188 tok
+[20:47:50] decode: 32.5 tok/s, 253 tok
+[20:47:52] decode: 32.5 tok/s, 318 tok
+[20:47:54] decode: 31.5 tok/s, 381 tok
+[20:47:56] decode: 34.5 tok/s, 450 tok
+[20:47:58] request 86: done: key=open model=qwen4 prompt=45 tok (41 cached) -> 512 tok in 16.15 s, decode 31.7 tok/s, prefill 4.3 tok/s, expert hit rate 17.4%, speculative ngram drafts accepted 10/11 (90.9%), finish=length
+[20:47:58] request 87: POST /v1/chat/completions key=open model=qwen4 prompt=66 tok stream=false tools=0
+[20:47:58] sampling: temp=0 think_temp=None answer_temp=None top_k=20 top_p=0.95 min_p=0 presence=0 frequency=0 repeat=1/64 dry=0/1.75/2
+[20:48:01] decode: 28.0 tok/s, 56 tok
+[20:48:03] decode: 31.5 tok/s, 119 tok
+[20:48:05] decode: 30.5 tok/s, 180 tok
+[20:48:07] decode: 34.5 tok/s, 249 tok
+[20:48:09] decode: 29.0 tok/s, 307 tok
+[20:48:11] decode: 24.5 tok/s, 356 tok
+[20:48:13] decode: 19.0 tok/s, 394 tok
+[20:48:14] request 87: done: key=open model=qwen4 prompt=66 tok (62 cached) -> 448 tok in 15.19 s, decode 29.5 tok/s, prefill 5.7 tok/s, expert hit rate 16.9%, speculative ngram drafts accepted 84/208 (40.4%), finish=stop
+[20:48:14] request 88: POST /v1/chat/completions key=open model=qwen4 prompt=4405 tok stream=false tools=0
+[20:48:14] sampling: temp=0 think_temp=None answer_temp=None top_k=20 top_p=0.95 min_p=0 presence=0 frequency=0 repeat=1/64 dry=0/1.75/2
+[20:48:23] prefill: 487.1 tok/s, 4096 tok
+[20:48:25] prefill: 421.8 tok/s, 4392 tok
+[20:48:25] request 88: done: key=open model=qwen4 prompt=4405 tok (13 cached) -> 4 tok in 0.26 s, decode 15.5 tok/s, prefill 408.9 tok/s, expert hit rate 8.2%, finish=length
+[20:48:25] request 89: POST /v1/chat/completions key=open model=qwen4 prompt=35 tok stream=false tools=0
+[20:48:25] sampling: temp=0 think_temp=None answer_temp=None top_k=20 top_p=0.95 min_p=0 presence=0 frequency=0 repeat=1/64 dry=0/1.75/2
+[20:48:27] decode: 2.1 tok/s, 3 tok
+[20:48:29] decode: 25.5 tok/s, 54 tok
+[20:48:31] decode: 22.0 tok/s, 98 tok
+[20:48:33] decode: 23.5 tok/s, 145 tok
+[20:48:35] decode: 25.0 tok/s, 195 tok
+[20:48:37] decode: 30.0 tok/s, 255 tok
+[20:48:39] decode: 26.0 tok/s, 307 tok
+[20:48:41] decode: 28.5 tok/s, 364 tok
+[20:48:43] decode: 28.5 tok/s, 421 tok
+[20:48:45] decode: 21.5 tok/s, 464 tok
+[20:48:47] decode: 27.5 tok/s, 519 tok
+[20:48:49] decode: 31.0 tok/s, 581 tok
+[20:48:51] decode: 28.0 tok/s, 637 tok
+[20:48:53] decode: 30.0 tok/s, 697 tok
+[20:48:55] decode: 30.0 tok/s, 757 tok
+[20:48:57] decode: 31.5 tok/s, 820 tok
+[20:48:59] decode: 31.0 tok/s, 882 tok
+[20:49:01] decode: 31.5 tok/s, 945 tok
+[20:49:03] decode: 28.5 tok/s, 1002 tok
+[20:49:03] request 89: done: key=open model=qwen4 prompt=35 tok (0 cached) -> 1007 tok in 36.38 s, decode 27.7 tok/s, prefill 27.9 tok/s, expert hit rate 20.2%, speculative ngram drafts accepted 50/114 (43.9%), finish=stop
+[20:49:03] request 90: POST /v1/chat/completions key=open model=qwen4 prompt=36 tok stream=false tools=0
+[20:49:03] sampling: temp=0 think_temp=None answer_temp=None top_k=20 top_p=0.95 min_p=0 presence=0 frequency=0 repeat=1/64 dry=0/1.75/2
+[20:49:09] decode: 19.5 tok/s, 39 tok
+[20:49:11] decode: 21.0 tok/s, 81 tok
+[20:49:13] decode: 23.5 tok/s, 128 tok
+[20:49:15] decode: 25.5 tok/s, 179 tok
+[20:49:17] decode: 29.5 tok/s, 238 tok
+[20:49:19] decode: 31.0 tok/s, 300 tok
+[20:49:19] request 90: done: key=open model=qwen4 prompt=36 tok (13 cached) -> 302 tok in 11.93 s, decode 25.3 tok/s, prefill 5.8 tok/s, expert hit rate 20.3%, finish=stop
+[20:49:19] request 91: POST /v1/chat/completions key=open model=qwen4 prompt=56 tok stream=false tools=0
+[20:49:19] sampling: temp=0 think_temp=None answer_temp=None top_k=20 top_p=0.95 min_p=0 presence=0 frequency=0 repeat=1/64 dry=0/1.75/2
+[20:49:25] decode: 17.0 tok/s, 34 tok
+[20:49:26] request 91: done: key=open model=qwen4 prompt=56 tok (13 cached) -> 76 tok in 2.86 s, decode 26.6 tok/s, prefill 9.3 tok/s, expert hit rate 3.2%, finish=stop
+[20:49:26] request 92: POST /v1/chat/completions key=open model=qwen4 prompt=68 tok stream=false tools=0
+[20:49:26] sampling: temp=0 think_temp=None answer_temp=None top_k=20 top_p=0.95 min_p=0 presence=0 frequency=0 repeat=1/64 dry=0/1.75/2
+[20:49:29] decode: 0.5 tok/s, 1 tok
+[20:49:31] decode: 19.5 tok/s, 40 tok
+[20:49:33] decode: 23.0 tok/s, 86 tok
+[20:49:35] decode: 20.5 tok/s, 127 tok
+[20:49:37] decode: 26.5 tok/s, 180 tok
+[20:49:39] decode: 28.5 tok/s, 237 tok
+[20:49:41] decode: 31.0 tok/s, 299 tok
+[20:49:43] decode: 31.5 tok/s, 362 tok
+[20:49:45] decode: 34.0 tok/s, 430 tok
+[20:49:46] request 92: done: key=open model=qwen4 prompt=68 tok (13 cached) -> 481 tok in 17.33 s, decode 27.8 tok/s, prefill 26.4 tok/s, expert hit rate 15.5%, speculative ngram drafts accepted 92/139 (66.2%), finish=stop
+[20:49:46] stopped
+[20:49:46] speculative ngram drafts accepted 266/582 (45.7%)
+[20:49:46] expert hit rate 18.8% (1392284 misses), cache swaps 1993
+[20:49:49] stopped

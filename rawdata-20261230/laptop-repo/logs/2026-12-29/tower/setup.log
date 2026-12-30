@@ -1,0 +1,251 @@
+model   : /models/bantam/models/unsloth/UD-IQ3_XXS (yours, not changed)
+engine  : Strata release v0.2.44 (the recorded version)
+command : sh /work/repo/runs/strata/src/setup.sh --family qwen4-35b-a3b --model UD-IQ3_XXS --context 262144 --kv int8 --vision no --mtp on --gpu 0 --data-dir /work/repo/runs/strata/data --yes --no-start --gguf-dir /models/bantam/models/unsloth/UD-IQ3_XXS
+Strata - Qwen Qwen4-35B-A3B on a normal PC (a GPU + system RAM + CPU)
+
+=== Step 1: checking your PC ===
+  [ok] GPU: NVIDIA GeForce GTX 1660, 6.0 GB VRAM, compute capability 7.5, driver 615.78.08
+  [!]  less than 12 GB of VRAM: Strata will run, but most experts stay on the CPU and it will be slow
+  [ok] RAM: 31 GB
+  [ok] CPU: AMD Ryzen 5 2600 Six-Core Processor (AVX2)
+  [ok] PCIe: 3.0 x16
+
+=== Step 2: your choices ===
+
+  Qwen Qwen4-35B-A3B - Strata's own quantization of Qwen's model: a 35B-A3B mixture-of-experts model (3B active, thinking on or off, reads pictures): three builds, Compact for a 12 to 16 GB card, Balanced for 24 GB, Ultra for 32 GB and more
+  [ok] model: Qwen Qwen4-35B-A3B
+  Its license: Qwen's base model terms (the model card of Qwen/Qwen4-35B-A3B, Hugging Face revision e45bb9529f2e6c3f4c2c91984926a3e1619f296d)
+  [!]  RTX 16 / 20 (Turing) (sm_75): the engine is built for it, not run with this model yet
+
+  The engine first: pictures, the draft layer and the route depend on what it declares.
+  [ok] gguf-py 3cf0325 (the NVFP4-local converter)
+  Qwen Qwen4-35B-A3B needs its own engine. It downloads separately, and the Strata engine stays as it is.
+  Downloading the engine for Qwen Qwen4-35B-A3B 0.1.94 (638 MB)
+  Unpacking 0.1.94 linux-x86_64-cuda-cuda13
+  Checking the package signature and every file
+  Test-starting the engine for Qwen Qwen4-35B-A3B 0.1.94
+  Engine for Qwen Qwen4-35B-A3B 0.1.94 (cuda) is installed.
+  [ok] engine for Qwen Qwen4-35B-A3B: 0.1.94 in /work/repo/runs/strata/share/strata/components/shapes/q4_lite/engine/0.1.94-linux-x86_64-cuda-cuda13
+  [ok] size: UD-IQ3_XXS
+  [ok] context: 262144 tokens
+
+  Unsloth's UD-IQ3_XXS GGUF of the model, community-supported (the same engine reads it); setup prepares it for the engine, which takes a few minutes.
+  [!]  UD-IQ3_XXS needs about 36 GiB of memory in all (video memory and RAM together); this PC has less, so it may not load or may be very slow. A smaller build is better here.
+  The install also writes about 20 GB of prepared files to /work/repo/runs/strata/data/models/qwen4-35b-a3b/prepared/UD-IQ3_XXS (not in your folder).
+
+=== Step 3: Python packages ===
+  Installing numpy, jinja2, regex, pyyaml, tqdm, requests, cmake, ninja, pillow, psutil, textual (the screens) ...
+  > /work/repo/runs/strata/src/terminal/.venv/bin/python -m pip install --quiet --disable-pip-version-check numpy==2.5.3; python_version >= "3.12" numpy==2.4.6; python_version == "3.11" numpy==2.2.6; python_version < "3.11" jinja2==3.1.6 regex==2026.9.10 pyyaml==6.0.3 tqdm==4.70.1 requests==2.34.2 pillow==13.0.0; python_version >= "3.11" pillow==12.3.0; python_version < "3.11" psutil==7.2.2 zstandard==0.25.0 markupsafe==3.0.3 certifi==2026.10.19 truststore==0.10.5; python_version >= "3.10" charset-normalizer==3.5.1 idna==3.20 urllib3==2.8.0 colorama==0.4.6; sys_platform == "win32" textual==8.2.8
+  [ok] numpy, jinja2, regex, pyyaml, tqdm, requests, cmake, ninja, pillow, psutil, textual (the screens) installed
+
+=== Step 4: the Qwen4-35B-A3B engine ===
+  [ok] engine: /work/repo/runs/strata/share/strata/components/shapes/q4_lite/engine/0.1.94-linux-x86_64-cuda-cuda13/strata
+
+=== Step 5: downloading Qwen Qwen4-35B-A3B UD-IQ3_XXS ===
+  [ok] Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf already downloaded
+  checking Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf (SHA-256, 17.2 GB) ...
+  checking Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf:   0.01 / 17.21 GB (0%)     checking Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf:   0.97 / 17.21 GB (5%)     checking Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf:   1.64 / 17.21 GB (9%)     checking Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf:   1.84 / 17.21 GB (10%)     checking Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf:   2.06 / 17.21 GB (11%)     checking Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf:   2.31 / 17.21 GB (13%)     checking Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf:   2.53 / 17.21 GB (14%)     checking Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf:   3.50 / 17.21 GB (20%)     checking Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf:   4.66 / 17.21 GB (27%)     checking Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf:   5.77 / 17.21 GB (33%)     checking Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf:   6.79 / 17.21 GB (39%)     checking Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf:   7.95 / 17.21 GB (46%)     checking Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf:   9.11 / 17.21 GB (52%)     checking Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf:   9.94 / 17.21 GB (57%)     checking Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf:  10.16 / 17.21 GB (59%)     checking Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf:  10.40 / 17.21 GB (60%)     checking Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf:  10.67 / 17.21 GB (61%)     checking Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf:  11.08 / 17.21 GB (64%)     checking Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf:  11.35 / 17.21 GB (65%)     checking Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf:  11.49 / 17.21 GB (66%)     checking Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf:  11.66 / 17.21 GB (67%)     checking Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf:  11.86 / 17.21 GB (68%)     checking Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf:  12.04 / 17.21 GB (69%)     checking Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf:  12.19 / 17.21 GB (70%)     checking Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf:  12.34 / 17.21 GB (71%)     checking Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf:  12.53 / 17.21 GB (72%)     checking Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf:  12.70 / 17.21 GB (73%)     checking Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf:  12.93 / 17.21 GB (75%)     checking Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf:  13.05 / 17.21 GB (75%)     checking Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf:  13.23 / 17.21 GB (76%)     checking Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf:  13.38 / 17.21 GB (77%)     checking Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf:  13.53 / 17.21 GB (78%)     checking Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf:  13.75 / 17.21 GB (79%)     checking Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf:  13.94 / 17.21 GB (80%)     checking Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf:  14.10 / 17.21 GB (81%)     checking Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf:  14.26 / 17.21 GB (82%)     checking Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf:  14.41 / 17.21 GB (83%)     checking Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf:  14.54 / 17.21 GB (84%)     checking Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf:  14.66 / 17.21 GB (85%)     checking Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf:  14.81 / 17.21 GB (86%)     checking Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf:  14.98 / 17.21 GB (87%)     checking Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf:  15.14 / 17.21 GB (88%)     checking Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf:  15.55 / 17.21 GB (90%)     checking Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf:  15.77 / 17.21 GB (91%)     checking Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf:  15.90 / 17.21 GB (92%)     checking Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf:  16.08 / 17.21 GB (93%)     checking Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf:  16.30 / 17.21 GB (94%)     checking Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf:  16.67 / 17.21 GB (96%)     checking Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf:  17.21 / 17.21 GB (100%)   
+  [ok] Qwen4-35B-A3B-UD-IQ3_XXS-00002-of-00002.gguf already downloaded
+  checking Qwen4-35B-A3B-UD-IQ3_XXS-00002-of-00002.gguf (SHA-256, 11.5 GB) ...
+  checking Qwen4-35B-A3B-UD-IQ3_XXS-00002-of-00002.gguf:   0.01 / 11.52 GB (0%)     checking Qwen4-35B-A3B-UD-IQ3_XXS-00002-of-00002.gguf:   0.57 / 11.52 GB (4%)     checking Qwen4-35B-A3B-UD-IQ3_XXS-00002-of-00002.gguf:   1.12 / 11.52 GB (9%)     checking Qwen4-35B-A3B-UD-IQ3_XXS-00002-of-00002.gguf:   1.67 / 11.52 GB (14%)     checking Qwen4-35B-A3B-UD-IQ3_XXS-00002-of-00002.gguf:   2.24 / 11.52 GB (19%)     checking Qwen4-35B-A3B-UD-IQ3_XXS-00002-of-00002.gguf:   2.83 / 11.52 GB (24%)     checking Qwen4-35B-A3B-UD-IQ3_XXS-00002-of-00002.gguf:   3.43 / 11.52 GB (29%)     checking Qwen4-35B-A3B-UD-IQ3_XXS-00002-of-00002.gguf:   3.65 / 11.52 GB (31%)     checking Qwen4-35B-A3B-UD-IQ3_XXS-00002-of-00002.gguf:   3.85 / 11.52 GB (33%)     checking Qwen4-35B-A3B-UD-IQ3_XXS-00002-of-00002.gguf:   4.06 / 11.52 GB (35%)     checking Qwen4-35B-A3B-UD-IQ3_XXS-00002-of-00002.gguf:   4.29 / 11.52 GB (37%)     checking Qwen4-35B-A3B-UD-IQ3_XXS-00002-of-00002.gguf:   4.49 / 11.52 GB (39%)     checking Qwen4-35B-A3B-UD-IQ3_XXS-00002-of-00002.gguf:   4.76 / 11.52 GB (41%)     checking Qwen4-35B-A3B-UD-IQ3_XXS-00002-of-00002.gguf:   4.96 / 11.52 GB (43%)     checking Qwen4-35B-A3B-UD-IQ3_XXS-00002-of-00002.gguf:   5.20 / 11.52 GB (45%)     checking Qwen4-35B-A3B-UD-IQ3_XXS-00002-of-00002.gguf:   5.48 / 11.52 GB (47%)     checking Qwen4-35B-A3B-UD-IQ3_XXS-00002-of-00002.gguf:   5.75 / 11.52 GB (49%)     checking Qwen4-35B-A3B-UD-IQ3_XXS-00002-of-00002.gguf:   5.98 / 11.52 GB (51%)     checking Qwen4-35B-A3B-UD-IQ3_XXS-00002-of-00002.gguf:   6.24 / 11.52 GB (54%)     checking Qwen4-35B-A3B-UD-IQ3_XXS-00002-of-00002.gguf:   6.47 / 11.52 GB (56%)     checking Qwen4-35B-A3B-UD-IQ3_XXS-00002-of-00002.gguf:   6.67 / 11.52 GB (57%)     checking Qwen4-35B-A3B-UD-IQ3_XXS-00002-of-00002.gguf:   6.91 / 11.52 GB (60%)     checking Qwen4-35B-A3B-UD-IQ3_XXS-00002-of-00002.gguf:   7.11 / 11.52 GB (61%)     checking Qwen4-35B-A3B-UD-IQ3_XXS-00002-of-00002.gguf:   7.36 / 11.52 GB (63%)     checking Qwen4-35B-A3B-UD-IQ3_XXS-00002-of-00002.gguf:   7.61 / 11.52 GB (66%)     checking Qwen4-35B-A3B-UD-IQ3_XXS-00002-of-00002.gguf:   8.22 / 11.52 GB (71%)     checking Qwen4-35B-A3B-UD-IQ3_XXS-00002-of-00002.gguf:   8.52 / 11.52 GB (73%)     checking Qwen4-35B-A3B-UD-IQ3_XXS-00002-of-00002.gguf:   8.80 / 11.52 GB (76%)     checking Qwen4-35B-A3B-UD-IQ3_XXS-00002-of-00002.gguf:   9.02 / 11.52 GB (78%)     checking Qwen4-35B-A3B-UD-IQ3_XXS-00002-of-00002.gguf:   9.32 / 11.52 GB (80%)     checking Qwen4-35B-A3B-UD-IQ3_XXS-00002-of-00002.gguf:   9.64 / 11.52 GB (83%)     checking Qwen4-35B-A3B-UD-IQ3_XXS-00002-of-00002.gguf:   9.94 / 11.52 GB (86%)     checking Qwen4-35B-A3B-UD-IQ3_XXS-00002-of-00002.gguf:  10.25 / 11.52 GB (88%)     checking Qwen4-35B-A3B-UD-IQ3_XXS-00002-of-00002.gguf:  10.68 / 11.52 GB (92%)     checking Qwen4-35B-A3B-UD-IQ3_XXS-00002-of-00002.gguf:  11.00 / 11.52 GB (95%)     checking Qwen4-35B-A3B-UD-IQ3_XXS-00002-of-00002.gguf:  11.42 / 11.52 GB (99%)     checking Qwen4-35B-A3B-UD-IQ3_XXS-00002-of-00002.gguf:  11.52 / 11.52 GB (100%)   
+  [!]  Qwen4-35B-A3B-UD-IQ3_XXS-00002-of-00002.gguf is not the published file (SHA-256 ba7b81e4ee53..., expected 419b93856e79...) but it is a complete GGUF file, so Strata uses it as it is; it may be another version or a fine-tune, so check a few answers before you rely on it
+
+  [X]  /models/bantam/models/unsloth/UD-IQ3_XXS/mmproj-BF16.gguf is missing
+       put mmproj-BF16.gguf in /models/bantam/models/unsloth/UD-IQ3_XXS, or drop --gguf-dir to download it
+  [!]  the picture reader could not be fetched: pictures are off (run this again when it can, or put the file in /models/bantam/models/unsloth/UD-IQ3_XXS)
+  [ok] model files: Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf, Qwen4-35B-A3B-UD-IQ3_XXS-00002-of-00002.gguf
+
+=== Step 6: preparing the model for Strata ===
+  [ok] prepared files go to /work/repo/runs/strata/data/models/qwen4-35b-a3b/prepared/UD-IQ3_XXS (your folder is not written to)
+  Preparing the trunk view of the model for the engine (a few minutes, one time) ...
+  > /work/repo/runs/strata/src/terminal/.venv/bin/python /work/repo/runs/strata/src/terminal/tools/qwen4_split_gguf.py --gguf /models/bantam/models/unsloth/UD-IQ3_XXS/Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf --out /work/repo/runs/strata/data/models/qwen4-35b-a3b/prepared/UD-IQ3_XXS/trunk40-UD-IQ3_XXS.gguf
+64 tensors
+192 tensors
+256 tensors
+384 tensors
+448 tensors
+512 tensors
+576 tensors
+640 tensors
+704 tensors
+768 tensors
+896 tensors
+960 tensors
+wrote /work/repo/runs/strata/data/models/qwen4-35b-a3b/prepared/UD-IQ3_XXS/trunk40-UD-IQ3_XXS.gguf: 1021 tensors, trunk 40 (+1 MTP left out), 320 splits
+  > /work/repo/runs/strata/src/terminal/.venv/bin/python /work/repo/runs/strata/src/terminal/tools/iq_pack.py --gguf /work/repo/runs/strata/data/models/qwen4-35b-a3b/prepared/UD-IQ3_XXS/trunk40-UD-IQ3_XXS.gguf --out /work/repo/runs/strata/data/packs/qwen4-35b-a3b-ud-iq3_xxs --compat-bf16
+tokenizer/: vocab 248320, merges 247587, pre qwen4, specials {'tokenizer.ggml.eos_token_id': 248046, 'tokenizer.ggml.padding_token_id': 248044}
+index.txt: 901 tensors, 252 served natively, 0 in extra.bin, arena 0.75 GiB
+conversions.json: 382 tensors converted to the engine's form (80 exact, 302 rounded; max |err| 0.0155)
+compat-bf16: 302 tensors, 0.65 GiB; expert and PLE table bytes unchanged
+  [ok] model prepared: /work/repo/runs/strata/data/models/qwen4-35b-a3b/prepared/UD-IQ3_XXS/trunk40-UD-IQ3_XXS.gguf
+  [ok] tokenizer: /work/repo/runs/strata/data/packs/qwen4-35b-a3b-ud-iq3_xxs/tokenizer
+
+=== Step 7: writing the start script ===
+  [ok] Loop: off. Looped transformer loops over each word twice. Performance will be slower but the quality of response will be higher with much less thinking. (--loop on turns it on)
+  Download source: measuring Hugging Face and ModelScope for a few seconds ...
+  [ok] download source: ModelScope (ModelScope 200.1 MB/s vs Hugging Face 81.9 MB/s); Automatic measured it just now. Change it with --source huggingface|modelscope or the Download source setting.
+  fetching the draft layer's tensors from www.modelscope.cn ...
+  > /work/repo/runs/strata/src/terminal/.venv/bin/python /work/repo/runs/strata/src/terminal/tools/mtp_fetch.py fetch --out /work/repo/runs/strata/data/models/qwen4-35b-a3b/prepared/UD-IQ3_XXS/mtp-bf16 --repo https://www.modelscope.cn/models/Qwen/Qwen4-35B-A3B/resolve/master/
+  MTP draft layer:   0.00 / 1.72 GB (0%)
+  The draft layer's tensors: 31 (1.72 GB), read from www.modelscope.cn (Qwen/Qwen4-35B-A3B @ master)
+mtp.fc_embedding.weight done
+mtp.fc_hidden.weight done
+mtp.hyper_connection_mixer.hc_norm.weight done
+mtp.hyper_connection_mixer.input_mix_weight_down.weight done
+mtp.hyper_connection_mixer.input_mix_weight_up.weight done
+mtp.layers.0.attn_hyper_connection.block_inject_weight.weight done
+mtp.layers.0.attn_hyper_connection.hc_norm.weight done
+mtp.layers.0.attn_hyper_connection.input_mix_weight_down.weight done
+mtp.layers.0.attn_hyper_connection.input_mix_weight_up.weight done
+  MTP draft layer:   0.11 / 1.72 GB (6%)
+  MTP draft layer:   0.28 / 1.72 GB (16%)
+  MTP draft layer:   0.44 / 1.72 GB (25%)
+  MTP draft layer:   0.55 / 1.72 GB (32%)
+mtp.layers.0.mlp.experts.down_proj done
+  MTP draft layer:   0.58 / 1.72 GB (33%)
+  MTP draft layer:   0.73 / 1.72 GB (42%)
+  MTP draft layer:   0.89 / 1.72 GB (51%)
+  MTP draft layer:   1.05 / 1.72 GB (61%)
+  MTP draft layer:   1.22 / 1.72 GB (70%)
+  MTP draft layer:   1.38 / 1.72 GB (80%)
+  MTP draft layer:   1.54 / 1.72 GB (89%)
+mtp.layers.0.mlp.experts.gate_up_proj done
+  MTP draft layer:   1.64 / 1.72 GB (95%)
+mtp.layers.0.mlp.gate.weight done
+mtp.layers.0.mlp.shared_expert.down_proj.weight done
+mtp.layers.0.mlp.shared_expert.gate_proj.weight done
+mtp.layers.0.mlp.shared_expert.up_proj.weight done
+mtp.layers.0.mlp.shared_expert_gate.weight done
+mtp.layers.0.mlp_hyper_connection.block_inject_weight.weight done
+mtp.layers.0.mlp_hyper_connection.hc_norm.weight done
+mtp.layers.0.mlp_hyper_connection.input_mix_weight_down.weight done
+mtp.layers.0.mlp_hyper_connection.input_mix_weight_up.weight done
+mtp.layers.0.self_attn.indexer.index_qk_proj.weight done
+mtp.layers.0.self_attn.indexer.k_layernorm.weight done
+mtp.layers.0.self_attn.indexer.q_layernorm.weight done
+mtp.layers.0.self_attn.k_norm.weight done
+mtp.layers.0.self_attn.k_proj.weight done
+mtp.layers.0.self_attn.o_proj.weight done
+mtp.layers.0.self_attn.q_norm.weight done
+mtp.layers.0.self_attn.q_proj.weight done
+mtp.layers.0.self_attn.v_proj.weight done
+mtp.pre_fc_norm_embedding.weight done
+mtp.pre_fc_norm_hidden.weight done
+  MTP draft layer:   1.72 / 1.72 GB (100%)
+# MTP block in the BF16 checkpoint
+
+31 tensors, 1.717 GB, in 3 shards.
+
+| tensor | dtype | shape | MB |
+|---|---|---|---:|
+| `mtp.fc_embedding.weight` | BF16 | 2048x2048 | 8.4 |
+| `mtp.fc_hidden.weight` | BF16 | 2048x2048 | 8.4 |
+| `mtp.hyper_connection_mixer.hc_norm.weight` | BF16 | 8192 | 0.0 |
+| `mtp.hyper_connection_mixer.input_mix_weight_down.weight` | BF16 | 256x8192 | 4.2 |
+| `mtp.hyper_connection_mixer.input_mix_weight_up.weight` | BF16 | 8192x256 | 4.2 |
+| `mtp.layers.0.attn_hyper_connection.block_inject_weight.weight` | BF16 | 4x8192 | 0.1 |
+| `mtp.layers.0.attn_hyper_connection.hc_norm.weight` | BF16 | 8192 | 0.0 |
+| `mtp.layers.0.attn_hyper_connection.input_mix_weight_down.weight` | BF16 | 256x8192 | 4.2 |
+| `mtp.layers.0.attn_hyper_connection.input_mix_weight_up.weight` | BF16 | 8192x256 | 4.2 |
+| `mtp.layers.0.mlp.experts.down_proj` | BF16 | 256x2048x512 | 536.9 |
+| `mtp.layers.0.mlp.experts.gate_up_proj` | BF16 | 256x1024x2048 | 1073.7 |
+| `mtp.layers.0.mlp.gate.weight` | BF16 | 256x2048 | 1.0 |
+| `mtp.layers.0.mlp.shared_expert.down_proj.weight` | BF16 | 2048x512 | 2.1 |
+| `mtp.layers.0.mlp.shared_expert.gate_proj.weight` | BF16 | 512x2048 | 2.1 |
+| `mtp.layers.0.mlp.shared_expert.up_proj.weight` | BF16 | 512x2048 | 2.1 |
+| `mtp.layers.0.mlp.shared_expert_gate.weight` | BF16 | 1x2048 | 0.0 |
+| `mtp.layers.0.mlp_hyper_connection.block_inject_weight.weight` | BF16 | 4x8192 | 0.1 |
+| `mtp.layers.0.mlp_hyper_connection.hc_norm.weight` | BF16 | 8192 | 0.0 |
+| `mtp.layers.0.mlp_hyper_connection.input_mix_weight_down.weight` | BF16 | 256x8192 | 4.2 |
+| `mtp.layers.0.mlp_hyper_connection.input_mix_weight_up.weight` | BF16 | 8192x256 | 4.2 |
+| `mtp.layers.0.self_attn.indexer.index_qk_proj.weight` | BF16 | 640x2048 | 2.6 |
+| `mtp.layers.0.self_attn.indexer.k_layernorm.weight` | BF16 | 128 | 0.0 |
+| `mtp.layers.0.self_attn.indexer.q_layernorm.weight` | BF16 | 128 | 0.0 |
+| `mtp.layers.0.self_attn.k_norm.weight` | BF16 | 256 | 0.0 |
+| `mtp.layers.0.self_attn.k_proj.weight` | BF16 | 512x2048 | 2.1 |
+| `mtp.layers.0.self_attn.o_proj.weight` | BF16 | 2048x4096 | 16.8 |
+| `mtp.layers.0.self_attn.q_norm.weight` | BF16 | 256 | 0.0 |
+| `mtp.layers.0.self_attn.q_proj.weight` | BF16 | 8192x2048 | 33.6 |
+| `mtp.layers.0.self_attn.v_proj.weight` | BF16 | 512x2048 | 2.1 |
+| `mtp.pre_fc_norm_embedding.weight` | BF16 | 2048 | 0.0 |
+| `mtp.pre_fc_norm_hidden.weight` | BF16 | 8192 | 0.0 |
+
+  packing the draft layer ...
+  > /work/repo/runs/strata/src/terminal/.venv/bin/python /work/repo/runs/strata/src/terminal/tools/mtp_pack.py --src /work/repo/runs/strata/data/models/qwen4-35b-a3b/prepared/UD-IQ3_XXS/mtp-bf16 --experts q8_0 --out /work/repo/runs/strata/data/models/qwen4-35b-a3b/prepared/UD-IQ3_XXS/mtp-bf16/mtp-q8_0.gguf
+mtp.fc_embedding.weight: BF16 8.4 MB
+mtp.fc_hidden.weight: BF16 8.4 MB
+mtp.hyper_connection_mixer.hc_norm.weight: F32 0.0 MB
+mtp.hyper_connection_mixer.input_mix_weight_down.weight: BF16 4.2 MB
+mtp.hyper_connection_mixer.input_mix_weight_up.weight: BF16 4.2 MB
+mtp.layers.0.attn_hyper_connection.block_inject_weight.weight: BF16 0.1 MB
+mtp.layers.0.attn_hyper_connection.hc_norm.weight: F32 0.0 MB
+mtp.layers.0.attn_hyper_connection.input_mix_weight_down.weight: BF16 4.2 MB
+mtp.layers.0.attn_hyper_connection.input_mix_weight_up.weight: BF16 4.2 MB
+mtp.layers.0.mlp.experts.down_proj: q8_0 285.2 MB
+mtp.layers.0.mlp.experts.gate_up_proj: q8_0 570.4 MB
+mtp.layers.0.mlp.gate.weight: BF16 1.0 MB
+mtp.layers.0.mlp.shared_expert.down_proj.weight: BF16 2.1 MB
+mtp.layers.0.mlp.shared_expert.gate_proj.weight: BF16 2.1 MB
+mtp.layers.0.mlp.shared_expert.up_proj.weight: BF16 2.1 MB
+mtp.layers.0.mlp.shared_expert_gate.weight: BF16 0.0 MB
+mtp.layers.0.mlp_hyper_connection.block_inject_weight.weight: BF16 0.1 MB
+mtp.layers.0.mlp_hyper_connection.hc_norm.weight: F32 0.0 MB
+mtp.layers.0.mlp_hyper_connection.input_mix_weight_down.weight: BF16 4.2 MB
+mtp.layers.0.mlp_hyper_connection.input_mix_weight_up.weight: BF16 4.2 MB
+mtp.layers.0.self_attn.indexer.index_qk_proj.weight: BF16 2.6 MB
+mtp.layers.0.self_attn.indexer.k_layernorm.weight: F32 0.0 MB
+mtp.layers.0.self_attn.indexer.q_layernorm.weight: F32 0.0 MB
+mtp.layers.0.self_attn.k_norm.weight: F32 0.0 MB
+mtp.layers.0.self_attn.k_proj.weight: BF16 2.1 MB
+mtp.layers.0.self_attn.o_proj.weight: BF16 16.8 MB
+mtp.layers.0.self_attn.q_norm.weight: F32 0.0 MB
+mtp.layers.0.self_attn.q_proj.weight: BF16 33.6 MB
+mtp.layers.0.self_attn.v_proj.weight: BF16 2.1 MB
+mtp.pre_fc_norm_embedding.weight: F32 0.0 MB
+mtp.pre_fc_norm_hidden.weight: F32 0.0 MB
+wrote /work/repo/runs/strata/data/models/qwen4-35b-a3b/prepared/UD-IQ3_XXS/mtp-bf16/mtp-q8_0.gguf: 0.962 GB of tensor data
+  making the draft layer's runtime ...
+  > /work/repo/runs/strata/src/terminal/.venv/bin/python /work/repo/runs/strata/src/terminal/tools/mtp_rt.py --gguf /work/repo/runs/strata/data/models/qwen4-35b-a3b/prepared/UD-IQ3_XXS/mtp-bf16/mtp-q8_0.gguf --out /work/repo/runs/strata/data/models/qwen4-35b-a3b/prepared/UD-IQ3_XXS/mtp-rt
+experts.bin 855638016 B [native Q8_0/Q8_0], dense.bin 69106688 B, 29 tensors -> /work/repo/runs/strata/data/models/qwen4-35b-a3b/prepared/UD-IQ3_XXS/mtp-rt
+  fc_embedding.weight q8_0 2048 2048 0 4456448
+  fc_hidden.weight q8_0 2048 2048 4456448 4456448
+  hyper_connection_mixer.hc_norm.weight f32 1 8192 8912896 32768
+  hyper_connection_mixer.input_mix_weight_down.weight bf16 256 8192 8945664 4194304
+  hyper_connection_mixer.input_mix_weight_up.weight bf16 8192 256 13139968 4194304
+  attn_hyper_connection.block_inject_weight.weight bf16 4 8192 17334272 65536
+  attn_hyper_connection.hc_norm.weight f32 1 8192 17399808 32768
+  attn_hyper_connection.input_mix_weight_down.weight bf16 256 8192 17432576 4194304
+  attn_hyper_connection.input_mix_weight_up.weight bf16 8192 256 21626880 4194304
+  mlp.gate.weight bf16 256 2048 25821184 1048576
+  mlp.shared_expert.down_proj.weight q8_0 2048 512 26869760 1114112
+  mlp.shared_expert.gate_proj.weight q8_0 512 2048 27983872 1114112
+  mlp.shared_expert.up_proj.weight q8_0 512 2048 29097984 1114112
+  mlp.shared_expert_gate.weight bf16 1 2048 30212096 4096
+  mlp_hyper_connection.block_inject_weight.weight bf16 4 8192 30216192 65536
+  mlp_hyper_connection.hc_norm.weight f32 1 8192 30281728 32768
+  mlp_hyper_connection.input_mix_weight_down.weight bf16 256 8192 30314496 4194304
+  mlp_hyper_connection.input_mix_weight_up.weight bf16 8192 256 34508800 4194304
+  self_attn.indexer.index_qk_proj.weight q8_0 640 2048 38703104 1392640
+  self_attn.indexer.k_layernorm.weight f32 1 128 40095744 512
+  self_attn.indexer.q_layernorm.weight f32 1 128 40096256 512
+  self_attn.k_norm.weight f32 1 256 40096768 1024
+  self_attn.k_proj.weight q8_0 512 2048 40097792 1114112
+  self_attn.o_proj.weight q8_0 2048 4096 41211904 8912896
+  self_attn.q_norm.weight f32 1 256 50124800 1024
+  self_attn.q_proj.weight q8_0 8192 2048 50125824 17825792
+  self_attn.v_proj.weight q8_0 512 2048 67951616 1114112
+  pre_fc_norm_embedding.weight f32 1 2048 69065728 8192
+  pre_fc_norm_hidden.weight f32 1 8192 69073920 32768
+  [ok] MTP: on (mtp-rt)
+  [ok] pictures: off
+  [ok] start script: run-qwen4-35b-a3b-ud-iq3_xxs.sh
+
+All set.
+  API (OpenAI):     http://127.0.0.1:8080/v1   (any API key; model name: qwen4-35b-a3b)
+  API (Anthropic):  http://127.0.0.1:8080/v1/messages
+  Loop:             off. Looped transformer loops over each word twice. Performance will be slower but the quality of response will be higher with much less thinking. Change it with --loop on|off
+  Effort:           High by default (how much it thinks; a request can ask the other way); change it with --effort off|low|high|xhigh
+  Next time:        just run ./setup.sh (or run-qwen4-35b-a3b-ud-iq3_xxs.sh) - it starts right away
+making a second, smaller draft layer from the model file
+wrote /work/repo/runs/strata/data/models/qwen4-35b-a3b/prepared/UD-IQ3_XXS/mtp-rt-small: blk.40 -> experts.bin 452984832 B [native Q4_K/Q4_K], dense.bin 67713024 B (26 tensors)
+ready   : bin/bun-engine strata run        (then: bin/bun-engine strata tune)

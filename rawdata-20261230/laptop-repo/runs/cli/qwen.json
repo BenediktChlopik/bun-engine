@@ -1,0 +1,23 @@
+{
+ "pid": 2179989,
+ "start": 132145803,
+ "boot": "095b25a7-7afe-4a86-b97d-34b2c2b9c656",
+ "port": 8080,
+ "url": "http://127.0.0.1:8080",
+ "time": 1798593830.4142346,
+ "command": "bash /home/gredo11/src/bun-engine/runs/rusting/start-tuned-users.sh --port 8080 --parallel 8 --model abliterated -- --kv q4 --kv-host all --cache-ram 768",
+ "engine": null,
+ "typed": [
+  "--users",
+  "8",
+  "--model",
+  "abliterated",
+  "--",
+  "--kv",
+  "q4",
+  "--kv-host",
+  "all",
+  "--cache-ram",
+  "768"
+ ]
+}

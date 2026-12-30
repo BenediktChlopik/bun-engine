@@ -1,0 +1,75 @@
+=== LAPTOP_TUNE_START Di 29. Dez 14:05:17 CET 2026
+Warte 240s ...
+qwen   does not end by itself; killing it
+qwen   stopped
+card    : 0 (NVIDIA GeForce RTX 2060)
+tries   : about 88, each loads the model again; a gain is measured twice. Ctrl-C stops, the same command goes on
+          Settings that mostly change nothing are tried 5 in one start ("+"), and alone only if that start differs: more starts then. --each: all alone
+note    : 3.9 GiB of swap are in use: speeds will jump. Close other programs, or empty it (sudo swapoff -a && sudo swapon -a)
+note    : GPU 0000:01:00.0: its slot gives x8 of x16. Data moves 2x slower; use a slot with more lanes.
+note    : The IOMMU translates every copy to a card (DMA-FQ). On another PC prompts were read about 30 % faster with iommu=pt on the kernel command line; that changes the system, so ask its owner first.
+note    : about 12.2 GiB of the model and its window stay in RAM, 0.6 more than this PC has free: the SSD helps out, which is slower and makes speeds jump. What helps: closing other programs, no desktop, a smaller file (bin/bun-engine download UD-IQ2_S: 3 GB less, answers change a little), or one model on two PCs, each with its part of it (bin/bun-engine cluster --rusting)
+[1/88] as set up, to fill the file cache              writes 39.4 tok/s, not counted
+[2/88, about 359 min left] as set up                                      writes 38.4, reads 553 tok/s, waits for the SSD 64832 times   <- best
+noise   : the same setting twice differs by 3.1 %; smaller gains do not count
+[3/88, about 212 min left] prompts: up to 1024 tokens at once             writes 43.3, reads 475 tok/s, waits for the SSD 81388 times
+[4/88, about 193 min left] prompts: up to 2048 tokens at once             writes 42.7, reads 424 tok/s, waits for the SSD 66559 times
+[5/88, about 180 min left] prompts: 512 tokens at once, in a buffer of their own (patches 03, 10 instead of 16) writes 46.7, reads 368 tok/s, waits for the SSD 51695 times
+[6/88, about 170 min left] prompts: 1024 tokens at once, in a buffer of their own (patches 03, 10 instead of 16) writes 41.4, reads 468 tok/s, waits for the SSD 69253 times
+[7/88, about 161 min left] prompts: 2048 tokens at once, in a buffer of their own (patches 03, 10 instead of 16) writes 40.5, reads 574 tok/s, waits for the SSD 65471 times
+[8/88, about 156 min left] experts: 256 instead of 512 MB kept free       writes 38.2, reads 475 tok/s, waits for the SSD 67453 times
+[9/88, about 152 min left] drafts: none                                   writes 36.3, reads 649 tok/s, waits for the SSD 71022 times
+[10/88, about 148 min left] drafts: up to 2 at once                        writes 41.0, reads 592 tok/s, waits for the SSD 55646 times
+[11/88, about 145 min left] drafts: up to 3, the next only if the last was 50 % sure (Strata's rule, patch 40) writes 32.0, reads 597 tok/s, waits for the SSD 72189 times
+[12/88, about 143 min left] drafts: up to 3, the next only if the last was 80 % sure (Strata's rule, patch 40) writes 39.9, reads 418 tok/s, waits for the SSD 54592 times
+[13/88, about 140 min left] drafts: from the text too                      writes 43.4, reads 548 tok/s, waits for the SSD 69020 times
+[14/88, about 136 min left] drafts: from the text too (DraftBridge, patch 01) writes 24.7, reads 471 tok/s, waits for the SSD 175684 times
+[15/88, about 135 min left] drafts: one, checked only if it is likely (SpecFit, patches 01, 08) writes 37.1, reads 580 tok/s, waits for the SSD 119829 times
+[16/88, about 133 min left] drafts: only as many as pay off (SpecFit, patches 01, 08) writes 40.6, reads 617 tok/s, waits for the SSD 109196 times
+[17/88, about 131 min left] drafts: by the experts on the card alone (patch 08) writes 31.4, reads 550 tok/s, waits for the SSD 86649 times
+[18/88, about 137 min left] drafts: by the model itself without its layers 20 to 35 (patch 42) writes 23.3, reads 358 tok/s, waits for the SSD 172318 times
+[19/88, about 136 min left] CPU: 7 threads                                 writes 43.8, reads 349 tok/s, waits for the SSD 58956 times
+[20/88, about 133 min left] CPU: 16 threads                                writes 40.8, reads 519 tok/s, waits for the SSD 86817 times
+[21/88, about 131 min left] CPU: threads pinned to cores                   writes 38.4, reads 558 tok/s, waits for the SSD 122361 times
+[22/88, about 128 min left] the n-gram table always from the SSD           writes 45.1, reads 470 tok/s, waits for the SSD 47119 times
+          + experts: hint the next layer's to the card's cache
+          + experts: change places four times as often
+          + experts: more of them at once
+          + SSD: a reader outside the pinned CPU threads (patch 04)
+          + SSD: compute the experts in RAM while others load (patch 05)
+[23/88, about 125 min left] these 5 at once                                writes 42.3, reads 582 tok/s   (a difference: now in two halves)
+          + experts: hint the next layer's to the card's cache
+          + experts: change places four times as often
+          + experts: more of them at once
+[24/88, about 122 min left] these 3 at once                                writes 40.0, reads 476 tok/s   (no difference: none of them is tried alone)
+          + SSD: a reader outside the pinned CPU threads (patch 04)
+          + SSD: compute the experts in RAM while others load (patch 05)
+[25/88, about 119 min left] these 2 at once                                writes 40.4, reads 457 tok/s   (no difference: none of them is tried alone)
+          + experts: change places half as often
+          + SSD: all rows of the n-gram table at once (patch 11)
+          + experts: what is needed most counted per token, not per change (patch 49)
+          + experts: change places beside the next token (patch 11)
+          + prompts: experts placed freely after each
+[26/88, about 117 min left] these 5 at once                                writes 39.2, reads 481 tok/s   (no difference: none of them is tried alone)
+          + prompts: experts placed after every second piece
+          + prompts: 96 experts copied ahead of each layer
+          + prompts: the n-gram input in slices of 1024 tokens
+          + prompts: n-gram rows read when needed, not ahead
+          + prompts: a smaller buffer at rest (128 tokens)
+[27/88, about 116 min left] these 5 at once                                writes 44.2, reads 515 tok/s   (no difference: none of them is tried alone)
+          + prompts: 192 experts copied ahead, fewer for short ones
+          + prompts: a larger buffer at rest (512 tokens)
+          + SSD: the n-gram table with read-ahead
+          + RAM: the model file not read in at the start
+          + card: the CPU sleeps while it waits for it
+[28/88, about 113 min left] these 5 at once                                writes 41.0, reads 517 tok/s   (no difference: none of them is tried alone)
+          + card: the CPU waits awake for a moment, then sleeps
+          + kernels: wider loads
+          + kernels: 512 threads a block
+          + kernels: 4 expert rows a warp
+          + kernels: 2 rows a warp for the other layers
+[29/88, about 111 min left] these 5 at once                                writes 43.3, reads 538 tok/s   (no difference: none of them is tried alone)
+          + kernels: prompts in blocks of 32
+          + kernels: at least 2 blocks at once on a core
+          + kernels: attention for long chats from the first token
+[30/88, about 113 min left] these 3 at once                                
