@@ -96,7 +96,8 @@ with tempfile.TemporaryDirectory() as d:
     code, out, did = run(*ds, "--dry-run", "--layers", "8", Q4_HOST="0.0.0.0")
     check("deepseek --dry-run: shows the three commands and starts none", code == 0 and not did and all(x in out for x in ("mount   : sshfs", "here    : ", "there   : ssh")), out)
     check("deepseek: --layers and Q4_HOST reach the commands", "--split 8,32" in out and "-L 0.0.0.0:%s:127.0.0.1:%s" % (port, port) in out, out)
-    check("... and the engine there answers under this PC's names (#46)", "env STRATA_ALLOWED_HOSTS=" in out, out)
+    # quoted when a name needs it, as an IPv6 address does: env STRATA_ALLOWED_HOSTS=a,b or env 'STRATA_ALLOWED_HOSTS=a,[fe80::1]'
+    check("... and the engine there answers under this PC's names (#46)", "env" in out and "STRATA_ALLOWED_HOSTS=" in out, out)
     code, out, did = run(*ds, "--layers", "9", "--dry-run")
     check("deepseek: a layer where the model cannot be cut is refused", code != 0 and "invalid choice" in out, out)
     code, out, did = run(*ds, "--copy", home + "/models with space", "--dry-run")
