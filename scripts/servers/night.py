@@ -21,6 +21,10 @@ slices are "cluster tune --minutes 20" (its options, if any, behind "--"), until
 model file on this PC and are left out without it. While the cluster goes without a helper (a game, no answer), no slice begins and the cluster is not stopped. A slice that a game spoiled is no failure and is tried again later; so is one other slice that does not work,
 the second one in a row ends the night. Starting the cluster again takes as long as any start of it; requests wait meanwhile.
 
+With --tests, and other PCs set up ("cluster pcs", or copies that an earlier "cluster tune" was told), "cluster tune --minutes 20" follows the tuning of this PC in
+quiet times, until runs/pool-tune/best.json says "finished". The other PCs' cards have to be free then. If it does not work, the night goes on with the tests; a game
+on one of the PCs is no failure and it is tried again.
+
 What it costs: chats that the engine had put aside in RAM are gone after a slice, and the next message reads its chat anew ("start qwen --shelf 8" keeps them on the
 SSD). The server starts with the best settings found so far, if you gave none of your own.
 The server is started again whatever happens: at the end, after Ctrl-C, "kill" or an error. Only "kill -9" or a power cut prevents that; the next "night" makes up for
@@ -51,10 +55,11 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 STATE = os.environ.get("BUN_ENGINE_STATE") or ROOT + "/runs/cli"
 RUSTING = os.environ.get("RUSTING_DIR") or ROOT + "/runs/rusting"
 POOLTUNE = os.environ.get("POOL_TUNE_DIR") or ROOT + "/runs/pool-tune"  # where "cluster tune" keeps best.json
+POOLS = os.path.abspath(os.environ.get("BUN_ENGINE_POOLS") or ROOT + "/runs/pools.json")
 TOOL = [sys.executable, ROOT + "/bin/bun-engine"]
 TUNE = shlex.split(os.environ.get("BUN_ENGINE_LAUNCH", "")) or TOOL  # the tests replace it
 NOTE, LOG = STATE + "/night.json", STATE + "/night.log"
-TESTS = ("tune", "idletest", "fieldtest", "featuretest")  # what "--tests" does, in this order
+TESTS = ("tune", "clustertune", "idletest", "fieldtest", "featuretest")  # what "--tests" does, in this order
 TRIED = STATE + "/nightshift.tried"  # for which commit all of it was through, or did not work: "nightshift auto" starts no second run of it
 MINUTE = float(os.environ.get("NIGHT_MINUTE", 60))  # seconds; the tests take less
 LOOK = min(5, MINUTE / 12)
@@ -200,6 +205,8 @@ def stop(*_):
 
 def work(p, a, name):
     """the words behind "bin/bun-engine" that run while the server is stopped"""
+    if name == "clustertune":  # beside Qwen4 alone: the options behind "--" are those of this PC's tuning, not of this one
+        return ["cluster", "tune", "--minutes", "%g" % a.minutes]
     if name != "tune":
         return [name] + (["--"] + a.tune if a.tune else [])
     return ["cluster" if p["server"] == "pool" else "rusting", "tune", "--minutes", "%g" % a.minutes] + a.tune
@@ -218,7 +225,7 @@ def watch(t, a, quiet, name):
         if not d or d["waiting"]:
             say("somebody asks: %s ends, the server starts" % what if d else "the front door is gone, so nobody could knock: %s ends, the server starts" % what)
             return "asked"
-        if name == "tune" and time.monotonic() - began > (a.minutes + 40) * MINUTE:  # one try may take long, but not that long
+        if name in ("tune", "clustertune") and time.monotonic() - began > (a.minutes + 40) * MINUTE:  # one try may take long, but not that long
             say("the tuning does not come to an end: it is stopped")
             break
         time.sleep(min(LOOK, 0.3))
@@ -250,7 +257,7 @@ def spoiled(p):
     if said:
         return said
     import rusting_cluster  # the question that the cluster itself asks a helper
-    pcs = (read(p["file"]) or {}).get("pcs") or {}
+    pcs = (read(p.get("file") or POOLS) or {}).get("pcs") or {}
     there = argparse.Namespace(repo=pcs.get("repo") or "bun-engine", port=0)
     for pc in [x for x in [pcs.get("files")] + pcs.get("helpers", []) if x]:
         try:
@@ -276,10 +283,10 @@ def shift(p, a, quiet, todo):
             what = watch(t, a, quiet, name)
             if what == "asked":
                 break
-            if name == "tune":
+            if name in ("tune", "clustertune"):
                 if t.returncode not in (0, 130, None):
                     what, said = "failed", tail(8)  # now: the server's start writes into the same log
-                    if cluster and (why := spoiled(p)):
+                    if (cluster or name == "clustertune") and (why := spoiled(p)):
                         say("a game was in the way: %s" % why)
                         what = "game"
                 break
@@ -402,10 +409,18 @@ def model_file(p, a):
     return file, r.returncode == 0 and qwen4_files.whole(file)
 
 
+def more_pcs():
+    """are other PCs set up for "cluster tune": one model over all of them ("cluster pcs"), or copies whose PCs an earlier "cluster tune" was told"""
+    cfg = read(POOLS) or {}
+    if cfg.get("pcs") and any(pools_plan.split(cfg, m) for m in cfg.get("pools", {}).values() if not m.get("off")):
+        return True
+    return bool(read(POOLTUNE + "/pcs.json"))
+
+
 def tests_for(p, a):
     """(what "--tests" does here, in this order; what it leaves out and why)"""
     if p["server"] != "pool":
-        return list(TESTS), ""
+        return [x for x in TESTS if x != "clustertune" or more_pcs()], ""
     file, there = model_file(p, a)
     if there:
         return ["idletest", "tune", "fieldtest", "featuretest"], ""
@@ -417,7 +432,8 @@ def announce(p, a, todo):
     """says what it is going to do"""
     start_it = shlex.join(["bin/bun-engine"] + again(p)[2:])
     if p["server"] != "pool":
-        tests = ', each time until everything is tried; then "idletest" while the server runs, then "fieldtest", then "featuretest"' if todo else ""
+        together = '; then "cluster tune" with the other PCs' if "clustertune" in todo else ""
+        tests = ', each time until everything is tried%s; then "idletest" while the server runs, then "fieldtest", then "featuretest"' % together if todo else ""
         return say("after %g quiet minutes: stop %s, \"%s\"%s, then %s" % (a.quiet, p["server"], shlex.join(work(p, a, "tune")), tests, start_it))
     tests = ", each time until everything is tried" + (', then "fieldtest", then "featuretest"' if "fieldtest" in todo else "") if todo else ""
     say("%safter %g quiet minutes: stop the cluster, \"%s\"%s, then %s" % ('first "idletest pool" while the cluster runs; then ' if todo else "", a.quiet,
@@ -450,6 +466,17 @@ def left_out(p):
     return next(("%s on %s" % (why, pc) for pc, why in out.items()), None)
 
 
+def cluster_tuned(what, said, todo):
+    """after a slice of "cluster tune" beside Qwen4 alone. It depends on the other PCs: if it does not work, the night goes on without it"""
+    if what == "failed":
+        say("\"cluster tune\" did not work, the night goes on without it. The end of %s:\n%s" % (LOG, said))
+    elif (read(POOLTUNE + "/best.json") or {}).get("finished") is True:
+        say("everything is tried for the PCs together (runs/pool-tune/best.json)")
+    else:
+        return
+    todo.pop(0)
+
+
 def nights(p, a, quiet, todo):
     """slice after slice, then the tests, until everything is through"""
     since, failed = time.monotonic() - 10 ** 9, 0  # when the last slice ended; slices that did not work, one after the other
@@ -466,7 +493,7 @@ def nights(p, a, quiet, todo):
         p = plan(p["server"])  # it may have been started anew with other options
         if not p:
             die("the server was stopped or is another one now")
-        tuning = todo[:1] in ([], ["tune"])
+        tuning, together = todo[:1] in ([], ["tune"]), todo[:1] == ["clustertune"]
         why = left_out(p) if tuning else None
         if why:  # "cluster tune" measures nothing without that PC, and stopping the cluster for it would only make requests wait
             if why != waits:
@@ -474,7 +501,8 @@ def nights(p, a, quiet, todo):
             waits, since = why, time.monotonic()
             continue
         waits = None
-        say("%s: nobody has asked for %.0f minutes. The %s begins (%s)" % (time.strftime("%H:%M"), free / MINUTE, "tuning" if tuning else "test", LOG))
+        kind = "tuning" if tuning else "tuning of the PCs together" if together else "test"
+        say("%s: nobody has asked for %.0f minutes. The %s begins (%s)" % (time.strftime("%H:%M"), free / MINUTE, kind, LOG))
         what, said = shift(p, a, quiet, todo)
         since = time.monotonic()
         if what == "gone":
@@ -482,7 +510,9 @@ def nights(p, a, quiet, todo):
         if what == "game":
             say("%s: the server runs again. A game is no failure: the tuning goes on after %g quiet minutes" % (time.strftime("%H:%M"), a.quiet))
             continue
-        if what == "failed":
+        if together and what != "asked":
+            cluster_tuned(what, said, todo)
+        elif what == "failed":
             failed += 1
             if p["server"] == "pool" and tuning and failed < 2:  # one of the other PCs may not have been ready
                 say("the tuning did not work: it is tried once more after %g quiet minutes. The end of %s:\n%s" % (a.quiet, LOG, said))

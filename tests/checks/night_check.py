@@ -181,6 +181,21 @@ def the_cluster():
     the_cluster_switch()
 
 
+def more_pcs_beside_qwen():
+    """Qwen4 runs alone here, but other PCs are set up: the night tunes them together, too"""
+    with open(d + "/pools.json", "w") as f:
+        json.dump({"pools": {"qwen": {"engine": "rusting", "gpus": [0]}}, "pcs": {"files": "me@laptop", "helpers": ["me@gaming"]}}, f)
+    tune("done")
+    r = tool("night", "--tests", "--door", "http://127.0.0.1:%d" % front, "--dry-run")
+    check("other PCs are set up: --dry-run names \"cluster tune\" after the tuning of this PC", r.returncode == 0 and 'then "cluster tune" with the other PCs' in r.stdout, r.stdout + r.stderr)
+    n = len(calls())
+    out = night("--tests", "--quiet", "0.5").communicate(timeout=120)[0]
+    ran = [c["argv"][:3] for c in calls()[n:] if c["argv"][0] != "rusting" or c["argv"][1] == "tune"]
+    check("... and the night runs it between that tuning and the tests", ran == [["rusting", "tune", "--minutes"], ["cluster", "tune", "--minutes"], ["idletest", "--url", "http://127.0.0.1:%d" % port], ["fieldtest"], ["featuretest"]]
+          and "everything is tried for the PCs together" in out and "tuning and tests are through" in out and up(), (ran, out))
+    os.remove(d + "/pools.json")
+
+
 def the_cluster_tests():
     tune("done")
     n = starts()
@@ -412,6 +427,7 @@ try:
     check("... switched on again, it is", due()[1], job())
     tool("nightshift", "off")
     check("switched off while it runs: it ends, the server runs", job().get("state") != "running" and until(up, 30), job())
+    more_pcs_beside_qwen()
     check("(the server stops)", tool("stop", "qwen").returncode == 0 and not up())
     the_cluster()
 finally:
