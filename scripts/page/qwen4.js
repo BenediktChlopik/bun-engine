@@ -124,6 +124,7 @@ function remembered() {
 }
 
 function save() {
+  if (profile) return;  // an agent's settings are saved with the agent (agents.js)
   try { localStorage.setItem(SAVED, JSON.stringify({ chosen, model, wanted, further, base })); } catch (e) { /* no storage */ }
 }
 
@@ -135,7 +136,7 @@ function changed() {
 // is what runs started with something else than what is picked?
 function pending() {
   const name = running();
-  if (!name || !lastWords()) return false;
+  if (profile || !name || !lastWords()) return false;
   const now = command(), was = fromWords(lastWords()), tidy = o => JSON.stringify(Object.entries(o).filter(([, v]) => v).sort());
   return now.server !== name && !(name === "rusting" && now.server === "qwen") || tidy(was.chosen) !== tidy(chosen) || (was.model || state.qwen4.usual) !== modelNow() || was.further.trim() !== further.trim();
 }
@@ -365,6 +366,7 @@ function paintTune() {
 
 // ---- the top: state, and the one next step
 function nextStep() {
+  if (profile) return { text: "These are the settings of the agent " + profile + ". Qwen4 starts with those of Global.", label: "" };
   const q = state.qwen4, name = running(), s = state.services[name], jobs = state.jobs, now = command();
   const card = jobs.work && jobs.work.state === "running" && jobs.work.card;
   if (name) return pending() ? { text: "Your changes count after a restart.", label: "Restart with the changes", kind: "main", act: restart, bar: true } : { text: "", label: "" };
@@ -457,7 +459,7 @@ function buildBeside() {
 
 function paintQwen() {
   const last = JSON.stringify(lastWords());
-  if (base !== last) {  // started anew, perhaps from another device: its settings count, unless they are what is picked here
+  if (!profile && base !== last) {  // started anew, perhaps from another device: its settings count, unless they are what is picked here
     const fresh = lastWords() ? fromWords(lastWords()) : null;
     if (fresh && running()) {
       for (const k of Object.keys(chosen)) delete chosen[k];

@@ -22,8 +22,8 @@ function agentField(f, now) {
   return el("div", { className: ["long", "json"].includes(f.kind) || f.name === "about" ? "wide" : "" }, el("label", { htmlFor: id }, f.label + (f.unit ? " (" + f.unit + ")" : ""), input), help);
 }
 
-function agentForm(name, now, done = () => { editing = null; paintAgents(); }) {
-  const fields = spec.agents.fields, box = el("form", { className: "agent" });
+function agentForm(name, now) {
+  const fields = spec.agents.fields.filter(f => !f.hidden), box = el("form", { className: "agent" });
   const draw = values => {
     const typed = box.elements.title ? box.elements.title.value : name;
     const title = el("input", { name: "title", required: true, value: typed, maxLength: 64, pattern: "[^\\s\\/:?#%,\\-][^\\s\\/:?#%,]*", autocomplete: "off", spellcheck: false, readOnly: Boolean(name), title: "No spaces and none of / : ? # % ," });
@@ -35,18 +35,19 @@ function agentForm(name, now, done = () => { editing = null; paintAgents(); }) {
       ...fields.filter(f => !f.more).map(f => agentField(f, values)),
       el("details", { className: "wide", open: fields.some(f => f.more && values[f.name] !== undefined) }, el("summary", { textContent: "More settings" }), el("div", { className: "fields" }, ...fields.filter(f => f.more).map(f => agentField(f, values)))),
       el("datalist", { id: "people" }, ...state.pool.people.map(p => el("option", { value: p }))),
-      el("div", { className: "wide line" }, el("button", { type: "submit", className: "main", textContent: "Save" }), button("Cancel", done))].filter(Boolean));
+      el("div", { className: "wide line" }, el("button", { type: "submit", className: "main", textContent: "Save" }), button("Cancel", () => { editing = null; paintAgents(); }))].filter(Boolean));
   };
   draw(now);
   box.onsubmit = async event => {
     event.preventDefault();
     const agent = box.elements.title.value.trim(), options = { anew: true };  // the form holds all of it: what is empty is gone
     if (!name && agentNamed(agent)) return tell("There is an agent " + agent + " already", true);
+    if (name && agentNamed(name).set.start) options.start = JSON.stringify(agentNamed(name).set.start);  // set on the Settings page
     for (const f of fields) {
       const input = box.elements[f.name], value = f.kind === "flag" ? input.checked : input.value.trim();
       if (value) options[option(f.name)] = f.kind === "number" ? value.replace(",", ".") : value;
     }
-    if (await run(cmd("pool agent"), [agent], { options })) done();
+    if (await run(cmd("pool agent"), [agent], { options })) { editing = null; paintAgents(); }
   };
   return box;
 }
@@ -64,7 +65,7 @@ function agentRow(a) {
     el("div", { className: "line" }, el("span", { className: "name", textContent: a.name }), badge(a.state), el("span", { className: "dim", textContent: set.model })),
     set.about ? el("p", { textContent: set.about }) : null, agentLine(set) ? dim(agentLine(set)) : null,
     open ? agentForm(a.name, set) : el("div", { className: "line" }, el("code", { className: "grow", textContent: a.url }), button("Copy", () => copy(a.url), "small")),
-    open ? null : el("div", { className: "line" }, button("Edit", () => { editing = a.name; paintAgents(); }), button("Settings page", () => { profile = a.name; location.hash = "#/settings"; paintProfile(); }),
+    open ? null : el("div", { className: "line" }, button("Edit", () => { editing = a.name; paintAgents(); }), button("Settings", () => { location.hash = "#/settings"; showProfile(a.name); }),
       button(off ? "Switch on" : "Switch off", () => run(cmd("pool agent"), [a.name], { options: off ? { without: "off" } : { off: true } })),
       button("Remove", () => confirm("Remove the agent " + a.name + "?") && run(cmd("pool agent"), [a.name], { options: { remove: true } }), "danger")));
 }
@@ -101,23 +102,48 @@ function paintAgents() {
     : [el("div", { className: "line" }, button("New agent", () => { editing = ""; paintAgents(); }, "main")), el("section", { className: "card" }, peopleForm())]);
 }
 
-// ---- the Settings page for one profile: "Global" is how Qwen4 is started (qwen4.js, as it always was); an agent has its own settings for the requests it answers.
-// How the engine is started (window, cards, speed, ...) is the same for every agent, so those settings stay with Global.
+// ---- the Settings page for one profile: "Global" is how Qwen4 starts and the default, as it always was. An agent has all of the same settings of its own;
+// until it is saved with its own, it has those of Global. The page is the one of qwen4.js: its values (chosen, model, further) are swapped in place.
 let profile = "";  // "" is Global, else the name of an agent
+let kept = null;   // Global's values while an agent is shown
+
+const startOf = () => ({ chosen: Object.fromEntries(Object.entries(chosen).filter(([, v]) => v)), model, further: further.trim() });
+
+function swapIn(to) {
+  for (const k of Object.keys(chosen)) delete chosen[k];
+  Object.assign(chosen, to.chosen || {});
+  model = to.model || "";
+  further = to.further || "";
+  $("further").value = further;
+}
+
+function showProfile(next) {
+  if (next === profile) return;
+  if (!profile) kept = startOf();
+  const own = next && agentNamed(next) && agentNamed(next).set.start;
+  profile = next;
+  swapIn(profile ? own || kept : kept);
+  save();
+  paint();
+}
+
+const savedStart = () => (agentNamed(profile).set.start || null);
+const sorted = (k, x) => x && typeof x === "object" && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort()) : x;
+const samePlace = (a, b) => JSON.stringify(a, sorted) === JSON.stringify(b, sorted);
 
 function paintProfile() {
-  const { agents } = state.pool, page = $("settingspage");
-  if (profile && !agentNamed(profile)) profile = "";
-  const pick = $("profilepick");
+  const { agents } = state.pool, pick = $("profilepick");
+  if (profile && !agentNamed(profile)) showProfile("");
   redraw(pick, [agents.map(a => a.name)], () => [el("option", { value: "", textContent: "Global (how Qwen4 starts, and the default)" }), ...agents.map(a => el("option", { value: a.name, textContent: a.name + (a.set.user ? " (" + a.set.user + ")" : "") }))]);
   pick.value = profile;
-  page.classList.toggle("agentview", Boolean(profile));
-  $("profilenote").textContent = profile ? "Settings of the agent " + profile + " for the requests it answers. How the engine starts (window, cards, speed) is the same for every agent: choose Global for that."
-    : agents.length ? "Pick an agent to give it settings of its own. What is set here is the default for all of them." : "";
-  $("profilepick").closest(".line").hidden = !agents.length;
-  const place = $("agentsettings"), set = profile ? agentNamed(profile).set : null;
-  if (place.querySelector("form") && place.dataset.profile === profile && place.contains(document.activeElement)) return;  // what somebody types stays
-  redraw(place, [profile, set], () => profile ? el("section", { className: "card" }, el("h3", { textContent: profile }), agentForm(profile, set, () => { place.dataset.from = ""; paintProfile(); })) : null);
-  place.dataset.profile = profile;
+  pick.closest(".line").hidden = !agents.length;
+  const own = profile ? savedStart() : null, differs = profile && !samePlace(startOf(), own || kept);
+  $("profilesave").hidden = $("profilecopy").hidden = !profile;
+  $("profilesave").disabled = busy || !differs;
+  $("profilecopy").disabled = busy || !profile || samePlace(startOf(), kept) && !own;
+  $("profilenote").textContent = profile ? (own ? "These are the settings of the agent " + profile + (differs ? ", with changes that are not saved." : ".") : "The agent " + profile + " has the settings of Global" + (differs ? ", with changes that are not saved." : " until you save its own."))
+    + " Starting Qwen4 is on Global." : "";
 }
-$("profilepick").onchange = () => { profile = $("profilepick").value; paintProfile(); };
+$("profilepick").onchange = () => showProfile($("profilepick").value);
+$("profilesave").onclick = () => run(cmd("pool agent"), [profile], { options: { start: JSON.stringify(startOf()) } });
+$("profilecopy").onclick = () => { swapIn(kept); save(); paint(); };

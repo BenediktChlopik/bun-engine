@@ -52,6 +52,7 @@ FIELDS = [
     {"name": "fixed", "label": "These settings win over the program's", "kind": "flag", "help": "Without it they count only where the program sets nothing. Many programs send a temperature of their own."},
     {"name": "no_tools", "label": "No tools", "kind": "flag", "help": "The tools that the program offers are left out."},
     {"name": "usual", "label": "For everything this person asks", "kind": "flag", "help": "Needs a person with a key: every request with that key gets these settings, unless it names another agent."},
+    {"name": "start", "label": "Settings of the Settings page", "kind": "json", "hidden": True, "help": "Set on the page Settings: pick the agent as the profile."},
     {"name": "off", "label": "Switched off", "kind": "flag", "help": "It stays here, and nobody can use it."},
 ]
 
@@ -91,6 +92,10 @@ def check_one(name, a):
             no('"%s" is true or false' % key)
     if not isinstance(a.get("more", {}), dict) or set(a.get("more", {})) & set(OWN):
         no('"more" is an object of further request fields, without %s' % ", ".join(OWN))
+    start = a.get("start", {})
+    if not isinstance(start, dict) or set(start) - {"chosen", "model", "further"} or not isinstance(start.get("chosen", {}), dict) or len(json.dumps(start)) > 20000 \
+            or not all(isinstance(v, (str, bool)) for v in start.get("chosen", {}).values()) or not all(isinstance(start.get(k, ""), str) for k in ("model", "further")):
+        no('"start" holds the settings of the page Settings: {"chosen": {"effort": "low", ...}, "model": "", "further": ""}')
     if a.get("usual") and not a.get("user"):
         no('"usual" needs a "user": it counts for everything that person asks')
 
@@ -235,11 +240,11 @@ def typed(key, text):
         except ValueError:
             raise Wrong("%s: %s is no number" % (key, text))
         return int(value) if value == int(value) else value
-    if key == "more":
+    if key in ("more", "start"):
         try:
             return json.loads(text)
         except ValueError as e:
-            raise Wrong("more is JSON, such as {\"dry_multiplier\": 0.5}: %s" % e)
+            raise Wrong("%s is JSON, such as %s: %s" % (key, "{\"dry_multiplier\": 0.5}" if key == "more" else "{\"chosen\": {\"effort\": \"low\"}}", e))
     return text
 
 

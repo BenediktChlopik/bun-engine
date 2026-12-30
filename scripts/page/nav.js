@@ -12,7 +12,7 @@ function show() {
   document.title = (at === "start" ? "" : document.querySelector('#side a[data-to="' + at + '"] span').textContent + " · ") + "bun-engine";
   if ($("side").matches(":popover-open")) $("side").hidePopover();
   scrollTo(0, 0);
-  if (spec && state) paintBar();
+  if (spec && state) { if (at !== "settings") showProfile(""); paintBar(); }  // an agent's settings are looked at on the Settings page only
 }
 
 function paintSide() {

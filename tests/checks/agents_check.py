@@ -194,11 +194,27 @@ with tempfile.TemporaryDirectory() as d:
     shown = json.loads(cli("status", "--json")[1])["pool"]
     check("removed; status --json has the agents for the page", "own" not in file() and [x["name"] for x in shown["agents"]] == list(file()) and shown["agents"][0]["state"] == "pool is off" and shown["people"] == [])
 
-# ---- the Settings page: a profile to pick, Global (how Qwen4 starts) or an agent with its own settings
+# ---- the Settings page: the page as it was, for a profile to pick: Global (how Qwen4 starts), or an agent with settings of its own
 html = web.page()
-check("the Settings page has a profile to pick and a place for an agent's settings", 'id="profilepick"' in html and 'id="agentsettings"' in html and "function paintProfile" in html)
-check("... an agent's form is the one of the Agents page, and its settings are written by the same command", html.count("function agentForm") == 1 and 'run(cmd("pool agent"), [agent], { options })' in html)
-check("... Global keeps the settings as they were: they are hidden for an agent, not removed", "#settingspage.agentview > :is(#find, #cats, #settings, #whatruns)" in html and 'id="settings"' in html)
+check("the Settings page keeps all of its settings, with a profile to pick above them", 'id="profilepick"' in html and 'id="settings"' in html and 'id="cats"' in html and 'id="find"' in html and 'id="agentsettings"' not in html)
+check("... the form of the page Agents has no settings of this page in it, but keeps them when it saves", html.count("function agentForm") == 1 and "spec.agents.fields.filter(f => !f.hidden)" in html and "options.start = JSON.stringify" in html)
+check("... the settings of an agent are saved by the same command", 'run(cmd("pool agent"), [profile], { options: { start: JSON.stringify(startOf()) } })' in html)
+ok_start = {"model": "far", "start": {"chosen": {"effort": "low", "fast": True}, "model": "", "further": "--set A=1"}}
+check("start settings of the page: kept in the agent, refused when they are not that shape", not wrong({"agents": {"a": ok_start}})
+      and all("start" in wrong({"agents": {"a": {"model": "far", "start": v}}}) for v in ([], {"chosen": []}, {"chosen": {"x": 3}}, {"other": 1}, {"further": 5}, {"chosen": {"x": "y" * 30000}})))
+
+with tempfile.TemporaryDirectory() as d:
+    env = dict(os.environ, BUN_ENGINE_STATE=d + "/state", BUN_ENGINE_POOLS=d + "/pools.json", USERS_FILE=d + "/users.txt")
+    with open(d + "/pools.json", "w") as f:
+        json.dump({"pools": {"far": {"url": "http://127.0.0.1:9"}}}, f)
+    cli2 = lambda *w: subprocess.run([sys.executable, ROOT + "/bin/bun-engine", *w], capture_output=True, text=True, env=env)
+    known = json.loads(cli2("help", "--json").stdout)
+    words = web.command({"command": ["pool", "agent"], "args": ["x"], "options": {"model": "far", "start": json.dumps(ok_start["start"])}}, known)[0]
+    r = cli2(*words)
+    saved = json.load(open(d + "/pools.json"))["agents"]["x"]
+    check("the page saves them with \"pool agent --start\", and a later change of another setting keeps them", r.returncode == 0 and saved["start"] == ok_start["start"]
+          and (cli2("pool", "agent", "x", "--temperature", "0.3").returncode == 0) and json.load(open(d + "/pools.json"))["agents"]["x"]["start"] == ok_start["start"], r.stdout + r.stderr)
+    check("... and they come back in status --json for the page", json.loads(cli2("status", "--json").stdout)["pool"]["agents"][0]["set"]["start"] == ok_start["start"])
 
 print("%d failed" % failed)
 sys.exit(1 if failed else 0)
