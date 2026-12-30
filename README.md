@@ -171,13 +171,15 @@ get          --file BUILD --new --yes --dry-run        download: --verify-only
 
 RUSTINGSTRATA
 rusting build      --again --any-cpu --boards
-rusting run        --model NAME --ctx N --port N --main N --cards 0,1|all --parallel N --plain --fast --mtp N
-                   --dflash [FILE] --draft-min-p P --draft-skip A-B --bridge --specfit --loops 2|3 --vision off|FILE
-                   --lookup DIR --lookup-text FILE --lookup-session
-                   --keep-thinking --drop-thinking --endless --smooth --loop-guard X --count-term X --kv q4|q8|f16
-                   --kv-host all|N|none --chunk N|dynamic --threads N --vram-margin MB --spec X --ple-rows X
-                   --tail-skip N --short N --split X --pin --fast-cpu --prefill-cpu --no-prefill-cpu --arena
-                   --boards N --shelf GB --build any --set NAME=VALUE --dry-run --rpc HOST:PORT --muse --deepseek
+rusting run        --model NAME --main N --cards 0,1|all --split X --ctx N --port N --deepseek
+                   --muse --plain --boards N --loops 2|3 --vision off|FILE --mtp N --parallel N
+                   --dry-run --fast --bridge --lookup DIR --lookup-text FILE --lookup-session
+                   --rpc HOST:PORT --specfit --draft-min-p P --draft-skip A-B --dflash [FILE]
+                   --kv q4|q8|f16 --kv-host all|N|none --chunk N|dynamic --spec X --threads N
+                   --vram-margin MB --ple-rows X --pin --fast-cpu --prefill-cpu --arena
+                   --no-prefill-cpu --keep-thinking --smooth --endless --drop-thinking
+                   --loop-guard X --count-term X --shelf GB --tail-skip N --short N --set NAME=VALUE
+                   --build any
 rusting tune       those of run (not --rpc --muse --deepseek), and --quick --prompt --jepa --math --report
                    --each --fresh --minutes N --tokens N --fill N --far N --goal N --no-jepa --no-math --no-report
 rusting check      those of run (not --rpc --muse --deepseek)

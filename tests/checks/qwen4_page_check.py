@@ -79,7 +79,7 @@ def patch_switches(every):
 
 
 def main():
-    items = [i for g in Q.GROUPS for i in g["items"]]
+    items = [i for g in Q.qwen4_table()["groups"] for i in g["items"]]  # as "help --json" hands it out, with "no"
     every = settings(items)
     every["cards:many"] = (next(i for i in items if i["id"] == "cards"), {"id": "many", "no": []}, ["--cards", "0,1"])
     patch_switches(every)

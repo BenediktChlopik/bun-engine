@@ -1,6 +1,7 @@
-"""bin/bun-engine: Qwen4's features in plain words, for the web page. "help --json" hands this table out, and the page is drawn from it: a new
-option of "rusting run" that people should find is a row here, and nothing changes in web.html. tests/checks/qwen4_page_check.py compares the
-table with the launcher: every option has to exist there, and what the launcher refuses together has to be refused here ("no").
+"""bin/bun-engine: Qwen4's features in plain words, for the web page. "help --json" hands this table out, and the page is drawn from it. It holds
+the words of the page; what "rusting run" takes is in scripts/launchers/rusting_table.py. A new option there shows up on the page by itself (tab
+"More options"), and what does not go together is asked of the launcher (cli_qwen4_rules.py). A row here gives an option better words and a place.
+tests/checks/qwen4_page_check.py compares the two: every option named here has to exist.
 
 A feature is a list of choices, a switch or a value (the tab "Our switches" and these building blocks: cli_qwen4_switches.py):
   id, label, help    what the page shows. The help says what it is good for, and what it costs
@@ -8,7 +9,7 @@ A feature is a list of choices, a switch or a value (the tab "Our switches" and 
   words              of a switch: what it adds to "start qwen"
   flag, unit, hint, form   of a value: its option, and what is allowed (a regular expression)
   after              its words are for the engine itself and go behind "--"
-  no                 ids of features ("users") or choices ("drafts:text") that it does not go together with; saying it on one side is enough
+  no                 of the tuner's settings only: ids that it does not go together with. Of the others the launcher says it (cli_qwen4_rules.py)
   needs              one of EXTRAS that has to be there
   every              also for Qwen4 on another engine (Strata, llama.cpp); the others are for RustingStrata only
   pc                 also for Qwen4 on two PCs
@@ -22,26 +23,23 @@ import os
 import ports
 from cli_base import ROOT, RUSTING, qwen4_files
 from cli_build import dflash_file, env
+from cli_qwen4_rules import page_groups
 from cli_qwen4_switches import choice, OURS, pick, switch, value
-
-ONE_CHAT = ["users"]  # what is made for a single chat
-LOOKS = [*ONE_CHAT, "drafts:text", "drafts:dflash", "drafts:skip"]  # what drafts from your files do not go with
 
 
 SPEED = [
     pick("drafts", "Guess words ahead", "The engine guesses the next words and checks them, which is faster than writing one by one. The answers stay the same.",
          choice("", "Automatic", "One word ahead on cards below 24 GB."),
-         choice("text", "From repeated text", "Longer guesses where the answer repeats the chat, as when it edits code. Not measured yet.", ["--bridge"], ONE_CHAT),
-         choice("sure", "Up to three, while it is sure", "Guesses on only while the last guess was at least 50 % likely. In Strata this took an RTX 3060 from 61 to 71-86 tok/s; not measured here.", ["--draft-min-p", "0.5"], ONE_CHAT),
-         choice("pays", "Up to four, while it pays off", "Works out in each step how many guesses are worth checking. Not measured yet.", ["--specfit"], ONE_CHAT),
-         choice("dflash", "With a small second model", "DFlash2 guesses up to seven words at once. Made for one chat on one card; it needs room there.", ["--dflash"],
-                [*ONE_CHAT, "fast", "loops", "boards", "split", "cards:many", "endless"], "dflash2"),
-         choice("skip", "By Qwen4 itself, with fewer layers", "Leaves out layers 20 to 35 while it guesses. Never run on a card.", ["--draft-skip", "20-35"], ONE_CHAT),
+         choice("text", "From repeated text", "Longer guesses where the answer repeats the chat, as when it edits code. Not measured yet.", ["--bridge"]),
+         choice("sure", "Up to three, while it is sure", "Guesses on only while the last guess was at least 50 % likely. In Strata this took an RTX 3060 from 61 to 71-86 tok/s; not measured here.", ["--draft-min-p", "0.5"]),
+         choice("pays", "Up to four, while it pays off", "Works out in each step how many guesses are worth checking. Not measured yet.", ["--specfit"]),
+         choice("dflash", "With a small second model", "DFlash2 guesses up to seven words at once. Made for one chat on one card; it needs room there.", ["--dflash"], needs="dflash2"),
+         choice("skip", "By Qwen4 itself, with fewer layers", "Leaves out layers 20 to 35 while it guesses. Never run on a card.", ["--draft-skip", "20-35"]),
          choice("none", "Off", "For comparing.", ["--mtp", "0"])),
     value("lookup", "Guess from your project", "Also guesses words from the text files of a folder and from earlier replies. The text stays unencrypted on this PC. 1 MB at most, about 150 MB of RAM. Never run on a card.",
-          "--lookup", r"[^\s].{0,300}", "~/code/my-project", no=LOOKS),
-    value("lookuptext", "Guess from these files", "The same from files you name, such as logs of earlier runs.", "--lookup-text", r"[^\s].{0,300}", "~/notes.txt", no=LOOKS, rare=True),
-    switch("lookupsession", "Guess from earlier replies", "What replies taught it, kept on this PC.", "--lookup-session", no=LOOKS),
+          "--lookup", r"[^\s].{0,300}", "~/code/my-project"),
+    value("lookuptext", "Guess from these files", "The same from files you name, such as logs of earlier runs.", "--lookup-text", r"[^\s].{0,300}", "~/notes.txt", rare=True),
+    switch("lookupsession", "Guess from earlier replies", "What replies taught it, kept on this PC.", "--lookup-session"),
     switch("fast", "Fast mode", "Smaller memory for the chat, and guesses from repeated text. Answers can differ slightly. Not measured yet.", "--fast"),
     switch("gpureads", "Only the card reads prompts", "Usually the processor helps, so that it does not idle. Without its help the same question gives the same answer again.", "--no-prefill-cpu", rare=True),
     switch("anybuild", "Use the build for every processor", "On one PC (i5-10400) it wrote 22 % faster than the build made for that processor. Needs: rusting build --any-cpu.", "--build", "any", needs="anybuild", rare=True),
@@ -94,7 +92,7 @@ CARDS = [
 ENGINE = [
     pick("engine", "Engine", "What runs Qwen4.", choice("", "RustingStrata", "The standard. All of the settings on this page are made for it."), choice("strata", "Strata", "", ["--engine", "strata"]),
          choice("llama", "llama.cpp", "", ["--engine", "llama.cpp"]), every=True),
-    switch("plain", "Without our changes", "If it does not start otherwise, or to compare.", "--plain", no=["smooth"]),
+    switch("plain", "Without our changes", "If it does not start otherwise, or to compare.", "--plain"),
     pick("chunk", "Tokens of a prompt read at once", "Larger pieces read faster and need more room on the card. The tuner finds the best one.",
          choice("", "Automatic"), *(choice(n, "growing" if n == "dynamic" else n, "", ["--chunk", n]) for n in ("512", "1024", "2048", "4096", "dynamic")), rare=True),
     pick("ple", "n-gram table", "A part of Qwen4, 11.5 GB, that is looked up for every word.", choice("", "Automatic"), choice("disk", "On the SSD", "", ["--ple-rows", "disk"]), choice("ram", "In the RAM", "", ["--ple-rows", "ram"]), rare=True),
@@ -150,7 +148,7 @@ BESIDE = [
 def qwen4_table():
     """what "help --json" says about Qwen4"""
     from hugging_face import offers, UNSLOTH, USUAL
-    return {"groups": GROUPS, "tune": TUNE, "extras": {k: {"label": e["label"], "bytes": e["bytes"], "job": e["job"], "extra": e.get("extra", "")} for k, e in EXTRAS.items()},
+    return {"groups": page_groups(GROUPS), "tune": TUNE, "extras": {k: {"label": e["label"], "bytes": e["bytes"], "job": e["job"], "extra": e.get("extra", "")} for k, e in EXTRAS.items()},
             "beside": BESIDE, "servers": ["qwen", "rusting", "cluster"], "repo": UNSLOTH, "build": USUAL, "offers": offers()}
 
 

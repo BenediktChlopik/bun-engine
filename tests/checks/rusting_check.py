@@ -625,7 +625,7 @@ print("quiet %%.3f" %% q.spread("prompt"), q.go("reads slower", {"--threads": 3}
     check("tune tries the prompts layer by layer, the kernels, the CPU's part of the window", all(x in out for x in ("layer by layer, 8192", "kernels: wider loads", "window in RAM: its CPU part waits", "word by word")), out)
     # the text of rusting.py and rusting_tune.py with the parts they are cut into
     text_of = lambda *names: "".join(open(p).read() for n in names for p in sorted(glob.glob(ROOT + "/scripts/launchers/" + n)))
-    known = text_of("rusting.py", "rusting_files.py", "rusting_options.py", "rusting_tune*.py")
+    known = text_of("rusting.py", "rusting_files.py", "rusting_options.py", "rusting_table.py", "rusting_tune*.py")
     # every setting of the engine: tried, set by "run", or in LEFT_OUT with the reason
     sys.path.insert(0, ROOT + "/scripts")
     import script_folders  # noqa: E402,F401  every folder of scripts/ is on the import path

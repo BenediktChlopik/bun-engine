@@ -4,6 +4,7 @@ One line per change; every single commit is in the [history](https://github.com/
 
 ## 2026-12-30
 
+- **One table for the options of `rusting run`** (`scripts/launchers/rusting_table.py`): the parser, `-h`, the README's list of flags and the web page come from it. A new option shows up on the page by itself, and the page asks the launcher what does not go together. Same options, `-h` text and exclusions as before.
 - **The daily job follows llama.cpp and Strata again:** every new commit is tried with our patches, and comes as a pull request or, where a patch clashes, an issue.
 - **[Patch 53](RUSTING_PATCHES.md): IQ3 experts read 2 to 4 rows at once** (`--set STRATA_ROWS_IQ3=1`, off; `rusting tune` tries it). Same answers on the stand-in for the card. Not run: how fast it is on an RTX 3060 nobody knows.
 - **One issue for optimising bun-engine:** [#95](https://github.com/BenediktChlopik/bun-engine/issues/95) takes over the open steps of #92, #94, #91 and #83, which are closed. Closed does not mean done.

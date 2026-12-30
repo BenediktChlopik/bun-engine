@@ -68,8 +68,9 @@ def cli(args):
 
 
 def table_from():
-    """the files the tool's "version" is made of: the tool, its parts in scripts/cli/ (a new one counts at once), the pool, the page and this server"""
-    return [ROOT + "/bin/bun-engine"] + sorted(glob.glob(ROOT + "/scripts/cli/*.py") + glob.glob(ROOT + "/scripts/pool/pools*.py") + glob.glob(PARTS + "*")) + [PAGE, SELF]
+    """the files the tool's "version" is made of: the tool, its parts in scripts/cli/ (a new one counts at once), the pool, the options and rules of
+    "rusting run", the page and this server"""
+    return [ROOT + "/bin/bun-engine"] + sorted(glob.glob(ROOT + "/scripts/cli/*.py") + glob.glob(ROOT + "/scripts/pool/pools*.py") + glob.glob(ROOT + "/scripts/launchers/rusting*.py") + glob.glob(PARTS + "*")) + [PAGE, SELF]
 
 
 def page():

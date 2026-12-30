@@ -1,7 +1,6 @@
-"""RustingStrata, the settings of "rusting run": its options, the engine's switches, which of them a card and its RAM get, and what the RAM allows.
+"""RustingStrata, the settings of "rusting run" (its options: rusting_table.py): the engine's switches, which of them a card and its RAM get, and what the RAM allows.
 A part of rusting.py, which is the file to start and to import."""
 
-import argparse
 import glob
 import ipaddress
 import os
@@ -14,9 +13,7 @@ import ports
 import qwen4_files
 import ram
 from rusting_files import BIN, deepseek, die, model, muse, ROOT, STATE
-
-QWEN_ONLY = ("--fast", "--boards", "--loops", "--vision", "--mtp", "--bridge", "--specfit", "--lookup", "--lookup-text", "--lookup-session", "--draft-min-p", "--draft-skip", "--dflash", "--keep-thinking", "--drop-thinking", "--endless", "--smooth", "--count-term", "--shelf", "--kv", "--kv-host", "--chunk", "--spec",
-             "--ple-rows", "--tail-skip", "--short", "--split")
+from rusting_table import QWEN_ONLY, run_parser, SWITCHES, VALUES  # noqa: F401  others take them from here
 
 LONG = 65536  # from this window on a small card has to keep it in RAM, and a middle one has more room for experts with it in 8 bits
 LONG_SMALL = (("--kv", "q8"), ("--kv-host", "all"), ("--chunk", "dynamic"))
@@ -60,10 +57,6 @@ CARD_TAKEN, SLOT_STATE, SLOT_INDEX = 3400, 97, 1340
 SMALL = 8192  # MiB: a GTX 1660 or RTX 2060 has 6144
 LARGE = 24000  # MiB: from here on the engine decides, the model fits
 TOGETHER = 20000  # MiB of all cards of one model: see window_size
-# our option: the engine's, where it takes a value; and those that are only on or off
-VALUES = {"--kv": "--kv", "--kv-host": "--kv-host", "--chunk": "--chunk", "--spec": "--spec-type", "--threads": "--threads", "--vram-margin": "--vram-margin",
-          "--ple-rows": "--ple-rows", "--tail-skip": "--tail-skip", "--short": "--short", "--split": "--split"}
-SWITCHES = ("--pin", "--fast-cpu", "--prefill-cpu", "--arena")
 DFLASH_DRAFTS = 7  # tokens a step at most: its block has 8 places, and the first one is the token that is there already
 DFLASH_WINDOW = "2048"  # tokens DFlash2 for Qwen4-35B looks back (its sliding_window)
 # Nothing idles (the owner's wish of 29 December 2026). While a prompt is read, the card computes and the CPU only copies: with CPU_READS the
@@ -74,72 +67,6 @@ CPU_READS = "--prefill-cpu"
 # ... and a second card of the PC joins by itself if it is as small as the first (below LARGE), has JOIN MiB or more and no program holds
 # BUSY MiB of it (a game, another model)
 JOIN, BUSY = 4096, 1024
-
-
-class Where(argparse.Action):
-    """--main N or --cards 0,1: the one given last counts, so that they can follow the options of start-tuned.sh"""
-    def __call__(self, parser, a, value, option=None):
-        a.main, a.cards = (value, None) if self.dest == "main" else (None, value)
-        if a.cards is None and getattr(a, "split", None):
-            a.split = None
-
-
-def loop_guard(text):
-    """checks --loop-guard here: the engine takes a setting that it does not know as log"""
-    words = [w.strip() for w in text.split(",")]
-    numbers = {"rounds": r"[2-9]|[1-9]\d+", "similar": r"0?\.\d+|0", "tokens": r"\d+"}
-    if words != ["off"] and not all(w in ("log", "act", "redraw", "note", "end") or re.fullmatch(numbers.get(w.partition("=")[0], "-"), w.partition("=")[2]) for w in words):
-        raise argparse.ArgumentTypeError('"%s": off, or words with commas: log, act, redraw, note, end, rounds=N (2 or more), similar=0.X, tokens=N' % text)
-    return ",".join(words)
-
-
-def run_parser(what):
-    """the options of "rusting run"; "tune" and "check" take them too"""
-    ap = argparse.ArgumentParser(prog="bin/bun-engine rusting " + what, allow_abbrev=False)
-    ap.add_argument("--model", metavar="NAME")
-    ap.add_argument("--main", type=int, action=Where)
-    ap.add_argument("--cards", action=Where)
-    ap.add_argument("--ctx", type=int, default=262144)
-    ap.add_argument("--dry-run", action="store_true")
-    ap.add_argument("--fast", action="store_true")
-    ap.add_argument("--plain", action="store_true")
-    if what == "calibrate":
-        ap.add_argument("--minutes", type=int, default=30)
-        return ap
-    if what == "run":
-        ap.add_argument("--deepseek", action="store_true")
-        ap.add_argument("--muse", action="store_true")
-        ap.add_argument("--rpc", metavar="HOST:PORT")
-        ap.add_argument("--lookup", metavar="DIR[:DIR]")
-        ap.add_argument("--lookup-text", metavar="FILE[:FILE]")
-        ap.add_argument("--lookup-session", action="store_true")
-    ap.add_argument("--port", type=int, default=ports.ENGINE)
-    ap.add_argument("--boards", type=int, choices=range(1, 5), metavar="N")
-    ap.add_argument("--loops", type=int, choices=(2, 3))
-    ap.add_argument("--vision", metavar="off|FILE")
-    ap.add_argument("--mtp", type=int)
-    ap.add_argument("--parallel", type=int)
-    ap.add_argument("--bridge", action="store_true")
-    ap.add_argument("--specfit", action="store_true")
-    ap.add_argument("--draft-min-p", type=float, metavar="P")
-    ap.add_argument("--draft-skip", metavar="A-B")
-    ap.add_argument("--dflash", nargs="?", const="usual", metavar="FILE")
-    ap.add_argument("--cycles", help=argparse.SUPPRESS)  # until 29 December 2026; says what took its place
-    ap.add_argument("--keep-thinking", action="store_true")
-    ap.add_argument("--endless", action="store_true")
-    ap.add_argument("--smooth", action="store_true")
-    ap.add_argument("--drop-thinking", action="store_true")
-    ap.add_argument("--loop-guard", type=loop_guard, metavar="X")
-    ap.add_argument("--count-term", type=float, metavar="X")
-    ap.add_argument("--build", choices=("any",))
-    ap.add_argument("--shelf", type=float, metavar="GB")
-    ap.add_argument("--set", action="append", default=[], metavar="NAME=VALUE")
-    for flag in VALUES:
-        ap.add_argument(flag, type=int if flag in ("--threads", "--vram-margin", "--tail-skip", "--short") else str)
-    for flag in SWITCHES:
-        ap.add_argument(flag, action="store_true")
-    ap.add_argument("--no-prefill-cpu", action="store_true")
-    return ap
 
 
 def skip_range(text):

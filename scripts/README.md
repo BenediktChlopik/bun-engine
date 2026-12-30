@@ -38,7 +38,8 @@ The code of [`../bin/bun-engine`](../bin/bun-engine), in the order in which the 
 | [`cli_run.py`](cli/cli_run.py) | the servers that run in this terminal: `run`, `cluster`, `muse`, `embed`, `worker`, `fpga run` |
 | [`cli_fetch.py`](cli/cli_fetch.py) | `download`, and the models that `get` and `status` know |
 | [`cli_engines.py`](cli/cli_engines.py) | the table of engines (`ENGINES`) and the commands made from it: `ENGINE build | run | tune | check`; the words that went |
-| [`cli_qwen4.py`](cli/cli_qwen4.py) | Qwen4's features in plain words, for the web page: a new option that people should find is a row here |
+| [`cli_qwen4.py`](cli/cli_qwen4.py) | Qwen4's features in plain words, for the web page. A new option of `rusting run` shows up there without a row; a row gives it better words and a place |
+| [`cli_qwen4_rules.py`](cli/cli_qwen4_rules.py) | its part: what the page takes from the launcher itself: options without words of their own, and what does not go together |
 | [`cli_qwen4_switches.py`](cli/cli_qwen4_switches.py) | its part: what a feature of that table is made of, and its tab "Our switches": every switch of our patches without an option of its own, with what it does |
 | [`cli_jepa.py`](cli/cli_jepa.py) | everything about JEPA here: `jepa` and the page's section; reads its chapters from the documents |
 | [`cli_table.py`](cli/cli_table.py) | the table of commands (`@command`), the parser, `help --json` for the web page |
@@ -62,7 +63,8 @@ Plan, start and tune an engine.
 |---|---|
 | [`rusting.py`](launchers/rusting.py) | build, run and check RustingStrata, the standard engine: the words of the command line, and `start()`, which puts the command and its environment together |
 | [`rusting_files.py`](launchers/rusting_files.py) | its part: where the engine, its builds and the model files are, the cards of this PC, building |
-| [`rusting_options.py`](launchers/rusting_options.py) | its part: the options of `rusting run`, the engine's switches, which of them a card and its RAM get |
+| [`rusting_options.py`](launchers/rusting_options.py) | its part: the engine's switches, which of them a card and its RAM get |
+| [`rusting_table.py`](launchers/rusting_table.py) | its part: the one table of the options of `rusting run`: the parser, `-h`, the README's list of flags and the web page come from it |
 | [`rusting_lookup.py`](launchers/rusting_lookup.py) | its part: `--lookup`, drafts from your own files and from earlier replies: which files are read and where the text goes |
 | [`rusting_tune.py`](launchers/rusting_tune.py) | `rusting tune` and `rusting check`: the run itself, one group of tries after the other |
 | [`rusting_tune_tables.py`](launchers/rusting_tune_tables.py) | its part: what is tried, in tables |

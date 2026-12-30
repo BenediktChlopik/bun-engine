@@ -252,7 +252,7 @@ Nothing starts by itself after a reboot, except the web page after [`web install
 The page listens on this PC only; from another one, run `ssh -L 8090:127.0.0.1:8090 USER@THIS-PC` there and open the same link. Servers started from
 the page get the environment (`CARDS`, `Q4_HOST`, ...) of the shell that ran `bun-engine web`.
 
-**Updates.** The page has no list of commands of its own: its servers, buttons and forms come from the tables in `scripts/cli/` (Qwen4's settings: `cli_qwen4.py`, JEPA: `cli_jepa.py`). After an update
+**Updates.** The page has no list of commands of its own: its servers, buttons and forms come from the tables in `scripts/cli/` (Qwen4's settings: `cli_qwen4.py`, JEPA: `cli_jepa.py`). A new option of `rusting run` shows up by itself ("More options"), and what does not go together is asked of the launcher. After an update
 (`git pull`) the running web server takes over the new table, restarts itself in place if `scripts/web.py` changed, and an open page loads itself
 again; the link stays the same. A web server started before 26 December 2026 cannot do that yet: `bun-engine stop web`, then `bun-engine web`, once.
 A running pool server keeps its old code until it is stopped and started.
