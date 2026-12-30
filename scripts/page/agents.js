@@ -122,19 +122,30 @@ function showProfile(next) {
   if (!profile) kept = startOf();
   const own = next && agentNamed(next) && agentNamed(next).set.start;
   profile = next;
+  seenStart = null;
   swapIn(profile ? own || kept : kept);
   save();
   paint();
 }
 
-const savedStart = () => (agentNamed(profile).set.start || null);
+const savedStart = () => ((agentNamed(profile) || { set: {} }).set.start || null);
+let seenStart = null;  // the shown agent's own settings as last looked at, as text
 const sorted = (k, x) => x && typeof x === "object" && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort()) : x;
-const samePlace = (a, b) => JSON.stringify(a, sorted) === JSON.stringify(b, sorted);
+const whole = s => ({ chosen: s.chosen || {}, model: s.model || "", further: s.further || "" });  // the tool leaves out what is empty
+const samePlace = (a, b) => JSON.stringify(whole(a), sorted) === JSON.stringify(whole(b), sorted);
 
 function paintProfile() {
   const { agents } = state.pool, pick = $("profilepick");
   if (profile && !agentNamed(profile)) showProfile("");
-  redraw(pick, [agents.map(a => a.name)], () => [el("option", { value: "", textContent: "Global (how Qwen4 starts, and the default)" }), ...agents.map(a => el("option", { value: a.name, textContent: a.name + (a.set.user ? " (" + a.set.user + ")" : "") }))]);
+  if (profile) {  // saved anew, in a terminal or from another device: shown, unless there are unsaved changes here
+    const now = JSON.stringify(savedStart(), sorted);
+    if (seenStart !== null && seenStart !== now && samePlace(startOf(), JSON.parse(seenStart) || kept)) {
+      swapIn(savedStart() || kept);
+      setTimeout(paint);  // the settings above were drawn already
+    }
+    seenStart = now;
+  }
+  redraw(pick, [agents.map(a => [a.name, a.set.user])], () => [el("option", { value: "", textContent: "Global (how Qwen4 starts, and the default)" }), ...agents.map(a => el("option", { value: a.name, textContent: a.name + (a.set.user ? " (" + a.set.user + ")" : "") }))]);
   pick.value = profile;
   pick.closest(".line").hidden = !agents.length;
   const own = profile ? savedStart() : null, differs = profile && !samePlace(startOf(), own || kept);

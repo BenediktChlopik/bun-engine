@@ -89,6 +89,20 @@ def main():
                 code, out = cli("job", "start", *words)
                 check("refused: " + why, code != 0 and wanted in out, out)
 
+            # a long command typed in a terminal: the real entry of the tool, only its work is replaced by waiting
+            code = ("import sys, time; sys.path.insert(0, %r); import script_folders, cli_main; from cli_table import COMMANDS; "
+                    "next(c for c in COMMANDS if c['words'] == ['rusting'])['run'] = lambda *a: time.sleep(60); cli_main.main(['rusting', 'tune', '--quick'])") % (ROOT + "/scripts")
+            own = {k: v for k, v in env.items() if k not in ("BUN_ENGINE_INTERNAL", "BUN_ENGINE_JOB")}
+            p = subprocess.Popen([sys.executable, "-c", code], env=own, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            try:
+                typed = lambda j: [(i["title"], i["state"]) for i in j.values() if i.get("terminal")]
+                now = until(typed)
+                check("what runs in a terminal is listed for the page, without its options", typed(now) == [("In a terminal: bun-engine rusting tune", "running")], now)
+            finally:
+                p.kill()
+                p.wait()
+            check("... and is gone with its process", not any(i.get("terminal") for i in jobs().values()), jobs())
+
             code, out = cli("start", "qwen", "--port", port, "--users", "2")
             check("Qwen4 runs, and its options are kept as they were typed", code == 0 and json.loads(cli("status", "--json")[1])["services"]["qwen"]["typed"] == ["--port", port, "--users", "2"], out)
             check("tuning wants the card for itself", "--restart" in cli("job", "start", "tune")[1])

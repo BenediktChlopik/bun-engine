@@ -303,7 +303,8 @@ function paintManage() {
 // ---- the files
 function paintFiles() {
   const q = state.qwen4, here = q.models.filter(m => m.qwen4), other = q.models.filter(m => !m.qwen4), now = modelNow(), offers = spec.qwen4.offers.filter(o => !here.some(m => m.model === o.model));
-  redraw($("files"), [here, other, now, offers.map(o => [o.model, toFetch(o)]), fetching()], () => [
+  const on = state.services.other;  // its file has "Stop" instead of "Start"
+  redraw($("files"), [here, other, now, offers.map(o => [o.model, toFetch(o)]), fetching(), runs(on) && on.typed], () => [
     ...here.map(m => {
       const input = el("input", { type: "radio", name: "model", checked: m.model === now, disabled: !m.whole });
       input.onchange = () => pickModel(m.model);
@@ -434,7 +435,7 @@ function paintJobs() {
     const going = j.state === "running", ready = { done: "Done", failed: "Did not work", stopped: "Stopped" }[j.state], far = going && j.total ? [meter(100 * j.done / j.total, true),
       dim((j.unit === "GB" ? j.done.toFixed(1) + " of " + j.total.toFixed(1) + " GB" : j.done + " of about " + plural(j.total, "try").replace("trys", "tries")) + (j.left ? ", about " + since(60 * j.left) + " left" : ""))] : [];
     return el("div", { className: "job " + j.state }, el("b", { textContent: j.title }), ...far, el("p", { className: "dim", textContent: (ready ? ready + " after " : "For ") + since(j.seconds) + (j.last ? ". " + j.last : "") }),
-      el("div", { className: "line" }, button("Output", () => view(j.title, "", () => read("job log", [lane]))),
+      j.terminal ? null : el("div", { className: "line" }, button("Output", () => view(j.title, "", () => read("job log", [lane]))),
         button(going ? "Stop" : "Close", () => run(cmd("job stop"), [lane]), going ? "danger" : "")));
   })]);
 }
@@ -459,14 +460,14 @@ function buildBeside() {
 
 function paintQwen() {
   const last = JSON.stringify(lastWords());
-  if (!profile && base !== last) {  // started anew, perhaps from another device: its settings count, unless they are what is picked here
-    const fresh = lastWords() ? fromWords(lastWords()) : null;
-    if (fresh && running()) {
-      for (const k of Object.keys(chosen)) delete chosen[k];
-      Object.assign(chosen, fresh.chosen);
-      model = fresh.model;
-      further = fresh.further;
-      $("further").value = further;
+  if (base !== last) {  // started anew, in a terminal or from another device: its settings count, unless they are what is picked here
+    if (lastWords() && running()) {
+      const fresh = fromWords(lastWords());
+      if (!profile) swapIn(fresh);
+      else {  // they are Global's: an agent without settings of its own shows them, too
+        if (!savedStart() && samePlace(startOf(), kept)) swapIn(fresh);
+        kept = fresh;
+      }
     }
     base = last;
     save();

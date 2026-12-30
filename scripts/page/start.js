@@ -64,7 +64,7 @@ if (!key) {
 } else {
   let waiting = false;
   const again = async () => {
-    if (document.hidden || busy || waiting) return;
+    if (document.hidden || waiting) return;  // also while a button's command runs: a terminal may change things
     waiting = true;
     await refresh();
     if ($("viewer").open && watched) await look();
@@ -72,6 +72,7 @@ if (!key) {
   };
   again();
   setInterval(again, 2000);
+  document.addEventListener("visibilitychange", again);  // back on this tab: at once
 }
 // another page of this page, or another key
 window.onhashchange = () => location.hash.startsWith("#/") ? show() : location.reload();

@@ -4,6 +4,8 @@ One line per change; every single commit is in the [history](https://github.com/
 
 ## 2026-12-30
 
+- **The web page keeps up with the terminal:** a long command typed there (`rusting tune`, `download`, `fieldtest`, ...) shows on the page Tasks, and a file started or stopped, an agent's settings
+  and the page JEPA follow without a reload.
 - **Settings page with profiles:** with agents, the page has a "Profile" above the usual settings. **Global** is the default and is the page as it always was. Pick an agent and the same page shows the settings of that agent, all of them; until its own are saved ("Save for this agent", "pool agent NAME --start JSON") it has those of Global. Starting Qwen4 stays with Global, and leaving the page returns to it. Each agent of the page Agents has a "Settings" button. Checked on the page in a DOM (jsdom); not in a browser, and an agent's start settings are kept but not used to start anything yet.
 - **On by default:** one switch on the web page, "Tune and test while nobody asks" ("nightshift on|off"). In quiet times it tunes until everything is tried, then runs idletest, fieldtest and featuretest, once for each commit; a request ends it and the server starts. Not run
 - **[`bun-engine idletest`](docs/benchmarking.md#what-stays-unused):** watches a running model without asking it anything and reports the card power, video memory, CPU, RAM, disk and network that nobody uses; `idletest pool` does it on every PC of the pool and counts how many work at once. Tried with stand-ins only

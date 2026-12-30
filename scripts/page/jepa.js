@@ -58,7 +58,7 @@ async function loadJepa() {
     return;
   }
   $("jepashort").textContent = jepaData.short;
-  $("jepaparts").replaceChildren(...jepaData.parts.map(jepaPart));
+  redraw($("jepaparts"), jepaData.parts, () => jepaData.parts.map(jepaPart));
   if (!$("jepachapters").childElementCount) $("jepachapters").replaceChildren(...jepaData.chapters.map(c => {
     const node = el("details", { className: "group" }, el("summary", {}, el("b", { textContent: c.label })));
     node.ontoggle = () => {  // built when it is opened: there is much of it
@@ -68,9 +68,10 @@ async function loadJepa() {
   }));
 }
 
-// read again when a job has begun or ended, or a file has come; not while somebody types there
+// read again when a job or a server has begun or ended, or a file has come, and every ten seconds while the page is shown; not while somebody types there
 function paintJepa() {
-  const now = JSON.stringify([Object.values(state.jobs).map(j => [j.kind, j.state]), state.qwen4.extras]);
+  const now = JSON.stringify([Object.values(state.jobs).map(j => [j.kind, j.state]), Object.entries(state.services).map(([n, s]) => [n, s.state]), state.qwen4.extras,
+    document.body.dataset.at === "jepa" && Math.floor(Date.now() / 10000)]);
   if (now === jepaSeen || $("jepaparts").contains(document.activeElement)) return;
   jepaSeen = now;
   loadJepa();

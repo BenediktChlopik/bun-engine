@@ -3,6 +3,7 @@
 A job is a process group of its own, as a server is, so it goes on when the web page or the terminal is closed. Its lane says what it may run beside:
 one job at a time in each lane. State and output: runs/cli/job-LANE.json and .log. The process that runs the steps writes the state, nobody else."""
 
+import glob
 import json
 import os
 import re
@@ -12,7 +13,7 @@ import subprocess
 import sys
 import time
 
-from cli_base import alive, boot, die, forget, groups, LAUNCH, load, ON_GPU, path, ROOT, say, SERVERS, signal_group, stat, STATE, STOP_WAIT, TOOL
+from cli_base import alive, boot, die, forget, groups, LAUNCH, load, ON_GPU, path, read_json, ROOT, say, SERVERS, signal_group, stat, STATE, STOP_WAIT, TOOL
 from cli_logs import plain
 from cli_pool import gone
 
@@ -208,6 +209,44 @@ def on_disk(file):
         return 0
 
 
+# what somebody types in a terminal and may take minutes: the page lists it with the jobs, so that both show the same
+LONG = ("download", "get", "measure", "bench", "idletest", "fieldtest", "featuretest", "night", "update", "tandem", "cpu-speed", "lora", "trunk4", "split-model", "pack", "layers")
+LONG_SECOND = ("build", "tune", "setup", "check", "load", "run", "download")  # "rusting tune", "math setup", "rusting run", ...
+
+
+def note_terminal(words):
+    """writes down that this process runs "bun-engine words"; nothing has to take it away again: job_info() does, once the process is gone"""
+    second = words[1] if len(words) > 1 and words[1] in LONG_SECOND and words[0] not in ("job", "autostart", "web", "share") else ""
+    if not (words[0] in LONG or second) or {"-h", "--help", "--dry-run"} & set(words):
+        return
+    me = stat(os.getpid())
+    if not me:
+        return
+    try:
+        os.makedirs(STATE, exist_ok=True)
+        with open(path("terminal-%d" % os.getpid(), "json"), "w") as f:  # the command words only: what follows them may hold a key
+            json.dump({"pid": os.getpid(), "start": me[2], "boot": boot(), "time": time.time(), "words": " ".join([words[0], second]).strip()}, f)
+    except OSError:
+        pass  # a state folder that cannot be written must not stop the command
+
+
+def terminal_info():
+    """{name: as job_info()} of what runs in a terminal now"""
+    out = {}
+    for file in sorted(glob.glob(glob.escape(STATE) + "/terminal-*.json")):
+        s = read_json(file)
+        try:
+            now = stat(s["pid"])
+            if s["boot"] != boot() or not now or now[2] != s["start"] or now[0] == "Z":
+                os.remove(file)
+                continue
+            out["terminal-%d" % s["pid"]] = {"kind": "terminal", "title": "In a terminal: bun-engine " + s["words"], "state": "running", "card": False, "seconds": round(time.time() - s["time"]),
+                                             "last": "", "terminal": True}
+        except (OSError, KeyError, TypeError):
+            continue  # half written, or gone in this moment
+    return out
+
+
 def job_info():
     """{lane: {"kind", "title", "state": running | done | failed | stopped, "card": it needs the card for itself, "seconds", "last", "done", "total", "unit", "left": minutes}} for "status" and the page"""
     out = {}
@@ -229,7 +268,7 @@ def job_info():
         elif job["watch"]:
             info.update(done=round(sum(map(on_disk, job["watch"])) / 1e9, 3), total=round(job["total"] / 1e9, 3), unit="GB", left=None)
         out[lane] = info
-    return out
+    return dict(out, **terminal_info())
 
 
 def job_words(info):
