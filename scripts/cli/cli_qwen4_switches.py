@@ -71,6 +71,8 @@ READING = [
     head("h-read", "Reading prompts"),
     auto("STRATA_PF_LEND", "Prompts borrow the experts' room", "Reads 2,048 instead of 512 tokens at once. Automatic: on where the chat memory is in the RAM. " + KEPT, also=("STRATA_PF_PARK_MB=0",)),
     own("STRATA_PF_WAVE", "Layer by layer", "A long prompt goes through one layer after the other. Only with growing prompt pieces. In single tries on an RTX 2060 a long prompt was read faster, and writing was about the same or slower."),
+    own("STRATA_PF_HC", "Prompts: fewer kernel starts", "One instead of four before every half layer. Same bits. " + NEVER),
+    own("STRATA_PLE_RAW", "Prompts: the card unpacks the n-gram rows", "1,408 instead of 8,192 bytes a word go to it. Same bits. " + NEVER),
     own("STRATA_TURING_I8", "8-bit prompts on tensor cores", "RTX 2060 only. Rounds as on an RTX 30. " + TRIED),
     own("STRATA_QSA_TC", "Search the window on tensor cores", "RTX 2060 only, in long chats. Rounds a little differently. " + NEVER),
     auto("STRATA_READ_AHEAD", "Read again while nobody waits", "Where earlier thinking leaves a chat, the rest is read right behind the answer. Automatic: on. " + NEVER),
@@ -82,6 +84,8 @@ WRITING = [
     number("STRATA_CACHE_DRAFT", "Guesses without the draft head", "The model guesses with the experts on the card alone, 1 to 8 words. One card only. " + TRIED, r"[1-8]", "2", "words"),
     own("STRATA_ROWS_IQ3", "Read several expert rows at once", "2 to 4 rows of an IQ3 expert, same bits. " + NEVER),
     own("STRATA_MOE_SWIGLU", "Two expert steps in one kernel start", "Gate, up and SwiGLU of IQ2, IQ3 and IQ4_XS experts, same bits. " + NEVER),
+    number("STRATA_ROWS_DENSE", "Read several rows at once everywhere", "As above for all other weights: 1 = 4 rows, 2 with guesses; 2 = never more than 2; 4 = always 4. Same bits. " + NEVER, r"[124]", "1"),
+    own("STRATA_HC_BF16", "Fewer kernel starts, BF16 files", "For the GSQ-RCO files only, with Fewer kernel starts on. Same bits. " + NEVER),
     own("STRATA_SWAP_DEFER", "Move experts beside the next word", "Experts change places while the next word is computed. " + TRIED),
 ]
 MEMORY = [

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The kernels of patches/rustingstrata (06 to 09, 54) without a card: compiled with g++ and run thread by thread on a stand-in for CUDA.
+"""The kernels of patches/rustingstrata (06 to 09, 54, 56 to 58) without a card: compiled with g++ and run thread by thread on a stand-in for CUDA.
 It finds wrong results and data races between the lanes of a warp; it says nothing about speed. Needs g++ and an x86 CPU with AVX2."""
 import os
 import re
@@ -18,8 +18,8 @@ TABLES = (("unsigned long long", "iq2xs_grid"), ("unsigned long long", "iq2xxs_g
           ("unsigned int", "iq3xxs_grid"), ("unsigned int", "iq3s_grid"), ("unsigned char", "ksigns_iq2xs"), ("signed char", "kvalues_iq4nl"))
 
 
-def read(path):
-    with open(path) as f:
+def read(path, how="r"):
+    with open(path, how) as f:
         return f.read()
 
 
@@ -65,19 +65,24 @@ def main():
         with open(d + "/all.h", "w") as f:
             f.write(prepare(ROOT + "/third_party/rustingstrata"))
         builds = [subprocess.Popen([cxx, "-std=c++20", "-O1", "-march=native", "-w", "-fpermissive", "-I" + d, "-I" + HERE, HERE + "/kernels.cpp", "-o", d + "/" + name, *flags])
-                  for name, flags in (("rtx20", []), ("gtx16", ["-DDP4A"]), ("top2", ["-DDP4A", "-DSTRATA_ROUTE_TOP=2", "-DSTRATA_ROWS_IQ3=1"]))]
+                  for name, flags in (("rtx20", []), ("gtx16", ["-DDP4A"]), ("top2", ["-DDP4A", "-DSTRATA_ROUTE_TOP=2", "-DSTRATA_ROWS_IQ3=1"]),
+                                    # 56 to 58: rows read together, as an RTX 20 and as a GTX 16; the first one with the fused stream kernels
+                                    ("rows1", ["-DSTRATA_ROWS_DENSE=1", "-DSTRATA_HC_FUSE=1", "-DSTRATA_HC_BF16=1", "-DSTRATA_PF_HC=1"]),
+                                    ("rows2", ["-DDP4A", "-DSTRATA_ROWS_DENSE=2"]), ("rows4", ["-DSTRATA_ROWS_DENSE=4", "-DSTRATA_HC_FUSE=1"]))]
         failed = any([b.wait() for b in builds])
         print("%s compiled with g++" % ("FAIL" if failed else "ok  "))
         if failed:
             return 1
-        for name in ("rtx20", "gtx16", "top2"):  # top2: STRATA_ROUTE_NEAR=F,2, the two strongest experts stay the model's choice; and STRATA_ROWS_IQ3=1
+        for name in ("rtx20", "gtx16", "top2", "rows1", "rows2", "rows4"):  # top2: STRATA_ROUTE_NEAR=F,2, the two strongest experts stay the model's choice; and STRATA_ROWS_IQ3=1
             r = subprocess.run([d + "/" + name, d + "/%s.bin" % name], capture_output=True, text=True)
             print("%s %s:\n%s" % ("FAIL" if r.returncode else "ok  ", name, "".join("       %s\n" % x for x in r.stdout.splitlines())), end="")
             failed |= r.returncode != 0
         with open(d + "/rtx20.bin", "rb") as a, open(d + "/gtx16.bin", "rb") as b:
             same = a.read() == b.read()
         print("%s prompts: int8 tensor cores (RTX 20) and dp4a (GTX 16) give the same bits" % ("ok  " if same else "FAIL"))
-    return int(failed or not same)
+        rows = {read(d + "/%s.bin.rows" % name, "rb") for name in ("rtx20", "gtx16", "rows1", "rows2", "rows4")}
+        print("%s STRATA_ROWS_DENSE=1, 2 and 4 give the bits of row by row" % ("ok  " if len(rows) == 1 else "FAIL"))
+    return int(failed or not same or len(rows) != 1)
 
 
 if __name__ == "__main__":

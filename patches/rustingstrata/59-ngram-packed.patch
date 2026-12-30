@@ -1,0 +1,112 @@
+bun-engine: STRATA_PLE_RAW=1, NVIDIA, prompts: the n-gram rows go to the card as the file has them and are unpacked there.
+
+1.9.1 unpacks the 16 rows of every token on the CPU and copies 8,192 bytes a token; packed (Q5_0) they are 1,408. The card
+unpacks them with 1.9.1's own dequant_* kernel. Not with --rpc, several cards, pictures or layer by layer reading (patch 20): there
+others need the rows as floats. The same bits. The counterpart of Strata's PLE_COMPACT (MIT licence).
+An estimate: 0.1 to 0.3 % of a prompt's time, more where the CPU is busy. Off without the switch.
+The idea is Strata's where named; the code is ours, on RustingStrata's functions. Speed: not measured, on no card.
+Checked: the same logits and replies on the stand-in for the card (tests/standin_cuda), whose model has a filled n-gram table.
+For RustingStrata 1.9.1 by Vasyl Trefilov (RustingStrata License 1.0: LICENSE-RustingStrata, next to this patch; the patch is
+under the same licence).
+
+diff --git a/src/backend.rs b/src/backend.rs
+index f51567f..0a7dff5 100644
+--- a/src/backend.rs
++++ b/src/backend.rs
+@@ -1109,6 +1109,8 @@ pub trait Backend: Send {
+     /// the GEMM of `down` takes int8 rows, those rows, in one launch. `Some(true)`: the next GEMM with `SAME_X` on `xn` has its rows.
+     /// `None`: nothing was run.
+     fn hc_write_norm_gemm(&self, _r: u64, _out: u64, _inj: u64, _w: u64, _xn: u64, _down: &GpuTensor, _n: usize, _hc: usize, _nt: usize, _clear: bool, _eps: f32) -> anyhow::Result<Option<bool>> { Ok(None) }
++    /// bun-engine (`STRATA_PLE_RAW`): `dequant` of `rows` rows of `ty` that lie at `w` on the card. False: not here, nothing was run.
++    fn dequant_at(&self, _ty: GgmlType, _cols: usize, _scale: f32, _w: u64, _rows: usize, _out: u64) -> anyhow::Result<bool> { Ok(false) }
+     /// bun-engine: whether `hc_write_norm_gemm` does something, so that a prompt may leave its last write to it.
+     fn hc_gemm_fuse(&self) -> bool { false }
+     /// Whether `rms_norm_streams` and `hc_write_norm` write `xq` inside their own launch and `gemvq2_silu` reads it:
+diff --git a/src/cuda/mod.rs b/src/cuda/mod.rs
+index 956e31b..97f21a8 100644
+--- a/src/cuda/mod.rs
++++ b/src/cuda/mod.rs
+@@ -3139,6 +3139,11 @@ impl Backend for Gpu {
+         Ok(())
+     }
+ 
++    fn dequant_at(&self, ty: GgmlType, cols: usize, scale: f32, w: u64, rows: usize, out: u64) -> anyhow::Result<bool> {
++        launch!(self, &kname("dequant", ty), cfg((rows as u32, 1), 32, 0), w, out, Self::gemv_cols("dequant", ty, cols)?.0, scale);
++        Ok(true)
++    }
++
+     fn hc_gemm_fuse(&self) -> bool { self.pf_hc.is_some() }
+ 
+     fn hc_write_norm_gemm(&self, r: u64, out: u64, inj: u64, w: u64, xn: u64, down: &GpuTensor, n: usize, hc: usize, nt: usize, clear: bool, eps: f32) -> anyhow::Result<Option<bool>> {
+diff --git a/src/gpu_model/prefill.rs b/src/gpu_model/prefill.rs
+index 15d3f13..1a4e846 100644
+--- a/src/gpu_model/prefill.rs
++++ b/src/gpu_model/prefill.rs
+@@ -1121,12 +1121,19 @@ impl GpuModel<'_> {
+         let anon = pre.as_ref().map(|_| self.m.w.g.anon_spans()).unwrap_or_default();
+         let tl1 = std::time::Instant::now();
+         let mut owned: (Vec<f32>, Vec<f32>);
++        // bun-engine: STRATA_PLE_RAW=1, NVIDIA: the n-gram rows go to the card as the file has them (22 bytes for 32 values with Q5_0
++        // instead of 128) and are unpacked there. Not where another part or another machine needs them as floats.
++        static RAW: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| std::env::var_os("STRATA_PLE_RAW").is_some_and(|v| v == "1"));
++        let mut raw = Vec::new();
+         let (emb, pe): (&[f32], &[f32]) = match input {
+             Some(v) => v,
+             None if wave.as_ref().is_some_and(|w| w.il > 0) => (&[], &[]),
+             None => {
+                 // bun-engine: with workers the rows come from them, and they may be there already (`rpc_feed`).
+-                let (e, pe) = if self.rpc.is_empty() {
++                let (e, pe) = if *RAW && self.rpc.is_empty() && self.next.is_none() && wave.is_none() && self.ple_ring.is_some() && self.gpu.name() == "cuda" {
++                    raw = self.m.ple_batch_raw(&mut self.ple_prev, toks);
++                    (self.embed_rows(toks, true), Vec::new())
++                } else if self.rpc.is_empty() {
+                     let pe = if self.ple_ring.is_some() { self.m.ple_batch(&mut self.ple_prev, toks) } else { Vec::new() };
+                     (self.embed_rows(toks, true), pe)
+                 } else {
+@@ -1150,6 +1157,13 @@ impl GpuModel<'_> {
+         if !emb.is_empty() { g.put(emb, &pf.slab, x0)?; }
+         if let Some(w) = wave.as_ref().filter(|w| self.layers.get(w.il).is_some_and(|l| l.ple.is_some())) { g.put(&w.st.pe[w.i], &pf.slab, pf.lay.emb)?; }
+         if !pe.is_empty() { g.put(pe, &pf.slab, pf.lay.emb)?; }
++        if !raw.is_empty() {
++            // Beside the rows' own place: `xn`, which nothing uses before the first layer reads the streams.
++            let table = self.m.w.get("per_layer_token_embd.weight")?;
++            g.put(&raw, &pf.slab, 4 * pf.lay.xn)?;
++            let (from, to) = (pf.slab.addr() + 4 * pf.lay.xn as u64, pf.slab.addr() + 4 * pf.lay.emb as u64);
++            anyhow::ensure!(g.dequant_at(table.ty, table.cols, table.scale, from, raw.len() / table.row_bytes(), to)?, "STRATA_PLE_RAW: not on this card");
++        }
+         g.put(&[self.kv_row(self.pos) as i32, 0], &self.step_buf, 0)?;
+         g.put(&[self.pos as i32 + self.rope_offset, 0], &self.rope_buf, 0)?;
+         let mut step = self.step_buf.addr();
+diff --git a/src/model.rs b/src/model.rs
+index 1aa3548..97bf647 100644
+--- a/src/model.rs
++++ b/src/model.rs
+@@ -1101,6 +1101,28 @@ impl<'a> Model<'a> {
+         pe
+     }
+ 
++    /// bun-engine (`STRATA_PLE_RAW`): `ple_batch` without unpacking: the rows as the file has them, one after the other.
++    pub(crate) fn ple_batch_raw(&self, prev: &mut [i64; 2], tokens: &[u32]) -> Vec<u8> {
++        use rayon::prelude::*;
++        let rows: Vec<u64> = tokens.iter().flat_map(|&t| self.ple_rows(prev, t)).collect();
++        let table = self.w.get("per_layer_token_embd.weight").unwrap();
++        let (rb, group) = (table.row_bytes(), self.cfg.n_embd / self.cfg.n_embd_ple);
++        let direct = self.ple.as_ref().and_then(|p| p.direct.as_ref());
++        let mut raw = vec![0u8; rows.len() * rb];
++        raw.par_chunks_mut(group * rb).zip(rows.par_chunks(group)).for_each(|(o, rs)| {
++            let mut buf = Vec::new();
++            for (&r, e) in rs.iter().zip(o.chunks_exact_mut(rb)) {
++                let mapped = || &table.data[r as usize * rb..(r as usize + 1) * rb];
++                match direct.map(|f| f.read(r as usize, &mut buf)) {
++                    Some(Ok(b)) => e.copy_from_slice(b),
++                    Some(Err(err)) => { crate::say!("PLE row {r}: {err}; read through the map"); e.copy_from_slice(mapped()) }
++                    None => e.copy_from_slice(mapped()),
++                }
++            }
++        });
++        raw
++    }
++
+     /// The mapped pages (address, 4096) of the PLE rows `tokens` read after `prev` (`ple_rows`; `prev` is a copy,
+     /// the caller's is not advanced), for `weights::Prefetch`. Empty without a mapped table: `DirectRows` reads
+     /// past the page cache.

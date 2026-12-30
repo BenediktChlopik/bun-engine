@@ -3,7 +3,7 @@
 **The standard engine since 29 December 2026** for `start qwen`, `start muse`, `start share` and the [pool](pools.md#pool-engines).
 [RustingStrata](https://github.com/RustingStudio/RustingStrata) 1.9.1 (by Vasyl Trefilov, [its own licence](../patches/rustingstrata/LICENSE-RustingStrata)) is
 written in Rust and takes the same model files. On gredo11dev's GTX 1660 (31 GiB of RAM) version 1.9.0 wrote about as fast as Strata with a third of the RAM. **With our patches 01 to 24 it ran on their RTX 2060;
-on a GTX 1660, and with patches 25 to 55, it has not run yet.** [What each patch does](../RUSTING_PATCHES.md) · [what is set by itself](../README.md#at-a-glance)
+on a GTX 1660, and with patches 25 to 59, it has not run yet.** [What each patch does](../RUSTING_PATCHES.md) · [what is set by itself](../README.md#at-a-glance)
 
 | In this section | |
 |---|---|

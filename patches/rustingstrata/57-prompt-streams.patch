@@ -1,0 +1,292 @@
+bun-engine: STRATA_PF_HC=1, NVIDIA, prompts: write the streams, norm them and round them to 8 bits in one launch.
+
+Before each half layer of a prompt 1.9.1 starts hc_write, rms_norm, quant_q8 for the down matrix and quant_q8 again for the inject
+matrix, which reads the same rows. hc_write_norm_q8 does the first three at once and the inject matrix takes the rows that are there.
+The write behind the experts waits for the next layer's norm where nothing looks at the streams in between (no layer by layer
+reading, steering, traces, n-gram block or draft model there). With BF16 stream matrices (the GSQ-RCO files) only the write and the
+norm are joined. The same bits. The counterpart of Strata's PF_FUSE_COMBINE_WRITE and PF_FUSE_INJECT (MIT licence).
+An estimate: 1 to 2 % of a prompt's time. Off without the switch.
+The idea is Strata's where named; the code is ours, on RustingStrata's functions. Speed: not measured, on no card.
+Checked: the kernel against the old three, thread by thread on the CPU (tests/checks/rusting_kernels); compiled by
+NVIDIA's own compiler for an RTX 3060 (sm_86) and a GTX 16 (sm_75), 48 and 64 registers.
+For RustingStrata 1.9.1 by Vasyl Trefilov (RustingStrata License 1.0: LICENSE-RustingStrata, next to this patch; the patch is
+under the same licence).
+
+diff --git a/src/backend.rs b/src/backend.rs
+index 589ac7c..f51567f 100644
+--- a/src/backend.rs
++++ b/src/backend.rs
+@@ -1105,6 +1105,12 @@ pub trait Backend: Send {
+         self.hc_write(r, out, inj, n, hc, nt, clear)?;
+         self.rms_norm_streams(r, w, xn, n, hc, nt, eps, xq)
+     }
++    /// bun-engine (`STRATA_PF_HC`), prompts: `hc_write` of `out` (0: none) into the streams at `r`, `rms_norm_streams` of them into `xn` and, where
++    /// the GEMM of `down` takes int8 rows, those rows, in one launch. `Some(true)`: the next GEMM with `SAME_X` on `xn` has its rows.
++    /// `None`: nothing was run.
++    fn hc_write_norm_gemm(&self, _r: u64, _out: u64, _inj: u64, _w: u64, _xn: u64, _down: &GpuTensor, _n: usize, _hc: usize, _nt: usize, _clear: bool, _eps: f32) -> anyhow::Result<Option<bool>> { Ok(None) }
++    /// bun-engine: whether `hc_write_norm_gemm` does something, so that a prompt may leave its last write to it.
++    fn hc_gemm_fuse(&self) -> bool { false }
+     /// Whether `rms_norm_streams` and `hc_write_norm` write `xq` inside their own launch and `gemvq2_silu` reads it:
+     /// the hyper-connection read then asks the norm for it. `n`: the stream width (n_embd).
+     fn hc_norm_xq(&self, _n: usize) -> bool { false }
+diff --git a/src/cuda/kernels.cu b/src/cuda/kernels.cu
+index 1585cb3..1a73a2a 100644
+--- a/src/cuda/kernels.cu
++++ b/src/cuda/kernels.cu
+@@ -5397,6 +5397,53 @@ extern "C" __global__ void hc_write_norm(float* r, float* out, const float* inj,
+     if (threadIdx.x == 0) cnt[t] = 0;
+ }
+ 
++#if STRATA_PF_HC
++// bun-engine: STRATA_PF_HC=1, prompts: hc_write (plain streams, not where out is null), then rms_norm_streams of what it wrote, and the
++// q8 rows (cols = hc * n) that quant_q8 would make of that, in one launch with the bits of the three. grid = (hc, tokens), block 512,
++// n a multiple of 512 (whole warps hold the 16-blocks). clear and cnt: as in hc_write_norm.
++extern "C" __global__ void hc_write_norm_q8(float* r, float* out, const float* inj, const float* w, float* xn, int n, int hc,
++                                            int clear, float eps, unsigned int* cnt, u8* q8) {
++    int c = blockIdx.x, t = blockIdx.y;
++    float* xr = r + ((size_t)t * hc + c) * n;
++    float* ot = out + (size_t)t * n;
++    if (out) {
++        float gc = 2.0f * sigmoid(inj[t * hc + c] / (float)hc);
++        for (int i = threadIdx.x; i < n; i += blockDim.x) xr[i] += ot[i] * gc;
++        __syncthreads();
++    }
++    w += (size_t)c * n;
++    float* o = xn + ((size_t)t * hc + c) * n;
++    float s = 0.0f;
++    if (threadIdx.x < 256) {
++        int i = threadIdx.x;
++        for (; i + 768 < n; i += 1024) {
++            float a = xr[i], b = xr[i + 256], cc = xr[i + 512], d = xr[i + 768];
++            s += a * a; s += b * b; s += cc * cc; s += d * d;
++        }
++        for (; i < n; i += 256) s += xr[i] * xr[i];
++    }
++    float sc = 1.0f / sqrtf(block_sum(s) / (float)n + eps);
++    u8* qr = q8 + (size_t)t * Q8_ROW(hc * n);
++    for (int i = threadIdx.x * 16; i < n; i += blockDim.x * 16) {
++        float v[16];
++        #pragma unroll
++        for (int j = 0; j < 16; j++) v[j] = xr[i + j] * sc * w[i + j];
++        #pragma unroll
++        for (int j = 0; j < 4; j++) *(float4*)(o + i + 4 * j) = *(const float4*)(v + 4 * j);
++        q8_row16(v, c * n + i, qr, hc * n);
++    }
++    if (!out || !clear) return;
++    __shared__ unsigned int ticket;
++    __threadfence();
++    __syncthreads();
++    if (threadIdx.x == 0) ticket = atomicAdd(cnt + t, 1u);
++    __syncthreads();
++    if (ticket != (unsigned)hc - 1) return;
++    for (int j = threadIdx.x; j < n; j += blockDim.x) ot[j] = 0.0f;
++    if (threadIdx.x == 0) cnt[t] = 0;
++}
++#endif
++
+ // One stream's term of hc_mix for 8 values: a, c += x * sigmoid(g) / hc. hc_mix_q and hc_up_mix_q8_0 both mix through
+ // it, so the two round alike.
+ __device__ __forceinline__ void hc_mix8(float4& a, float4& c, const float* x, const float* g, int hc) {
+diff --git a/src/cuda/mod.rs b/src/cuda/mod.rs
+index 66f434a..c09134a 100644
+--- a/src/cuda/mod.rs
++++ b/src/cuda/mod.rs
+@@ -177,6 +177,8 @@ pub struct Gpu {
+     qsa_tc: bool,
+     /// bun-engine: `STRATA_HC_FUSE=1` (`hc_fuse_asked`): the hyper-connection read in 3 launches instead of 5.
+     hc_fuse: bool,
++    /// bun-engine: `STRATA_PF_HC=1`: the tickets of `hc_write_norm` for a prompt's piece, zeroed: the kernels leave them so.
++    pf_hc: Option<Lazy>,
+     /// bun-engine: scratch of the index search on the whole card (`qsa_sel_*`, `STRATA_QSA_PAR`), zeroed: the kernels leave it so.
+     qsel: Option<CudaSlice<i32>>,
+     /// The kernels were compiled for these independent K and V cache modes; `kv_mode` is the symmetric view
+@@ -944,6 +946,8 @@ const QSEL_ROWS: usize = 8;
+ /// bun-engine: `STRATA_HC_FUSE=1`: what HIP does in a hyper-connection read: the norm also quantizes its output (else every
+ /// block of the first product does), the activation and the mixing run inside the products. Same bits.
+ fn hc_fuse_asked() -> bool { std::env::var_os("STRATA_HC_FUSE").is_some_and(|v| v == "1") }
++/// bun-engine: tokens a prompt's piece may have for `STRATA_PF_HC` (its tickets, 64 KB).
++const PF_HC_ROWS: usize = 16384;
+ /// bun-engine: `STRATA_ROWS_DENSE`: 1, 2 or 4 (kernels.cu); anything else: off.
+ fn rows_dense_asked(v: Option<&str>) -> u32 { v.and_then(|v| v.trim().parse().ok()).filter(|n| [1, 2, 4].contains(n)).unwrap_or(0) }
+ /// `STRATA_QSA_SCORE_CHECK=1` (prefill chunks): on the first 64 rows of each chunk, run `qsa_score` and `qsa_score_s`
+@@ -1087,6 +1091,9 @@ impl Gpu {
+         // bun-engine: STRATA_MOE_SWIGLU=1: an expert's gate, up and SwiGLU in one launch (kernels.cu moe_guq_*).
+         let moe_swiglu = std::env::var_os("STRATA_MOE_SWIGLU").is_some_and(|v| v == "1") && !llama_numerics();
+         let src = if moe_swiglu { format!("#define STRATA_MOE_SWIGLU 1\n{src}") } else { src };
++        // bun-engine: STRATA_PF_HC=1: a prompt writes the streams, norms and rounds them in one launch (kernels.cu hc_write_norm_q8).
++        let pf_hc = std::env::var_os("STRATA_PF_HC").is_some_and(|v| v == "1") && !llama_numerics();
++        let src = if pf_hc { format!("#define STRATA_PF_HC 1\n{src}") } else { src };
+         // bun-engine: STRATA_ROWS_DENSE=1, 2 or 4: rows read together outside the experts too, and in steps with drafts (kernels.cu gemv_rows_qn).
+         let rows_dense = rows_dense_asked(std::env::var("STRATA_ROWS_DENSE").ok().as_deref());
+         let src = if rows_dense > 0 { format!("#define STRATA_ROWS_DENSE {rows_dense}\n{src}") } else { src };
+@@ -1114,6 +1121,7 @@ impl Gpu {
+             "nemo_l2".to_string(), "nemo_scan".to_string(), "nemo_norm".to_string(), "nemo_q8k".to_string(), "nemo_iq".to_string(), "nemo_relu_sqr".to_string(), "minicpm5_moe_route".to_string(), "minicpm5_router_topk".to_string(), "minicpm5_sigmoid_mul".to_string()]).chain(route_near.then(|| "moe_route_near".to_string()))
+             .chain(["hk_reset", "hk_probe", "hk_fill", "hk_drop"].into_iter().filter(|_| block_cache).map(String::from))
+             .chain(hc_fuse.then(|| "hc_up_mix_q8_0".to_string()))
++            .chain(pf_hc.then(|| "hc_write_norm_q8".to_string()))
+             .chain(MOE_GUQ.iter().filter(|_| moe_swiglu).map(|&t| kname("moe_guq", t)))
+             .chain(["qsa_score_tc", "qsa_select_list", "attn_gather_tc"].into_iter().filter(|_| qsa_tc).map(String::from))
+             .chain(["qsa_sel_hist", "qsa_sel_count", "qsa_sel_write"].into_iter().filter(|_| qsa_chain).map(String::from)) {
+@@ -1164,7 +1172,7 @@ impl Gpu {
+         let done = ctx.new_event(wait_policy.event_flags())?;
+         let sms = ctx.attribute(sys::CUdevice_attribute::CU_DEVICE_ATTRIBUTE_MULTIPROCESSOR_COUNT)? as usize;
+         let qsel = if qsa_chain { Some(stream.alloc_zeros::<i32>(QSEL_ROWS * QSEL_ROW)?) } else { None };
+-        let g = Gpu { ctx, side: stream.fork()?, copy: stream.fork()?, in_copy: Default::default(), copy_ev: Default::default(), stream, nb: AtomicUsize::new(usize::MAX), fns, i8_gemm, dp4a_gemm, turing_i8, combine_scales, q8, prefill_input: Default::default(), moe_gate_q8: Default::default(), gd: Default::default(), sk: Default::default(), xh: Default::default(), xk: Default::default(), skc: Default::default(), sms, qsa_tc, hc_fuse, qsel, kv_mode: if kv_k_mode == kv_v_mode { kv_k_mode } else { 10 }, kv_k_mode, kv_v_mode, qsa_policy, qsa_auto_log: Default::default(), flags, int8_mma, turing, pascal, max_smem: max_optin, am, tk_part: Default::default(), tk_out: Default::default(), graphs: Default::default(), graphs_full: Default::default(), capturing: Default::default(), ring, marks: Default::default(), done, wait_policy, lag: Default::default(), fr: Default::default(), cs: Default::default(), mla_part: Default::default(), pinned: Default::default(), margin: AtomicUsize::new(0) };
++        let g = Gpu { pf_hc: pf_hc.then(Default::default), ctx, side: stream.fork()?, copy: stream.fork()?, in_copy: Default::default(), copy_ev: Default::default(), stream, nb: AtomicUsize::new(usize::MAX), fns, i8_gemm, dp4a_gemm, turing_i8, combine_scales, q8, prefill_input: Default::default(), moe_gate_q8: Default::default(), gd: Default::default(), sk: Default::default(), xh: Default::default(), xk: Default::default(), skc: Default::default(), sms, qsa_tc, hc_fuse, qsel, kv_mode: if kv_k_mode == kv_v_mode { kv_k_mode } else { 10 }, kv_k_mode, kv_v_mode, qsa_policy, qsa_auto_log: Default::default(), flags, int8_mma, turing, pascal, max_smem: max_optin, am, tk_part: Default::default(), tk_out: Default::default(), graphs: Default::default(), graphs_full: Default::default(), capturing: Default::default(), ring, marks: Default::default(), done, wait_policy, lag: Default::default(), fr: Default::default(), cs: Default::default(), mla_part: Default::default(), pinned: Default::default(), margin: AtomicUsize::new(0) };
+         LIVE_GPUS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+         Ok(g)
+     }
+@@ -1428,7 +1436,15 @@ impl Gpu {
+         if !(self.int8_mma || self.dp4a_gemm || self.turing_i8) || !self.mmq_on(ty) || !cols.is_multiple_of(128) { return Ok(None); }
+         let key = Some([x, x_stride as u64, n_x as u64, cols as u64]);
+         if q8.1 == key { return Ok(Some(self.ptr(&q8.0))); }
+-        let need = n_x * (cols + cols / 8 + cols / 4);
++        self.q8_room(q8, n_x * (cols + cols / 8 + cols / 4))?;
++        let xq = self.ptr(&q8.0);
++        launch!(self, "quant_q8", cfg((n_x as u32, 1), 256, 0), x, x_stride as i32, xq, cols as i32);
++        q8.1 = key;
++        Ok(Some(xq))
++    }
++
++    /// Room for `need` bytes of quantized rows; what lay there is lost when it grows.
++    fn q8_room(&self, q8: &mut (CudaSlice<u8>, Option<[u64; 4]>), need: usize) -> anyhow::Result<()> {
+         if q8.0.len() < need {
+             // With --vram-margin, the smaller buffer goes back to the stream's pool before the floor check and the
+             // new allocation (which may reuse it in stream order): holding both while growing (a short prompt, then
+@@ -1441,10 +1457,7 @@ impl Gpu {
+             self.check_floor(need)?;  // grows with the prompt: rows x (cols + scales)
+             q8.0 = self.stream.alloc_zeros::<u8>(need)?;
+         }
+-        let xq = self.ptr(&q8.0);
+-        launch!(self, "quant_q8", cfg((n_x as u32, 1), 256, 0), x, x_stride as i32, xq, cols as i32);
+-        q8.1 = key;
+-        Ok(Some(xq))
++        Ok(())
+     }
+ 
+     /// Shared memory for x quantized to int8 plus per-32 scales (quantized weight types only).
+@@ -1864,6 +1877,7 @@ impl Backend for Gpu {
+         let wait_policy = self.wait_policy;
+         let done = self.ctx.new_event(wait_policy.event_flags())?;
+         let g = Gpu {
++            pf_hc: self.pf_hc.as_ref().map(|_| Default::default()),
+             ctx: self.ctx.clone(),
+             side: self.stream.fork()?,
+             copy: self.stream.fork()?,
+@@ -3113,6 +3127,27 @@ impl Backend for Gpu {
+         Ok(())
+     }
+ 
++    fn hc_gemm_fuse(&self) -> bool { self.pf_hc.is_some() }
++
++    fn hc_write_norm_gemm(&self, r: u64, out: u64, inj: u64, w: u64, xn: u64, down: &GpuTensor, n: usize, hc: usize, nt: usize, clear: bool, eps: f32) -> anyhow::Result<Option<bool>> {
++        let Some(cnt) = &self.pf_hc else { return Ok(None) };
++        if nt == 0 || nt > PF_HC_ROWS { return Ok(None); }
++        let cnt = self.lazy(cnt, 4 * PF_HC_ROWS)?;
++        let cols = hc * n;
++        if !self.int8_gemm(down.ty) || down.cols != cols || !cols.is_multiple_of(128) || !n.is_multiple_of(512) {
++            if out == 0 { return Ok(None); }  // only the norm is left, and that is one launch anyway
++            self.hc_write_norm(r, out, inj, w, xn, n, hc, nt, clear, eps, cnt, 0)?;
++            return Ok(Some(false));
++        }
++        let mut q8 = self.q8.lock().unwrap();
++        q8.1 = None;
++        self.q8_room(&mut q8, nt * (cols + cols / 8 + cols / 4))?;
++        launch!(self, "hc_write_norm_q8", cfg((hc as u32, nt as u32), 512, 0), r, out, inj, w, xn, n as i32, hc as i32, clear as i32, eps, cnt, self.ptr(&q8.0));
++        // The key a gemm_dense of `xn` (rows of hc * n) has: these are the rows it would quantize.
++        q8.1 = Some([xn, cols as u64, nt as u64, cols as u64]);
++        Ok(Some(true))
++    }
++
+     // bun-engine: as on HIP. The norm quantizes each stream row of n on its own, so n must be whole blocks of 32.
+     fn hc_norm_xq(&self, n: usize) -> bool { self.hc_fuse && n % 32 == 0 }
+ 
+diff --git a/src/gpu_model.rs b/src/gpu_model.rs
+index 649e2d3..3eed3f3 100644
+--- a/src/gpu_model.rs
++++ b/src/gpu_model.rs
+@@ -6030,7 +6030,12 @@ impl<'a> GpuModel<'a> {
+         // Prefill GEMMs on HIP: the norm also leaves xn quantized for the int8 GEMMs (`down`, then `inj` with SAME_X).
+         let hip_gemm = a.gemm && g.name() == "hip";
+         let mut xq_done = false;
+-        match pre {
++        // bun-engine: STRATA_PF_HC: the write, the norm and the int8 rows of a prompt in one launch.
++        let fused = if a.gemm && hr.inject.is_some() {
++            let (out, clear) = pre.unwrap_or((0, false));
++            g.hc_write_norm_gemm(r, out, a.inj, hr.norm.ptr, a.xn, &hr.down, ne, hc, nt, clear, c.eps)?
++        } else { None };
++        if let Some(q) = fused { xq_done = q; } else { match pre {
+             Some((out, clear)) => {
+                 let cnt = self.hc_cnt.as_ref().filter(|_| nt <= HC_CNT).map_or(0, |b| b.addr());
+                 if hip_gemm && cnt == 0 {
+@@ -6045,13 +6050,13 @@ impl<'a> GpuModel<'a> {
+                 if hip_gemm { xq_done = g.rms_norm_streams_q8(r, hr.norm.ptr, a.xn, ne, hc, nt, c.eps)?; }
+                 if !xq_done { g.rms_norm_streams(r, hr.norm.ptr, a.xn, ne, hc, nt, c.eps, xq)?; }
+             }
+-        }
++        } }
+         let mut silu_done = false;
+         match &hr.inject {
+             Some(inj) if a.gemm => {
+                 g.gemm_dense(&hr.down, nt, a.xn, d, a.lo, c.hc_rank, if xq_done { crate::backend::SAME_X } else { 0 })?;
+                 // a.xn is still the rows `down` quantized: HIP's int8 GEMM keeps them (CUDA's launches stay as they were).
+-                g.gemm_dense(inj, nt, a.xn, d, a.inj, hc, if g.name() == "hip" { crate::backend::SAME_X } else { 0 })?;
++                g.gemm_dense(inj, nt, a.xn, d, a.inj, hc, if g.name() == "hip" || fused.is_some() { crate::backend::SAME_X } else { 0 })?;
+             }
+             Some(inj) if g.gemvq2_silu(&hr.down, inj, a.xn, xq, a.lo, a.inj, 1.0 / hc as f32, nt)? => silu_done = true,
+             Some(inj) => {
+diff --git a/src/gpu_model/prefill.rs b/src/gpu_model/prefill.rs
+index 9d6f20e..15d3f13 100644
+--- a/src/gpu_model/prefill.rs
++++ b/src/gpu_model/prefill.rs
+@@ -1247,6 +1247,13 @@ impl GpuModel<'_> {
+             })?;
+             Ok(marks)
+         };
++        // bun-engine: what the layer before left to be written into the streams (`STRATA_PF_HC`).
++        let mut hc_left: Option<u64> = None;
++        let fill_feat = pf.feat.is_some();
++        #[cfg(feature = "cvec")]
++        let steered = self.cvec.is_some();
++        #[cfg(not(feature = "cvec"))]
++        let steered = false;
+         for (il, ly) in self.layers.iter().enumerate().map(|(i, ly)| (self.first + i, ly)).chain(mtp.map(|mh| (c.n_layer, &mh.layer)))
+             .filter(|(il, _)| only.is_none_or(|o| o == *il)) {
+             if let Some(lp) = self.loops.as_ref().filter(|lp| il < c.n_layer && lp.at(il)) { lp.before(&**g, il, x, l.kept.map(at), t)?; }
+@@ -1359,7 +1366,7 @@ impl GpuModel<'_> {
+             } else {
+                 match (&ly.attn_norm, &ly.hc) {
+                     (Some(an), _) => g.rms_norm(x, ne, an.ptr, h, ne, ne, t, eps)?,
+-                    (None, Some(hr)) => self.hc_read(&hr[0], x, t, &ha, None)?,
++                    (None, Some(hr)) => self.hc_read(&hr[0], x, t, &ha, hc_left.take().map(|out| (out, true)))?,
+                     _ => unreachable!(),
+                 }
+             }
+@@ -1575,8 +1582,12 @@ impl GpuModel<'_> {
+                 match (&ly.post_norm, &ly.hc) {
+                     (Some(pn), _) => g.rms_norm(x, ne, pn.ptr, h, ne, ne, t, eps)?,
+                     (None, Some(hr)) => {
+-                        g.hc_write(x, mx, at(l.inj), ne, c.hc_n, t, false)?;
+-                        self.hc_read(&hr[1], x, t, &ha, None)?;
++                        if g.hc_gemm_fuse() {
++                            self.hc_read(&hr[1], x, t, &ha, Some((mx, false)))?;
++                        } else {
++                            g.hc_write(x, mx, at(l.inj), ne, c.hc_n, t, false)?;
++                            self.hc_read(&hr[1], x, t, &ha, None)?;
++                        }
+                     }
+                     _ => unreachable!(),
+                 }
+@@ -1962,7 +1973,11 @@ impl GpuModel<'_> {
+                         }
+                     }
+                     g.moe_combine_seq(fx, at(l.ye), at(l.wts), pf.ints.addr() + 4 * (2 * n * k) as u64, k, sh, sg, ne, t)?;
+-                    if ly.hc.is_some() { g.hc_write(x, fx, at(l.inj), ne, c.hc_n, t, true)?; }
++                    // bun-engine: STRATA_PF_HC: the next layer's read does this write too, where nothing looks at the streams before it.
++                    let left = ly.hc.is_some() && il + 1 < c.n_layer && only.is_none() && rows.is_none() && !trace && !fill_feat && g.hc_gemm_fuse()
++                        && self.loops.is_none() && !steered && pf.dflash_feat.is_none()
++                        && self.layers.get(il + 1 - self.first).is_some_and(|nx| nx.hc.is_some() && nx.ple.is_none() && nx.mhc.is_none() && nx.attn_norm.is_none());
++                    if left { hc_left = Some(fx); } else if ly.hc.is_some() { g.hc_write(x, fx, at(l.inj), ne, c.hc_n, t, true)?; }
+                 }
+             }
+             #[cfg(feature = "cvec")]

@@ -24,6 +24,10 @@ OURS = [("SSD: a reader outside the pinned CPU threads (patch 04)", {"STRATA_CPU
         ("experts: what is needed most counted per token, not per change (patch 49)", {"STRATA_ADAPT_TOKENS": "1"}),
         ("experts: 2 to 4 rows of an IQ3 expert read together (patch 53)", {"STRATA_ROWS_IQ3": "1"}),
         ("experts: gate, up and SwiGLU in one kernel start (patch 54)", {"STRATA_MOE_SWIGLU": "1"}),
+        ("weights: 2 to 4 rows read together outside the experts too (patch 56)", {"STRATA_ROWS_DENSE": "1"}),
+        ("weights: the same, never more than 2 rows (patch 56)", {"STRATA_ROWS_DENSE": "2"}),
+        ("weights: the same, 4 rows with drafts as well (patch 56)", {"STRATA_ROWS_DENSE": "4"}),
+        ("streams: read in fewer starts, files with BF16 stream matrices (patch 58)", {"STRATA_HC_BF16": "1"}),
         ("experts: change places beside the next token (patch 11)", {"STRATA_SWAP_DEFER": "1"})]
 # "rusting run" sets these on a small card: tried without where they are on, with them where they are not. (label, name, on, off, why off is only told)
 SET = [("the experts' rows fetched ahead (patch 12)", "STRATA_ROW_PF", "1568", "0", ""),
@@ -50,7 +54,9 @@ NOT_OWN = {"STRATA_CACHE_DRAFT": None, SKIP: None}  # another way to draft takes
 BLOCKS = [("window in RAM: %s MB of it on the card (patch 09)" % n, {"STRATA_KV_BLOCK_CACHE": n}) for n in ("85", "43", "170")]
 # The other settings of the engine that can change the speed on an NVIDIA card with this model; the standard tune tries every one. What is left
 # out, and why, is in LEFT_OUT (tests/checks/rusting_check.py compares both with the engine's source).
-PROMPTS = [("prompts: experts placed freely after each", {"STRATA_PREFILL_PROTECT": "0"}),
+PROMPTS = [("prompts: streams written, normed and rounded in one kernel start (patch 57)", {"STRATA_PF_HC": "1"}),
+           ("prompts: the n-gram rows unpacked by the card (patch 59)", {"STRATA_PLE_RAW": "1"}),
+           ("prompts: experts placed freely after each", {"STRATA_PREFILL_PROTECT": "0"}),
            ("prompts: experts placed after every second piece", {"STRATA_PF_ADAPT": "2"}),
            ("prompts: 96 experts copied ahead of each layer", {"STRATA_STAGE_EARLY": "96"}),
            ("prompts: 192 experts copied ahead, fewer for short ones", {"STRATA_STAGE_EARLY": "192", "STRATA_STAGE_EARLY_SCALE": "1"}),

@@ -97,7 +97,23 @@ What slows a prompt changes with its length. In pieces of 512 tokens 78-82 % of 
   | a set of kernels for RTX 30 | +10 % together, most of them 0 to 3 % each | mostly not taken: they hang on Strata's own data layout. `STRATA_HC_FUSE` (patch 30) goes the same way as one, and **new, patch 53** (`STRATA_ROWS_IQ3=1`, off): rows of an IQ3 expert read together, as Strata reads several rows at once; **patch 54** (`STRATA_MOE_SWIGLU=1`, off): gate, up and SwiGLU of an expert in one kernel start, after `STRATA_GU_SWIGLU`. `STRATA_ATTN_DAILY` (+3.2 % there behind 30K tokens) has no counterpart to take over: it reads two cells a step, RustingStrata's attention four, and adds up the heads in the same bundled way |
   | our three Strata patches for RTX 30 (01 to 03) | none measured on an RTX 3060 | not taken: 01 does nothing for 3-bit files, 03 was only measured on an RTX 3090 |
 
-  **Nothing of this is measured in RustingStrata,** and patches 40, 53 and 54 never ran on a card. One draft stays the default until somebody has measured it.
+  <a id="strata-switches"></a>**Strata's RTX 30 switches one by one** (30 December):
+
+  | in Strata | in RustingStrata |
+  |---|---|
+  | `GU_SWIGLU`; several expert rows a warp | patches 54 and 53 |
+  | `Q8_HOIST`, `Q80_ROWS1`, `Q8_V70`, `B6_MMVQ_ROWS` outside the experts | **new, patch 56** |
+  | `PF_FUSE_COMBINE_WRITE`, `PF_FUSE_INJECT` | **new, patch 57** |
+  | `HC_UPMIX`, `LFUSE`, `QFUSE`, `GR_UP75`, `HC_Q8_UP32` | patch 30 for Q8_0 (UD-IQ3_XXS), **new, patch 58** for BF16 (GSQ-RCO) |
+  | `PLE_COMPACT`, `PLE_COPY_STREAM` | **new, patch 59** |
+  | `ADAPT_LAG`, `CPU_IQ_ALL_EXACT1`, `SPEC_COST`, `--spec-min-p`, `ROUTE_PRIOR`, `RAM_ADAPT`, `QSA_ROWS` | patches 11, 12, 01, 40, 08, 49 with 51, 30 |
+  | `ROUTE_TAIL_SKIP`, `PREFILL_CPU_SHARE` | its own `--tail-skip` and `--prefill-cpu` |
+  | `I8_MMA`, `PF_FUSED_KQ`, `KQP_CUDA`, `DEQUANT_WIDE`, `DQ_FAST`; `ATTN_DAILY`, `ATTN_PF`, `QSA_SPLIT_ATTN`; `SIDE_MIXER`, `EXCHANGE_ROTATE` | nothing to do: prompts are multiplied in 8 bits without unpacking, attention reads 4 cells at once, side streams are there, nothing is copied back |
+  | `PF_FUSED_SM40`, `MMVQ_IL_86Q`, `UC_SWZ`, `HC_BF16TC`, `VHEAD_BITPLANE` | not for a 3060: for bigger cards or other weights |
+  | `HC_REQ8`, `EXPDEC` | not taken: slower on a 3060 (`HC_REQ8`) or with drafts (`EXPDEC`) |
+  | `EMB_REUSE_ACCOUNT` | counts memory in Strata's own planner |
+
+  **Nothing of this is measured in RustingStrata,** and patches 40, 53, 54 and 56 to 59 never ran on a card. One draft stays the default until somebody has measured it.
 - **Test drafts at your usual temperature.** Those runs always took the most likely word, and then more drafts are right.
 - **Room on the card.** 256 instead of 512 MB kept free took a GTX 1660 SUPER from 50.1 to 54.1 tok/s ([#656](https://github.com/RustingStudio/RustingStrata/issues/656)); `rusting tune` tries it. A desktop on the card takes 0.3 to 1 GB, room for 220 to 720 experts: use another output for the monitor, or no desktop.
 - **Code.** An engine that stops drafting when it is unsure wrote 119 instead of 69 tok/s on an RTX 3060, and 93 instead of 72 in chats ([field reports](https://github.com/iamwavecut/ninfer-all/blob/master/docs/performance/field-reports.md)). `--specfit` does the same here. Nobody has run it.

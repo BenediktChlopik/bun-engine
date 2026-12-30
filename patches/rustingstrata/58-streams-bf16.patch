@@ -1,0 +1,155 @@
+bun-engine: STRATA_HC_BF16=1 (with STRATA_HC_FUSE=1 of patch 30), NVIDIA: the fused stream read for files with BF16 stream matrices.
+
+Patch 30 joins the up matrix, the mix of the streams and the rounding only where these matrices are Q8_0, as in UD-IQ3_XXS. The
+GSQ-RCO files have them in BF16. hc_up_mix_bf16 does the same for them, and in a step with 2 to 4 tokens (drafts) the down matrix
+applies its silu while it stores. The same bits. Does nothing for a file with Q8_0. After Strata's HC_UPMIX and LFUSE (MIT licence).
+Off without the switch.
+The idea is Strata's where named; the code is ours, on RustingStrata's functions. Speed: not measured, on no card.
+Checked: both kernels against the old ones, thread by thread on the CPU (tests/checks/rusting_kernels); compiled by
+NVIDIA's own compiler for an RTX 3060 (sm_86) and a GTX 16 (sm_75), 56 registers.
+For RustingStrata 1.9.1 by Vasyl Trefilov (RustingStrata License 1.0: LICENSE-RustingStrata, next to this patch; the patch is
+under the same licence).
+
+diff --git a/src/cuda/kernels.cu b/src/cuda/kernels.cu
+index 1a73a2a..2476ed2 100644
+--- a/src/cuda/kernels.cu
++++ b/src/cuda/kernels.cu
+@@ -1390,6 +1390,11 @@ QTYPES(DEF_DEQUANT)
+ #define GEMV_ACT_PARAM
+ #define GEMV_ACT 0.0f
+ #endif
++// bun-engine: STRATA_HC_BF16=1 (with STRATA_HC_FUSE), files whose hyper-connection matrices are BF16: hc_up_mix_bf16, and the silu of
++// `down` in its store with several tokens too.
++#ifndef STRATA_HC_BF16
++#define STRATA_HC_BF16 0
++#endif
+ // Float types and the trellis types (their codebook is float) read x directly.
+ #define DEF_FGEMV(T, NAME, SBB) DEF_FGEMV_(T, NAME, SBB, false) DEF_FGEMV_(T, NAME##_p, SBB, true)
+ // The trellis types (is_tq) load the shared codebook, then each warp takes rpw rows (tq_rows; Gpu::gemv_cfg).
+@@ -1452,6 +1457,10 @@ QTYPES(DEF_DEQUANT)
+         int row = (blockIdx.x * blockDim.x + threadIdx.x) >> 5;                                                 \
+         float sc = blockIdx.z ? sc2 : sc1;                                                                      \
+         w += blockIdx.z * w2; y = (float*)((char*)y + blockIdx.z * y2); if (blockIdx.z) rows = ys = rows2;      \
++        bool silu_out = false;                                                                                  \
++        if constexpr (T == 30 && STRATA_HC_BF16) { /* hc_silu in the store of the first matrix, as gemv_ does */ \
++            float hs = GEMV_ACT; if (hs != 0.0f) { silu_out = true; sc = hs; }                                  \
++        }                                                                                                       \
+         if constexpr (is_tq<T>()) {                                                                             \
+             tq_rows_lut(rpw);                                                                                   \
+             int r0 = blockIdx.x * blockDim.x / 32 * max(rpw, 1);                                                \
+@@ -1463,10 +1472,10 @@ QTYPES(DEF_DEQUANT)
+         }                                                                                                       \
+         if (row >= rows) return;                                                                                \
+         const u8* wr = w + row * ROWB(cols, SBB);                                                             \
+-        if (nt == 2) gemv_row<T, SBB, P, 2>(wr, x, y, row, cols, xs, ys, sc);                                   \
+-        else if (nt == 3) gemv_row<T, SBB, P, 3>(wr, x, y, row, cols, xs, ys, sc);                              \
+-        else if (nt == 4) gemv_row<T, SBB, P, 4>(wr, x, y, row, cols, xs, ys, sc);                              \
+-        else gemv_row<T, SBB, P, 1>(wr, x, y, row, cols, xs, ys, sc);                                           \
++        if (nt == 2) gemv_row<T, SBB, P, 2>(wr, x, y, row, cols, xs, ys, sc, 1, 0, silu_out);                                   \
++        else if (nt == 3) gemv_row<T, SBB, P, 3>(wr, x, y, row, cols, xs, ys, sc, 1, 0, silu_out);                              \
++        else if (nt == 4) gemv_row<T, SBB, P, 4>(wr, x, y, row, cols, xs, ys, sc, 1, 0, silu_out);                              \
++        else gemv_row<T, SBB, P, 1>(wr, x, y, row, cols, xs, ys, sc, 1, 0, silu_out);                                           \
+     }
+ FTYPES(DEF_FGEMV)
+ 
+@@ -5505,6 +5514,29 @@ extern "C" __global__ void hc_up_mix_q8_0(const u8* w, const float* lo, int cols
+ }
+ #endif
+ 
++#if STRATA_HC_BF16
++// bun-engine: hc_up_mix_q8_0 for a BF16 `up`: the rows are gemv_bf16's (one warp a row, x read as floats), the mix and the int8 copy
++// hc_mix_q's, so the bits are those of the two. grid = (n / 32, tokens). Shared memory: hc * 32 floats. cols % 256 == 0, n % 32 == 0.
++extern "C" __global__ void hc_up_mix_bf16(const u8* w, const float* lo, int cols, float sc, const float* xn, float* out,
++                                          int n, int hc, signed char* xq, int nt) {
++    extern __shared__ __align__(16) float sg[];
++    int t = blockIdx.y, i0 = blockIdx.x * 32, nw = blockDim.x >> 5;
++    size_t rb = ROWB(cols, 512);
++    for (int k = 0; k < hc; k++)
++        for (int row = threadIdx.x >> 5; row < 32; row += nw)
++            gemv_row<30, 512, false>(w + ((size_t)k * n + i0 + row) * rb, lo + (size_t)t * cols, sg + k * 32, row, cols, 0, 0, sc);
++    __syncthreads();
++    if (threadIdx.x >= 4) return;
++    int i = i0 + threadIdx.x * 8;
++    size_t b = (size_t)t * hc * n + i;
++    float4 a = make_float4(0.0f, 0.0f, 0.0f, 0.0f), c = a;
++    for (int k = 0; k < hc; k++) hc_mix8(a, c, xn + b + (size_t)k * n, sg + k * 32 + threadIdx.x * 8, hc);
++    float* o = out + (size_t)t * n + i;
++    *(float4*)o = a; *(float4*)(o + 4) = c;
++    quant8(a, c, i, xq + (size_t)t * n, (float*)(xq + (size_t)nt * n) + t * (n / 32), 0xFu);
++}
++#endif
++
+ // grid.y = tokens: stream c of r[t] += out[t] * 2 sigmoid(inj[t][c] / hc); clear: out[t] = 0 afterwards (or mHC enter/merge/leave when hc & 0x100).
+ extern "C" __global__ void hc_write(float* r, float* out, const float* inj, int n, int hc, int clear) {
+     int i = blockIdx.x * blockDim.x + threadIdx.x, t = blockIdx.y;
+diff --git a/src/cuda/mod.rs b/src/cuda/mod.rs
+index c09134a..956e31b 100644
+--- a/src/cuda/mod.rs
++++ b/src/cuda/mod.rs
+@@ -177,6 +177,8 @@ pub struct Gpu {
+     qsa_tc: bool,
+     /// bun-engine: `STRATA_HC_FUSE=1` (`hc_fuse_asked`): the hyper-connection read in 3 launches instead of 5.
+     hc_fuse: bool,
++    /// bun-engine: `STRATA_HC_BF16=1`: `hc_fuse` for BF16 matrices as well.
++    hc_bf16: bool,
+     /// bun-engine: `STRATA_PF_HC=1`: the tickets of `hc_write_norm` for a prompt's piece, zeroed: the kernels leave them so.
+     pf_hc: Option<Lazy>,
+     /// bun-engine: scratch of the index search on the whole card (`qsa_sel_*`, `STRATA_QSA_PAR`), zeroed: the kernels leave it so.
+@@ -1091,6 +1093,9 @@ impl Gpu {
+         // bun-engine: STRATA_MOE_SWIGLU=1: an expert's gate, up and SwiGLU in one launch (kernels.cu moe_guq_*).
+         let moe_swiglu = std::env::var_os("STRATA_MOE_SWIGLU").is_some_and(|v| v == "1") && !llama_numerics();
+         let src = if moe_swiglu { format!("#define STRATA_MOE_SWIGLU 1\n{src}") } else { src };
++        // bun-engine: STRATA_HC_BF16=1, only with STRATA_HC_FUSE: the same for files whose hyper-connection matrices are BF16.
++        let hc_bf16 = hc_fuse && std::env::var_os("STRATA_HC_BF16").is_some_and(|v| v == "1");
++        let src = if hc_bf16 { format!("#define STRATA_HC_BF16 1\n{src}") } else { src };
+         // bun-engine: STRATA_PF_HC=1: a prompt writes the streams, norms and rounds them in one launch (kernels.cu hc_write_norm_q8).
+         let pf_hc = std::env::var_os("STRATA_PF_HC").is_some_and(|v| v == "1") && !llama_numerics();
+         let src = if pf_hc { format!("#define STRATA_PF_HC 1\n{src}") } else { src };
+@@ -1121,6 +1126,7 @@ impl Gpu {
+             "nemo_l2".to_string(), "nemo_scan".to_string(), "nemo_norm".to_string(), "nemo_q8k".to_string(), "nemo_iq".to_string(), "nemo_relu_sqr".to_string(), "minicpm5_moe_route".to_string(), "minicpm5_router_topk".to_string(), "minicpm5_sigmoid_mul".to_string()]).chain(route_near.then(|| "moe_route_near".to_string()))
+             .chain(["hk_reset", "hk_probe", "hk_fill", "hk_drop"].into_iter().filter(|_| block_cache).map(String::from))
+             .chain(hc_fuse.then(|| "hc_up_mix_q8_0".to_string()))
++            .chain(hc_bf16.then(|| "hc_up_mix_bf16".to_string()))
+             .chain(pf_hc.then(|| "hc_write_norm_q8".to_string()))
+             .chain(MOE_GUQ.iter().filter(|_| moe_swiglu).map(|&t| kname("moe_guq", t)))
+             .chain(["qsa_score_tc", "qsa_select_list", "attn_gather_tc"].into_iter().filter(|_| qsa_tc).map(String::from))
+@@ -1172,7 +1178,7 @@ impl Gpu {
+         let done = ctx.new_event(wait_policy.event_flags())?;
+         let sms = ctx.attribute(sys::CUdevice_attribute::CU_DEVICE_ATTRIBUTE_MULTIPROCESSOR_COUNT)? as usize;
+         let qsel = if qsa_chain { Some(stream.alloc_zeros::<i32>(QSEL_ROWS * QSEL_ROW)?) } else { None };
+-        let g = Gpu { pf_hc: pf_hc.then(Default::default), ctx, side: stream.fork()?, copy: stream.fork()?, in_copy: Default::default(), copy_ev: Default::default(), stream, nb: AtomicUsize::new(usize::MAX), fns, i8_gemm, dp4a_gemm, turing_i8, combine_scales, q8, prefill_input: Default::default(), moe_gate_q8: Default::default(), gd: Default::default(), sk: Default::default(), xh: Default::default(), xk: Default::default(), skc: Default::default(), sms, qsa_tc, hc_fuse, qsel, kv_mode: if kv_k_mode == kv_v_mode { kv_k_mode } else { 10 }, kv_k_mode, kv_v_mode, qsa_policy, qsa_auto_log: Default::default(), flags, int8_mma, turing, pascal, max_smem: max_optin, am, tk_part: Default::default(), tk_out: Default::default(), graphs: Default::default(), graphs_full: Default::default(), capturing: Default::default(), ring, marks: Default::default(), done, wait_policy, lag: Default::default(), fr: Default::default(), cs: Default::default(), mla_part: Default::default(), pinned: Default::default(), margin: AtomicUsize::new(0) };
++        let g = Gpu { hc_bf16, pf_hc: pf_hc.then(Default::default), ctx, side: stream.fork()?, copy: stream.fork()?, in_copy: Default::default(), copy_ev: Default::default(), stream, nb: AtomicUsize::new(usize::MAX), fns, i8_gemm, dp4a_gemm, turing_i8, combine_scales, q8, prefill_input: Default::default(), moe_gate_q8: Default::default(), gd: Default::default(), sk: Default::default(), xh: Default::default(), xk: Default::default(), skc: Default::default(), sms, qsa_tc, hc_fuse, qsel, kv_mode: if kv_k_mode == kv_v_mode { kv_k_mode } else { 10 }, kv_k_mode, kv_v_mode, qsa_policy, qsa_auto_log: Default::default(), flags, int8_mma, turing, pascal, max_smem: max_optin, am, tk_part: Default::default(), tk_out: Default::default(), graphs: Default::default(), graphs_full: Default::default(), capturing: Default::default(), ring, marks: Default::default(), done, wait_policy, lag: Default::default(), fr: Default::default(), cs: Default::default(), mla_part: Default::default(), pinned: Default::default(), margin: AtomicUsize::new(0) };
+         LIVE_GPUS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+         Ok(g)
+     }
+@@ -1877,6 +1883,7 @@ impl Backend for Gpu {
+         let wait_policy = self.wait_policy;
+         let done = self.ctx.new_event(wait_policy.event_flags())?;
+         let g = Gpu {
++            hc_bf16: self.hc_bf16,
+             pf_hc: self.pf_hc.as_ref().map(|_| Default::default()),
+             ctx: self.ctx.clone(),
+             side: self.stream.fork()?,
+@@ -2352,6 +2359,11 @@ impl Backend for Gpu {
+             self.gemvq_pair(a, x, a.cols, xq, ya, a.rows, nt, (b.ptr as i64 - a.ptr as i64, yb as i64 - ya as i64, b.rows as i32, b.scale), 2, sc)?;
+             return Ok(true);
+         }
++        // bun-engine: STRATA_HC_BF16: with 2 to 4 tokens as well (a step with drafts); a scale of 1 as below.
++        if self.hc_bf16 && (2..=4).contains(&nt) && a.ty == GgmlType::BF16 && a.ty == b.ty && a.cols == b.cols && a.rows >= b.rows && a.scale == 1.0 && sc != 0.0 {
++            self.gemvq_pair(a, x, a.cols, 0, ya, a.rows, nt, (b.ptr as i64 - a.ptr as i64, yb as i64 - ya as i64, b.rows as i32, b.scale), 2, sc)?;
++            return Ok(true);
++        }
+         // The fused silu keeps hc_silu's bits only for a matrix of scale 1 (y * 1 * sc == y * sc). One token only.
+         if nt != 1 || !Self::float_ty(a.ty) || a.ty != b.ty || a.cols != b.cols || a.rows < b.rows || a.scale != 1.0 { return Ok(false); }
+         let (ncols, k1) = Self::gemv_cols("gemv", a.ty, a.cols)?;
+@@ -3153,6 +3165,10 @@ impl Backend for Gpu {
+ 
+     fn hc_up_mix_q(&self, up: &GpuTensor, lo: u64, xn: u64, out: u64, n: usize, hc: usize, nt: usize, xq: u64) -> anyhow::Result<bool> {
+         let smem = Self::xq_smem(up.ty, up.cols) + (4 * 32 * hc) as u32;
++        if self.hc_bf16 && up.ty == GgmlType::BF16 && up.cols % 256 == 0 && up.rows == hc * n && n % 32 == 0 && xq != 0 {
++            launch!(self, "hc_up_mix_bf16", cfg(((n / 32) as u32, nt as u32), 256, smem), up.ptr, lo, up.cols as i32, up.scale, xn, out, n as i32, hc as i32, xq, nt as i32);
++            return Ok(true);
++        }
+         if !self.hc_fuse || up.ty != GgmlType::Q8_0 || up.cols % 256 != 0 || up.rows != hc * n || n % 32 != 0 || xq == 0 || smem > 48 << 10 { return Ok(false); }
+         launch!(self, "hc_up_mix_q8_0", cfg(((n / 32) as u32, nt as u32), 256, smem), up.ptr, lo, up.cols as i32, up.scale, xn, out, n as i32, hc as i32, xq, nt as i32);
+         Ok(true)

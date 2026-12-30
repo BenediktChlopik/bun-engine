@@ -1,11 +1,13 @@
 // The kernels of our RustingStrata patches on the CPU (shim.h stands in for CUDA): 06 int8 for an RTX 20, 07 and 08 choosing and combining
-// experts, 09 the cache for a window in RAM, 54 gate, up and SwiGLU of an expert at once. all.h is kernels.cu, prepared by ../rusting_kernels_check.py. Built twice: as an RTX 20
+// experts, 09 the cache for a window in RAM, 54 gate, up and SwiGLU of an expert at once,
+// 56 rows read together, 57 and 58 fewer starts for the streams. all.h is kernels.cu, prepared by ../rusting_kernels_check.py. Built twice: as an RTX 20
 // (m8n8k16 tensor cores, emulated below from NVIDIA's description of "mma") and, with -DDP4A, as a GTX 16 (__dp4a). A third build, with
 // -DSTRATA_ROUTE_TOP=2, is the one of STRATA_ROUTE_NEAR=F,2.
 #include "shim.h"
 #include <algorithm>
 #include <random>
 #include <set>
+#include <string>
 #define __CUDA_ARCH__ 750
 #define STRATA_HIP 0
 #ifdef DP4A
@@ -239,7 +241,104 @@ void expert_swiglu() {
     one("IQ3_XXS", 98, moe_gemv_iq3_xxs, moe_guq_iq3_xxs); one("IQ3_S", 110, moe_gemv_iq3_s, moe_guq_iq3_s); one("IQ4_XS", 136, moe_gemv_iq4_xs, moe_guq_iq4_xs);
 }
 
+#ifdef STRATA_HC_FUSE
+#define ACT0 , 0.0f
+#else
+#define ACT0
+#endif
+// 56: gemv_* and gemvn_* of the types outside the experts, written to a file: every STRATA_ROWS_DENSE must give the same bits
+void dense_rows(const char* path) {
+    rng.seed(5);
+    FILE* out = fopen(path, "wb");
+    const int cols = 512, rows = 64;
+    auto one = [&](int sbb, int per, auto gemv, auto gemvn) {  // per: values a block of sbb bytes holds
+        size_t rb = (size_t)cols / per * sbb; const size_t RB = ROWB(cols, (256 / per * sbb));
+        CHECK(rb == RB, "row bytes %zu %zu", rb, RB);
+        std::vector<u8> w(rb * rows + 64); u8* W = (u8*)(((size_t)w.data() + 15) & ~(size_t)15);
+        for (size_t i = 0; i < rb * rows; i++) W[i] = rng();
+        for (size_t b = 0; b < rb * rows; b += 2) { u16 h; memcpy(&h, W + b, 2); h &= 0xBBFF; memcpy(W + b, &h, 2); }  // whatever is read as a half: finite
+        std::vector<float> x(4 * cols), y(4 * rows * 2, 0.0f); for (auto& v : x) v = 2 * U() - 1;
+        for (unsigned block : {128u, 256u}) for (int rpw : {1, 2, 4}) {
+            unsigned grid = (rows + block / 32 * rpw - 1) / (block / 32 * rpw);
+            launch(grid, 1, block, [&] { gemv(W, x.data(), y.data(), rows, cols, rpw, nullptr, 0, 0, 0, 1.0f, 1.0f ACT0); });
+            fwrite(y.data(), 4, rows, out);
+            for (int nt = 1; nt <= 4; nt++) {
+                launch(grid, 1, block, [&] { gemvn(W, x.data(), cols, y.data(), rows, rows, cols, rpw, nt, nullptr, 0, 0, 0, 1.0f, 1.0f, 0 ACT0); });
+                fwrite(y.data(), 4, nt * rows, out);
+            }
+        }
+        float most = 0; for (int i = 0; i < 4 * rows; i++) most = max(most, fabsf(y[i]));
+        CHECK(most > 0 && most == most, "nothing was computed");
+    };
+    one(272, 256, gemv_q8_0, gemvn_q8_0); one(144, 256, gemv_q4_k, gemvn_q4_k); one(210, 256, gemv_q6_k, gemvn_q6_k);
+    one(74, 256, gemv_iq2_xs, gemvn_iq2_xs); one(66, 256, gemv_iq2_xxs, gemvn_iq2_xxs); one(136, 256, gemv_iq4_xs, gemvn_iq4_xs);
+    fclose(out);
+}
+
+#if STRATA_PF_HC
+// 57: hc_write_norm_q8 against hc_write, rms_norm_streams and quant_q8 one after the other
+void prompt_streams() {
+    const int n = 512, hc = 4, nt = 3, cols = hc * n;
+    std::vector<float> r(nt * cols), out(nt * n), inj(nt * hc), w(cols);
+    for (auto& v : r) v = 4 * U() - 2; for (auto& v : out) v = 2 * U() - 1; for (auto& v : inj) v = 8 * U() - 4; for (auto& v : w) v = U();
+    for (int i = 0; i < 32; i++) r[n + 64 + i] = 0, out[64 + i] = 0;
+    for (int clear = 0; clear < 2; clear++) for (int write = 0; write < 2; write++) {
+        std::vector<float> r1 = r, r2 = r, o1 = out, o2 = out, x1(nt * cols), x2(nt * cols);
+        std::vector<u8> q((size_t)2 * nt * Q8_ROW(cols) + 32, 0); u8 *q1 = (u8*)(((size_t)q.data() + 15) & ~(size_t)15), *q2 = q1 + nt * Q8_ROW(cols);
+        unsigned cnt[nt] = {};
+        if (write) launch((n + 255) / 256, nt, 256, [&] { hc_write(r1.data(), o1.data(), inj.data(), n, hc, clear); });
+        launch(nt * hc, 1, 512, [&] { rms_norm(r1.data(), n, w.data(), x1.data(), n, n, 1e-6f, nullptr, nullptr, hc); });
+        launch(nt, 1, 256, [&] { quant_q8(x1.data(), cols, q1, cols); });
+        launch(hc, nt, 512, [&] { hc_write_norm_q8(r2.data(), write ? o2.data() : nullptr, inj.data(), w.data(), x2.data(), n, hc, clear, 1e-6f, cnt, q2); });
+        CHECK(r1 == r2 && o1 == o2, "streams or output, clear %d write %d", clear, write);
+        CHECK(!memcmp(x1.data(), x2.data(), 4 * x1.size()), "norm, write %d", write);
+        CHECK(!memcmp(q1, q2, nt * Q8_ROW(cols)), "int8 rows, write %d", write);
+        for (unsigned c : cnt) CHECK(c == 0, "a ticket stayed");
+    }
+}
+#endif
+
+#if STRATA_HC_BF16
+// 58: hc_up_mix_bf16 against gemvn_bf16 and hc_mix_q, and the silu in the store of gemvn_bf16 against hc_silu
+void streams_bf16() {
+    const int n = 256, hc = 4, rank = 256, nt = 3;
+    auto weights = [&](size_t count) { std::vector<u16> w(count); for (auto& v : w) { float f = 0.4f * U() - 0.2f; unsigned u = __float_as_uint(f); v = u >> 16; } return w; };
+    std::vector<u16> up = weights((size_t)hc * n * rank), down = weights((size_t)hc * n * (rank + hc));
+    std::vector<float> lo(nt * rank), xn(nt * hc * n), g(nt * hc * n), h1(nt * n), h2(nt * n);
+    for (auto& v : lo) v = 2 * U() - 1; for (auto& v : xn) v = 2 * U() - 1;
+    std::vector<signed char> q1(nt * n * 9 / 8), q2(q1);
+    launch(hc * n / 8, 1, 256, [&] { gemvn_bf16((u8*)up.data(), lo.data(), rank, g.data(), hc * n, hc * n, rank, 1, nt, nullptr, 0, 0, 0, 1.0f, 1.0f, 0, 0.0f); });
+    launch((n + 255) / 256, nt, 32, [&] { hc_mix_q(xn.data(), g.data(), h1.data(), n, hc, q1.data(), nt); });
+    for (unsigned block : {128u, 256u}) {
+        launch(n / 32, nt, block, [&] { hc_up_mix_bf16((u8*)up.data(), lo.data(), rank, 1.0f, xn.data(), h2.data(), n, hc, q2.data(), nt); });
+        CHECK(h1 == h2 && q1 == q2, "up and mix, blocks of %u", block);
+    }
+    for (int t = 1; t <= nt; t++) {  // down (rank rows), then inject (hc rows), as Gpu::gemvq2_silu launches them
+        std::vector<float> a(nt * rank), b(nt * hc), a2(a), b2(b);
+        auto run = [&](float* y, float* z, float hsc) {
+            launch((rank + 7) / 8, 1, 256, [&] { blockIdx.z = 0; gemvn_bf16((u8*)down.data(), xn.data(), hc * n, y, rank, rank, hc * n, 1, t, nullptr, 0, 0, 0, 1.0f, 1.0f, 0, hsc); });
+            launch((rank + 7) / 8, 1, 256, [&] { blockIdx.z = 1; gemvn_bf16((u8*)down.data(), xn.data(), hc * n, y, rank, rank, hc * n, 1, t, nullptr, (long long)rank * hc * n * 2, (char*)z - (char*)y, hc, 1.0f, 1.0f, 0, hsc); });
+        };
+        run(a.data(), b.data(), 0.0f);
+        launch((t * rank + 255) / 256, 1, 256, [&] { hc_silu(a.data(), 0.25f, t * rank); });
+        run(a2.data(), b2.data(), 0.25f);
+        CHECK(a == a2 && b == b2, "silu in the store, %d tokens", t);
+    }
+}
+#endif
+
 int main(int argc, char** argv) {
+    dense_rows((std::string(argv[1]) + ".rows").c_str());
+#if STRATA_PF_HC
+    prompt_streams();
+#endif
+#if STRATA_HC_BF16
+    streams_bf16();
+#endif
+#if STRATA_ROWS_DENSE
+    printf(bad ? "%d FAILED\n" : "all right\n", bad);
+    return bad != 0;
+#endif
     products(argv[1]);
     expert_swiglu();
 #ifndef DP4A
