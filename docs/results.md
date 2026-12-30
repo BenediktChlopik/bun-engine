@@ -285,6 +285,26 @@ Writing did not depend on the chat's length (answers of 200 tokens and more, med
 
 **What a program can do itself:** leave the start of its chat as it is, shorten old turns seldom and then much at once, and wait longer for an answer than a long read takes. At 150 tok/s a full window reads for 29 minutes.
 
+<a id="rtx-2060-server-day"></a>
+### 1.1d An RTX 2060 as a server for agents, a tune and the first pool tune: 29 and 30 December
+
+gredo11dev's logs of 30 December ([#48](https://github.com/BenediktChlopik/bun-engine/issues/48), branch `logs/rawdata-20261230`), counted on 30 December. His measurements; we have no card.
+
+**The server, 30 December 02:29 to 03:58.** RTX 2060, 15 GiB of RAM, RustingStrata, an abliterated file, `--parallel 8 --kv q4 --kv-host all --cache-ram 768`, no drafts, agents with 31 to 53 tools. Counted by `logs --day`:
+
+- 110 requests, 6,932,323 tokens sent, 85.6 % known already. 995,406 were read, 92,741 written.
+- **Three chats fit on the card at once**, not eight; the others wait.
+- **11 long reads, 39 minutes, began from nothing although a chat of nearly that size had been there before.** Likely cause, not proven: 768 MB of RAM hold about one chat of 100,000 tokens put aside.
+- Answers of 200 tokens and more wrote at 23.0 tok/s (median); several after 03:00 at 5 to 9.
+
+**`rusting tune` on the same laptop, 29 December:** writes 47.4 instead of 38.4 tok/s, reads a new prompt at 528 instead of 553, a long one at 593. The winner reads 2,048 tokens at once in a buffer of its own (patches 03 and 10 instead of 16). The same
+start measured twice gave 38.4 and 41.5 tok/s written and 553 and 452 read, so part of the gain is chance.
+
+**The first `pool tune` on real cards, 29 December** (RTX 2060 and RTX 3060, without the GTX 1660): nothing beat the start by more than two equal runs differ (13 %). Start: an answer after 34.7 s, 17.0 tok/s together, a short question waits
+39.5 s. "Where it is done first" gave 30.8 s, 19.1 tok/s and 32.4 s: better in both its runs, not proven. Alone the RTX 3060 wrote 10 **characters** a second against 100 of the RTX 2060 (read: 204 against 462). Why is not known.
+
+**GTX 1660:** serves with RustingStrata now instead of Strata: 17.7 tok/s on a request of 40 tokens, 28.7 over 300 (reported by an agent on that PC).
+
 ### 1.2 Muse Glimmer 30B on an RTX 3060, 25 December
 
 Ryzen 7 5800X, 24 GB RAM, RTX 3060 12 GB, NixOS 25.05; `Muse-Glimmer-1.5-30B-IQ3_XXS.gguf`, 256K window, 164-token prompt, 120 generated

@@ -7,6 +7,9 @@ One line per change; every single commit is in the [history](https://github.com/
 - **[All `--` flags](README.md) of `bun-engine`** are listed in the README now, per command, folded away.
 - **[The web page after CPM-o Desktop](docs/commands.md#the-dashboard-web-page) (#82):** a list of pages at the side (on the phone behind a button), one big button on Start, settings by category with a search, dark by default with a switch for light. Still plain HTML.
   Look and way of use of OpenBMB's app, the code is our own. Checked in Chrome with stand-ins, not with a real card or phone.
+- **[An RTX 2060 as a server for agents](docs/results.md#rtx-2060-server-day)** (#48, gredo11dev's logs of today): chats that the engine had most likely dropped cost 39 minutes of reading. `logs --day` counts them now and `rusting tune --users` says how much RAM a
+  chat put aside needs. Also there: a tune (38 to 47 tok/s written) and the first `pool tune` on two cards (no proven gain).
+- **`door` no longer writes a traceback** when a program hangs up before it got a refusal.
 - **[Talk with the model](docs/extras.md#talk-with-the-model-voice):** `start voice` is a page with a microphone, also for the phone (`--lan`); you can interrupt the answer. Hearing (Parakeet) and speaking (Piper, German) run on the processor, so the card stays with the
   chat model ([#92](https://github.com/BenediktChlopik/bun-engine/issues/92)). Tried in a browser with a synthetic voice and a stand-in model; not on a user's PC or with a real microphone.
 - **[A second web interface](docs/harness.md): `bin/bun-engine harness`** builds and starts CPM-o Desktop of OpenBMB (Apache 2.0) with our model doing its tasks (#82). No chat yet: it needs a voice model that does not run here (#60). Tried with a stand-in only.

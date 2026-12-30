@@ -4,7 +4,7 @@
 
 **Qwen4-35B and Muse Glimmer 30B on one small graphics card, with a window of 256K tokens.** One command line for four engines, with an OpenAI-compatible API, a web page and a pool for several models, cards and PCs. Linux x86-64, NVIDIA from 6 GB on.
 
-> **State: 29 December 2026.** Engine: RustingStrata 1.9.1 with our 51 [patches](RUSTING_PATCHES.md). Model: Qwen4-35B-A3B in 3 bit (UD-IQ3_XXS). Made for two PCs with **16 GB of RAM** each: a server with a GTX 1660 and a laptop with an RTX 2060,
+> **State: 30 December 2026.** Engine: RustingStrata 1.9.1 with our 51 [patches](RUSTING_PATCHES.md). Model: Qwen4-35B-A3B in 3 bit (UD-IQ3_XXS). Made for two PCs with **16 GB of RAM** each: a server with a GTX 1660 and a laptop with an RTX 2060,
 > 6 GB of video memory each. **All speeds were measured by a user (gredo11dev) or by others; we have no graphics card.**
 
 [At a glance](#at-a-glance) · [Pick your setup](#-pick-your-setup) · [Start](#-start) · [Where things are](#where-things-are)
@@ -24,6 +24,7 @@
 
 - **Goal: 30 writing, 300 reading.** Reached on the RTX 2060 behind a long prompt. On the GTX 1660 writing is reached, reading is not proven.
 - **When a chat goes on, only what is new is read.** In a coding agent's day on the GTX 1660, 88 % of the prompt tokens were known already, and still [79 % of the time went into reading](docs/results.md#gtx-1660-server-day).
+- **Several agents at once need RAM for the chats put aside.** On the RTX 2060 with `--cache-ram 768`, [11 chats were likely dropped and read again in full](docs/results.md#rtx-2060-server-day): 39 minutes. `logs --day` counts this now.
 - Sources: [RTX 2060](docs/results.md#rtx-2060-measured), [GTX 1660](docs/results.md#11-qwen4-35b-a3b-on-a-gtx-1660-27-and-28-december). More rows and estimates: [speed summary](docs/speed.md#speed-summary-current-estimates).
 
 **How sure is what?**
