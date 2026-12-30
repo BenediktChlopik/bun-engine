@@ -101,7 +101,7 @@ bin/bun-engine measure qwen --only =strata --fill 22500
   | weak experts left out while drafts are checked (`STRATA_COPRUNE`), experts on the card preferred (`STRATA_ROUTE_NEAR`), `--tail-skip 6`: **the answers change** | only told |
   | behind a prompt of 120,000 tokens (`--far N`, 0 = never): the attention loads only the cells it has picked, from token 65,536 or 102,400 on; the whole card searches the window while it writes ([patch 30](../RUSTING_PATCHES.md)). Each of these tries reads for 2 minutes on an RTX 3060, about 7 on a GTX 1660 | kept if faster |
   | on a card above 8 GB: the window in RAM instead of on the card | kept if faster |
-  | prompts with the card alone (`--no-prefill-cpu`): below 24 GB the CPU [helps to read](speed.md#hardware-load) by itself | left out if reading is faster without |
+  | prompts with the card alone (`--no-prefill-cpu`): below 24 GB the CPU [helps to read](https://github.com/BenediktChlopik/bun-engine/issues/83) by itself | left out if reading is faster without |
   | two free cards: each one alone against one model on both, which is the start now | kept if faster |
   | the window in 4 instead of 8 bits or the other way round, the window's search index in half floats (answers change a little), `--arena` (17 GB of RAM); with `--plain` or `--boards` also `--prefill-cpu` | only told |
   | on an RTX 2060: prompts in integers, on its tensor cores or without them; they are then rounded as on a GTX 1660. And the search of a long window on the tensor cores ([patch 32](../RUSTING_PATCHES.md)), behind 22,500 and 120,000 tokens | kept if faster |
@@ -248,7 +248,7 @@ bin/bun-engine measure qwen --only =strata --fill 22500
 - **256K is the default.** What that needs on your card is set by itself ([table](rusting-research.md#all-three-cards-best-settings-several-users-window)): on 8 GB or less `--kv-host all --chunk dynamic` (the window in RAM, in 4 bits below 24 GB of RAM, else in 8), below 24 GB
   `--kv q8 --chunk dynamic`, on both one MTP draft and the switches of [our patches](../patches/rustingstrata/README.md). Your own values win. `--plain` leaves our switches out and takes `--chunk 512`, what gredo11dev measured
   ([#24](https://github.com/BenediktChlopik/bun-engine/issues/24)): try it if the engine does not start or a prompt ends in an error.
-- **The CPU helps to read** on every card below 24 GB (the engine's `--prefill-cpu`, set since 29 December; [why](speed.md#hardware-load)). Answers can differ a little with it, also between two runs.
+- **The CPU helps to read** on every card below 24 GB (the engine's `--prefill-cpu`, set since 29 December; [why](https://github.com/BenediktChlopik/bun-engine/issues/83)). Answers can differ a little with it, also between two runs.
   Without: `start rusting --no-prefill-cpu`. `--plain` and `--boards` leave it out too.
 - <a id="rusting-patches"></a>**What our patches change on a 6 GB card at 256K.** The plan of the memory is simulated with the real model's shapes, 250 MB of the card used by other programs and one MTP draft:
 

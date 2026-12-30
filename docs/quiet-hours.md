@@ -1,6 +1,6 @@
 # Using the quiet hours: front door, later, night
 
-For the time in which [nobody asks](speed.md#free-resources): three tools, and [what the engine does by itself](#quiet-times). None of the tools starts by itself. **They were checked with stand-in servers only, not with an engine or a card.**
+For the time in which [nobody asks](https://github.com/BenediktChlopik/bun-engine/issues/83): three tools, and [what the engine does by itself](#quiet-times). None of the tools starts by itself. **They were checked with stand-in servers only, not with an engine or a card.**
 
 ## The front door: an address that is always there
 
@@ -27,7 +27,7 @@ Point your programs at `http://127.0.0.1:8092/v1`. While the engine loads, resta
 
 ## When was nothing to do?
 
-`bin/bun-engine logs --day` says it in one line, here for [that day on the GTX 1660](speed.md#free-resources):
+`bin/bun-engine logs --day` says it in one line, here for [that day on the GTX 1660](https://github.com/BenediktChlopik/bun-engine/issues/83):
 
 ```
 free     : 14.4 of 21.6 h, 4 pauses over 30 min (12.8 h), 120 shorter ones (1.5 h)
@@ -69,7 +69,7 @@ After 30 quiet minutes it stops the server, runs `rusting tune --minutes 20`, an
 <a id="quiet-times"></a>
 ## In the engine itself: requests in between, a warm start, chats that leave the RAM
 
-Built on 29 December from [where resources are still free](speed.md#free-resources), with patches [50 and 51](../RUSTING_PATCHES.md). **Never run on a real card, no time measured.** `bin/bun-engine rusting build` once, then:
+Built on 29 December from [where resources are still free](https://github.com/BenediktChlopik/bun-engine/issues/83), with patches [50 and 51](../RUSTING_PATCHES.md). **Never run on a real card, no time measured.** `bin/bun-engine rusting build` once, then:
 
 ```bash
 bin/bun-engine start rusting --smooth              # one PC, used all day
