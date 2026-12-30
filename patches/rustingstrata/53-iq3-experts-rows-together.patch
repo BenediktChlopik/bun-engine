@@ -1,0 +1,81 @@
+bun-engine: STRATA_ROWS_IQ3=1, NVIDIA: a warp reads the weights of 2 to 4 rows of an IQ3 expert before it decodes the first one.
+
+The integer GEMV takes one row per warp at a time: its loads of a super-block go out, the warp waits, decodes, and only
+then asks for the next row. An expert's rows are short (2 to 8 super-blocks), so few reads are in flight. 1.9.1 already
+reads several rows together (gemv_rows_q), on AMD for the types whose loads split from the decode, and on NVIDIA only
+for PTQ1_0 (Ternary Bonsai decode 23.9 -> 25.0 tok/s on an RTX 3060, its source says). This patch splits the loads of
+IQ3_XXS (QR<18>) and IQ3_S (QR<21>) from their decode and lets moe_gemv take that path for these two types. The idea
+is also that of Strata's RTX 30 kernels, which hoist the loads of several rows. Each row sums in the same order as
+before, so the result is the same bit for bit. Off without the switch, and on AMD either way.
+Speed: not measured, on no card. It can also be slower (more registers in use); `rusting tune` tries it.
+Checked on the stand-in for the card only (tests/standin_cuda, sm_75): the same logits and replies with and without.
+For RustingStrata 1.9.1 by Vasyl Trefilov (RustingStrata License 1.0: LICENSE-RustingStrata, next to this patch; the
+patch is under the same licence).
+
+diff --git a/src/cuda/kernels.cu b/src/cuda/kernels.cu
+index 15a3116..ac47ac3 100644
+--- a/src/cuda/kernels.cu
++++ b/src/cuda/kernels.cu
+@@ -1167,6 +1167,39 @@ template <> struct QR<23> {  // IQ4_XS: QI<23>::get's two 8-byte loads, the head
+ };
+ // MXFP4: the scale byte and the lane's 8 code bytes as three aligned words, as Q6_K's ld8a2 (17-byte blocks start at
+ // any byte). QI<39>::get reads the 8 bytewise. The decode is its, bit for bit.
++// bun-engine: STRATA_ROWS_IQ3=1, NVIDIA: the IQ3_XXS and IQ3_S experts take the rows-together path of moe_gemv too. The loads of
++// a super-block are split from the decode, which is QS<T>::get's word for word (the same bits). Only moe_gemv and gemv_,
++// whose blocks have called QS<T>::load(), so the grids are in shared memory.
++#ifndef STRATA_ROWS_IQ3
++#define STRATA_ROWS_IQ3 0
++#endif
++template <> struct QR<18> {
++    static constexpr bool SPLIT = STRATA_ROWS_IQ3 && !STRATA_HIP;
++    u32 sc, aux, qq;
++    __device__ __forceinline__ void load(const u8* p, int sub) {
++        int ib = sub >> 2, l = sub & 3;
++        sc = ld16(p); aux = ld16(p + 66 + 4 * ib) | (ld16(p + 68 + 4 * ib) << 16); qq = ld16(p + 2 + 8 * ib + 2 * l);
++    }
++    __device__ __forceinline__ void dec(int sub, int& lo, int& hi, float& d, float&) const {
++        d = h2f((u16)sc) * (0.5f + (float)(aux >> 28)) * 0.5f;
++        u32 sg = s_ksigns_iq2xs[(aux >> (7 * (sub & 3))) & 127];
++        lo = apply_signs(s_iq3xxs_grid[qq & 255], sg & 15); hi = apply_signs(s_iq3xxs_grid[qq >> 8], sg >> 4);
++    }
++};
++template <> struct QR<21> {
++    static constexpr bool SPLIT = STRATA_ROWS_IQ3 && !STRATA_HIP;
++    u32 sc, hb, sg, qq, sh;
++    __device__ __forceinline__ void load(const u8* p, int sub) {
++        int ib = sub >> 2, l = sub & 3;
++        sc = ld16(p); hb = p[66 + ib]; sg = p[74 + 4 * ib + l]; qq = ld16(p + 2 + 8 * ib + 2 * l); sh = p[106 + ib / 2];
++    }
++    __device__ __forceinline__ void dec(int sub, int& lo, int& hi, float& d, float&) const {
++        int ib = sub >> 2, l = sub & 3;
++        d = h2f((u16)sc) * (float)(1 + 2 * ((sh >> (4 * (ib & 1))) & 0xF));
++        lo = apply_signs(s_iq3s_grid[(qq & 255) | ((hb << (8 - 2 * l)) & 256)], sg & 15);
++        hi = apply_signs(s_iq3s_grid[(qq >> 8) | ((hb << (7 - 2 * l)) & 256)], sg >> 4);
++    }
++};
+ template <> struct QR<39> {
+     static constexpr bool SPLIT = true;
+     u32 l0, l1, l2, sh, e;
+@@ -1471,7 +1504,7 @@ FTYPES(DEF_FGEMV)
+         auto run = [&](const signed char* xs, const float* xd) {  /* as gemv_: xq and sx stay apart */         \
+             /* CUDA keeps one row at a time: the multi-row read is measured on gfx1151 only. Q6_K and IQ4_XS */ \
+             /* too: their split reads came later and no expert matrix of either has been timed with one. */     \
+-            if (STRATA_HIP && split_rows<T>(cols) && T != 14 && T != 23) {                                         \
++            if (split_rows<T>(cols) && (STRATA_HIP ? T != 14 && T != 23 : T == 18 || T == 21)) {  /* bun-engine: IQ3, STRATA_ROWS_IQ3 */                                         \
+                 for (; row + 3 * nw < r1; row += 4 * nw) gemv_rows_q<T, SBB, P, QS<T>, 4>(we + row * rb, rb, nw, xs, xd, yk, row, cols); \
+                 for (; row + nw < r1; row += 2 * nw) gemv_rows_q<T, SBB, P, QS<T>, 2>(we + row * rb, rb, nw, xs, xd, yk, row, cols); \
+             }                                                                                                   \
+diff --git a/src/cuda/mod.rs b/src/cuda/mod.rs
+index bf8301c..b34046d 100644
+--- a/src/cuda/mod.rs
++++ b/src/cuda/mod.rs
+@@ -1076,6 +1076,9 @@ impl Gpu {
+         let src = if qsa_tc { format!("{src}\n{}", include_str!("qsa_turing.cu")) } else { src };
+         let (hc_fuse, qsa_chain) = (hc_fuse_asked(), *QSA_PAR != usize::MAX);
+         let src = if hc_fuse { format!("#define STRATA_HC_FUSE 1\n{src}") } else { src };
++        // bun-engine: STRATA_ROWS_IQ3=1: a warp reads the weights of 2 to 4 rows of an IQ3 expert before it decodes them (kernels.cu QR<18>).
++        let rows_iq3 = std::env::var_os("STRATA_ROWS_IQ3").is_some_and(|v| v == "1");
++        let src = if rows_iq3 { format!("#define STRATA_ROWS_IQ3 1\n{src}") } else { src };
+         let src = if qsa_chain { format!("#define STRATA_QSA_CHAIN 1\n{src}") } else { src };
+         let chain = chain_requested(std::env::var("STRATA_DS_PREFILL_CHAIN").ok().as_deref());
+         let src = if chain { format!("#define STRATA_DS_PREFILL_CHAIN 1\n{src}") } else { src };

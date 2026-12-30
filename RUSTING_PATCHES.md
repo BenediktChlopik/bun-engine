@@ -2,7 +2,7 @@
 
 State: 29 December 2026, RustingStrata 1.9.1 by Vasyl Trefilov, 51 patches in [`patches/rustingstrata`](patches/rustingstrata/README.md). They are made for a
 GTX 1660 or an RTX 2060 with 6 GB, 16 GB of RAM and a window of 256K. **01 to 24 have run on a user's RTX 2060** ([numbers](docs/results.md#rtx-2060-measured)): 36 tok/s writing and 275 reading at 256K; 02, 12, 14 and 16 stayed on, the
-others were not kept by the tuner of that day, though 01 (SpecFit), 07 (LuckySpec) and 20 were clearly faster in single tries ([list](docs/results.md#rtx-2060-tries)). **25 to 52 have not run on a real card.** What was checked
+others were not kept by the tuner of that day, though 01 (SpecFit), 07 (LuckySpec) and 20 were clearly faster in single tries ([list](docs/results.md#rtx-2060-tries)). **25 to 53 have not run on a real card.** What was checked
 without one is [below](#what-was-checked).
 
 - **Set by themselves** on a card below 24 GB: 02, 12, 15 (its first switch), 16, 30 (its first switch), 31 and 49 (its first two switches); with the window in RAM, as on both 6 GB cards, also 14; with `--parallel` between 8 and 24 GB also 33. On every card: 34 and 39; with Qwen4 also 41, which only tells more in the server's statistics, 44, which only works where earlier thinking leaves a chat, and the first switch of 51, which only works where the model does not fit in RAM. On every card also 43, which by itself only reports.
@@ -66,6 +66,7 @@ bin/bun-engine rusting tune                                       # tries them a
 |---|---|---|---|
 | 30 | `STRATA_HC_FUSE=1`, set | 3 instead of 5 kernel starts before every half layer. 1.9.1 does that on AMD cards only | same bits |
 | 30 | `STRATA_QSA_PAR=1` | the blocks of the window are picked by the whole card instead of one of its core clusters. Counts in long chats | same bits |
+| 53 | `STRATA_ROWS_IQ3=1` (off, tried by `rusting tune`) | a warp reads the weights of 2 to 4 rows of an IQ3_XXS or IQ3_S expert before it decodes the first one, as 1.9.1 does for other types on AMD cards. Speed not measured | the same |
 
 **Drafts**
 

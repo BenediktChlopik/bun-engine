@@ -94,10 +94,10 @@ What slows a prompt changes with its length. In pieces of 512 tokens 78-82 % of 
   | experts on the card preferred (`STRATA_ROUTE_PRIOR=1.5`) | stories +15 %, code +37 %, but 4.5 instead of 5.6 of 10 agent tasks solved | there, off: `--set STRATA_ROUTE_NEAR=1.5`. For chats, not for a coding agent |
   | weak missing experts left out | +10 to 24 % writing; off since its version 0.2.17, because answers change | there, off: `--tail-skip 6` |
   | the card computes a part of the missing experts from RAM | +30 % once that part fell from 55 to 20 % | there as `--host-share`, but only with the whole file in locked RAM (`--arena`), and slower in every measurement of its authors. Not taken |
-  | a set of kernels for RTX 30 | +10 % together, most of them 0 to 3 % each | not taken: they hang on Strata's own data layout. `STRATA_HC_FUSE` (patch 30) goes the same way |
+  | a set of kernels for RTX 30 | +10 % together, most of them 0 to 3 % each | mostly not taken: they hang on Strata's own data layout. `STRATA_HC_FUSE` (patch 30) goes the same way as one, and **new, patch 53** (`STRATA_ROWS_IQ3=1`, off): rows of an IQ3 expert read together, as Strata reads several rows at once |
   | our three Strata patches for RTX 30 (01 to 03) | none measured on an RTX 3060 | not taken: 01 does nothing for 3-bit files, 03 was only measured on an RTX 3090 |
 
-  **Nothing of this is measured in RustingStrata,** and patch 40 is compiled and unit-tested, but never ran on a card. One draft stays the default until somebody has measured it.
+  **Nothing of this is measured in RustingStrata,** and patches 40 and 53 never ran on a card. One draft stays the default until somebody has measured it.
 - **Test drafts at your usual temperature.** Those runs always took the most likely word, and then more drafts are right.
 - **Room on the card.** 256 instead of 512 MB kept free took a GTX 1660 SUPER from 50.1 to 54.1 tok/s ([#656](https://github.com/RustingStudio/RustingStrata/issues/656)); `rusting tune` tries it. A desktop on the card takes 0.3 to 1 GB, room for 220 to 720 experts: use another output for the monitor, or no desktop.
 - **Code.** An engine that stops drafting when it is unsure wrote 119 instead of 69 tok/s on an RTX 3060, and 93 instead of 72 in chats ([field reports](https://github.com/iamwavecut/ninfer-all/blob/master/docs/performance/field-reports.md)). `--specfit` does the same here. Nobody has run it.
