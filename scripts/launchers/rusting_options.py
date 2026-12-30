@@ -40,7 +40,8 @@ RPC_OFF = ("STRATA_PF_LEND", "STRATA_PF_PARK_MB", "STRATA_CHUNK_MAX", "STRATA_KE
 # the other PC computes the next piece while this one computes; when the other PC is lost, the server ends; and the next turn starts where
 # the history ended, because the other PC cannot hold a reply's state beside it: a reply whose thoughts the next prompt leaves out would
 # make both read the whole chat again (35)
-RPC_ENV = {"STRATA_RPC_AHEAD": "1", "STRATA_RPC_EXIT": "1", "STRATA_RPC_HISTORY": "1"}
+# a chat that loses its place stays in RAM, each PC its own layers, up to --cache-ram for both together (55)
+RPC_ENV = {"STRATA_RPC_AHEAD": "1", "STRATA_RPC_EXIT": "1", "STRATA_RPC_HISTORY": "1", "STRATA_RPC_PARK": "1"}
 RPC_ONE = {"STRATA_RPC_GUESS": "auto"}  # one chat: the other PC computes a guessed token ahead (38), if that is faster than drafts
 SHELF_FREE = 10  # GB of the disk that --shelf does not touch
 SMOOTH_SHELF, SMOOTH_REST = 8, "600"  # --smooth: GB of the shelf; seconds after which the chats leave the RAM

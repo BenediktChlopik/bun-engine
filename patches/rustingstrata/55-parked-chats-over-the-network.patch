@@ -1,0 +1,297 @@
+diff --git a/src/gpu_model.rs b/src/gpu_model.rs
+index 5b03a96..649e2d3 100644
+--- a/src/gpu_model.rs
++++ b/src/gpu_model.rs
+@@ -417,7 +417,16 @@ fn next_out(states: &[(usize, usize)], over: usize, short: usize) -> usize {
+ /// and copied, not taken, when a prompt starts from it, so several system prompts stay reusable across conversations.
+ #[derive(Clone)]
+ /// `sq`: rows given back and the positions before them (`endless`).
+-struct Parked { ids: Vec<u32>, owner: u64, parts: Vec<PartCopy>, sys: bool, cvec: bool, sq: (usize, usize) }
++struct Parked { ids: Vec<u32>, owner: u64, parts: Vec<PartCopy>, sys: bool, cvec: bool, sq: (usize, usize), held: Option<std::sync::Arc<Held>> }
++
++/// bun-engine, `STRATA_RPC_PARK=1`: what the workers keep of a parked state, under one number. Gone with the last copy of the
++/// state: its number goes to `gone`, and the workers hear of it with the next message about parked states.
++pub(crate) struct Held { id: u64, bytes: usize, gone: std::sync::Arc<std::sync::Mutex<Vec<u64>>> }
++impl Drop for Held { fn drop(&mut self) { if let Ok(mut g) = self.gone.lock() { g.push(self.id); } } }
++
++/// bun-engine: `STRATA_RPC_PARK=1`: with `--rpc`, too, a chat that loses its slot is kept in RAM, every machine its own layers.
++pub fn rpc_park() -> bool { *RPC_PARK }
++static RPC_PARK: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| std::env::var_os("STRATA_RPC_PARK").is_some_and(|v| v == "1"));
+ 
+ /// bun-engine: `STRATA_CKPT=1`: the checkpoints inside a prompt (`save_branch`) also with several slots, each slot its own, and
+ /// a chat may start from what another slot of the same key has read (FrontierReplay, arXiv 2611.26020: a prefix can be
+@@ -528,12 +537,16 @@ impl PartCopy {
+ }
+ 
+ impl Parked {
+-    fn bytes(&self) -> usize { self.parts.iter().map(|p| p.slot.iter().map(Vec::len).sum::<usize>() + p.rows().map(|r| r.len()).sum::<usize>()).sum() }
++    fn bytes(&self) -> usize { self.held_bytes() + self.parts.iter().map(|p| p.slot.iter().map(Vec::len).sum::<usize>() + p.rows().map(|r| r.len()).sum::<usize>()).sum::<usize>() }
++
++    /// bun-engine: what the workers hold for this state. It counts into `--cache-ram` as if it were here, so no machine holds more than that.
++    fn held_bytes(&self) -> usize { self.held.as_ref().map_or(0, |h| h.bytes) }
+ 
+     /// bun-engine: the memory of this state without the rows whose address `seen` has; adds its own there.
+     fn bytes_beside(&self, seen: &mut std::collections::HashSet<usize>) -> usize {
+-        self.parts.iter().map(|p| p.slot.iter().map(Vec::len).sum::<usize>()
+-            + p.rows().filter(|r| seen.insert(std::sync::Arc::as_ptr(&r.all) as usize)).map(|r| r.all.len()).sum::<usize>()).sum()
++        let held = self.held.as_ref().filter(|h| seen.insert(std::sync::Arc::as_ptr(h) as usize)).map_or(0, |h| h.bytes);
++        held + self.parts.iter().map(|p| p.slot.iter().map(Vec::len).sum::<usize>()
++            + p.rows().filter(|r| seen.insert(std::sync::Arc::as_ptr(&r.all) as usize)).map(|r| r.all.len()).sum::<usize>()).sum::<usize>()
+     }
+ 
+     /// Whether two states hold the same buffers. A draft head present or set aside changes which the model has, so a
+@@ -1461,6 +1474,11 @@ pub struct GpuModel<'a> {
+     rpc_early: std::collections::VecDeque<rpc::Early>,
+     /// bun-engine: the RoPE offset that the workers have for a slot (none: 0), see `rpc_rope`.
+     rpc_rope_at: HashMap<usize, i32>,
++    /// bun-engine, `STRATA_RPC_PARK`: on the main machine the number of the next parked state and the numbers that are gone;
++    /// on a worker the states it holds.
++    rpc_park_next: u64,
++    rpc_park_gone: std::sync::Arc<std::sync::Mutex<Vec<u64>>>,
++    rpc_held: HashMap<u64, Parked>,
+     /// bun-engine: whether one chat guesses its next token for the worker (`STRATA_RPC_GUESS`).
+     pub guess: guess::Pace,
+     /// bun-engine: the first worker gets the next piece of a prompt while this machine computes the one before
+@@ -2775,7 +2793,7 @@ impl<'a> GpuModel<'a> {
+         crate::weights::trim_working_set();
+         let mut cache = cache;
+         if let Some(c) = &mut cache { let _ = c.pin_evicted(&*gpu); }
+-        Ok(GpuModel { m, _expert_reg: expert_reg, gpu, layers, output_norm, output_hc, output, ple_ring, qsa, ple_prev: [-1, -1], saved_ple_prev: [-1, -1], ple_undo: ([-1, -1], vec![]), bufs, x, worker, logits, amax, ids, slots, step_buf, ple_step, rope_buf, rope_offset: 0, hada, mrope: false, mrope_buf: gpu_mrope, pf_mrope: None, pf_mrope_buf: None, ctx, pos: 0, last_head: None, saved, saved_pos: 0, saved_ids: vec![], reply_base: vec![], reply_mark: 0, x_of: None, reply_kept: false, sys: None, parked: vec![], branches: vec![], query: false, away: vec![], owner: 0, saved_owner: 0, sys_owner: 0, saved_cvec: false, sys_cvec: false, #[cfg(feature = "cvec")] slot_cvec: false, #[cfg(feature = "cvec")] cvec: None, cache_ram: 0, cache, adapt_every, adapt_swaps, keep_decode_set, hits: 0, misses: 0, tokens: 0, mailbox_writes: Default::default(), mailbox_reads: Default::default(), pids, loops, dense_pf, host_exp, hc_defer: Default::default(), hc_pend: Default::default(), hc_cnt, cpu_time: Duration::ZERO, pf_cpu_time: Duration::ZERO, handoff_route_scratch: Default::default(), handoff_cpu_y: Default::default(), resumed: Default::default(), lora_applied: Default::default(), lora_down, lora_tmp, lora_host, lora_host_deltas: lora_host || std::env::var_os("STRATA_LORA_HOST").is_some(), drafts: (0, 0), split_time: Default::default(), k, nsnap, short: 32, pf, pf_auto, pf_arena, prompt_cache_path: None, shelf: None, bt, mtp, dflash, ext_draft, ext_draft_pend: Vec::new(), drafts_off: None, mhc_ones, graph_tag: 0, ngram: None, own: Default::default(), blocks, first: range.start, next: None, rpc: Vec::new(), rpc_ahead: Default::default(), rpc_early: Default::default(), rpc_rope_at: Default::default(), guess: guess::Pace::from_env(), look_ahead: *RPC_AHEAD, keep_history: *RPC_HISTORY, vram_margin,
++        Ok(GpuModel { m, _expert_reg: expert_reg, gpu, layers, output_norm, output_hc, output, ple_ring, qsa, ple_prev: [-1, -1], saved_ple_prev: [-1, -1], ple_undo: ([-1, -1], vec![]), bufs, x, worker, logits, amax, ids, slots, step_buf, ple_step, rope_buf, rope_offset: 0, hada, mrope: false, mrope_buf: gpu_mrope, pf_mrope: None, pf_mrope_buf: None, ctx, pos: 0, last_head: None, saved, saved_pos: 0, saved_ids: vec![], reply_base: vec![], reply_mark: 0, x_of: None, reply_kept: false, sys: None, parked: vec![], branches: vec![], query: false, away: vec![], owner: 0, saved_owner: 0, sys_owner: 0, saved_cvec: false, sys_cvec: false, #[cfg(feature = "cvec")] slot_cvec: false, #[cfg(feature = "cvec")] cvec: None, cache_ram: 0, cache, adapt_every, adapt_swaps, keep_decode_set, hits: 0, misses: 0, tokens: 0, mailbox_writes: Default::default(), mailbox_reads: Default::default(), pids, loops, dense_pf, host_exp, hc_defer: Default::default(), hc_pend: Default::default(), hc_cnt, cpu_time: Duration::ZERO, pf_cpu_time: Duration::ZERO, handoff_route_scratch: Default::default(), handoff_cpu_y: Default::default(), resumed: Default::default(), lora_applied: Default::default(), lora_down, lora_tmp, lora_host, lora_host_deltas: lora_host || std::env::var_os("STRATA_LORA_HOST").is_some(), drafts: (0, 0), split_time: Default::default(), k, nsnap, short: 32, pf, pf_auto, pf_arena, prompt_cache_path: None, shelf: None, bt, mtp, dflash, ext_draft, ext_draft_pend: Vec::new(), drafts_off: None, mhc_ones, graph_tag: 0, ngram: None, own: Default::default(), blocks, first: range.start, next: None, rpc: Vec::new(), rpc_ahead: Default::default(), rpc_early: Default::default(), rpc_rope_at: Default::default(), rpc_park_next: 1, rpc_park_gone: Default::default(), rpc_held: Default::default(), guess: guess::Pace::from_env(), look_ahead: *RPC_AHEAD, keep_history: *RPC_HISTORY, vram_margin,
+                       cur: 0, seqs, kv_cap: if grow { vec![kv0; ns] } else { vec![] }, kv0, card_cap, kv_ready: steps.map_or(vec![], |n| vec![n; ns]), kv_first: steps.unwrap_or(0),
+                       kv_win: if grow { vec![0; ns] } else { vec![] }, kv_drop: vec![0; ns.max(1)],
+                       endless: None, kv_window_on: std::env::var_os("STRATA_KV_WINDOW").is_some_and(|v| v != "0"), rows: vec![], row_keys: HashMap::new(), row_tokens: 0, cpu_frac: 0.5, cpu_unsampled: 0, kv_stage, stage_rows: 0, pf_total: 0, pf_nested: false, ahead: None, ahead_at: std::cell::Cell::new(None), ahead_log: None, pf_new: 0, pf_all_cpu: false, mid_wave: false, hand: Vec::new(), ledger,
+@@ -4786,10 +4804,10 @@ impl<'a> GpuModel<'a> {
+     }
+ 
+     /// Snapshot the current saved GPU state into a host-memory `Parked` record if it fits in `cache_ram`.
+-    fn snapshot_saved(&self, cap: usize) -> anyhow::Result<Option<Parked>> {
++    fn snapshot_saved(&mut self, cap: usize) -> anyhow::Result<Option<Parked>> {
+         let n = self.saved_ids.len();
+-        // A window's rows are not the positions of its ids; a worker's state has no host copy.
+-        if n == 0 || self.saved_pos != n || self.windowed(self.cur) || !self.rpc.is_empty() {
++        // A window's rows are not the positions of its ids; without `STRATA_RPC_PARK` a worker's state is not kept.
++        if n == 0 || self.saved_pos != n || self.windowed(self.cur) || !self.rpc.is_empty() && !*RPC_PARK {
+             crate::detail!("park: nothing to park ({} saved ids at position {}, windowed {})", n, self.saved_pos, self.windowed(self.cur));
+             return Ok(None)
+         }
+@@ -4801,6 +4819,21 @@ impl<'a> GpuModel<'a> {
+         let sq = self.squeeze_state();
+         let rows = Self::squeezed_rows(n, sq);
+         let sq = if rows == n { (0, 0) } else { sq };
++        let parts = self.copy_parts(n, rows)?;
++        let mut pk = Parked { ids: self.saved_ids.clone(), owner: self.saved_owner, parts, sys: false, cvec: self.saved_cvec, sq, held: None };
++        if !self.rpc.is_empty() {
++            let Some(held) = self.rpc_hold(rows)? else { return Ok(None) };
++            pk.held = Some(std::sync::Arc::new(held));
++            if pk.bytes() > cap {
++                crate::detail!("park: a {n}-token state needs {} B with the workers' share, cache_ram is {cap} B: not parked", pk.bytes());
++                return Ok(None)
++            }
++        }
++        Ok(Some(pk))
++    }
++
++    /// The saved state of every part of this machine: slot buffers, `rows` K/V rows, and the draft head's rows for `n` tokens.
++    fn copy_parts(&self, n: usize, rows: usize) -> anyhow::Result<Vec<PartCopy>> {
+         let mut parts = vec![];
+         let mut p = Some(self);
+         while let Some(q) = p {
+@@ -4810,7 +4843,7 @@ impl<'a> GpuModel<'a> {
+             parts.push(PartCopy { ple_prev: q.saved_ple_prev, slot, kv, head: q.head_rows(n)? });
+             p = q.next.as_deref();
+         }
+-        Ok(Some(Parked { ids: self.saved_ids.clone(), owner: self.saved_owner, parts, sys: false, cvec: self.saved_cvec, sq }))
++        Ok(parts)
+     }
+ 
+     /// bun-engine: the host memory of all parked states; rows that two of them share count once.
+@@ -4927,7 +4960,7 @@ impl<'a> GpuModel<'a> {
+                 Err(e) => { crate::say!("checkpoint: {}: {e}; the prompt goes on without it", dir.display()); return Ok(()); }
+             }
+         }
+-        self.branches.push(Checkpoint { state: Parked { ids: self.saved_ids.clone(), owner: self.saved_owner, parts, sys: false, cvec: self.saved_cvec, sq: (0, 0) }, file, turn, query: false });
++        self.branches.push(Checkpoint { state: Parked { ids: self.saved_ids.clone(), owner: self.saved_owner, parts, sys: false, cvec: self.saved_cvec, sq: (0, 0), held: None }, file, turn, query: false });
+         self.trim_branches();
+         Ok(())
+     }
+@@ -4990,7 +5023,7 @@ impl<'a> GpuModel<'a> {
+             let kv = q.kv_bufs().iter().map(|(k, r)| q.gpu.get::<u8>(k, 0, k.len() / r * n).map(Rows::from)).collect::<anyhow::Result<_>>()?;
+             parts.push(PartCopy { ple_prev: c.ple_prev, slot, kv, head: None });
+         }
+-        Ok(Some(Parked { ids: b.ids.clone(), owner: b.owner, parts, sys: false, cvec: b.cvec, sq: (0, 0) }))
++        Ok(Some(Parked { ids: b.ids.clone(), owner: b.owner, parts, sys: false, cvec: b.cvec, sq: (0, 0), held: None }))
+     }
+ 
+     /// bun-engine, `STRATA_SHELF=DIR` (`shelf.rs`): what is read of a chat also goes to the SSD, and a prompt that goes on from there is not
+@@ -5475,7 +5508,7 @@ impl<'a> GpuModel<'a> {
+                 }
+                 parts.push(PartCopy { ple_prev: [p0, p1], slot, kv, head: None });
+             }
+-            loaded.push(Parked { ids, owner, parts, sys: false, cvec, sq: (0, 0) });
++            loaded.push(Parked { ids, owner, parts, sys: false, cvec, sq: (0, 0), held: None });
+         }
+         Ok(loaded)
+     }
+@@ -5496,7 +5529,7 @@ impl<'a> GpuModel<'a> {
+             parts.push(PartCopy { ple_prev: s.2, slot: s.0.clone(), kv, head });
+             p = q.next.as_deref();
+         }
+-        Ok(Some(Parked { ids: s.3.clone(), owner: pk.owner, parts, sys: false, cvec: pk.cvec, sq: if n <= pk.sq.1 { (0, 0) } else { pk.sq } }))
++        Ok(Some(Parked { ids: s.3.clone(), owner: pk.owner, parts, sys: false, cvec: pk.cvec, sq: if n <= pk.sq.1 { (0, 0) } else { pk.sq }, held: None }))
+     }
+ 
+     /// Write slot `s`'s saved state (its cached prompt) to `path` (`serve --slot-save-path`); returns its tokens and
+@@ -5564,6 +5597,9 @@ impl<'a> GpuModel<'a> {
+         if self.saved.is_empty() { self.save_state()?; }
+         // A state read from a file must fit the buffers it goes to.
+         ensure!(self.parked_fits(&p), "saved state does not fit this model's buffers");
++        // The workers first: without their share the state cannot be taken back.
++        ensure!(self.rpc.is_empty() || p.held.is_some(), "a parked state without the workers' share");
++        if let Some(h) = p.held.as_ref() { self.rpc_unhold(h.id, rows, p.sq)?; }
+         let mut head = None;
+         let mut q = Some(&mut *self);
+         for c in p.parts {
+@@ -8317,7 +8353,7 @@ mod tests {
+     #[test]
+     fn parked_shape_is_the_buffers_not_the_token_count() {
+         // `kv` is each copy's length in bytes, as `snapshot_saved` writes it (`one row per token`).
+-        let parked = |ids: usize, slot: &[usize], kv: &[usize]| super::Parked { ids: vec![0; ids], owner: 0, sys: false, cvec: false, sq: (0, 0),
++        let parked = |ids: usize, slot: &[usize], kv: &[usize]| super::Parked { ids: vec![0; ids], owner: 0, sys: false, cvec: false, sq: (0, 0), held: None,
+             parts: vec![super::PartCopy { head: None, ple_prev: [0, 0], slot: slot.iter().map(|&n| vec![0u8; n]).collect(),
+                 kv: kv.iter().map(|&n| vec![0u8; n].into()).collect() }] };
+         let base = parked(10, &[4], &[80]);
+diff --git a/src/gpu_model/rpc.rs b/src/gpu_model/rpc.rs
+index 35c92cf..8a1613a 100644
+--- a/src/gpu_model/rpc.rs
++++ b/src/gpu_model/rpc.rs
+@@ -14,7 +14,7 @@
+ //! computes the step of some of them, the worker computes the step of the others. An error is
+ //! answered with ERR, in place of the next answer for a message without one, and the connection stays.
+ 
+-use super::{gq_min, prefill::HandOut, GpuModel};
++use super::{gq_min, prefill::HandOut, GpuModel, Held, Parked};
+ use crate::backend::Backend;
+ use crate::model::Model;
+ use anyhow::{bail, ensure, Context};
+@@ -72,6 +72,12 @@ pub const SQUEEZED: u8 = 26;
+ /// slot's text are from its K/V rows, which a picture before it changes; no answer.
+ pub const IMAGE: u8 = 27;
+ pub const ROPE: u8 = 28;
++/// bun-engine, `STRATA_RPC_PARK`: keep the saved state of a slot under a number (PARKED answers with its bytes), put it back as the
++/// slot's saved state, and forget it. Sent only with the switch on; a worker of an older build answers ERR.
++pub const PARK: u8 = 29;
++pub const PARKED: u8 = 30;
++pub const UNPARK: u8 = 31;
++pub const DROP: u8 = 32;
+ 
+ pub fn write_frame(w: &mut impl Write, op: u8, body: &[u8]) -> io::Result<()> {
+     if body.len() > MAX_FRAME { return Err(io::Error::new(io::ErrorKind::InvalidInput, format!("message of {} bytes", body.len()))); }
+@@ -697,6 +703,18 @@ fn handle<'a>(m: &'a Model<'a>, open: &dyn Fn() -> anyhow::Result<Box<dyn Backen
+         }
+         RESET => { slot(g, &mut r)?.reset()?; None }
+         SAVE_STATE => { slot(g, &mut r)?.save_state()?; None }
++        PARK => {
++            let gm = slot(g, &mut r)?;
++            let (id, rows) = (r.u64()?, r.u64()? as usize);
++            Some((PARKED, Body::new().u64(gm.hold(id, rows)? as u64).0))
++        }
++        UNPARK => {
++            let gm = slot(g, &mut r)?;
++            let (id, rows, sq) = (r.u64()?, r.u64()? as usize, (r.u64()? as usize, r.u64()? as usize));
++            gm.unhold(id, rows, sq)?;
++            None
++        }
++        DROP => { loaded(g)?.rpc_held.remove(&r.u64()?); None }
+         RESTORE_STATE => { slot(g, &mut r)?.restore_state()?; None }
+         ROLLBACK => {
+             let gm = slot(g, &mut r)?;
+@@ -860,6 +878,73 @@ impl GpuModel<'_> {
+         Ok(())
+     }
+ 
++    /// bun-engine: tell the workers which parked states are gone.
++    fn rpc_drop_gone(&mut self) -> anyhow::Result<()> {
++        let gone = self.rpc_park_gone.lock().map(|mut g| std::mem::take(&mut *g)).unwrap_or_default();
++        for id in gone { for r in &mut self.rpc { r.send(DROP, &Body::new().u64(id).0)?; } }
++        Ok(())
++    }
++
++    /// bun-engine: every worker keeps its share of the current slot's saved state (`rows` K/V rows) under one number.
++    /// None: a worker has nothing to keep.
++    pub(super) fn rpc_hold(&mut self, rows: usize) -> anyhow::Result<Option<Held>> {
++        self.rpc_unguess()?;
++        self.rpc_drop_gone()?;
++        let id = self.rpc_park_next;
++        self.rpc_park_next += 1;
++        let mut held = Held { id, bytes: 0, gone: self.rpc_park_gone.clone() };
++        let body = Body::new().u32(self.cur as u32).u64(id).u64(rows as u64).0;
++        for r in &mut self.rpc {
++            let t = r.ask(PARK, body.clone())?;
++            let answer = r.take(t, PARKED)?;
++            let bytes = Rd(&answer).u64()? as usize;
++            // Dropping `held` takes back what the workers before this one keep.
++            if bytes == 0 { return Ok(None); }
++            held.bytes += bytes;
++        }
++        Ok(Some(held))
++    }
++
++    /// bun-engine: the workers put state `id` back as the current slot's saved state; RESTORE_STATE follows.
++    pub(super) fn rpc_unhold(&mut self, id: u64, rows: usize, sq: (usize, usize)) -> anyhow::Result<()> {
++        self.rpc_unguess()?;
++        self.rpc_drop_gone()?;
++        let body = Body::new().u32(self.cur as u32).u64(id).u64(rows as u64).u64(sq.0 as u64).u64(sq.1 as u64).0;
++        for r in &mut self.rpc { r.send(UNPARK, &body)?; }
++        Ok(())
++    }
++
++    /// bun-engine: a worker's part of `park`. The bytes it keeps, 0: nothing to keep.
++    fn hold(&mut self, id: u64, rows: usize) -> anyhow::Result<usize> {
++        self.settle()?;
++        if self.saved_pos == 0 || self.windowed(self.cur) || rows == 0 || rows > self.saved_pos { return Ok(0); }
++        let parts = self.copy_parts(self.saved_pos, rows)?;
++        let pk = Parked { ids: vec![], owner: 0, parts, sys: false, cvec: false, sq: (self.saved_pos, 0), held: None };
++        let bytes = pk.bytes();
++        self.rpc_held.insert(id, pk);
++        Ok(bytes)
++    }
++
++    /// bun-engine: a worker's part of `unpark`.
++    fn unhold(&mut self, id: u64, rows: usize, sq: (usize, usize)) -> anyhow::Result<()> {
++        let p = self.rpc_held.get(&id).cloned().with_context(|| format!("no parked state {id} here"))?;
++        // `sq.0` of a held state: the position it was saved at.
++        let n = p.sq.0;
++        self.each_part(|q| { q.set_squeezed(sq); Ok(()) })?;
++        self.kv_need(self.cur, n)?;
++        self.each_part(|q| q.kv_host_trim(q.cur, rows))?;
++        if self.saved.is_empty() { self.save_state()?; }
++        let mut q = Some(&mut *self);
++        for c in p.parts {
++            let Some(m) = q else { break };
++            for (b, d) in m.slot().iter().zip(&c.slot) { m.gpu.put(d, b, 0)?; }
++            for ((b, _), d) in m.kv_bufs().iter().zip(&c.kv) { m.gpu.put(&d[..], b, 0)?; }
++            (m.saved_pos, m.saved_ple_prev) = (n, c.ple_prev);
++            q = m.next.as_deref_mut();
++        }
++        Ok(())
++    }
++
+     /// The worker's forward of `nt` rows at `pos`, as `pass` runs a part before the last.
+     fn rpc_step(&mut self, pos: usize, toks: &[u32], rows: &[f32], pe: &[f32]) -> anyhow::Result<Vec<f32>> {
+         let nt = toks.len();
+diff --git a/src/main.rs b/src/main.rs
+index 25cdb85..0a24ea5 100644
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -1328,8 +1328,8 @@ impl Engine {
+             let tok = Tokenizer::from_gguf(&m.w.g).ok();
+             g.ngram = Some(rusting_strata::ngram::NgramDrafter::new(ngram_cfg, tok.as_ref())?);
+         }
+-        // ponytail: no host copies of saved states with --rpc, the workers cannot take them back.
+-        if !self.rpc.is_empty() { self.cache_ram = 0; }
++        // bun-engine: without `STRATA_RPC_PARK` no host copies of saved states with --rpc, the workers cannot take them back.
++        if !self.rpc.is_empty() && !rusting_strata::gpu_model::rpc_park() { self.cache_ram = 0; }
+         #[cfg(feature = "cvec")]
+         if let Some(host) = m.cvec_host() {
+             say!("control vector: {} ({})", host.summary, if host.default_on { "on" } else { "off" });

@@ -120,6 +120,7 @@ TWO_PCS = [
     head("h-pcs", "Only with a second PC"),
     auto("STRATA_RPC_AHEAD", "Both PCs read at once", "Automatic: on. " + NEVER, **PCS),
     auto("STRATA_RPC_HISTORY", "Next turn reads only the last reply", "Automatic: on. " + NEVER, **PCS),
+    auto("STRATA_RPC_PARK", "Keep a chat that lost its place", "In RAM, each PC its own part. Automatic: on. " + NEVER, **PCS),
     auto("STRATA_RPC_EXIT", "End when the other PC is lost", "In place of failing every later request. Automatic: on. " + NEVER, **PCS),
     pick("STRATA_RPC_GUESS", "Keep both PCs busy in one chat", "One computes a guessed word ahead. STRATA_RPC_GUESS. " + NEVER, choice("", "Automatic"),
          choice("on", "Always", "", sets("STRATA_RPC_GUESS=1")), choice("off", "Off", "", sets("STRATA_RPC_GUESS=0")), sets=True, **PCS),
