@@ -112,6 +112,9 @@ Muse Glimmer 1.5 30B, a dense model without experts, so the boards take whole fe
     "fieldtest": """bun-engine fieldtest [--short] [--list] [--fresh] [-- options of "rusting run"]   measures RustingStrata on this card: as it starts, beside
 Strata if that is set up, how busy the PC is, then "rusting tune --quick" and the tuned engine. About two hours, --short half an hour; it can be stopped and
 goes on. Writes runs/fieldtest/REPORT.md to send back. Sends and downloads nothing (benchmarks/fieldtest.py)""",
+    "idletest": """bun-engine idletest [pool [--not-here] [[USER@]PC ...]] [--minutes N] [--every S] [--url URL]   what of the hardware nobody uses while the
+model runs: card power, video memory, CPU, RAM, SSD, network; only watches, sends no request. pool: every PC of the pool, the others through SSH.
+Writes runs/idletest/REPORT.md or REPORT-pool.md (benchmarks/idletest.py)""",
     "featuretest": """bun-engine featuretest [--short] [--list] [--only NAME,NAME] [--soak MINUTES] [--pc me@laptop] [--fresh] [-- options of "rusting run"]
 Uses every special feature with the real model and looks whether it works: endless chats, the context diet, chats on the SSD, loops, several people, the front
 door, reading ahead, mathematics, JEPA, other ways to draft, two PCs, an hour of mixed work. Six to twelve hours, --short about two; it can be stopped and goes

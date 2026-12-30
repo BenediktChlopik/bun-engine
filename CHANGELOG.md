@@ -4,6 +4,7 @@ One line per change; every single commit is in the [history](https://github.com/
 
 ## 2026-12-30
 
+- **[`bun-engine idletest`](docs/benchmarking.md#what-stays-unused):** watches a running model without asking it anything and reports the card power, video memory, CPU, RAM, disk and network that nobody uses; `idletest pool` does it on every PC of the pool and counts how many work at once. Tried with stand-ins only
 - On the web page's Tools every server and command says what it is, not only in a tooltip
 - The web page's Models also lists Muse, voice, speak, embeddings, DeepSeek and the other models that RustingStrata runs, with Get and Start; "start other FILE.gguf" ("rusting run --other") starts one of those, never tried here
 - **[Agents in the pool](docs/pools.md#agents), for several people:** names with instructions, thinking, sampling and limits of their own, each also at an address of its own (`/agents/NAME/v1`), on the one loaded model. A page

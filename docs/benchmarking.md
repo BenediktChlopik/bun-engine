@@ -42,6 +42,24 @@ A server that does not send llama.cpp's own timings is measured from outside, by
 `bin/bun-engine measure muse` and `measure qwen` start the server once per setting, measure it with the same texts, stop it, and write one
 report in `runs/measure/`. `--list` shows the settings.
 
+## What stays unused
+
+`idletest` watches a model that runs, while you use it as always or leave it alone. It asks the model nothing, so it shows what normal use leaves over
+(issues [#66](https://github.com/BenediktChlopik/bun-engine/issues/66) and [#83](https://github.com/BenediktChlopik/bun-engine/issues/83)):
+
+```bash
+bin/bun-engine idletest                                 # this PC, 10 minutes
+bin/bun-engine idletest pool --minutes 60               # every PC of the running pool
+bin/bun-engine idletest pool me@laptop you@gaming-pc    # with the PCs named
+```
+
+On each PC, every 2 seconds (`--every`): per card the power it does not draw, free video memory, idle share, memory bus and PCIe; CPU, RAM, swap, disk,
+free disk space and network. `runs/idletest/REPORT.md` or `REPORT-pool.md` has it for the time at rest, at work and all together, and for a pool how
+many PCs worked at the same time. On this PC RustingStrata also tells how many chat places were taken and how long its CPU really computed.
+
+The other PCs need SSH without a password, python3 and nvidia-smi, not the repository. Without names the PCs of the pool file, of `cluster` and of
+`pool tune` are taken. The watching takes a little CPU itself. **Tried with stand-ins only, never with a card or a second PC.**
+
 ## Time per layer on the boards' path
 
 With llama.cpp and the bun-engine plugin (boards, or experts on the host CPU), `BUN_ENGINE_TRACE=FILE` writes one CSV line for every layer that

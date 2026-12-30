@@ -38,6 +38,7 @@ for row in (
         ("layers", "which expert layers go to the boards", layers),
         ("update", "git pull, then build the engines that are built here, or the named ones: [ENGINE...]", update),
         ("measure", "all measuring steps in one report: muse | qwen | rusting", of_script("measure.py")),
+        ("idletest", "what of the hardware stays idle while the model runs, only watching: this PC, or \"pool\" for every PC", of_script("idletest.py")),
         ("fieldtest", "the measurements this project misses most, one after the other, in one file to send back: --short | --list | --fresh", of_script("fieldtest.py")),
         ("featuretest", "does every special feature work with the real model? Several hours, all logs in one file: --short | --list | --only NAME", of_script("featuretest.py")),
         ("tandem", "compare llama.cpp with and without tandem.cpp's changes: tandem MODEL.gguf", of_script("tandem_compare.py")),
