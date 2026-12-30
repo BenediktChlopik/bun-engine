@@ -96,12 +96,15 @@ def refuse(handler, code, text, kind="invalid_request_error", code_too=False):
     """a refusal as the OpenAI API words it; the connection ends with it, so that an unread body is not taken for the next request"""
     body = json.dumps({"error": dict({"code": code} if code_too else {}, message=text, type=kind)}).encode()
     handler.close_connection = True
-    handler.send_response(code)
-    handler.send_header("Content-Type", "application/json")
-    handler.send_header("Content-Length", str(len(body)))
-    handler.send_header("Connection", "close")
-    handler.end_headers()
-    handler.wfile.write(body)
+    try:
+        handler.send_response(code)
+        handler.send_header("Content-Type", "application/json")
+        handler.send_header("Content-Length", str(len(body)))
+        handler.send_header("Connection", "close")
+        handler.end_headers()
+        handler.wfile.write(body)
+    except (BrokenPipeError, ConnectionResetError):  # the program hung up before it got the refusal
+        pass
 
 
 def shut(handler, open_door, api_only=False, refuse=refuse):
