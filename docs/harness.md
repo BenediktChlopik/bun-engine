@@ -1,7 +1,7 @@
 # A second web interface: CPM-o Desktop
 
 [CPM-o Desktop](https://github.com/OpenBMB/CPM-o-Desktop) of OpenBMB is an agent harness in the browser: talk to it, show it something through the camera, and it hands the work to a second model that calls tools
-and runs tasks in the background. `bin/bun-engine harness` starts it with the model of this project as that second model (issue #82). The [dashboard](commands.md#the-dashboard-web-page) of bun-engine stays what it was.
+and runs tasks in the background. `bin/bun-engine harness` starts it with the model of this project as that second model (issue #82). The [dashboard](commands.md#the-dashboard-web-page) of bun-engine is its own page, which took over the look and the way of use of CPM-o Desktop.
 
 **What works today:** it is built, starts, shows its page and reaches our model (tried with a stand-in for the model). **It cannot chat yet:** everything, typed text too, goes through a voice model, MiniCPM-o 5.5,
 which this project does not run yet ([#60](https://github.com/BenediktChlopik/bun-engine/issues/60)). Not tried with a voice server, on a real card or on NixOS.

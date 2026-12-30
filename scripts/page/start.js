@@ -9,6 +9,7 @@ function paint() {
   paintJepa();
   paintMore();
   paintSeveral();
+  paintSide();
 }
 
 function problem(text) {
@@ -70,4 +71,5 @@ if (!key) {
   again();
   setInterval(again, 2000);
 }
-window.onhashchange = () => location.reload();
+// another page of this page, or another key
+window.onhashchange = () => location.hash.startsWith("#/") ? show() : location.reload();

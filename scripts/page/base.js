@@ -1,6 +1,7 @@
 // The page: what every part of it uses. It names no server and no option by itself: all of that comes from the tool ("bun-engine help --json").
 // The key comes with the link ("#...") the first time. This browser remembers it, so that later the bare address is enough.
-let key = location.hash.slice(1);
+// ("#/name" is a page of this page and no key: nav.js)
+let key = location.hash.startsWith("#/") ? "" : location.hash.slice(1);
 try {
   if (key) {
     localStorage.setItem("bun-engine-key", key);

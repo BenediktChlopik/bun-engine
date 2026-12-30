@@ -103,25 +103,27 @@ bun-engine stop web
 bun-engine web install            # always there, under the same address
 ```
 
-![The page on a phone, three parts of it: Qwen4 writes at 29 tok/s; the settings in plain words; the overview of JEPA](media/web-ui.png)
+![The page on a phone, three views of it: Qwen4 writes at 29 tok/s; the list of pages; the settings by category](media/web-ui.png)
 
 *Example data: a stand-in for the engine and made-up cards, not a real run. The numbers are invented.*
 
-Made for the phone, from top to bottom:
+Look and way of use follow [CPM-o Desktop](https://github.com/OpenBMB/CPM-o-Desktop) of OpenBMB (Apache 2.0): a list of pages at the side, one page at a time, a big button for the next step. The colors are those of its "ocean" scheme,
+light or dark as the device wants; the code is our own, plain HTML with a little script and no framework. On a wide screen the list stays at the left, on a phone it opens with the button at the top. The name of each page is in the address
+(`#/settings`), so **Back** works. On every page, at the top: the switch **Several chats at once** and how full each card is. At the foot of the list: whether Qwen4 is off, loading or ready.
 
-- **Qwen4:** what it does right now (tok/s, how much is left to read, how full the window is) and always one next step: **Set up**, **Start**, **Stop**, or **Restart with the changes**. The bars are the speed
-  of the last two minutes, reading blue and writing green; reading is some ten times as fast, so their height counts powers of ten.
-- **Logs of all models,** right under the start button: opens a terminal that collects the logs of every model and shows new lines within a second or two, each with the name and color of its model. In the terminal: `bun-engine logs all -f`.
+- **Start:** what Qwen4 does right now (tok/s, how much is left to read, how full the window is) and always one next step: **Set up**, **Start**, **Stop**, or **Restart with the changes**. The bars are the speed of the last two minutes,
+  reading blue and writing green; reading is some ten times as fast, so their height counts powers of ten. Under the button, one line says what will start; **Start options** opens model, chats at once, thinking and pictures.
+- **Logs of all models,** also on Start: opens a terminal that collects the logs of every model and shows new lines within a second or two, each with the name and color of its model. In the terminal: `bun-engine logs all -f`.
   No log says when a line was written, so what was there already comes model by model; from then on the lines come in the order in which they appear. A log older than a day is left out.
-- **Work in the background:** downloads, building, tuning and measuring show how far they are and how long they still take. They go on when you close the page ([below](#work-in-the-background)).
-- **Model:** the Qwen4 files on this PC, to pick from. **[Hugging Face link](#a-model-from-a-hugging-face-link):** paste one, see the files with their size, fetch one.
-- **Tuning**, beside it: what to tune, for how long, and start. If Qwen4 runs, it stops meanwhile and starts again afterwards.
-- **Settings:** every feature of Qwen4 in plain words, by purpose: speed, long chats, thinking and agents, pictures, several people, cards and PCs, engine. What does not go together cannot be picked, and the page
+- **Models:** the Qwen4 files on this PC and those it can fetch. **[Hugging Face link](#a-model-from-a-hugging-face-link):** paste one, see the files with their size, fetch one. **Tuning** beside it: what to tune, for how long, and start.
+  If Qwen4 runs, it stops meanwhile and starts again afterwards.
+- **Settings:** every feature of Qwen4 in plain words, by purpose: speed, long chats, thinking and agents, pictures, several people, cards and PCs, engine; or search them by a word. What does not go together cannot be picked, and the page
   says why. **What will run** shows the command for the terminal; **Check without starting** shows the plan.
-- **Beside Qwen4:** the front door, tuning at night, the context diet, embeddings, the mathematics tool, and measuring.
+- **Tasks:** downloads, building, tuning and measuring show how far they are and how long they still take; also on Start, and the list shows how many run. They go on when you close the page ([below](#work-in-the-background)).
+- **Tools:** beside Qwen4 the front door, tuning at night, the context diet, embeddings, the mathematics tool and measuring; further down Muse and the other servers, and the hardware report.
+- **Pool:** several models behind one address. **Start models on request** ([how](pools.md#models-on-request)): what waits for room, and why, then stands there.
 - **JEPA:** everything about it here: what uses it, how far each part was tried, what is there on this PC, buttons to run it, and the chapters of these documents with the numbers, the open points and the papers.
   In the terminal: `bun-engine jepa`.
-- **Other models, pool and tools:** Muse and the other servers, the pool, the hardware report. **Start models on request** ([how](pools.md#models-on-request)): what waits for room, and why, then stands near the top.
 
 Also good to know:
 
@@ -129,7 +131,7 @@ Also good to know:
 - **Updates with the tool:** the page is built from the tables of `bun-engine`. After `git pull` the running web server and an open page follow by themselves.
 - **This PC only,** unless you install it with `--lan`. From another one: `ssh -L 8090:127.0.0.1:8090 USER@THIS-PC` there, then the same link.
 - The part after `#` is the key: whoever has the link can start and stop servers, set their options and download models. Do not pass it on. A browser that opened the link once remembers the key; then `http://127.0.0.1:8090` is enough.
-- **Checked** on 29 December 2026 in Chrome at the size of a phone, with stand-ins for the engine, the tuner and Hugging Face. **Not checked:** a real card, a real download, a real phone.
+- **Checked** on 30 December 2026 in Chrome at the size of a phone and of a PC, light and dark, with stand-ins for the engine, the tuner and the cards. **Not checked:** a real card, a real download, a real phone.
 
 ### A model from a Hugging Face link
 

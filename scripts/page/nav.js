@@ -1,0 +1,28 @@
+// ---- the pages: the address ends in "#/name" (web.html: data-page), the sidebar is the menu, and at its foot stands what Qwen4 does.
+// Which page is shown is a matter of the style sheet alone; this file only says where the reader is.
+const PAGES = [...document.querySelectorAll("#side a[data-to]")].map(a => a.dataset.to);
+
+function show() {
+  const wanted = location.hash.slice(2), at = PAGES.includes(wanted) ? wanted : "start";
+  document.body.dataset.at = at;
+  for (const a of document.querySelectorAll("#side a[data-to]")) {
+    if (a.dataset.to === at) a.setAttribute("aria-current", "page");
+    else a.removeAttribute("aria-current");
+  }
+  document.title = (at === "start" ? "" : document.querySelector('#side a[data-to="' + at + '"] span').textContent + " · ") + "bun-engine";
+  if ($("side").matches(":popover-open")) $("side").hidePopover();
+  scrollTo(0, 0);
+  if (spec && state) paintBar();
+}
+
+function paintSide() {
+  const name = running(), s = name ? state.services[name] : pooled(), going = Object.values(state.jobs).filter(j => j.state === "running");
+  const [kind, text] = s ? (s.state === "ready" ? ["ready", "Qwen4 is ready"] : s.state === "loading" ? ["loading", "Qwen4 is loading"] : ["failed", "Qwen4 failed"]) : ["off", "Qwen4 is off"];
+  $("sidestate").textContent = text;
+  $("sidestate").className = kind;
+  $("jobcount").textContent = going.length;
+  $("jobcount").hidden = !going.length;
+}
+
+$("side").onclick = event => { if (event.target.closest("a") && $("side").matches(":popover-open")) $("side").hidePopover(); };
+show();

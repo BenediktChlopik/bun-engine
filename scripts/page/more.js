@@ -169,7 +169,7 @@ function paintMore() {
   for (const m of pool.models) if (modelLive[m.name]) modelLive[m.name].replaceChildren(...liveView("model " + m.name, m.live));
   const names = { servers: Object.keys(spec.servers).filter(n => spec.servers[n].web !== false), models: pool.models.map(m => m.name), gpu_pools: Object.keys(pool.gpu_pools) };
   for (const select of document.querySelectorAll("select[data-from]")) if (names[select.dataset.from]) choices(select, names[select.dataset.from]);
-  for (const b of document.querySelectorAll("#else form button")) b.disabled = busy;
+  for (const b of document.querySelectorAll(".tools form button")) b.disabled = busy;
 
   redraw($("otherbuttons"), 0, () => plain().filter(c => !inPool(c)).map(simple));
   $("moresection").hidden = !$("otherbuttons").childElementCount && !$("otherforms").childElementCount;

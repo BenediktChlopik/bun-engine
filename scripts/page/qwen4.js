@@ -192,22 +192,49 @@ function settingList(list, store, change) {
 // ---- built once from the table
 function buildQwen() {
   ({ chosen, model, wanted = null, further, base } = remembered());
-  $("settings").replaceChildren(...spec.qwen4.groups.map(g => {
+  $("settings").replaceChildren(...spec.qwen4.groups.map((g, at) => {
     const { all, box } = settingList(g.items, chosen, changed), now = el("span"), last = g.items.some(i => i.id === ENGINE);
     if (last) {
       const input = el("input", { value: further, className: "grow", id: "further", autocomplete: "off", autocapitalize: "off", spellcheck: false, placeholder: "--set NAME=VALUE" });
       input.oninput = () => { further = input.value; changed(); };
       box.append(el("div", { className: "feature" }, el("label", { htmlFor: "further", textContent: "Further options" }), dim("Everything else that \"start qwen\" takes, as in the terminal."), el("div", { className: "need line" }, input)));
     }
-    drawnSettings.push({ all, now, last });
-    return el("details", { className: "group" }, el("summary", {}, el("b", { textContent: g.label }), now), box);
+    const tab = el("button", { type: "button", onclick: () => pickGroup(at) }, el("span", { textContent: g.label }), now), card = el("section", { className: "card group" }, el("h3", { textContent: g.label }), box);
+    drawnSettings.push({ all, now, last, tab, card });
+    return card;
   }));
+  $("cats").replaceChildren(...drawnSettings.map(d => d.tab));
+  pickGroup(0);
   tune = { items: spec.qwen4.tune, store: {} };
   const { all, box } = settingList(tune.items, tune.store, () => paint()), about = el("div", { className: "dim" }), go = el("div", { className: "line" });
   tune = { ...tune, all, about, go };
   $("tunepanel").append(about, box, go);
   buildBeside();
   buildManage();
+}
+
+// ---- the settings, one kind at a time; a search goes through all of them
+let groupAt = 0;
+
+function pickGroup(at) {
+  groupAt = at;
+  $("find").value = "";
+  findSettings();
+}
+
+function findSettings() {
+  const wanted = $("find").value.trim().toLowerCase();
+  drawnSettings.forEach(({ tab, card }, at) => {
+    let found = 0;
+    for (const node of card.querySelectorAll(".feature")) {
+      const hit = !wanted || node.textContent.toLowerCase().includes(wanted);
+      node.classList.toggle("unfound", !hit);
+      if (hit) found++;
+      if (hit && wanted && node.closest("details")) node.closest("details").open = true;
+    }
+    card.hidden = wanted ? !found : at !== groupAt;
+    tab.setAttribute("aria-pressed", String(!wanted && at === groupAt));
+  });
 }
 
 // ---- the top panel: the model and the few settings that matter most, in one overview.
@@ -232,9 +259,10 @@ function buildManage() {
   // Optimize: open the tuning for this model and number of chats
   const optBtn = button("Optimize", () => {
     if (chosen.users && tune.store) tune.store.chats = chosen.users;
+    location.hash = "#/models";
     $("tunepanel").hidden = false;
     $("tuning").setAttribute("aria-expanded", "true");
-    $("tunepanel").scrollIntoView({ behavior: "smooth", block: "nearest" });
+    setTimeout(() => $("tunepanel").scrollIntoView({ behavior: "smooth", block: "nearest" }), 50);  // the page is shown first
     paint();
   }, "small", false, "Find faster settings for this model and number of chats at once");
   const optField = el("div", { className: "feature" }, el("label", { textContent: "Faster" }), optBtn, dim("Measures settings and keeps the quickest."));
@@ -260,6 +288,9 @@ function paintManage() {
   if (manage.visionCtl) manage.visionCtl.update();
   manage.thinkIn.checked = chosen.effort !== "none";
   manage.thinkIn.disabled = busy;
+  // what the closed "Start options" say: model, chats, thinking, and how much else is not as usual
+  const more = items().filter(i => !["users", "effort"].includes(i.id) && isSet(i, chosen)).length + (further.trim() ? 1 : 0);
+  $("summary").textContent = [it.name, chosen.users && !pooled() ? plural(Number(chosen.users), "chat") : "", chosen.effort === "none" ? "thinking off" : "thinking on", more ? plural(more, "other change") : ""].filter(Boolean).join(", ") + ".";
 }
 
 // ---- the files
@@ -330,7 +361,7 @@ function nextStep() {
   const q = state.qwen4, name = running(), s = state.services[name], jobs = state.jobs, now = command();
   const card = jobs.work && jobs.work.state === "running" && jobs.work.card;
   if (name) return pending() ? { text: "Your changes count after a restart.", label: "Restart with the changes", kind: "main", act: restart, bar: true } : { text: "", label: "" };
-  if (pooled()) return { text: "Runs in the pool as \"" + pooled().name + "\". Its settings are those of the pool, below.", label: "" };
+  if (pooled()) return { text: "Runs in the pool as \"" + pooled().name + "\". Its settings are those of the pool, on the Pool page.", label: "" };
   if (card) return { text: jobs.work.title + ". Qwen4 can start when that is done.", label: "" };
   if (now.wrong) return { text: now.wrong.label + ": this value is not possible.", label: "Start Qwen4", kind: "main", off: true };
   if (!chosen[ENGINE] && !chosen[PC]) {
@@ -452,6 +483,7 @@ $("dryrun").onclick = async () => {
   const now = command();
   if (await run(cmd("start"), [now.server], { extra: now.extra, options: { "dry-run": true } })) view("What would run", output.text);
 };
+$("find").oninput = findSettings;
 $("usual").onclick = () => {
   for (const k of Object.keys(chosen)) delete chosen[k];
   further = $("further").value = "";
