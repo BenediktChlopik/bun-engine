@@ -14,6 +14,7 @@ usage: bin/bun-engine cluster --rusting [USER@]OTHER_PC [options]       Qwen4 (t
        --ctx N       window of a chat in tokens (Qwen4 262144, DeepSeek 32768)   --dry-run  only show the commands, ask the other PC nothing
        -- OPTIONS    after all of these: more options for "rusting run" on the other PC, such as --set NAME=VALUE
      Qwen4:
+       --docker USER@PC=CONTAINER:/REPO   a PC whose engine runs only in a Docker container (an Unraid host): its worker then runs through "docker exec"; remembered in runs/cluster-docker.json, so "cluster tune" and the night shift use it too
        --helper [USER@]PC   one more PC that computes layers in the middle, between this PC's and the other one's; give it once for each.
                      It needs this repository in --repo and the model's files on its own disk (--download fetches them there, after asking).
                      Never run: not on real PCs, and the engine itself with two workers and Qwen4 is untested. Only the first worker,
@@ -73,6 +74,43 @@ import rusting
 from launchlib import DEEPSEEK_FILES, gpu_speed
 
 PORT = standard.WORKER  # of the worker, on 127.0.0.1 of both PCs
+DOCKER = {}  # a PC whose engine runs only in a Docker container (an Unraid host): {"root@192.168.2.100": ("bun-qwen4", "/work/repo")}
+DOCKER_FILE = os.environ.get("CLUSTER_DOCKER") or os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))) + "/runs/cluster-docker.json"
+ADDRESS = "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}"
+
+
+def docker_known(given):
+    """--docker USER@PC=CONTAINER:/REPO, and what was given before (runs/cluster-docker.json); fills DOCKER. A PC then runs its worker through "docker exec" in that container"""
+    try:
+        with open(DOCKER_FILE, encoding="utf-8") as f:
+            known = json.load(f)
+    except (OSError, ValueError):
+        known = {}
+    for text in given:
+        pc, _, rest = text.partition("=")
+        box, _, repo = rest.partition(":")
+        if not (pc and box and repo.startswith("/")):
+            rusting.die("--docker is USER@PC=CONTAINER:/REPO, such as root@192.168.2.100=bun-qwen4:/work/repo (not %r)" % text)
+        known[pc] = [box, repo]
+    if given:
+        try:
+            with open(DOCKER_FILE, "w", encoding="utf-8") as f:
+                json.dump(known, f, indent=1)
+        except OSError:
+            pass
+    DOCKER.update({pc: tuple(v) for pc, v in known.items()})
+
+
+def box_address(pc, dry_run=False):
+    """the address of the container on its host, which the tunnel to a helper there ends at"""
+    if dry_run:
+        return "<ip of %s>" % DOCKER[pc][0]
+    r = subprocess.run(["ssh", "-o", "BatchMode=yes", pc, "docker inspect -f %s %s" % (shlex.quote(ADDRESS), shlex.quote(DOCKER[pc][0]))],
+                       stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, text=True, timeout=60)
+    ip = r.stdout.strip()
+    if r.returncode or not ip:
+        rusting.die("no address of the container %s on %s: is it running (docker ps)?" % (DOCKER[pc][0], pc))
+    return ip
 # for --split lanes, Qwen4 35B as UD-IQ3_XXS (rough, from the engine's plan of the video memory, docs/two-pcs.md): 40 layers of about 400 MiB each with
 # their experts, and about 1400 MiB of a card go to the kept margin, the buffers and the chats
 LAYERS, LAYER_MIB, CARD_OTHER = 40, 400, 1400
@@ -93,6 +131,7 @@ def parser(deepseek):
         ap.add_argument("--layers", type=int, choices=(1, 2, 8, 14, 20))
     else:
         ap.add_argument("--helper", action="append", default=[], metavar="[USER@]PC")
+        ap.add_argument("--docker", action="append", default=[], metavar="USER@PC=CONTAINER:/REPO")
         ap.add_argument("--users", type=int, default=2)
         ap.add_argument("--model")
         ap.add_argument("--download", action="store_true")
@@ -109,6 +148,9 @@ def parser(deepseek):
 
 def there(a, line):
     """the shell command for the other PC: LINE in its repository, inside nix-shell on NixOS"""
+    if a.other in DOCKER:  # no Nix, no engine on the host: in the container, whose worker listens on all its addresses so that the host reaches it
+        box, repo = DOCKER[a.other]
+        return "docker exec -i -e RPC_ADDR=0.0.0.0 %s bash -c %s" % (shlex.quote(box), shlex.quote("cd %s && %s" % (shlex.quote(repo), line)))
     return "cd %s && " % shlex.quote(a.repo) + NIX % (shlex.quote(line), line)
 
 
@@ -126,9 +168,9 @@ def ssh(a, script, forward, workers=1):
     return ["ssh", *(["-tt", "-o", "ExitOnForwardFailure=yes", *ports] if forward else ["-o", "BatchMode=yes"]), "-o", "ServerAliveInterval=15", a.other, script]
 
 
-def tunnel(pc, port, script):
-    """the connection to a helper: it runs the worker there, which this PC reaches at PORT"""
-    return ["ssh", "-tt", "-o", "BatchMode=yes", "-o", "ExitOnForwardFailure=yes", "-L", "127.0.0.1:%d:127.0.0.1:%d" % (port, PORT),
+def tunnel(pc, port, script, dest="127.0.0.1"):
+    """the connection to a helper: it runs the worker there, which this PC reaches at PORT. DEST: where the worker listens there (a container's address)"""
+    return ["ssh", "-tt", "-o", "BatchMode=yes", "-o", "ExitOnForwardFailure=yes", "-L", "127.0.0.1:%d:%s:%d" % (port, dest, PORT),
             "-o", "ServerAliveInterval=15", pc, script]
 
 
@@ -292,7 +334,7 @@ def qwen(a, use):
         set_there = rusting.rpc_settings(a.ctx * a.users, size, ram, a.chunk, [t.get("card", "")], t.get("mib", 0))[1]
         line = "exec " + " ".join(map(shlex.quote, ["env", *("%s=%s" % (k, os.environ.get(k, v)) for k, v in set_there.items()),
                                                   "python3", "scripts/launchers/rusting_cluster.py", "--worker", t.get("model") or "<its model file>", *window]))
-        helpers.append((x.other, tunnel(x.other, PORT + 1 + i, there(x, line))))
+        helpers.append((x.other, tunnel(x.other, PORT + 1 + i, there(x, line), box_address(x.other, a.dry_run) if x.other in DOCKER else "127.0.0.1")))
     worker = [rusting.BIN, "rpc-worker", "--backend", "cuda", "--device", "0", "--addr", "127.0.0.1:%d" % PORT, "--model", here + "/" + name]
     worker += window
     run = ["bin/bun-engine", "rusting", "run", "--rpc", ",".join("127.0.0.1:%d" % (PORT + i) for i in order[:-1]), "--port", str(a.port), "--ctx", str(a.ctx), "--chunk", str(a.chunk)]
@@ -454,7 +496,7 @@ def serve_as_helper(argv):
         sys.exit(BUSY)
     import share
     sys.stdout.flush()
-    child = subprocess.Popen([rusting.BIN, "rpc-worker", "--backend", "cuda", "--device", "0", "--addr", "127.0.0.1:%d" % PORT, "--model", file, *window],
+    child = subprocess.Popen([rusting.BIN, "rpc-worker", "--backend", "cuda", "--device", "0", "--addr", "%s:%d" % (os.environ.get("RPC_ADDR") or "127.0.0.1", PORT), "--model", file, *window],
                              env=env, preexec_fn=share.with_us)  # it ends with this script, also if the connection is cut
     w.ours = lambda: {child.pid}
     w.start()
@@ -482,6 +524,7 @@ def cluster(argv):
     ds = "--deepseek" in argv
     a = parser(ds).parse_args([x for x in argv if x not in ("--deepseek", "--rusting")])
     a.more = more
+    docker_known(getattr(a, "docker", []))
     if a.other.startswith("-") or any(x.startswith("-") for x in getattr(a, "helper", ())):
         rusting.die("the other PC first, such as me@192.168.1.20")
     if not ds and a.first and a.first not in a.helper:

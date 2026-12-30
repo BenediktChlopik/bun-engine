@@ -4,6 +4,7 @@ One line per change; every single commit is in the [history](https://github.com/
 
 ## 2026-12-30
 
+- **`cluster --rusting --docker USER@PC=CONTAINER:/REPO`:** a helper (or the other PC) whose engine runs only in a Docker container, such as an Unraid host with a GTX 1660, can take part: its worker runs through `docker exec`, and the tunnel ends at the container's address. Remembered in `runs/cluster-docker.json`, so `cluster tune`, the night shift and the systemd unit use it too. Dry-run checked on the 2060; **not run with a real 1660**
 - Web page: "Thinking that looped" (under "Thinking and agents") switches clothespin's loop guard v2 off or on, on RustingStrata, llama.cpp and two PCs; the same as `--trim-loops on|off` (on is the default).
 - **[`cluster --rusting --hand-over`](docs/two-pcs.md#hand-over):** all PCs read a long prompt at the same time, then the PC with the fastest card writes alone, as fast as by itself (patch 60). Checked on a simulated card, not run on real PCs; `rusting build` on every PC
 - **[`later` works with the cluster and runs several tasks at once](docs/quiet-hours.md#tasks-for-later-the-model-works-while-you-do-not):** behind the cluster it did not start ("does not say what it does"). Now it sends as many tasks as the server answers chats, so more PCs compute in quiet times; a real request ends all of them. Tried with the cluster server and a stand-in model, **not with a real model**
