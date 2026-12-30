@@ -7,7 +7,7 @@ import subprocess
 
 from rusting_files import die, STATE
 
-HOME = STATE + "/lookup"
+HOME = os.environ.get("RUSTING_LOOKUP_DIR") or STATE + "/lookup"  # the feature test has one of its own
 MOST = 1 << 20          # bytes of text at most: its runs of tokens take about 150 MB of RAM (estimated)
 ONE = 128 << 10         # a larger file is left out
 SESSION_MOST = 64 << 20  # a larger file of earlier replies is started anew

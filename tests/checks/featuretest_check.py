@@ -233,7 +233,7 @@ with tempfile.TemporaryDirectory() as d:
     code, out, state = test("--only", "nothing")
     check("an unknown case is refused with the list", code == 2 and "loop-guard" in out, out)
 
-    quick = "usual long-prompt thinking keep-thinking drop-thinking shelf endless rest loop-guard several diet door ahead reference bridge draft-skip route-near endurance".split()
+    quick = "usual long-prompt thinking keep-thinking drop-thinking shelf endless rest loop-guard several diet door ahead reference bridge lookup draft-skip route-near endurance".split()
     code, out, state = test("--only", ",".join(quick), "--soak", "0.1")
     check("a sound engine: every feature is ok", code == 0 and [state.get(x) for x in quick] == ["ok"] * len(quick), {k: v for k, v in state.items() if v != "ok"}, out)
     with open(d + "/out/REPORT.md") as f:
