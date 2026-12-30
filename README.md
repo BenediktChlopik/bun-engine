@@ -278,7 +278,7 @@ trunk4       --in X --out X --bin X --dry-run
 | **Use** | [Long chats](docs/long-chats.md) · [quiet hours](docs/quiet-hours.md) · [Muse](docs/muse.md) · [embeddings, mathematics, speech](docs/extras.md) · [coding LoRA](docs/lora.md) · [drafts from your files](docs/lookup.md) · [a second web interface](docs/harness.md) · [questions and answers](docs/faq.md) |
 | **Speed** | [Figures, estimates, bottlenecks](docs/speed.md) · [every measured result](docs/results.md) · [how to measure](docs/benchmarking.md) · [testers' hardware](SPECIFICATIONS.md) |
 | **Research** | [Small cards](docs/rusting-research.md) · [forks](docs/forks.md) · [papers](docs/papers.md) · [reports](reports/) · [notes](research_notes/) |
-| **The project** | [Open work](https://github.com/BenediktChlopik/bun-engine/issues/81) · [what changed](CHANGELOG.md) · [security](docs/security.md) · [handoff, German](HANDOFF.md) · [rules for contributors and agents](AGENTS.md) · [all documents](docs/README.md) · [tests](tests/README.md) |
+| **The project** | [Open work](https://github.com/BenediktChlopik/bun-engine/issues/93) · [what changed](CHANGELOG.md) · [security](docs/security.md) · [handoff, German](HANDOFF.md) · [rules for contributors and agents](AGENTS.md) · [all documents](docs/README.md) · [tests](tests/README.md) |
 
 ## How it works
 

@@ -9,7 +9,7 @@ die Übersicht in [README.md](README.md), Bedienung und Messwerte in [docs/](doc
 - **Standard-Engine ist RustingStrata 1.9.1** mit unseren 51 Patches (Nummern bis 52, 45 steckt in 43), danach llama.cpp (`--llama`) und Strata (`--engine strata`).
 - **RTX 2060:** Ziel laut einem Nutzer hinter einem langen Prompt erreicht (31 / 416 tok/s). **GTX 1660:** Schreiben ja (33-34), Lesen neuer Prompts nein (154, mit Strata).
 - Wir selbst haben nie auf einer Karte gemessen. Alle echten Zahlen kommen von gredo11dev.
-- **Offene Arbeit steht in den Issues,** der Reihe nach in [#81](https://github.com/BenediktChlopik/bun-engine/issues/81). Als Nächstes fehlen vor allem Messungen ([#80](https://github.com/BenediktChlopik/bun-engine/issues/80)), nicht Code.
+- **Offene Arbeit steht in den Issues,** der Reihe nach in [#93](https://github.com/BenediktChlopik/bun-engine/issues/93). Als Nächstes fehlen vor allem Messungen ([#65](https://github.com/BenediktChlopik/bun-engine/issues/65)), nicht Code.
 
 ## Aufbau seit dem Umbau vom 29. Dezember
 

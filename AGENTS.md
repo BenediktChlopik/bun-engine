@@ -76,7 +76,7 @@
 ## Layout
 
 - **Documents:** [README.md](README.md) is the first page only: speeds, what is set by itself, the commands for each wish, the index. Keep it below 20 KB. Everything else has one place in
-  [docs/](docs/README.md) (installation, engines, long chats, several PCs, speed, results, ...), and a change goes there, once, not into the README as well. Open work is in the GitHub issues ([#81](https://github.com/BenediktChlopik/bun-engine/issues/81) lists them in order), not in a file. What changed: a line in [CHANGELOG.md](CHANGELOG.md).
+  [docs/](docs/README.md) (installation, engines, long chats, several PCs, speed, results, ...), and a change goes there, once, not into the README as well. Open work is in the GitHub issues ([#93](https://github.com/BenediktChlopik/bun-engine/issues/93) lists them in order), not in a file. What changed: a line in [CHANGELOG.md](CHANGELOG.md).
   Titles are link targets: rename one only together with its links.
 - `docs/architecture.md` — dataflow, 4.5 GiB DDR4 map, PCIe protocol, host/FPGA blocks.
 - `docs/decisions/` — active architecture decision records (`0006`, `0007`, `0008`).
