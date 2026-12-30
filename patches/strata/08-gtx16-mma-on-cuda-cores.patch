@@ -15,7 +15,7 @@ not against a GPU). The whole engine builds with nvcc for sm_75 (12.4 by gredo11
 issue 28; 12.8 here). Never run on a GPU by us: the speed is unknown. A binary built with it is slower on a card that has tensor cores (RTX 20).
 
 diff --git a/engine/CMakeLists.txt b/engine/CMakeLists.txt
-index c1eaa85..23e7992 100644
+index c81cce0d0f8e9e91cf14bdb747431ef52480218f..36ceba4d5276e22ad1f5f4fa694739b85a4ebb02 100644
 --- a/engine/CMakeLists.txt
 +++ b/engine/CMakeLists.txt
 @@ -163,6 +163,10 @@ endif()
@@ -31,7 +31,7 @@ index c1eaa85..23e7992 100644
    add_compile_definitions(STRATA_Q6K_EXPERTS=1)
 diff --git a/engine/include/strata/core/tu11x_mma.cuh b/engine/include/strata/core/tu11x_mma.cuh
 new file mode 100644
-index 0000000..5546dea
+index 0000000000000000000000000000000000000000..227e2dd87152293338a934292f41283ee2e4f271
 --- /dev/null
 +++ b/engine/include/strata/core/tu11x_mma.cuh
 @@ -0,0 +1,58 @@
@@ -94,7 +94,7 @@ index 0000000..5546dea
 +    d1 = s1;
 +}
 diff --git a/engine/src/kernels/cuda/dense_i8_tc.cu b/engine/src/kernels/cuda/dense_i8_tc.cu
-index 4189853..b363980 100644
+index 2d427da1cf54d50fdae69194a92caf69ea65b066..e62b6a6a0ee22f05f2763e78407ad2cd27021a7a 100644
 --- a/engine/src/kernels/cuda/dense_i8_tc.cu
 +++ b/engine/src/kernels/cuda/dense_i8_tc.cu
 @@ -11,6 +11,9 @@
@@ -134,7 +134,7 @@ index 4189853..b363980 100644
          "mma.sync.aligned.m8n8k16.row.col.s32.s8.s8.s32 {%0, %1}, {%2}, {%3}, {%0, %1};\n"
          : "+r"(d[0]), "+r"(d[1])
 diff --git a/engine/src/kernels/cuda/qsa_prompt_attn.cu b/engine/src/kernels/cuda/qsa_prompt_attn.cu
-index 15f3e07..9956240 100644
+index 6f1fd311f07ad5f8ec3f33cbb122a5f8cb765d27..6c5c12b0b94f50c281a86ebe8c69c1d9e634f0e7 100644
 --- a/engine/src/kernels/cuda/qsa_prompt_attn.cu
 +++ b/engine/src/kernels/cuda/qsa_prompt_attn.cu
 @@ -1,3 +1,6 @@
@@ -155,7 +155,7 @@ index 15f3e07..9956240 100644
      asm volatile("mma.sync.aligned.m16n8k8.row.col.f32.f16.f16.f32 {%0,%1,%2,%3}, {%4,%5}, {%6}, {%0,%1,%2,%3};\n"
                   : "+f"(c[0]), "+f"(c[1]), "+f"(c[2]), "+f"(c[3])
 diff --git a/engine/src/prefill/gdn_rec_parity.cu b/engine/src/prefill/gdn_rec_parity.cu
-index 29a0a77..0ad275c 100644
+index 29a0a77da724533a5274b43eb6fd1062993afa82..0ad275cf9c59d47f28f7dc8e1d7785059ca2ea9e 100644
 --- a/engine/src/prefill/gdn_rec_parity.cu
 +++ b/engine/src/prefill/gdn_rec_parity.cu
 @@ -22,6 +22,9 @@
@@ -169,7 +169,7 @@ index 29a0a77..0ad275c 100644
  #include <cuda_runtime.h>
  
 diff --git a/engine/src/prefill/gdn_tc.cuh b/engine/src/prefill/gdn_tc.cuh
-index b886a62..75dfaa0 100644
+index 6947919ed6df99db49b22512264ebf5e6f6579ee..d780cff90687477513a4ee37b2f4950db75ebd69 100644
 --- a/engine/src/prefill/gdn_tc.cuh
 +++ b/engine/src/prefill/gdn_tc.cuh
 @@ -181,6 +181,9 @@ __device__ __forceinline__ void gtc_mma_f16(float (&c)[4], const uint32_t (&a)[4
@@ -183,7 +183,7 @@ index b886a62..75dfaa0 100644
      // Turing has no m16n8k16 f16 mma: the same product as two m16n8k8, low k half (a0, a1; b0) then high
      // (a2, a3; b1), both accumulating into the same FP32 c.  A's k halves are ldmatrix's matrices 0 / 1 and
 diff --git a/engine/src/prefill/kernels.cu b/engine/src/prefill/kernels.cu
-index 2de6316..d3de5b7 100644
+index dce36dc3c78023972bcf460968d7050d58d34843..64057d6d26553e8af5f7c60a0c2633a2bb164f97 100644
 --- a/engine/src/prefill/kernels.cu
 +++ b/engine/src/prefill/kernels.cu
 @@ -1,3 +1,6 @@
@@ -194,7 +194,7 @@ index 2de6316..d3de5b7 100644
  #include "../backends/cuda/schedule_scope.hpp"
  #include "strata/core/dispatch_stats.hpp"
 diff --git a/engine/src/prefill/moe_fused.cu b/engine/src/prefill/moe_fused.cu
-index 7b48320..628c387 100644
+index c7c08446b5fb03711d4f7bbbab2117022b3dafd5..526c88f2e62056a51e1a47d94f2d12e98fdc24f3 100644
 --- a/engine/src/prefill/moe_fused.cu
 +++ b/engine/src/prefill/moe_fused.cu
 @@ -17,6 +17,9 @@
@@ -207,7 +207,7 @@ index 7b48320..628c387 100644
  #include "strata/prefill/moe_fused.hpp"
  #include "strata/prefill/pf_fused_override.hpp"
  #include "strata/kernels/gfx_arch.hpp"
-@@ -234,6 +237,10 @@ __device__ __forceinline__ void cp4(void* dst, const void* src) { *(uint32_t*) d
+@@ -258,6 +261,10 @@ __device__ __forceinline__ void cp4(void* dst, const void* src) { *(uint32_t*) d
  __device__ __forceinline__ void cp_commit() {}
  template <int N> __device__ __forceinline__ void cp_wait() {}
  __device__ __forceinline__ void mma8_s8(int& c0, int& c1, uint32_t a, uint32_t b) {
@@ -219,7 +219,7 @@ index 7b48320..628c387 100644
          : "+r"(c0), "+r"(c1) : "r"(a), "r"(b));
  }
 diff --git a/engine/src/prefill/moe_fused_iq.cu b/engine/src/prefill/moe_fused_iq.cu
-index 5553adf..7d30911 100644
+index 44ebe81348d08a5aa226a96d87959287ae0e9103..604895ff871841c441726485fad755d92a63dc93 100644
 --- a/engine/src/prefill/moe_fused_iq.cu
 +++ b/engine/src/prefill/moe_fused_iq.cu
 @@ -19,6 +19,9 @@
@@ -232,7 +232,7 @@ index 5553adf..7d30911 100644
  #include "strata/prefill/moe_fused_iq.hpp"
  #include "../backends/cuda/schedule_scope.hpp"
  #include "strata/core/dispatch_stats.hpp"
-@@ -437,10 +440,18 @@ __device__ __forceinline__ void cp_commit() {}
+@@ -443,10 +446,18 @@ __device__ __forceinline__ void cp_commit() {}
  __device__ __forceinline__ void pf_l2(const void* p) { asm volatile("prefetch.global.L2 [%0];\n" ::"l"(p)); }
  template <int N> __device__ __forceinline__ void cp_wait() {}
  __device__ __forceinline__ void mma8_s8(int& c0, int& c1, uint32_t a, uint32_t b) {

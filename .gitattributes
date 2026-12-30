@@ -1,4 +1,6 @@
 * text=auto
+# a patch keeps its bytes: it has CRLF lines where the engine's file has them, and would not apply without
+*.patch -text
 *.md text eol=lf
 *.yaml text eol=lf
 *.yml text eol=lf

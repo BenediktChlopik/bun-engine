@@ -1,5 +1,5 @@
 diff --git a/engine/cmake/backends/cpu.cmake b/engine/cmake/backends/cpu.cmake
-index 20e1e26..32b63cf 100644
+index 68d3b0491e155c7a803fbc27531c1fc53fd9fc52..e2ce74fad745e0749941c683ed23266881cfe96d 100644
 --- a/engine/cmake/backends/cpu.cmake
 +++ b/engine/cmake/backends/cpu.cmake
 @@ -18,7 +18,9 @@ macro(strata_cpu_kernels)
@@ -13,7 +13,7 @@ index 20e1e26..32b63cf 100644
  target_include_directories(strata_spec PUBLIC include)
  if(STRATA_BUILD_TESTS)
    add_executable(arch_defaults_test src/core/arch_defaults_test.cpp src/core/arch_defaults.cpp)
-@@ -97,6 +99,9 @@ if(STRATA_BUILD_TESTS)
+@@ -103,6 +105,9 @@ if(STRATA_BUILD_TESTS)
    add_executable(suffix_drafter_test src/spec/suffix_drafter_test.cpp)
    target_link_libraries(suffix_drafter_test PRIVATE strata_spec)
    add_test(NAME suffix_drafter_test COMMAND suffix_drafter_test)
@@ -25,7 +25,7 @@ index 20e1e26..32b63cf 100644
    add_test(NAME draft_copy_test COMMAND draft_copy_test)
 diff --git a/engine/include/strata/spec/draft_store.hpp b/engine/include/strata/spec/draft_store.hpp
 new file mode 100644
-index 0000000..be75f7e
+index 0000000000000000000000000000000000000000..b4c829d823c5c0ebebf8c86ab3dda8e1f9896df6
 --- /dev/null
 +++ b/engine/include/strata/spec/draft_store.hpp
 @@ -0,0 +1,126 @@
@@ -59,7 +59,7 @@ index 0000000..be75f7e
 +
 +namespace strata::spec {
 +
-+constexpr int kSourceStore = 8;   // SuffixDrafter::last_source()
++constexpr int kSourceStore = 9;   // SuffixDrafter::last_source()
 +
 +struct DraftStoreConfig {
 +    int min_match = 4;
@@ -156,29 +156,29 @@ index 0000000..be75f7e
 +
 +}  // namespace strata::spec
 diff --git a/engine/include/strata/spec/suffix_drafter.hpp b/engine/include/strata/spec/suffix_drafter.hpp
-index a2c7dcb..d4d7b86 100644
+index a7eea388fc550928b6d89f2f00de8d27ad93061c..c80008483951653940f0d923c518a3d749742445 100644
 --- a/engine/include/strata/spec/suffix_drafter.hpp
 +++ b/engine/include/strata/spec/suffix_drafter.hpp
-@@ -162,7 +162,7 @@ public:
+@@ -189,7 +189,7 @@ public:
      /// Length of the match behind the last proposal (0 if none); a numeric proposal reports max_match.
      int last_match() const { return last_match_; }
      /// 0 = none, 1 = raw suffix lookup, 2 = numeric progression, 3 = json_shadow, 4 = diff_shadow, 5 = line_shadow,
--    /// 6 = draft_copy_schema, 7 = draft_copy_source
-+    /// 6 = draft_copy_schema, 7 = draft_copy_source, 8 = the draft store (strata/spec/draft_store.hpp)
+-    /// 6 = draft_copy_schema, 7 = draft_copy_source, 8 = series_counter
++    /// 6 = draft_copy_schema, 7 = draft_copy_source, 8 = series_counter, 9 = the draft store (strata/spec/draft_store.hpp)
      int last_source() const { return last_source_; }
      size_t size() const { return hist_.size(); }
      const std::vector<int32_t>& history() const { return hist_; }
-@@ -187,6 +187,7 @@ private:
+@@ -216,6 +216,7 @@ private:
                      std::vector<uint32_t>* touched = nullptr, bool* dense = nullptr);
      uint64_t key3_at(size_t end) const;
      uint64_t key6_at(size_t end) const;
 +    int with_store(int own_k, int max_k, int32_t* out);
-     int propose_plain(int max_k, int32_t* out);
+     int propose_plain(int max_k, int32_t* out, size_t committed_len);
+     int propose_raw_guarded(size_t committed_len, int max_k, int32_t* out, bool allow_cursor);
      int propose_consensus(int max_k, int32_t* out);
-     int propose_impl(size_t committed_len, int max_k, int32_t* out, bool tick_silence);
 diff --git a/engine/src/spec/draft_store.cpp b/engine/src/spec/draft_store.cpp
 new file mode 100644
-index 0000000..4a32815
+index 0000000000000000000000000000000000000000..4a32815ac8ae076854afb1e8a1e177a390f94a96
 --- /dev/null
 +++ b/engine/src/spec/draft_store.cpp
 @@ -0,0 +1,454 @@
@@ -638,7 +638,7 @@ index 0000000..4a32815
 +}  // namespace strata::spec
 diff --git a/engine/src/spec/draft_store_test.cpp b/engine/src/spec/draft_store_test.cpp
 new file mode 100644
-index 0000000..ac4daa0
+index 0000000000000000000000000000000000000000..ac4daa0bc1653b5c488a76263b50c7f495636fda
 --- /dev/null
 +++ b/engine/src/spec/draft_store_test.cpp
 @@ -0,0 +1,327 @@
@@ -970,7 +970,7 @@ index 0000000..ac4daa0
 +    return g_fail == 0 ? 0 : 1;
 +}
 diff --git a/engine/src/spec/suffix_drafter.cpp b/engine/src/spec/suffix_drafter.cpp
-index d59813b..c2266ef 100644
+index d4a8b581d34b5917187dc995b0eaf1a5f809fd55..d329e4ca516ef7a603305c2bc52bf805771ac80b 100644
 --- a/engine/src/spec/suffix_drafter.cpp
 +++ b/engine/src/spec/suffix_drafter.cpp
 @@ -1,5 +1,8 @@
@@ -982,7 +982,7 @@ index d59813b..c2266ef 100644
  #include "strata/spec/draft_copy.hpp"
  
  #include <algorithm>
-@@ -1830,6 +1833,12 @@ void SuffixDrafter::set_prompt_len(size_t prompt_len) {
+@@ -2081,6 +2084,12 @@ void SuffixDrafter::set_prompt_len(size_t prompt_len) {
  void SuffixDrafter::observe(int proposed, int accepted, int source_override) {
      if (proposed <= 0) return;
      const int src = source_override >= 0 ? source_override : last_source_;
@@ -992,10 +992,10 @@ index d59813b..c2266ef 100644
 +        return;
 +    }
 +#endif
-     // Stage 3A partial-accept cursor retention (cooldown = 0): advance confirmed cursor on accept,
-     // revert to last confirmed anchor on 0-accept miss so a spurious hit inside an edit hunk never loses lock.
-     if (v3_ && src == 1 && has_cursor_) {
-@@ -1854,6 +1863,12 @@ void SuffixDrafter::observe(int proposed, int accepted, int source_override) {
+     // Opt-in STRATA_SFX_RAW_GUARD=1: Glimmer miss-cooldown hysteresis + cursor unlock on 0-accept miss.
+     if (raw_guard_) {
+         if (!raw_guard_state_) {
+@@ -2133,6 +2142,12 @@ void SuffixDrafter::observe(int proposed, int accepted, int source_override) {
  }
  
  void SuffixDrafter::reset() {
@@ -1006,9 +1006,9 @@ index d59813b..c2266ef 100644
 +    }
 +#endif
      hist_.clear();
+     prompt_len_ = 0;
      if (!table_.empty()) {
-         if (!dense3_ && touched3_.size() < table_.size() / 8) {
-@@ -2490,6 +2505,27 @@ bool SuffixDrafter::propose_after_sam(const int32_t* extra, int n_extra, int max
+@@ -3025,6 +3040,27 @@ bool SuffixDrafter::propose_after_sam(const int32_t* extra, int n_extra, int max
      return propose_sam_impl(extra, n_extra, max_k, out);
  }
  
@@ -1036,7 +1036,7 @@ index d59813b..c2266ef 100644
  int SuffixDrafter::propose(int max_k, int32_t* out) {
      if (sam_mode_) {
          SamProposal prop;
-@@ -2498,7 +2534,7 @@ int SuffixDrafter::propose(int max_k, int32_t* out) {
+@@ -3033,7 +3069,7 @@ int SuffixDrafter::propose(int max_k, int32_t* out) {
          for (int i = 0; i < k; ++i) out[i] = prop.branches[0].cont_toks[i];
          return k;
      }
@@ -1045,7 +1045,7 @@ index d59813b..c2266ef 100644
  }
  
  int SuffixDrafter::propose_after(const int32_t* extra, int n_extra, int max_k, int32_t* out,
-@@ -2519,7 +2555,7 @@ int SuffixDrafter::propose_after(const int32_t* extra, int n_extra, int max_k, i
+@@ -3054,7 +3090,7 @@ int SuffixDrafter::propose_after(const int32_t* extra, int n_extra, int max_k, i
      const size_t prev_cend = confirmed_end_, prev_ccur = confirmed_cur_;
      const int prev_match = last_match_, prev_source = last_source_;
      if (n_extra > 0 && extra != nullptr) hist_.insert(hist_.end(), extra, extra + n_extra);

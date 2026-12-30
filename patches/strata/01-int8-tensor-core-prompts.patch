@@ -1,5 +1,5 @@
 diff --git a/engine/include/strata/kernels/i8_expert_rule.hpp b/engine/include/strata/kernels/i8_expert_rule.hpp
-index ee7452ab3..c8e5296f5 100644
+index b9f669f886f1d418eb1bdbf8dc75111e4de2a47b..cd3b9f3e65d118b00d6f7d6eb91d0959d8e5f613 100644
 --- a/engine/include/strata/kernels/i8_expert_rule.hpp
 +++ b/engine/include/strata/kernels/i8_expert_rule.hpp
 @@ -141,6 +141,46 @@ inline int i8_tile_volta(int two_block_tile, int64_t avg, bool h_ok) { return h_
@@ -50,10 +50,10 @@ index ee7452ab3..c8e5296f5 100644
  // dp4a), so the unset-switch int8 default of a build without MMQ (i8_switch_effective) must not replace it where the int8 kernel loses to it.  Measured on the P100 (OUT build,
  // prompt read ms int8 / FP16, par/RESULTS-P100-GATE.md): 300 0.874, 600 0.865, 1,000 0.844, then 1,200 1.196, 1,500 1.142, 2,048 1.085, 8,192 1.081: the step sits at the chunk size from
 diff --git a/engine/src/kernels/cuda/i8_expert.cuh b/engine/src/kernels/cuda/i8_expert.cuh
-index b5d71e697..918106571 100644
+index 277a876fbffa402dc5b23c514984ea078d647bca..32f663f5bc9683e76ec270b84211448b29c74ea8 100644
 --- a/engine/src/kernels/cuda/i8_expert.cuh
 +++ b/engine/src/kernels/cuda/i8_expert.cuh
-@@ -1237,6 +1237,10 @@ i8b_kernel(const unsigned long long* __restrict__ grp_ptr, const int32_t* __rest
+@@ -1265,6 +1265,10 @@ i8b_kernel(const unsigned long long* __restrict__ grp_ptr, const int32_t* __rest
  
  #if !defined(__HIPCC__)
  #include "i8h_volta.cuh"   // TUNE-0216: the Volta tensor-core form (tile code 5)
@@ -64,7 +64,7 @@ index b5d71e697..918106571 100644
  #endif
  
  // ---------------------------------------------------------------- host side
-@@ -1315,6 +1319,9 @@ template <int T>
+@@ -1343,6 +1347,9 @@ template <int T>
  size_t i8_sm(int tm, bool gg = false) {
  #if !defined(__HIPCC__)
      if (tm == 5) return I8HSmem<T>::bytes;
@@ -74,7 +74,7 @@ index b5d71e697..918106571 100644
  #endif
      if (gg && i8_gg_type(T) && tm != 8) return tm <= 2 ? I8Smem<T, 2, true>::bytes : tm == 3 ? I8Smem<T, 3, true>::bytes : I8Smem<T, 4, true>::bytes;
      return tm == 8 ? I8BSmem<T>::bytes : tm <= 2 ? I8Smem<T, 2>::bytes : tm == 3 ? I8Smem<T, 3>::bytes : I8Smem<T, 4>::bytes;
-@@ -1369,12 +1376,31 @@ void i8h_launch(const I8Args& a, cudaStream_t s) {
+@@ -1397,12 +1404,31 @@ void i8h_launch(const I8Args& a, cudaStream_t s) {
      i8_note_launch(GU, 5, smem);
  }
  #endif
@@ -104,11 +104,11 @@ index b5d71e697..918106571 100644
 +    }
 +#endif
  #endif
-     if constexpr (T != 10 && T != 11) {
+     if constexpr (T != 10) {
          if (tm == 8) { i8b_launch<T, GU>(a, s); return; }
 diff --git a/engine/src/kernels/cuda/i8t_ampere.cuh b/engine/src/kernels/cuda/i8t_ampere.cuh
 new file mode 100644
-index 000000000..dfee4c5d4
+index 0000000000000000000000000000000000000000..dfee4c5d433efd10cbef6623dfb09409e56ef42d
 --- /dev/null
 +++ b/engine/src/kernels/cuda/i8t_ampere.cuh
 @@ -0,0 +1,300 @@
@@ -413,7 +413,7 @@ index 000000000..dfee4c5d4
 +#endif
 +}
 diff --git a/engine/src/kernels/cuda/iq_kernels.cu b/engine/src/kernels/cuda/iq_kernels.cu
-index 10623708a..30db66095 100644
+index 4d71d55687f68aa48c2e6cae2b3c836257c9bd2e..755dda751038d91d4dd8385cf8353bf774330d80 100644
 --- a/engine/src/kernels/cuda/iq_kernels.cu
 +++ b/engine/src/kernels/cuda/iq_kernels.cu
 @@ -8,6 +8,7 @@
@@ -424,7 +424,7 @@ index 10623708a..30db66095 100644
  #include "strata/core/q4_opt.hpp"
  #include "strata/core/r9700_q4_pf.hpp"
  #if defined(STRATA_HAVE_Q4S)
-@@ -8874,6 +8875,39 @@ bool native_expert_i8_put_record(void* dst, const void* src, size_t bytes, void*
+@@ -10574,6 +10575,39 @@ bool native_expert_i8_put_record(void* dst, const void* src, size_t bytes, void*
      return cudaGetLastError() == cudaSuccess;
  }
  
@@ -464,7 +464,7 @@ index 10623708a..30db66095 100644
  void native_expert_i8(const NativeExpertLayout& L, const unsigned long long* grp_ptr, const int32_t* grp_start, const int32_t* n_groups,
                        const int32_t* ent_dst, const int32_t* ent_tok, int64_t cap_groups, int64_t cap_entries, const void* x_q8_1,
                        void* scratch, float* out, void* stream) {
-@@ -8906,9 +8940,11 @@ void native_expert_i8(const NativeExpertLayout& L, const unsigned long long* grp
+@@ -10606,9 +10640,11 @@ void native_expert_i8(const NativeExpertLayout& L, const unsigned long long* grp
      const bool h_ok = vo.on && i8h_type(L.gu_type) && i8h_type(L.d_type) && L.n_ff % 32 == 0 && L.n_embd % 64 == 0;
  #endif
      if (tm == 5 && !h_ok) tm = 4;
@@ -476,7 +476,7 @@ index 10623708a..30db66095 100644
      // Volta (i8_expert_rule.hpp, i8_tile_two_blocks): the big-grid formats read their grid from global memory, and the pick is lowered to the largest tile that keeps two blocks
      // per multiprocessor (a tile set by STRATA_I8_TM is kept; STRATA_I8_SM70=0 turns both off)
      bool gg = vo.on && i8_gg_type(L.gu_type);
-@@ -8919,7 +8955,7 @@ void native_expert_i8(const NativeExpertLayout& L, const unsigned long long* grp
+@@ -10619,7 +10655,7 @@ void native_expert_i8(const NativeExpertLayout& L, const unsigned long long* grp
      const auto fitting_tile = [&](bool global_grid) {
          int t = tm;
          while (t > 2 && i8_smem_bytes(L.gu_type, L.d_type, t, global_grid) > smem_limit)
@@ -485,7 +485,7 @@ index 10623708a..30db66095 100644
          return t;
      };
      const int stock_tile = fitting_tile(gg);
-@@ -8935,7 +8971,11 @@ void native_expert_i8(const NativeExpertLayout& L, const unsigned long long* grp
+@@ -10635,7 +10671,11 @@ void native_expert_i8(const NativeExpertLayout& L, const unsigned long long* grp
      } else {
          tm = stock_tile;
      }
@@ -499,7 +499,7 @@ index 10623708a..30db66095 100644
      I8Args a{grp_ptr, grp_start, n_groups, tile_off, ent_tok, ent_dst, (const block_q8_1*) x_q8_1, hq, out, L,
               cap_entries / bm + cap_groups, i8_env_int("STRATA_I8_BISECT", 0), i8_n8_takes(i8_switch_parse(std::getenv("STRATA_I8_N8")), tm), gg};   // 8-entry slices: tile 2 by default, 2-4 with STRATA_I8_N8=1, none with 0
 diff --git a/engine/tests/prefill/i8_expert_rule_test.cpp b/engine/tests/prefill/i8_expert_rule_test.cpp
-index d84b5a372..8e8979afb 100644
+index 6a3a585557ea3c59e4af4d80e0c387720959a38d..9ab91e340a23d1ee0496e5433d87eb38c545d139 100644
 --- a/engine/tests/prefill/i8_expert_rule_test.cpp
 +++ b/engine/tests/prefill/i8_expert_rule_test.cpp
 @@ -308,6 +308,28 @@ int main() {
