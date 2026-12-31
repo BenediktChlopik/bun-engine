@@ -3,7 +3,7 @@
 Every try starts the cluster as the pool would (pools_plan.py), gives it the work of pool_tune_load.py through an address of its own and stops it again, which
 ends the engines on all PCs. Tried are settings that change neither the answers nor the window of a chat: the cluster without a helper, which PC computes the
 first layers (only that one computes while the others do), the layers by the speed and memory of the cards, how many chats at once (up to 8), how many tokens of
-a prompt are read at once, moving layers from one PC to another, and whether the PC with the files writes alone (--hand-over). The best stand in the model's entry of the pool file as "over_pcs" and hold while "pcs"
+a prompt are read at once, the layers by how many experts each card was seen to hold (the engines say it as they load), moving layers from one PC to another, and whether the PC with the files writes alone (--hand-over). The best stand in the model's entry of the pool file as "over_pcs" and hold while "pcs"
 names the same PCs. What was typed by hand ("chats", --split, --first, --chunk in "args") is not tried. A try in which a helper was left out is no measurement.
 A --hand-over try on which that PC has too little RAM free is no measurement either, and the same command tries it again.
 What was best without it is kept beside it, for a start on which the RAM is short.
@@ -42,6 +42,10 @@ ALONE = 128  # tokens that one chat writes while nobody else does
 MARGIN = 256  # MB of a card kept free in place of the engine's 512: more experts on it
 LEFT = re.compile(r"warning : without |game    : |\[[^\]]+\] busy: ")  # what rusting_cluster.py says when a helper does not take part
 NO_ROOM = "hand-over: off for this start"  # what rusting_handover.py says: the try would measure what is measured already
+# what an engine says as it loads; in front of it, for a worker, the PC ("[here ]", "[me@gaming]") and the time of the day
+ROOM = re.compile(r"^(?:\[(?!\d\d:\d\d:\d\d\])([^\]]*?) *\] )?.*GPU memory: .*; plus (\d+) of (\d+) experts on the GPU in (\d+) MB")
+COLOUR = re.compile(r"\x1b\[[0-9;]*m")
+CARD_KEPT = 512  # MB of a card that the engine leaves free by itself (--vram-margin): no room for experts
 
 
 class Away(Exception):
@@ -218,12 +222,19 @@ class Tuner(P.Tuner):
         watts = {name: u["watts"] for name, u in use.items() if "watts" in u}
         self.saved.data.setdefault("seen", {})[json.dumps(config, sort_keys=True)] = {"alone": round(speed, 1), "watts": watts, "use": use}
         P.say("          one chat alone writes %.1f tok/s; watts under load: %s" % (speed, ", ".join("%s %d" % x for x in watts.items()) or "no card says any"))
+        room = self.saved.data.get("room", {}).get(json.dumps(config, sort_keys=True), {})
         for name, u in use.items():
-            P.say("          %-10s %s" % (name, pool_tune_use.words(u)))
+            P.say("          %-10s %s%s" % (name, pool_tune_use.words(u), " | experts on its card: %d of %d" % tuple(room[name][:2]) if name in room else ""))
 
     def heard(self, cluster, config):
         """passes the cluster's warnings on, and keeps how the launcher divides the layers when nothing says otherwise: the tries move from there"""
         said = cluster.said()
+        room = {}
+        for found in filter(None, (ROOM.match(COLOUR.sub("", line)) for line in said)):
+            pc = {None: self.pcs["files"], "here": "this PC"}.get(found[1], found[1])
+            room[pc] = [int(x) for x in found.group(2, 3, 4)]  # experts on the card, of those of its layers, their MB
+        if room:
+            self.saved.data.setdefault("room", {})[json.dumps(config, sort_keys=True)] = room
         for line in said:
             if line.startswith("warning : ") and line not in self.warned:
                 self.warned.add(line)
@@ -257,6 +268,21 @@ class Tuner(P.Tuner):
         if config.get("handover"):  # the order of reading: the helpers first, this PC next to last (rusting_handover.reading_order)
             return [got[i] for i in rusting_handover.reading_order(sorted(range(len(got)), key=lambda i: got[i] != config["first"]))]
         return sorted(got, key=lambda x: x != config["first"]) if config["first"] else got
+
+    def room(self, config):
+        """([experts each card holds, in the order of names()], experts of the model), seen with these settings; None if a PC did not say"""
+        key = json.dumps(config, sort_keys=True)
+        said, use = self.saved.data.get("room", {}).get(key, {}), self.saved.data.get("seen", {}).get(key, {}).get("use", {})
+        names = self.names(config)
+        if any(n not in said for n in names):
+            return None
+        holds = []
+        for name in names:
+            on, of, mb = said[name]
+            spare = use.get(name, {}).get("free", 0) - CARD_KEPT
+            more = spare * on / mb if on == of and mb and spare > 0 else 0  # all of its experts are on the card, and there is room for others
+            holds.append(int(on + more))
+        return holds, sum(said[name][1] for name in names)
 
     def runs(self, config, n):
         """as P.Tuner.runs; a setting that failed twice is not started again (the start is: nothing goes without it)"""
@@ -322,6 +348,7 @@ def tries(t, may, chats):
         else:
             t.go("a prompt is read in pieces of %d tokens" % (RPC_CHUNK // 2), chunk=RPC_CHUNK // 2)
     if "split" in may:
+        by_room(t)
         divide(t)
     each_pc(t, may)
     if "handover" in may:  # last, so that what was found before stays whole for a start on which that PC's RAM is short
@@ -337,6 +364,38 @@ def each_pc(t, may):
                 t.go("%s computes experts with %d CPU threads" % (name, n), threads=dict(t.best.get("threads") or {}, **{name: n}))
         if "margin" in may:
             t.go("%s keeps %d MB of its card free: more experts on it" % (name, MARGIN), margin=dict(t.best.get("margin") or {}, **{name: MARGIN}))
+
+
+def capped(speeds, caps):
+    """percent for each PC: by SPEEDS, but none above its CAP; what one cannot take goes to the others, again by speed. The caps add up to 100 or more"""
+    got, left, free = [0.0] * len(caps), 100.0, set(range(len(caps)))
+    while free:
+        share = {i: left * speeds[i] / sum(speeds[j] for j in free) for i in free}
+        full = [i for i in free if share[i] > caps[i]]
+        for i in full or list(free):
+            got[i] = caps[i] if full else share[i]
+            left -= got[i]
+            free.remove(i)
+    return got
+
+
+def by_room(t):
+    """the layers by how many experts each card holds, as the engines said it: by speed as far as they fit, and every card equally full"""
+    seen = t.room(t.best)
+    if not seen:
+        return P.say("note    : not every PC said how many experts its card holds: the layers are not set by it")
+    holds, experts = seen
+    P.say("note    : room for experts on the cards: %s; the model has %d" % (", ".join("%s %d" % x for x in zip(t.names(t.best), holds)), experts))
+    ways = [("every card equally full", [100.0 * h / sum(holds) for h in holds])]
+    usual = t.saved.data.get("layers", {}).get(kind(dict(t.best, split=None)))  # by the speed of the cards
+    if usual and len(usual) == len(holds) and sum(holds) >= experts:
+        ways.insert(0, ("by speed, none above its room", capped(usual, [100.0 * h / experts for h in holds])))
+    for what, shares in ways:
+        parts = [round(x) for x in shares[:-1]]
+        parts.append(100 - sum(parts))
+        if min(parts) >= LEAST_SHARE and parts != t.layers(t.best):
+            split = None if parts == usual else ",".join(map(str, parts))
+            t.go("layers %s: what each card was seen to hold, %s" % (",".join(map(str, parts)), what), split=split)
 
 
 def divide(t):
@@ -428,7 +487,7 @@ def run(a, cfg, name):
         what = [x for k, x in (("split", "without each helper" if t.helpers else ""), ("split", "the layers by speed and memory of the cards"),
                                ("first", "each helper as the first PC" if t.helpers else ""),
                                ("handover", "the PC with the files writing alone (--hand-over)"), ("chats", "chats at once, up to %d" % MOST_CHATS),
-                               ("chunk", "pieces of a prompt"), ("split", "moving layers from PC to PC"), ("threads", "the CPU threads of each PC"),
+                               ("chunk", "pieces of a prompt"), ("split", "the layers by the experts each card was seen to hold"), ("split", "moving layers from PC to PC"), ("threads", "the CPU threads of each PC"),
                                ("margin", "the room for experts on each card")) if k in may and x]
         P.say("would   : start the cluster as below, twice, then try one after the other, a start each, with %d long chats and %d short questions: %s" % (
             a.people, len(load.SHORT_AT), ", ".join(what) or "nothing is left to try"))

@@ -18,7 +18,7 @@ def loop(card):
     """the shell line: ends by itself once nobody reads it any more"""
     return ("while :; do echo @@ || exit; sed 's/^/up: /' /proc/uptime; grep '^cpu' /proc/stat; grep -E '^(MemTotal|MemAvailable|SwapTotal|SwapFree):' /proc/meminfo; "
             "sed -n 's/^ *\\([^ :]*\\): */net: \\1 /p' /proc/net/dev; sed 's/^/disk: /' /proc/diskstats; "
-            "nvidia-smi -i %d --query-gpu=power.draw,utilization.gpu,memory.used --format=csv,noheader,nounits | sed 's/^/gpu: /'; sleep %g; done" % (card, EVERY * load.PACE))
+            "nvidia-smi -i %d --query-gpu=power.draw,utilization.gpu,memory.used,memory.total --format=csv,noheader,nounits | sed 's/^/gpu: /'; sleep %g; done" % (card, EVERY * load.PACE))
 
 
 def number(text):
@@ -29,7 +29,7 @@ def number(text):
 
 
 def read(lines):
-    """one look: {"up", "cpu": {name: (busy, all)}, "mem": {name: KiB}, "net": (bytes in, out), "disk": (bytes read, written), "gpu": [watts, %, MiB]}"""
+    """one look: {"up", "cpu": {name: (busy, all)}, "mem": {name: KiB}, "net": (bytes in, out), "disk": (bytes read, written), "gpu": [watts, %, MiB used, MiB of the card]}"""
     got = {"up": None, "cpu": {}, "mem": {}, "net": [0, 0], "disk": [0, 0], "gpu": []}
     for line in lines:
         words = line.split()
@@ -58,8 +58,11 @@ def mean(values):
 
 
 def told(looks):
-    """what the looks of one PC say: {"watts", "card", "cpu", "core", "cpus", "ram", "of", "swap", "read", "wrote", "in", "out"}, only what could be read"""
+    """what the looks of one PC say: {"watts", "card", "free", "cpu", "core", "cpus", "ram", "of", "swap", "read", "wrote", "in", "out"}, only what could be read"""
     out = {}
+    free = [x["gpu"][3] - x["gpu"][2] for x in looks if len(x["gpu"]) > 3 and None not in x["gpu"][2:4]]
+    if free:
+        out["free"] = round(min(free))  # MB of the card that nothing took, at its fullest
     for i, key in ((0, "watts"), (1, "card")):
         value = mean([x["gpu"][i] for x in looks if len(x["gpu"]) > i])
         if value is not None:

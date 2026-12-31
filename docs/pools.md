@@ -492,6 +492,7 @@ neither the answers nor the window of a chat:
 | each helper as the first PC (`--first`) | the fastest card with the most memory gains the most in that place |
 | 1, 3, 4, 6 and 8 chats at once (by itself: 2) | one chat alone drafts; more keep all cards busy, and each takes room from the experts |
 | pieces of 1024, 2048 or 256 tokens of a prompt (by itself: 512) | larger ones read faster and need more room on the cards |
+| the layers by how many experts each card was seen to hold: by speed as far as they fit, and every card equally full | the engines say it as they load; `--split memory` only calculates it from the size of the card |
 | 8 % of the layers moved from one PC to another | the network and the real cards are in no formula |
 | each PC with all its logical CPUs, and with one less than half of them (by itself: one thread for each physical core) | the CPU computes the experts that do not fit on the card |
 | each PC with 256 instead of 512 MB of its card kept free | more experts stay on the card; if a long prompt then does not fit, the try fails and nothing is kept |

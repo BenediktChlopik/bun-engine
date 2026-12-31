@@ -35,6 +35,9 @@ def engine(args):
     """the stand-in for RustingStrata, both its server and its worker"""
     flag = lambda name, usual: args[args.index(name) + 1] if name in args else usual
     print(" ".join(args), file=open(os.environ["LOG"], "a"), flush=True)
+    on, of = {"gaming": (1500, 1500), "laptop": (1800, 2500)}.get(os.environ.get("THERE"), (1200, 2000))  # experts on the card, of its layers
+    print("[12:00:00] GPU memory: 900 MB for weights and state (KV 9 MB for 9 tokens, prefill 9 MB); plus %d of %d experts on the GPU in %d MB" % (on, of, on),
+          file=sys.stderr if args[0] == "rpc-worker" else sys.stdout, flush=True)
     if args[0] == "rpc-worker":
         print("[12:00:00] listening on 127.0.0.1:50052", file=sys.stderr, flush=True)
         time.sleep(600)
@@ -94,7 +97,7 @@ def stand_ins(d):
     for name in (QWEN, QWEN.replace("00001", "00002")):
         open(home + "/q4/" + name, "w").close()
     script(d + "/engine", 'exec "%s" "%s" --engine "$@"\n' % (sys.executable, os.path.abspath(__file__)))
-    script(d + "/bin/nvidia-smi", "case \"$*\" in *power.draw*) case \"$THERE\" in gaming) echo 150;; laptop) echo 60;; *) echo 80;; esac; exit;; esac\n"
+    script(d + "/bin/nvidia-smi", "case \"$*\" in *power.draw*) case \"$THERE\" in gaming) echo '150, 90, 9000, 12288';; laptop) echo '60, 90, 5900, 6144';; *) echo '80, 90, 5900, 6144';; esac; exit;; esac\n"
            "case \"$THERE\" in gaming) name='NVIDIA GeForce RTX 3060'; mib=12288;; laptop) name='NVIDIA GeForce RTX 2060'; mib=6144;; *) name='NVIDIA GeForce GTX 1660'; mib=6144;; esac\n"
            'case "$*" in *index,name*) echo "0, $name, $mib";; *index,memory.total*) echo "0, $mib";; *index,memory.free*) echo "0, 6000";; *index,memory.used*) echo "0, 100";; '
            '*index*) echo "0, $name, $mib";; *) echo "$name, $mib";; esac\n')
@@ -156,9 +159,12 @@ def whole_search(d, tune):
     check("... the third PC as the first one was tried, and the layers by speed and memory: the first PC gets what it computes while both others do",
           any("--rpc 127.0.0.1:50053,127.0.0.1:50052 " in x for x in servers()) and any("--split 28,68,4" in x for x in servers())
           and any("--split 58,15,27" in x for x in servers()), servers())
+    check("... the layers by what each card holds are said and tried: by speed within the room, and every card equally full",
+          "room for experts on the cards: this PC 1200, me@gaming 4276, me@laptop 1800; the model has 6000" in out
+          and any("--split 20,50,30" in x for x in servers()) and any("--split 16,59,25" in x for x in servers()), "%s\n%s" % (out, servers()))
     check("... up to 8 chats were tried", all(any("--parallel %d" % n in x for x in servers()) for n in (3, 4, 6, 8)), servers())
     check("... each try says how fast one chat writes alone and what each card drew", "one chat alone writes" in out
-          and "watts under load: this PC 80, me@gaming 150, me@laptop 60" in out, out)
+          and "watts under load: this PC 80, me@gaming 150, me@laptop 60" in out and "experts on its card: 1800 of 2500" in out, out)
     check("... a setting that does not start is said, and the search goes on", "failed:" in out and "out of memory" in out, out)
     cfg = json.loads(read(d + "/pools.json"))
     check("the result is in the model's entry of the pool file, the one before is kept", cfg["pools"]["qwen"].get("over_pcs") == dict({k: v for k, v in want.items() if v}, pcs=["me@laptop", "me@gaming"])
