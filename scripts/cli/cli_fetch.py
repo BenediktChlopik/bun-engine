@@ -5,6 +5,7 @@ import json
 import os
 import shutil
 
+import cli_voice
 from cli_base import die, pools_module, qwen4_files, ROOT, RUSTING, say
 from cli_build import (
     BANTAM, call, cards, dflash_file, engine_built, env, MUSE_DIR, MUSE_DRAFT_SMALL, MUSE_FAST, need_submodule, output, python, TRUNK)
@@ -164,8 +165,8 @@ def models():
         "embed": ("Qwen3-Embedding-0.6B (640 MB)", os.path.isfile(embed_file) and engine_built(), [["download", "embed"]] + build),
         "speak": ("NeuTTS Mini 1, text to speech (accept its terms on Hugging Face first)",
                   os.path.isdir(env("SPEAK_MODEL") or ROOT + "/models/speak/neutts-mini-1"), [["speak", "setup"], ["download", "neutts"]]),
-        "voice": ("to talk with the model: Parakeet hears (488 MB), Thorsten speaks (67 MB), both on the CPU",
-                  os.path.isdir(env("VOICE_MODELS") or ROOT + "/models/voice/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8"), [["voice", "setup"], ["download", "voice"]]),
+        "voice": ("to talk with the model, on the CPU: hearing and a voice, as set on the web page \"Voice\" (without: Parakeet, 488 MB, and Thorsten, 67 MB)",
+                  cli_voice.installed(), cli_voice.steps()),
         "aitherzeal": ("AitherZeal, ternary Qwen4 (23.5 GB, 16 GB more for the split file; wants 32 GB of RAM)",
                        os.path.isfile(TRUNK) and engine_built(), [["download", "aitherzeal"]] + build + [["split-model"]]),
     }

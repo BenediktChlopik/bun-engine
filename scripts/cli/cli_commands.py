@@ -9,6 +9,7 @@ import subprocess
 import sys
 import time
 
+import cli_voice
 import ports
 from cli_base import (
     address, alive, boot, die, endpoint, forget, groups, health, live_module, load, ON_GPU, path, POOLS, read_json, rel, ROOT, say, server_runs,
@@ -128,7 +129,8 @@ def status(names, got, extra):
         chats = chats_now(services, cluster)
         far = cli_cards.shown(STATE + "/cards.json", other_pcs(services), every=cli_cards.BUSY_EVERY if chats else cli_cards.EVERY)
         return say(json.dumps({"version": version(), "services": services, "pool": pool_info(), "cards": with_games(cards), "pc_cards": far, "cluster": cluster, "chats": chats, "loaded": loaded_info(services, cards, cluster), "foreign": foreign, "autostart": autostart_info(),
-                               "jobs": job_info(), "nightshift": nightshift_on(), "qwen4": qwen4_info()}))
+                               "jobs": job_info(), "nightshift": nightshift_on(), "qwen4": qwen4_info(),
+                               "voice": cli_voice.info(load("voice")["time"] if alive("voice") else None)}))
     for name, i in services.items():
         if i["state"] == "broken":
             say("%-6s %-8s the pool server is gone, its models still run: bun-engine stop pool" % (name, "broken"))

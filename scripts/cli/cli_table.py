@@ -3,6 +3,7 @@
 import glob
 import hashlib
 
+import cli_voice
 from cli_base import die, pools_module, ROOT, SERVERS, TOOL
 from cli_qwen4 import qwen4_table
 
@@ -131,7 +132,7 @@ def table():
     engines = list(pools_module().ENGINES)
     commands = [dict({k: v for k, v in c.items() if k != "run"},
                      options=[dict(o, choices=engines) if o["choices"] == "engines" else o for o in c["options"]]) for c in COMMANDS]
-    return {"version": version(), "servers": SERVERS, "commands": commands, "qwen4": qwen4_table(),
+    return {"version": version(), "servers": SERVERS, "commands": commands, "qwen4": qwen4_table(), "voice": cli_voice.table(),
             "agents": {"fields": pools_module().pools_agents.FIELDS, "kinds": pools_module().pools_agents.KINDS}}
 
 

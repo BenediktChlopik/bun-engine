@@ -112,7 +112,7 @@ function take(mine, x) {
 
 // ---- the microphone
 const FRAME = 0.02;                                   // seconds of one piece from mic.js
-const mic = {on: false, floor: 0.005, loud: 0, still: 0, before: [], said: null, smart: false, asked: 0, over: 0};
+const mic = {on: false, floor: 0.005, loud: 0, still: 0, before: [], said: null, smart: false, asked: 0, over: 0, pause: 0, louder: 1};
 const listening = () => state(mic.on ? "listening" : "ready");
 
 function hear(piece) {
@@ -120,7 +120,7 @@ function hear(piece) {
   for (const x of piece) sum += x * x;
   const level = Math.sqrt(sum / piece.length), playing = player.busy;
   $("level").firstElementChild.style.width = Math.min(100, level * 600) + "%";
-  const speaks = level > Math.max(0.008, mic.floor * (playing ? 5 : 3));  // over its own voice from the speaker: louder
+  const speaks = level > mic.louder * Math.max(0.008, mic.floor * (playing ? 5 : 3));  // over its own voice from the speaker: louder
   if (!mic.said) {
     if (!speaks) mic.floor += 0.02 * (level - mic.floor);
     mic.before.push(piece);
@@ -138,7 +138,7 @@ function hear(piece) {
   mic.said.push(piece);
   mic.still = speaks ? 0 : mic.still + 1;
   if (speaks) mic.asked++;   // an answer that is still on its way is out of date
-  const wait = mic.smart ? 2 : 0.8;   // with DuplexTurn a finished sentence is sent sooner, an unfinished one later
+  const wait = mic.pause || (mic.smart ? 2 : 0.8);   // with DuplexTurn a finished sentence is sent sooner, an unfinished one later
   if (mic.still >= wait / FRAME || mic.said.length >= 60 / FRAME) finish();
   else if (mic.smart && mic.still === Math.round(0.2 / FRAME)) judge();
 }
@@ -219,5 +219,7 @@ fetch("voice/state", {headers: headers()}).then(async r => {
   const x = await r.json();
   if (!r.ok) throw new Error(x.error.message);
   mic.smart = x.turn === "duplexturn";
+  mic.pause = x.pause || 0;
+  mic.louder = x.louder || 1;
   state(x.model ? x.model + ", voice " + x.voice : "no model answers yet: bun-engine start qwen");
 }).catch(e => trouble(e.message));

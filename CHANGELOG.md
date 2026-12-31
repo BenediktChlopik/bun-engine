@@ -4,6 +4,7 @@ One line per change; every single commit is in the [history](https://github.com/
 
 ## 2026-12-31
 
+- **[The web page "Voice" manages the whole voice stack](docs/extras.md#voice-settings):** each part with ready or missing, Install as a job, all settings saved (also `voice save`), Start, Stop and Log; NeuTTS Mini 1 is the voice it starts with, Thorsten the way back without a login. New: `--speaker`, `--pause`, `--sensitivity`. Run with stand-ins only, NeuTTS Mini 1 not installed
 - `cluster tune` reads from each PC how many experts its card holds and tries the split that follows from it (by speed within that room, and every card equally full); it shows the count for each PC. Run with stand-ins only ([#101](https://github.com/BenediktChlopik/bun-engine/issues/101)).
 - **`fieldtest` also asks:** does a chat come back from the SSD after a restart (`--shelf`), and is reading faster without the CPU's help? Stand-ins only
 - **`rusting run --tool-check`** (patch 64, off): a tool call has to name a tool of the request and its parameters; no drafting then. Unit test and compile only, never run with a model

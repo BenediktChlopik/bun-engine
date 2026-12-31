@@ -88,7 +88,7 @@
   <p class="note" data-page="tools" id="elsestate"></p>
   <p class="note" data-page="agents" id="agentsnote"></p>
 
-  <div id="jobs" data-page="start tasks" aria-live="polite"></div>
+  <div id="jobs" data-page="start tasks voice" aria-live="polite"></div>
   <p id="nojobs" class="card dim" data-page="tasks">Nothing is running in the background. A download, a build or a tuning shows here.</p>
 
   <section data-page="models">
@@ -105,11 +105,29 @@
     <details class="fold card"><summary>More that RustingStrata runs</summary><div id="moreothers" class="rows"></div></details>
   </section>
 
-  <section id="voicepage" class="card" data-page="voice" aria-labelledby="voicename">
-    <h3 id="voicename">Try the voice assistant</h3>
-    <p class="dim">Say something: it is written down on this PC, and the model that runs answers in text. Nothing leaves your network.</p>
-    <div id="voicesetup" class="line"></div>
-    <div id="voiceuse" hidden>
+  <section id="voicestack" class="card" data-page="voice" aria-labelledby="voicestackname">
+    <div class="line head"><h3 id="voicestackname">Voice assistant</h3><span id="voicenow" aria-live="polite"></span><div id="voiceactions" class="line push"></div></div>
+    <p class="dim">You speak, the model that runs answers aloud. Hearing and speaking run on the processor, and nothing you say leaves your network.</p>
+    <p id="voicenext" class="dim" hidden></p>
+    <div id="voiceparts" class="rows"></div>
+    <p id="voiceterms" class="dim" hidden>NeuTTS Mini 1 is not open to everybody: first <a target="_blank" rel="noreferrer">accept its terms on Hugging Face</a> with your own account, and log in once on this PC. Without that, pick the voice Thorsten.</p>
+  </section>
+
+  <section id="voicesettingscard" class="card" data-page="voice">
+    <details id="voicesettings" open>
+      <summary class="quiet">Settings</summary>
+      <form id="voiceform">
+        <div id="voicefields" class="voicefields"></div>
+        <details id="voicerare"><summary class="quiet">More</summary><div class="voicefields"></div></details>
+        <button type="submit" id="voicesave">Save</button>
+      </form>
+    </details>
+  </section>
+
+  <section id="voicepage" class="card" data-page="voice" aria-labelledby="voicename" hidden>
+    <h3 id="voicename">Try it</h3>
+    <div id="voiceuse">
+      <p id="voicelive" class="dim" hidden><a target="_blank" rel="noreferrer">Talk live</a>: the microphone listens by itself, and you can interrupt the answer.</p>
       <div id="voicesaid" role="log" aria-live="polite"></div>
       <div class="line">
         <button type="button" id="voicerecord" class="main" aria-pressed="false">Speak</button>
@@ -118,6 +136,7 @@
       </div>
       <p id="voicestate" class="dim" aria-live="polite"></p>
       <p id="voicehint" class="dim" hidden></p>
+      <label class="toggle"><input type="checkbox" role="switch" id="voicealoud" checked><span>Read the answer aloud</span></label>
       <form id="voicetyped" class="line"><input id="voicetext" aria-label="Type instead" placeholder="Or type" autocomplete="off"><button>Send</button></form>
     </div>
   </section>

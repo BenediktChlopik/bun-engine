@@ -2,6 +2,7 @@
 
 import shlex
 
+import cli_voice
 from cli_base import alive, die, say
 from cli_build import need_submodule
 from cli_fetch import models
@@ -9,6 +10,21 @@ from cli_jobs import job_info, job_name, job_words, JOBS, LANES, last_lines, nig
 from cli_jepa import jepa_overview
 from cli_qwen4 import EXTRAS
 from cli_table import arg, command, opt
+
+
+@command("voice save", "keep settings of the voice assistant (runs/voice/settings.json): every \"voice\" command takes them from then on; without options: show them",
+         options=[opt(f["id"], "|".join(c[0] for c in f["choices"]) if f["choices"] else "X", f["label"]) for f in cli_voice.FIELDS], label="Save", own=True)
+def voice_save(names, got, extra):
+    if got:
+        try:
+            cli_voice.save(got)
+        except ValueError as e:
+            die(str(e))
+        say("saved   : the voice settings")
+    for name, value in cli_voice.settings().items():
+        say("%-11s %s" % (name, value or "-"))
+    for p in cli_voice.parts(cli_voice.settings()):
+        say("%-11s %s: %s" % ("here" if p["ready"] else "missing", p["label"], p["note"]))
 
 
 @command("job", "what runs in the background: downloads, building, tuning, measuring", web=False)

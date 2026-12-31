@@ -281,6 +281,16 @@ dialog pre { margin-top: 8px; max-height: 70vh; }
 
 /* Voice */
 #voicestate, #voicehint { margin: 8px 0; }
+#voicenow { font-weight: 600; font-size: .87rem; color: var(--dim); }
+#voicenow.ready { color: var(--ok); } #voicenow.loading { color: var(--warn); } #voicenow.failed { color: var(--bad); }
+.badge.missing, .badge.off { color: var(--warn); }
+#voiceparts .badge { flex: none; }
+#voiceform { display: grid; gap: 8px; padding-top: 6px; }
+.voicefields { display: grid; gap: 10px 14px; grid-template-columns: repeat(auto-fit, minmax(min(15rem, 100%), 1fr)); align-items: start; }
+.voicefields label { display: grid; gap: 3px; font-size: .85rem; color: var(--dim); align-content: start; }
+.voicefields input, .voicefields select { width: 100%; color: var(--text); }
+.voicefields small { font-size: .78rem; }
+#voicesave { justify-self: start; }
 #voicesaid { display: flex; flex-direction: column; gap: 8px; margin: 10px 0; }
 #voicesaid .said { margin: 0; padding: 8px 12px; border-radius: 12px; border: 1px solid var(--line); max-width: 88%; white-space: pre-wrap; overflow-wrap: anywhere; align-self: flex-start; }
 #voicesaid .said.user { align-self: flex-end; background: var(--accent); border-color: var(--accent); color: var(--onaccent); }

@@ -6,6 +6,7 @@
   --turn duplexturn    DuplexTurn-Nano (Apache-2.0), ONNX: is the sentence finished, and was that "mhm" or an interruption
   --bridge             short phrases, made once and kept in RAM, played while the model starts its answer"""
 import ctypes as C
+import glob
 import json
 import os
 import shutil
@@ -268,16 +269,28 @@ class NeuTTSMini:
     """NeuTTS Mini 1 in this process"""
     name, rate = "neutts-mini", 24000
 
-    def __init__(self, language):
+    def __init__(self, language, speaker=None):
         from neutts import NeuTTSMini as Model
         self.language, self.lock = language, threading.Lock()
         self.model = Model(language=language, telemetry=False)
         self.rate = self.model.sample_rate
+        names = getattr(self.model, "SPEAKERS", ())
+        if speaker and names and speaker not in names:
+            models.die("NeuTTS Mini 1 has no voice \"%s\"; there are: %s" % (speaker, ", ".join(names)))
+        self.speaker = speaker or NEUTTS_SPEAKERS.get(language)
 
     def speak(self, text):
         with self.lock:
-            for chunk in self.model.infer_stream(text, speaker=NEUTTS_SPEAKERS.get(self.language), language=self.language):
+            for chunk in self.model.infer_stream(text, speaker=self.speaker, language=self.language):
                 yield pcm(chunk)
+
+
+def neutts_missing():
+    """NeuTTS Mini 1 lies in Hugging Face's cache, where its package puts it: is it there?"""
+    home = os.environ.get("HF_HOME") or (os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache")) + "/huggingface"
+    cache = os.environ.get("HF_HUB_CACHE") or home + "/hub"
+    there = {os.path.basename(f) for f in glob.glob(glob.escape(cache) + "/models--neuphonic--neutts-mini-1/snapshots/*/*.gguf") if os.path.isfile(f)}
+    return [] if {"neutts-backbone-q8_0.gguf", "neutts-decoder-q8_0.gguf"} <= there else ["NeuTTS Mini 1"]
 
 
 class VoXtream:

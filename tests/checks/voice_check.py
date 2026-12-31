@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """scripts/servers/voice.py without its models: a stand-in for the ear, the mouth and the model behind it. Where sentences are cut, what is read aloud, a
 turn over HTTP, hanging up, who is let in (this PC, and the network's door with key and https), refusals, and the download's checksum. The chosen parts of voice_extras.py (issue #109):
-bridge phrases, the turn judge and the language of TinyASR's files, with stand-ins for TinyASR, NeuTTS Mini 1, VoXtream3 and DuplexTurn.
+bridge phrases, the turn judge and the language of TinyASR's files, with stand-ins for TinyASR, NeuTTS Mini 1, VoXtream3 and DuplexTurn. The settings
+of the web page "Voice" (cli_voice.py): kept, taken by "voice", refused, which parts are here, and what the page may run.
 Whether the real ear understands a real microphone is not tested here. Needs numpy.
 
 usage: python3 tests/checks/voice_check.py"""
@@ -14,6 +15,7 @@ import io
 import json
 import os
 import ssl
+import subprocess
 import sys
 import tarfile
 import tempfile
@@ -25,6 +27,7 @@ import wave
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, ROOT + "/scripts")
 import script_folders  # noqa: E402,F401
+import cli_voice as kept  # noqa: E402
 import voice  # noqa: E402
 import voice_extras as extras  # noqa: E402
 import voice_models as models  # noqa: E402
@@ -223,6 +226,9 @@ def part_checks(d):
     mouth = extras.NeuTTSMini("de")
     sound = b"".join(mouth.speak("Hallo"))
     check("NeuTTS Mini 1: German voice jonas, 16 bit, no telemetry", sound == b"\xff\x3f\x01\x80\0\0" and mouth.model.said == ("Hallo", "jonas", "de") and mouth.model.asked == ("de", False), sound, mouth.model.said)
+    other = extras.NeuTTSMini("de", "lena")
+    list(other.speak("Hallo"))
+    check("... or the voice that was chosen", other.model.said == ("Hallo", "lena", "de"), other.model.said)
     del sys.modules["neutts"]
     with open(d + "/worker.py", "w") as f:
         f.write(WORKER)
@@ -241,6 +247,116 @@ def part_checks(d):
     check("... and the download that the start asks for has the same words", voice.chosen(a) == ["--stt", "tinyasr", "--tts", "neutts-mini", "--turn", "duplexturn"], voice.chosen(a))
     gone = voice.missing(a)
     check("... what they still need is named, not Parakeet or Thorsten", any("tinyasr" in f for f in gone) and any("duplexturn" in f for f in gone) and not any("parakeet" in f or "thorsten" in f for f in gone), gone)
+
+
+def touch(path):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    open(path, "w").close()
+
+
+def refused(changes):
+    try:
+        kept.save(changes)
+        return ""
+    except ValueError as e:
+        return str(e)
+
+
+def settings_checks(d):
+    kept.FILE = d + "/kept/settings.json"
+    check("nothing saved: \"voice\" takes nothing over, the page starts with NeuTTS Mini 1", kept.words("serve") == [] and kept.saved() == {} and kept.settings()["tts"] == "neutts-mini")
+    kept.save({"pause": "1.2", "sensitivity": "high", "lan": "on", "speaker": "lena"})
+    a = voice.options("serve").parse_args(kept.words("serve"))
+    check("saved settings are what \"start voice\" takes", (a.voice, a.pause, a.sensitivity, a.lan, a.bridge, a.speaker, a.stt) == ("neutts-mini", 1.2, "high", True, False, "lena", "parakeet"), a)
+    a = voice.options("serve").parse_args(kept.words("serve") + ["--tts", "thorsten", "--no-lan"])
+    check("... and what is typed wins", (a.voice, a.lan) == ("thorsten", False), a)
+    for what in ("setup", "download", "measure"):
+        voice.options(what).parse_args(kept.words(what))
+    check("... \"get voice\" fetches Thorsten first, as the way back without a login", kept.steps() == [["voice", "setup"], ["download", "voice", "--tts", "thorsten"], ["download", "voice"]], kept.steps())
+    with open(kept.FILE) as f:
+        before = f.read()
+    for why, changes in (("Thorsten in English", {"tts": "thorsten", "language": "en"}), ("an unknown language of NeuTTS", {"language": "pl"}),
+                         ("a model address on the internet", {"engine": "http://8.8.8.8/v1"}), ("... by name", {"engine": "https://example.com/v1"}),
+                         ("... as a number", {"engine": "http://134744072/v1"}), ("a password in the address", {"engine": "http://me:x@127.0.0.1/v1"}),
+                         ("an option as a value", {"speaker": "--lan"}), ("a recording that is not there", {"tts": "voxtream3", "reference": d + "/no.wav"})):
+        check("refused: " + why, refused(changes))
+    with open(kept.FILE) as f:
+        check("... and nothing of it is kept", f.read() == before)
+    check("an address of this PC or the home network is taken", all(kept.home_address(u) for u in ("http://127.0.0.1:8080/v1", "http://localhost:8000/v1", "http://192.168.1.5/v1", "http://gaming.local:8000/v1")))
+    with open(kept.FILE, "w") as f:
+        json.dump({"tts": "thorsten", "rest": "many", "other": "x"}, f)
+    check("a value that does not fit is left out", kept.saved() == {"tts": "thorsten"}, kept.saved())
+    with open(kept.FILE, "w") as f:
+        f.write("not JSON")
+    check("... and a broken file is as none", kept.saved() == {})
+    os.remove(kept.FILE)
+    main_checks()
+
+
+def main_checks():
+    """voice.main() itself puts the saved words before what is typed"""
+    got, real, argv = [], voice.prepare, sys.argv
+    voice.prepare = got.append
+    try:
+        kept.save({"stt": "tinyasr", "tts": "auto", "language": "en"})
+        sys.argv = ["voice.py", "download", "--language", "fr"]
+        voice.main()
+    finally:
+        voice.prepare, sys.argv = real, argv
+    check("\"download voice\" takes what is saved, typed words win", got and (got[0].stt, got[0].tts, got[0].language) == ("tinyasr", None, "fr"), got)
+    os.remove(kept.FILE)
+
+
+def parts_checks(d):
+    saved_places = models.VENV, models.MODELS, os.environ.get("HF_HUB_CACHE")
+    models.VENV, models.MODELS, os.environ["HF_HUB_CACHE"] = d + "/venv", d + "/ears", d + "/hub-cache"
+    try:
+        here = lambda: {p["id"]: p["ready"] for p in kept.parts(kept.settings())}
+        check("status of each part: nothing is here", here() == {"program": False, "ear": False, "voice": False} and not kept.installed(), here())
+        for name in ("sherpa_onnx-2.0.4", "numpy-2.1", "soundfile-0.13", "neutts-2.1.0"):
+            os.makedirs("%s/lib/python3.13/site-packages/%s.dist-info" % (models.VENV, name))
+        touch(models.VENV + "/bin/python")
+        for name in (models.EAR + "/encoder.int8.weights", models.EAR + "/tokens.txt", models.DETECTOR):
+            touch(models.MODELS + "/" + name)
+        check("... program and Parakeet, the voice not yet", here() == {"program": True, "ear": True, "voice": False}, here())
+        for name in ("neutts-backbone-q8_0.gguf", "neutts-decoder-q8_0.gguf"):
+            touch(d + "/hub-cache/models--neuphonic--neutts-mini-1/snapshots/abc/" + name)
+        check("... NeuTTS Mini 1 in Hugging Face's cache: all is here", all(here().values()) and kept.info()["ready"], here())
+        check("... Thorsten needs no NeuTTS", kept.voice_part(dict(kept.settings(), tts="thorsten"))["ready"] is False and not extras.neutts_missing())
+        kept.save({"turn": "duplexturn"})
+        check("... a turn detector is a part of its own", here()["turn"] is False and kept.installed() is False, here())
+        os.utime(kept.FILE, (2e9, 2e9))
+        check("saved after the start: a restart is due", kept.info(started=1e9)["restart"] and not kept.info()["restart"])
+        os.remove(kept.FILE)
+    finally:
+        models.VENV, models.MODELS = saved_places[0], saved_places[1]
+        os.environ.pop("HF_HUB_CACHE")
+        if saved_places[2] is not None:
+            os.environ["HF_HUB_CACHE"] = saved_places[2]
+
+
+def page_checks(d):
+    """what the web page gets and may run: the tool's own table, and "voice save" with every field"""
+    import web
+    env = dict(os.environ, VOICE_SETTINGS=d + "/tool.json", BUN_ENGINE_STATE=d + "/state", BUN_ENGINE_POOLS=d + "/pools.json")
+    tool = lambda *w: subprocess.run([sys.executable, ROOT + "/bin/bun-engine", *w], env=env, capture_output=True, text=True, timeout=60)
+    spec = json.loads(tool("help", "--json").stdout)
+    values = {f["id"]: f["default"] for f in spec["voice"]["fields"]}
+    args, reads, why = web.command({"command": ["voice", "save"], "options": dict(values, language="en")}, spec)
+    check("the web page may save every setting of its form", not why and not reads and args[:2] == ["voice", "save"] and len(args) == 2 + len(values), why, args)
+    r = tool(*args)
+    state = json.loads(tool("status", "--json").stdout)
+    check("\"voice save\" keeps them, and \"status --json\" tells them with each part", r.returncode == 0 and state["voice"]["settings"]["language"] == "en" and state["voice"]["saved"]
+          and [p["id"] for p in state["voice"]["parts"]] == ["program", "ear", "voice"], r.stdout + r.stderr, state.get("voice"))
+    r = tool("voice", "save", "--tts=thorsten")
+    check("... a refusal is one plain line", r.returncode != 0 and "speaks German only" in r.stderr and "Traceback" not in r.stderr, r.stderr)
+
+
+def listening_checks(house, port):
+    house.a.pause, house.a.sensitivity = 1.2, "high"
+    state = json.loads(ask(port, "GET", "/voice/state")[1])
+    check("the page's microphone learns the pause and how loud speech has to be", state.get("pause") == 1.2 and state.get("louder") == 0.6, state)
+    house.a.pause, house.a.sensitivity = 0, "normal"
 
 
 def door(house, d):
@@ -308,7 +424,8 @@ def main():
     engine = up(http.server.ThreadingHTTPServer(("127.0.0.1", 0), Model))
     voice.NeuTTS.runs = staticmethod(lambda: False)
     house = voice.House(types.SimpleNamespace(language="de", voice="auto", engine="http://127.0.0.1:%d/v1" % engine, model=None, threads=1, rest=0,
-                                                stt="parakeet", hear=None, turn="silence", bridge=False, reference=None))
+                                                stt="parakeet", hear=None, turn="silence", bridge=False, reference=None,
+                                                speaker=None, pause=0, sensitivity="normal"))
     house.ear, house.own = Ear(), Mouth()
     port = up(voice.Server(("127.0.0.1", 0), type("Handler", (voice.Handler,), {"house": house})))
     code, data = ask(port, "GET", "/")
@@ -320,7 +437,11 @@ def main():
     openai(port)
     through_web(port)
     extra_checks(house, port)
+    listening_checks(house, port)
     with tempfile.TemporaryDirectory() as d:
+        settings_checks(d)
+        parts_checks(d)
+        page_checks(d)
         part_checks(d)
         door(house, d)
         files(d)

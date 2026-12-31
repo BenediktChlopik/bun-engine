@@ -72,7 +72,8 @@ run --cards all: one model on every card, as "start rusting --gpu all"; one on e
 (bun-engine rusting -h: every option)""",
     "embed": """bun-engine embed [--gpu N] [--port 8081]   embeddings (OpenAI /v1/embeddings) from a small model, on the CPU by default
 ("download embed" first; llama-server options go behind "--"; EMBED_MODEL = another file)""",
-    "voice": """bun-engine voice setup | measure, start voice [--engine URL] [--voice auto|thorsten|neutts] [--language de] [--lan] [--rest MINUTES]
+    "voice": """bun-engine voice setup | measure | save, start voice [--engine URL] [--voice auto|thorsten|neutts|neutts-mini] [--language de] [--lan] [--rest MINUTES]
+"voice save --tts neutts-mini ..." (or the web page "Voice") keeps settings; they are the standard from then on.
 talk with the model that runs: a page with the microphone at http://127.0.0.1:8083. Hearing (Parakeet) and speaking (Thorsten, or the voices of "speak") run on
 the CPU and take nothing of the card. --lan: for the phone, too, over https. First: "voice setup", "download voice" (bun-engine voice -h)""",
     "speak": """bun-engine speak setup | measure, speak [--port 8082] [--language de] [--voice NAME]   text to speech (NeuTTS Mini 1) on

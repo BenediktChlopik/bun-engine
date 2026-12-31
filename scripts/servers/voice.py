@@ -13,6 +13,9 @@ the card, so they fit beside Qwen4 on a 6 GB card (issue #92). A page in the bro
   --turn duplexturn   DuplexTurn-Nano says whether your sentence is finished, and whether a "mhm" over the answer is an interruption
   --bridge         a short phrase ("Einen Moment.") at once, while the model starts its answer
 
+  voice save --tts neutts-mini ...   keeps settings (runs/voice/settings.json), also the page "Voice" of "bin/bun-engine web". What is saved is the
+                  standard of every "voice" command from then on; what you type wins
+
   --engine URL     the model's address (http://127.0.0.1:8080/v1). A pool or "serve" that wants a key: VOICE_ENGINE_KEY in the environment
   --model NAME     for a pool with several models. Without: the first one it names
   --voice V        the same as --tts. thorsten, or neutts: the voices of "start speak" on this PC. auto (as it starts): neutts if it runs, else thorsten
@@ -21,6 +24,8 @@ the card, so they fit beside Qwen4 on a 6 GB card (issue #92). A page in the bro
                    is made here (openssl), so the phone warns once
   --rest MINUTES   without a word for so long, the ear leaves the RAM (850 MB) and is back in seconds (10; 0: it stays)
   --threads N      processor threads of the ear (0: half of them, 4 at most)
+  --speaker NAME   the voice of NeuTTS Mini 1 (German: jonas, lena, felix)
+  --pause SECONDS  the silence that ends your turn on the page (0.8; with DuplexTurn 2). --sensitivity low|normal|high: how loud you have to speak
 
 For other programs, as OpenAI has it: POST /v1/audio/transcriptions (a recording: WAV, FLAC, OGG, MP3), POST /v1/audio/speech ("pcm" or "wav").
 Nothing leaves this PC, recordings are not kept, and what is said is not written into the log."""
@@ -43,6 +48,7 @@ from urllib.parse import urlsplit
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import script_folders  # noqa: E402,F401  every folder of scripts/ is on the import path from here on (scripts/script_folders.py)
+import cli_voice as kept  # noqa: E402  the saved settings
 import front  # noqa: E402  who may ask, and how a refusal looks
 import ports  # noqa: E402  every standard port, in one place
 import voice_extras as extras
@@ -53,6 +59,7 @@ PAGE = ROOT + "/scripts/voice/"
 PARTS = {"/": ("index.html", "text/html; charset=utf-8"), "/voice.js": ("voice.js", "text/javascript"), "/mic.js": ("mic.js", "text/javascript")}
 MOST = 24 * 2**20    # bytes of one request
 SECONDS = 1800       # the longest recording
+LOUDER = {"low": 2.0, "normal": 1.0, "high": 0.6}  # how much louder than usual speech has to be, for the page
 NAMES = {"de": "German", "en": "English", "fr": "French", "es": "Spanish", "it": "Italian", "nl": "Dutch", "pl": "Polish", "pt": "Portuguese"}
 TELL = ("You are a voice assistant. What you write is read aloud, and what the user says comes from speech recognition: a word can be wrong, so think of what was meant. "
         "Answer in %s, the way people talk: one to three short sentences. No lists, no headings, no code, no links, no emoji. If more is needed, say the main point and offer the rest.")
@@ -188,6 +195,15 @@ class House:
         self.judge = extras.Turn(a.threads) if a.turn == "duplexturn" else None
         self.phrases, self.said = {}, 0  # the bridge phrases of each voice
 
+    def listening(self):
+        """what the page's microphone needs beside the usual: the turn detector, the pause, how loud speech has to be"""
+        out = {"turn": "duplexturn"} if self.judge else {}
+        if self.a.pause:
+            out["pause"] = self.a.pause
+        if self.a.sensitivity != "normal":
+            out["louder"] = LOUDER[self.a.sensitivity]
+        return out
+
     def mouth(self):
         if self.which == "neutts" or self.which == "auto" and NeuTTS.runs():
             return NeuTTS(self.language)
@@ -282,7 +298,7 @@ def ear(a, rest):
 def own_mouth(a):
     """the voice that speaks in this server, or in a process of its own"""
     if a.voice == "neutts-mini":
-        return extras.NeuTTSMini(a.language)
+        return extras.NeuTTSMini(a.language, a.speaker)
     if a.voice == "voxtream3":
         return extras.VoXtream(a.language, a.reference or extras.reference_file(), a.threads)
     return models.Mouth()
@@ -296,6 +312,8 @@ def missing(a):
         gone += extras.tiny_missing(extras.heard_languages(a.language, a.hear))
     if a.turn == "duplexturn":
         gone += extras.duplex_missing()
+    if a.voice == "neutts-mini":
+        gone += extras.neutts_missing()
     if a.voice == "voxtream3" and not os.path.isfile(a.reference or extras.reference_file()):
         gone.append(a.reference or extras.reference_file())
     return gone
@@ -365,7 +383,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/voice/state":
             threading.Thread(target=self.house.ear.load, daemon=True).start()  # somebody is about to speak
             state = {"model": self.house.engine.model(), "voice": self.house.mouth().name, "language": self.house.language}
-            return self.send(200, "application/json", json.dumps(dict(state, turn="duplexturn") if self.house.judge else state).encode())
+            return self.send(200, "application/json", json.dumps(dict(state, **self.house.listening())).encode())
         front.refuse(self, 404, "not here")
 
     def do_POST(self):
@@ -554,6 +572,7 @@ def options(what):
     if what in ("serve", "measure"):
         ap.add_argument("--threads", type=int, default=0)
         ap.add_argument("--reference", help="VoXtream3: a recording of the voice it copies (only with the speaker's permission)")
+        ap.add_argument("--speaker", help="the voice of NeuTTS Mini 1")
     if what == "measure":
         ap.add_argument("--repeat", type=int, default=1)
         ap.add_argument("--voice", "--tts", dest="voice", choices=("thorsten", "neutts-mini", "voxtream3"), default="thorsten")
@@ -566,9 +585,11 @@ def options(what):
         ap.add_argument("--engine", default="http://127.0.0.1:%d/v1" % ports.ENGINE)
         ap.add_argument("--model")
         ap.add_argument("--voice", "--tts", dest="voice", choices=("auto", "thorsten", "neutts", "neutts-mini", "voxtream3"), default="auto")
-        ap.add_argument("--bridge", action="store_true")
+        ap.add_argument("--bridge", action=argparse.BooleanOptionalAction, default=False)
+        ap.add_argument("--pause", type=float, default=0)
+        ap.add_argument("--sensitivity", choices=tuple(LOUDER), default="normal")
         ap.add_argument("--rest", type=float, default=10)
-        ap.add_argument("--lan", action="store_true")
+        ap.add_argument("--lan", action=argparse.BooleanOptionalAction, default=False)
         ap.add_argument("--lan-port", type=int, default=ports.VOICE_LAN)
     return ap
 
@@ -577,8 +598,8 @@ def main():
     argv = sys.argv[1:]
     what = argv.pop(0) if argv and not argv[0].startswith("-") else "serve"
     if what not in ("serve", "setup", "download", "measure"):
-        models.die("voice [setup | measure] [--engine URL] [--stt parakeet|tinyasr] [--tts auto|thorsten|neutts|neutts-mini|voxtream3] [--turn silence|duplexturn] [--bridge]")
-    a = options(what).parse_args(argv)
+        models.die("voice [setup | measure | save] [--engine URL] [--stt parakeet|tinyasr] [--tts auto|thorsten|neutts|neutts-mini|voxtream3] [--turn silence|duplexturn] [--bridge]")
+    a = options(what).parse_args(kept.words(what) + argv)
     a.what = what
     if what in ("setup", "download"):
         return prepare(a)

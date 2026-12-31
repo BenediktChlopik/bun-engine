@@ -9,6 +9,7 @@ The parts, in the order in which they build on each other (each one only uses th
   cli_engines.py        the table of engines (ENGINES) and the commands made from it
   cli_qwen4.py          Qwen4's features in plain words, for the web page, and what "status" says about its files
   cli_jepa.py           everything about JEPA here, for "jepa" and the web page
+  cli_voice.py          the voice assistant's settings, their file and which parts are here, for the web page "Voice" and "voice save"
   cli_table.py          the table of commands (@command), the parser, "help --json" for the web page
   cli_start.py          a server in the background, and the web page's own start
   cli_cards.py          the graphics cards of the other PCs, asked over SSH in the background, for the web page's header
@@ -80,7 +81,7 @@ SERVERS = {
     "speak": {"run": ["speak"], "port": ports.SPEAK, "path": "/v1/audio/speech", "options": "--language de",
               "help": "text to speech (NeuTTS Mini 1) on the CPU; options as for \"bun-engine speak\""},
     "voice": {"run": ["voice"], "port": ports.VOICE, "path": "/", "options": "--lan",
-              "help": "talk with the model that runs: a page with the microphone; hears and speaks on the CPU, in German; options as for \"bun-engine voice\""},
+              "help": "talk with the model that runs: a page with the microphone; hears and speaks on the CPU; settings on the web page \"Voice\", options as for \"bun-engine voice\""},
     "harness": {"run": ["harness", "run"], "port": ports.HARNESS, "path": "/", "page": "/", "local": True, "options": "--voice ws://127.0.0.1:8066/v1/realtime",
                 "dry_run": True, "help": "CPM-o Desktop, a second web interface: an agent with voice and tasks (first: \"harness build\", needs Node.js 22)"},
     "pool": {"port": ports.POOL, "path": "/v1", "gpu": True, "models": True, "llama": True, "help": "the models of runs/pools.json behind one address"},

@@ -1,10 +1,14 @@
-// ---- "Voice": try the voice assistant here. The sound goes through this web server to "start voice" on this PC (scripts/servers/voice.py): Parakeet
-// writes down what was said, the model that runs answers in text. A live microphone only where the browser gives one (this PC or https); elsewhere the
-// phone's own recorder, or a recording from a file.
+// ---- "Voice": the whole voice stack in one place. What it needs and whether it is here (state.voice), its settings (spec.voice.fields, the table of
+// scripts/cli/cli_voice.py, kept by "voice save"), installing it as a job ("get voice"), start, stop and log. Below, to try it: the sound goes through
+// this web server to "start voice" on this PC (scripts/servers/voice.py), which writes down what was said; the model that runs answers. A live
+// microphone only where the browser gives one (this PC or https); elsewhere the phone's own recorder, or a recording from a file.
 const voiceTalk = [];                        // what was said, for the model
 const voiceMic = { recorder: null, stream: null, busy: false };
 const voiceLive = window.isSecureContext && Boolean(navigator.mediaDevices && window.MediaRecorder);
+const voiceFields = {};                      // setting: its input
+let voiceChanged = false;                    // something was typed and not saved yet
 const VOICE_SECONDS = 300;                   // the longest recording that is sent
+const AT_THIS_PC = ["127.0.0.1", "localhost", "[::1]"].includes(location.hostname);
 
 const voiceSay = text => { $("voicestate").textContent = text; };
 function voiceBubble(who, text) {
@@ -14,13 +18,86 @@ function voiceBubble(who, text) {
   return p;
 }
 
+// ---- settings
+function voiceField(f) {
+  const input = f.choices.length ? el("select", { name: f.id }, ...f.choices.map(([value, textContent]) => el("option", { value, textContent })))
+    : el("input", { name: f.id, placeholder: f.hint, autocomplete: "off", spellcheck: false, aria: { label: f.label } });
+  input.setAttribute("autocapitalize", "off");
+  input.oninput = input.onchange = () => { voiceChanged = true; showVoiceFields(); paintVoice(); };
+  voiceFields[f.id] = input;
+  return el("label", {}, f.label, input, f.note ? el("small", { textContent: f.note }) : null);
+}
+
+function buildVoice() {
+  for (const f of spec.voice.fields) (f.rare ? $("voicerare").lastElementChild : $("voicefields")).append(voiceField(f));
+  $("voiceterms").querySelector("a").href = spec.voice.terms;
+  if (state.voice.ready) $("voicesettings").open = false;  // set up already: the settings are looked at only when asked for
+}
+
+// a setting that belongs to another one shows only with it
+function showVoiceFields() {
+  for (const f of spec.voice.fields) if (f.only) voiceFields[f.id].parentElement.hidden = voiceFields[f.only[0]].value !== f.only[1];
+}
+
+const voiceValues = () => Object.fromEntries(Object.entries(voiceFields).map(([name, input]) => [name, input.value.trim()]));
+
+async function saveVoice() {
+  const ok = await run(cmd("voice save"), [], { options: voiceValues() });
+  if (ok) voiceChanged = false;
+  paintVoice();
+  return ok;
+}
+
+// what was never saved is saved first: install and start then mean what the form shows
+const voiceKept = async () => (!voiceChanged && state.voice.saved) || saveVoice();
+const installVoice = async () => { if (await voiceKept()) await job("get", "voice"); };
+const startVoice = async () => { if (await voiceKept() && state.voice.ready) await run(cmd("start"), ["voice"]); };
+const stopVoice = () => run(cmd("stop"), ["voice"], { sure: true });
+const restartVoice = async () => { if (await voiceKept() && state.voice.ready && await stopVoice()) await run(cmd("start"), ["voice"]); };
+
+// ---- state: the server, the parts, the one next step
+function voiceNext(v, on) {
+  if (voiceChanged) return "Not saved yet.";
+  if (fetching() && state.jobs.download.title.endsWith("voice")) return "Installing: the progress is shown above. It goes on when this page is closed.";
+  if (on) return v.restart ? "Your changes count after a restart." : "";
+  return v.ready ? "Everything is here. Start it." : "Parts are missing. Install fetches them once.";
+}
+
+function paintVoiceHead(v, s) {
+  const on = runs(s), words = { ready: "Running", loading: "Starting …", failed: "Failed", stopped: "Ended by itself" };
+  $("voicenow").textContent = s ? words[s.state] || s.state : "Off";
+  $("voicenow").className = !s ? "" : s.state === "stopped" ? "failed" : s.state;
+  const next = [voiceNext(v, on), s && s.state !== "ready" ? s.last : ""].filter(Boolean).join(" ");
+  $("voicenext").textContent = next;
+  $("voicenext").hidden = !next;
+  redraw($("voiceactions"), [on, Boolean(s), v.ready, v.restart, voiceChanged, fetching()], () => [
+    !v.ready ? button("Install", installVoice, "main", fetching()) : !on ? button("Start", startVoice, "main")
+      : v.restart || voiceChanged ? button(voiceChanged ? "Save and restart" : "Restart", restartVoice, "main") : null,
+    on ? button("Stop", stopVoice, "danger") : null,
+    s ? button("Log", () => showLog("voice")) : null]);
+}
+
+function paintVoiceParts(v) {
+  const llm = state.services[running()] || pooled(), ready = Boolean(llm && llm.state === "ready");
+  const row = (label, note, mark) => el("div", { className: "file" }, el("span", {}, label, el("small", { textContent: note })), el("span", { className: "badge " + mark, textContent: mark }));
+  redraw($("voiceparts"), [v.parts, ready], () => [...v.parts.map(p => row(p.label, p.note, p.ready ? "ready" : "missing")),
+    row("Chat model", ready ? "the model that answers" : "start it on the page Start", ready ? "ready" : "off")]);
+  $("voiceterms").hidden = voiceFields.tts.value !== "neutts-mini" || (v.parts.find(p => p.id === "voice") || {}).ready;
+}
+
 function paintVoice() {
-  const here = (state.qwen4.others || {}).voice, on = runs(state.services.voice);
-  redraw($("voicesetup"), [here, on, fetching()], () => on ? [dim("The voice assistant runs."), button("Stop", () => run(cmd("stop"), ["voice"], { sure: true }), "danger")]
-    : here ? [dim("The voice assistant is off."), button("Start", () => run(cmd("start"), ["voice"]), "main")]
-      : [dim("Not fetched yet: speech recognition (Parakeet, 25 languages) and a German voice, about 555 MB, both on the processor."), button("Get", () => job("get", "voice"), "main", fetching())]);
-  $("voiceuse").hidden = !on;
-  if (on && !voiceLive) voicePhone(); else $("voicehint").hidden = true;
+  const v = state.voice, s = state.services.voice, on = runs(s);
+  if (!Object.keys(voiceFields).length) buildVoice();
+  if (!voiceChanged) for (const [name, input] of Object.entries(voiceFields)) if (document.activeElement !== input) input.value = v.settings[name];
+  showVoiceFields();
+  paintVoiceHead(v, s);
+  paintVoiceParts(v);
+  $("voicesave").disabled = busy;
+  $("voicepage").hidden = !on;
+  if (!on) return;
+  $("voicelive").hidden = !AT_THIS_PC || s.state !== "ready";
+  $("voicelive").querySelector("a").href = s.url;
+  if (!voiceLive) voicePhone(); else $("voicehint").hidden = true;
 }
 
 // where this page gets no live microphone: "start voice --lan" has a page of its own with https, its link stands in that server's log
@@ -48,6 +125,26 @@ async function voiceSound(blob) {
   return { sound: btoa(text), rate: sound.sampleRate };
 }
 
+// the answer's sound, piece after piece. The browser allows sound only after a tap: the context is made there
+const voicePlay = { context: null, next: 0 };
+function voiceOpen() {
+  if (!$("voicealoud").checked) return;
+  voicePlay.context = voicePlay.context || new AudioContext();
+  if (voicePlay.context.state === "suspended") voicePlay.context.resume();
+}
+
+function voiceHear(base64, rate) {
+  const context = voicePlay.context, sound = new Int16Array(Uint8Array.from(atob(base64), c => c.charCodeAt(0)).buffer);
+  if (!context || !sound.length) return;
+  const buffer = context.createBuffer(1, sound.length, rate), out = buffer.getChannelData(0), part = context.createBufferSource();
+  for (let i = 0; i < sound.length; i++) out[i] = sound[i] / 32768;
+  part.buffer = buffer;
+  part.connect(context.destination);
+  voicePlay.next = Math.max(voicePlay.next, context.currentTime + 0.05);
+  part.start(voicePlay.next);
+  voicePlay.next += buffer.duration;
+}
+
 // one turn: what was heard, then the answer piece by piece (a line of JSON each)
 async function voiceTurn(body) {
   if (voiceMic.busy) return;
@@ -55,7 +152,7 @@ async function voiceTurn(body) {
   voiceSay("understanding …");
   let answer = null, heard = "";
   try {
-    const r = await fetch("api/voice", { method: "POST", headers: { "X-Bun-Key": key, "Content-Type": "application/json" }, body: JSON.stringify({ ...body, talk: voiceTalk, mute: true }) });
+    const r = await fetch("api/voice", { method: "POST", headers: { "X-Bun-Key": key, "Content-Type": "application/json" }, body: JSON.stringify({ ...body, talk: voiceTalk, mute: !$("voicealoud").checked }) });
     if (!r.ok) throw new Error((await r.json()).error);
     const reader = r.body.pipeThrough(new TextDecoderStream()).getReader();
     let rest = "", end = null;
@@ -72,7 +169,8 @@ async function voiceTurn(body) {
         } else if (x.text) {
           answer = answer || voiceBubble("assistant", "");
           answer.textContent += x.text;
-        } else if (x.error) throw new Error(x.error);
+        } else if (x.sound) voiceHear(x.sound, x.rate);
+        else if (x.error) throw new Error(x.error);
         else if (x.done) end = x;
       }
     }
@@ -93,6 +191,7 @@ async function voiceSend(blob) {
 }
 
 async function voiceRecord() {
+  voiceOpen();
   if (voiceMic.recorder) return voiceMic.recorder.stop();
   try {
     voiceMic.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
@@ -118,14 +217,20 @@ async function voiceRecord() {
 
 $("voicerecord").hidden = !voiceLive;
 $("voicefile").hidden = voiceLive;
+$("voiceform").onsubmit = event => {
+  event.preventDefault();
+  saveVoice();
+};
 $("voicerecord").onclick = voiceRecord;
 $("voicefile").querySelector("input").onchange = event => {
+  voiceOpen();
   const file = event.target.files[0];
   event.target.value = "";
   if (file) voiceSend(file);
 };
 $("voicetyped").onsubmit = event => {
   event.preventDefault();
+  voiceOpen();
   const text = $("voicetext").value.trim();
   $("voicetext").value = "";
   if (text) voiceTurn({ text });  // it comes back as "heard"

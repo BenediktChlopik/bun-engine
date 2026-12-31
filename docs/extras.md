@@ -121,8 +121,9 @@ bin/bun-engine start voice       # http://127.0.0.1:8083/ ; for the phone: start
 bin/bun-engine voice measure     # how fast this PC speaks and hears: runs/measure/voice.md
 ```
 
-- **On the web page:** `bun-engine web` has a page **Voice**: fetch, start and try it there; the answer comes as text. The live microphone works on this
-  PC only there (the page is http); on a phone, record with the phone's recorder or choose a file, or follow the page's link to the https page below.
+- **On the web page:** `bun-engine web` has a page **Voice** for the whole stack: each part with "ready" or "missing", **Install** (once, in the
+  background), the [settings](#voice-settings), Start, Stop and Log, and below them a box to try it, with the answer as text and read aloud. The live
+  microphone works on this PC only there (the page is http); on a phone, record with the phone's recorder or choose a file, or follow the page's link to the https page below.
 - **Phone:** a browser gives the microphone only to the PC itself or over https. `--lan` opens https on port 8443 with a certificate of this PC (the
   browser warns once) and prints an address with a key. Open it only in a network you trust.
 - **Languages:** Thorsten speaks German. For others: `--language en --voice neutts` with `start speak` running.
@@ -131,6 +132,20 @@ bin/bun-engine voice measure     # how fast this PC speaks and hears: runs/measu
 - **Measured** on a 2-core cloud processor, with a synthetic voice as the microphone and a stand-in as the model: a sentence of 4 s is heard in
   0.7 s and spoken in 0.4 s, first sound about 1 s after the pause of 0.8 s that ends your turn, plus the model's time. **Not tried** on your PCs, with a real
   microphone, in a room with echo, or beside a model that writes.
+
+### Voice settings
+
+The page **Voice** keeps them in `runs/voice/settings.json`; in a terminal: `bin/bun-engine voice save --pause 1.2 --sensitivity high` (`voice save` alone shows
+them). What is saved is the standard of every `voice` command and of `get voice` from then on; what you type wins (`--no-bridge`, `--no-lan` turn one off).
+
+- **The page starts with NeuTTS Mini 1** as the voice. Its model is gated: first [accept its terms](https://huggingface.co/neuphonic/neutts-mini-1) with your own
+  Hugging Face account and log in once on this PC. **Install** fetches Thorsten before it, so he is there also if that step is refused: pick him and Save.
+- Without anything saved, `start voice` in a terminal is as before (Thorsten, or `speak` if it runs).
+- **On the live page only:** `--pause SECONDS` (0.3 to 4.99; without: 0.8, with DuplexTurn 2) and `--sensitivity low|normal|high`.
+- Also there: language, the NeuTTS voice (`--speaker`), bridge phrases, turn detector, recognition, phone access (off unless you turn it on), and under
+  **More** the resting time, threads, the chat model's address (this PC or home network only) and name, VoXtream3's recording. The ports are those of
+  `start voice`; a key for the chat model stays `VOICE_ENGINE_KEY` in the environment.
+- Tried with stand-ins, also in a headless Chrome at a phone's size; **not** installed or run with NeuTTS Mini 1, and not tried on a phone.
 
 ### Other parts, chosen one by one
 
@@ -147,11 +162,11 @@ bin/bun-engine start voice --stt tinyasr --bridge
 | `--stt tinyasr` | [TinyASR](https://github.com/dkaraush/tinyasr) (GPL-3 or later, not part of this repo) hears. `--hear de,en`: its languages (the answer's and English); more: `--hear de,en,fr` | built from the pinned commit and run |
 | `--bridge` | "Einen Moment." and the like, made at the start and kept in RAM, played while the model starts its answer | with a stand-in model |
 | `--turn duplexturn` | [DuplexTurn-Nano](https://github.com/rittim/DuplexTurn) (Apache-2.0): at a pause of 0.2 s, is the sentence finished (if not, it waits up to 2 s); and is speech over the answer only a "mhm" | **not with the model**, only with a stand-in |
-| `--tts neutts-mini` | [NeuTTS Mini 1](https://github.com/neuphonic/neutts) in the voice server itself (en, fr, de, es, pt, it, ko, zh, ja). You [accept its terms](https://huggingface.co/neuphonic/neutts-mini-1) and run `hf auth login` yourself | **not with the model** |
+| `--tts neutts-mini` | [NeuTTS Mini 1](https://github.com/neuphonic/neutts) in the voice server itself (en, fr, de, es, pt, it, ko, zh, ja), `--speaker NAME` for another of its voices. You [accept its terms](https://huggingface.co/neuphonic/neutts-mini-1) and run `hf auth login` yourself | **not with the model** |
 | `--tts voxtream3` | [VoXtream3](https://github.com/herimor/voxtream), 80 languages. Needs PyTorch (some GB, its own environment) although it computes with GGUF files; its weights are **not for commercial use** (CC BY-NC 4.0). It copies a voice: Thorsten, or `--reference FILE.wav` (only with the speaker's permission) | **never installed or run** |
 
 - **Heard with TinyASR** on a 2-core cloud processor: 2 to 6 s of German from the voice Thorsten in 0.2 to 0.4 s (Parakeet: 0.4 to 0.9 s), 394 MB of RAM (`voice measure --stt tinyasr`). Test
   recordings in German, English, Spanish and French came out right. Not tried with a real microphone.
 - **Two languages:** TinyASR hears one at a time and drops the rest, so the recording is cut at pauses and each part gets its own language. A change **inside** a sentence is not followed; Parakeet stays the default.
-- **The web page** of `bun-engine web` shows answers as text, without these voices or bridge phrases.
+- **The web page** of `bun-engine web` sets all of these (Settings above).
 
