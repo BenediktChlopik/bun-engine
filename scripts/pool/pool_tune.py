@@ -379,6 +379,19 @@ def tries(t, pcs, cluster):
             t.go("this PC and %s as one model" % p.name, pair=p.name, rule="usual")
 
 
+def one_pc(t, pcs):
+    """the same work on the fastest PC only: without this figure nobody knows what the others add"""
+    best = max(pcs, key=lambda p: t.saved.data["speeds"].get(p.name, [0, 0])[1])
+    if t.over():
+        return
+    say("one PC  : the same work on %s only, the fastest" % best.name)
+    got = t.runs(dict(t.best, rule="usual", pair=None, without=[p.name for p in pcs if p is not best]), 1)[-1]
+    if "error" in got:
+        return say("          failed: %s" % got["error"])
+    say("          %s" % told(got))
+    t.extra = {"one_pc": dict(got, pc=best.name)}
+
+
 def tune_alone(pcs):
     """ "rusting tune --quick" on every PC that needs it, all at the same time"""
     pcs = [p for p in pcs if p.to_tune()]
@@ -481,6 +494,10 @@ def finish(a, t, pcs, start):
     if t.over():
         say("time    : the %g minutes are used up. The same command goes on from here" % a.minutes)
     say("\nbest    : %s\n          at the start: %s" % (told(t.result), told(start)))
+    one = getattr(t, "extra", {}).get("one_pc")
+    if one:
+        say("          %s alone: %s\n          all together write %.2f times as much, and an answer is complete %.2f times as soon" % (
+            one["pc"], told(one), t.result["total"] / one["total"], one["mean"] / t.result["mean"]))
     for p in pcs:
         n = t.best["chats"][p.name]
         say("          %-8s %-28s %s" % (p.name, p.has["card"], "not used: it held up the others" if p.name in t.best["without"] else "one chat at a time" if n == 1 else "%d chats at once" % n))
@@ -595,7 +612,7 @@ def main(argv):
     a.people = a.people or len(pcs) + 1
     if a.dry_run:
         alone = [p.name for p in pcs if p.to_tune() and not a.no_alone]
-        say("would   : %sthen all together, about %d tries of about 5 minutes with %d long chats at once" % ("tune %s alone, " % ", ".join(alone) if alone else "", 3 + len(pcs), a.people))
+        say("would   : %sthen all together, about %d tries of about 5 minutes with %d long chats at once" % ("tune %s alone, " % ", ".join(alone) if alone else "", 4 + len(pcs), a.people))
         return
     signal.signal(signal.SIGTERM, lambda *_: (_ for _ in ()).throw(KeyboardInterrupt()))
     fleet = Fleet(pcs)
@@ -608,6 +625,7 @@ def main(argv):
         t.start({"rule": "usual", "chats": {p.name: 1 for p in pcs}, "without": [], "pair": None})
         start = t.result
         tries(t, pcs, a.cluster and any(not p.to for p in pcs))
+        one_pc(t, pcs)
         fleet.stop()
         finish(a, t, pcs, start)
     except KeyboardInterrupt:

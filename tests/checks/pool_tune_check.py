@@ -157,6 +157,8 @@ with tempfile.TemporaryDirectory() as d:
     best = json.load(open(d + "/state/best.json")) if code == 0 else {}
     check("the card that gains from two chats at once gets them, the others do not", best.get("finished") and best["settings"]["chats"]["gaming"] >= 2 and best["settings"]["chats"]["laptop"] == 1, out)
     check("the pool is better than at the start", "at the start" in out and "two equal runs differ" in out and out.count("kept: ") >= 1, out)
+    one = best.get("one_pc", {})
+    check("the same work also runs on the fastest PC alone, and is compared", one.get("pc") == "gaming" and "gaming alone:" in out and "times as much" in out, out)
     cfg = json.load(open(d + "/pools.json"))
     check("the result is in the pool file, the one before is kept", cfg.get("spread", {}).get("chats", {}).get("gaming", 0) >= 2 and "spread" not in json.load(open(d + "/pools.json.bak")), cfg)
     speeds = json.load(open(d + "/cli/pool.state.json.speed"))

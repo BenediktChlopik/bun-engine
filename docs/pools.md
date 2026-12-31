@@ -527,6 +527,8 @@ The names are those of the pool file ([`pool add laptop --url ...`](two-pcs.md#r
 | the pool without its slowest PC | a chat that lands there may take longer than waiting for a fast one |
 | with `--cluster`: this PC and another as [one model](two-pcs.md#qwen4-as-one-model-on-two-pcs) | nobody has measured which way two PCs help more |
 
+In the end the same work runs on the fastest PC alone, and it says how much more all together write and how much sooner an answer is complete (one more try; nothing is changed by it).
+
 - **What counts:** the time until an answer is complete, and the tok/s of all long chats together, by the clock. One of them has to get better by more than two equal runs differ (4 % at least), the other one and the wait of a short question must
   not get notably worse, and a second run has to say the same.
 - **What it does not change:** the answers' quality. For a single chat on one PC nothing is gained beyond `rusting tune`.
