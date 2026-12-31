@@ -37,7 +37,7 @@ Die folgenden Arbeiten wurden **nur als Abstract gelesen**. [Random Attention](h
 
 [DeepSeek-V4.1-Flash](https://arxiv.org/abs/2609.19969) hat mit [222 Upvotes](https://huggingface.co/papers/2609.19969) die höchste Resonanz in diesem Bereich, ist aber an die eigene Architektur gebunden. Dasselbe gilt für [MiniMax Sparse Attention 2](https://arxiv.org/abs/2612.07395), [Hierarchical Sparse Attention](https://arxiv.org/abs/2607.02980) und [Grouped Value Attention](https://arxiv.org/abs/2609.13285), die neu oder weiter trainierte Modelle brauchen. Upvotes messen hier Neugier, nicht Nutzen.
 
-Bei den FPGA-Boards fehlt beides. Die nächstliegende Arbeit rechnet [eine einzelne DeltaNet-Schicht eines 369M-Modells in 11,15 ms pro Token](https://arxiv.org/abs/2611.18422), ohne Popularitätssignal. Ein Ergebnis mit mehreren PCIe-Boards für ein Modell um 35B wurde nicht gefunden. Auch Zwei-GPU-Paper bleiben außen vor, da der Zielrechner eine Karte hat.
+Bei den FPGA-Boards fehlt beides. Die nächstliegende Arbeit rechnet [eine einzelne DeltaNet-Schicht eines 369M-Modells in 11,32 ms pro Token](https://arxiv.org/abs/2611.18422), ohne Popularitätssignal. Ein Ergebnis mit mehreren PCIe-Boards für ein Modell um 35B wurde nicht gefunden. Auch Zwei-GPU-Paper bleiben außen vor, da der Zielrechner eine Karte hat.
 
 ## Fazit
 

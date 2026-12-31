@@ -73,7 +73,7 @@ Two PCIe-specific papers exist; both are communication scheduling and neither ha
 FPGA work is early and unpopular; only the DeltaNet tile is close to the recurrent layer.
 
 ### Cited Findings
-- **The State Is Not the Bottleneck: paged-state Gated DeltaNet tile** (Nov). [arXiv](https://arxiv.org/abs/2611.18422). One layer of a 369M hybrid model on Agilex 5 at 75 MHz, 11.15 ms per token for that layer; matches its fixed-point reference bit for bit (not fp32). Effort L. Popularity: no popularity signal found (no HF page).
+- **The State Is Not the Bottleneck: paged-state Gated DeltaNet tile** (Nov). [arXiv](https://arxiv.org/abs/2611.18422). One layer of a 369M hybrid model on Agilex 5 at 75 MHz, 11.32 ms per token for that layer (v2); matches its fixed-point reference bit for bit (not fp32). Effort L. Popularity: no popularity signal found (no HF page).
 - **HyCoInfer** (Nov). [arXiv](https://arxiv.org/abs/2611.22086). Cloud GPU prefill, decode on GPUs plus edge FPGA with compressed KV; up to 4.11x goodput vs cloud vLLM at 500 Mbps. Exact: no. Effort L. Popularity: no popularity signal found (no HF page).
 - **HeteroReason** (Sep). [arXiv](https://arxiv.org/abs/2609.28717). Draft model on FPGA, verification on GPUs over PCIe for reasoning; 1.01-1.42x latency, partly simulated. Exact: no. Effort L. Popularity: no popularity signal found (no HF page).
 - Abstract only: FPGA transformer inference survey [2609.01212](https://arxiv.org/abs/2609.01212).

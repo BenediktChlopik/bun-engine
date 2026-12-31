@@ -89,7 +89,7 @@ FPGA GDN engines show the recurrence is small and state paging is cheap; weight 
 ### Cited Findings
 - USC design (Qwen3-Next-style, one GDN layer, U55C): 2 MB FP32 state held in BRAM, 63 us per token vs 285 us on H100 (4.5x), batch 1; results validated by C/RTL co-simulation, so not board-measured latency; post-implementation timing/power given for the smallest design (263 MHz) — [Gupta et al.](https://arxiv.org/html/2603.05931)
 - Same: optimum at 8 heads in parallel used 2,130 DSP (23% of U55C) and 25% BRAM — [Gupta et al.](https://arxiv.org/html/2603.05931)
-- Paged-state tile, MEASURED on Agilex 5 at 75 MHz, LPDDR4, synthetic weights, custom 369M model: 11.15 ms per layer-token; state phase with paging 13% of cycles; paging is at most 11.2% of calculated traffic; weight delivery is the limit — [Xu and Sankar](https://arxiv.org/html/2611.18422)
+- Paged-state tile, MEASURED on Agilex 5 at 75 MHz, LPDDR4, trained weights (v2), custom 369M model: 11.32 ms per layer-token without input/output transfers (7.28 ms with 64-beat bursts); state phase with paging 13% of cycles; paging is at most 11.2% of calculated traffic; weight delivery is the limit — [Xu and Sankar](https://arxiv.org/html/2611.18422v2)
 
 ### Inferences
 - Qwen4's 60 MiB f32 state is far beyond Arria 10's 8.4 MiB SRAM, so the BRAM-resident design does not transfer; paging per layer (2 MiB per layer, read+write = 4 MiB, about 120 MiB per token over 30 layers) would cost on the order of 3.5 ms of one board's 36 GB/s per token per user (arithmetic). The host does it in about 4.4 ms today, so offload frees host time only if host and FPGA phases then overlap.
