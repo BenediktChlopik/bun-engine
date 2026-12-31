@@ -79,6 +79,7 @@ WRITING = [
     own("STRATA_MOE_SWIGLU", "Two expert steps in one kernel start", "Gate, up and SwiGLU of IQ2, IQ3 and IQ4_XS experts, same bits. " + NEVER),
     number("STRATA_ROWS_DENSE", "Read several rows at once everywhere", "As above for all other weights: 1 = 4 rows, 2 with guesses; 2 = never more than 2; 4 = always 4. Same bits. " + NEVER, r"[124]", "1"),
     own("STRATA_HC_BF16", "Fewer kernel starts, BF16 files", "For the GSQ-RCO files only, with Fewer kernel starts on. Same bits. " + NEVER),
+    own("STRATA_QSA_INDEX_FUSE", "Window search: fewer kernel starts", "Each sparse layer prepared in one start instead of three, same bits. " + NEVER),
     own("STRATA_SWAP_DEFER", "Move experts beside the next word", "Experts change places while the next word is computed. " + TRIED),
 ]
 MEMORY = [

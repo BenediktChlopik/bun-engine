@@ -28,6 +28,7 @@ OURS = [("SSD: a reader outside the pinned CPU threads (patch 04)", {"STRATA_CPU
         ("weights: the same, never more than 2 rows (patch 56)", {"STRATA_ROWS_DENSE": "2"}),
         ("weights: the same, 4 rows with drafts as well (patch 56)", {"STRATA_ROWS_DENSE": "4"}),
         ("streams: read in fewer starts, files with BF16 stream matrices (patch 58)", {"STRATA_HC_BF16": "1"}),
+        ("window: each sparse layer prepared in one launch instead of three (patch 63)", {"STRATA_QSA_INDEX_FUSE": "1"}),
         ("experts: change places beside the next token (patch 11)", {"STRATA_SWAP_DEFER": "1"})]
 # "rusting run" sets these on a small card: tried without where they are on, with them where they are not. (label, name, on, off, why off is only told)
 SET = [("the experts' rows fetched ahead (patch 12)", "STRATA_ROW_PF", "1568", "0", ""),

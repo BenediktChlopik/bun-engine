@@ -117,7 +117,7 @@ What slows a prompt changes with its length. In pieces of 512 tokens 78-82 % of 
 
   | in Strata | in RustingStrata |
   |---|---|
-  | `QSA_INDEX_FUSE`: the window search's key and query products, their copy, norm and rotation in one kernel start instead of five | **missing, the best candidate:** each start costs a few µs, in every attention layer of every token |
+  | `QSA_INDEX_FUSE`: the window search's key and query products, their copy, norm and rotation in one kernel start instead of five | patch 63 (`STRATA_QSA_INDEX_FUSE=1`): 1.9.1 already had the two products in one start; the other three are one now. Estimate 0.1 to 0.3 % |
   | `ROUTER_FUSE`: which experts a token needs (product, top 8, softmax, plan) in one start | **missing,** but Strata's needs all experts on the card: with UD-IQ3_XXS on 12 GB only where they fit |
   | `HC_FAST`, `HC_WIDE`: the hyper-connection read in one or two starts, four rows at once | patches 30, 56 and 58; Strata's further step is worth it from 9 tokens at once on |
   | `EXPERT_FAST`, `EXPERT_WIDE`, `Q8X`, `MMVQ_IL_75_PF` | patches 53, 54 and 56 (the last one is Strata's for a GTX 16 and RTX 20) |

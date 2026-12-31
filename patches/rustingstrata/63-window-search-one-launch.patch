@@ -1,0 +1,136 @@
+bun-engine: STRATA_QSA_INDEX_FUSE=1, NVIDIA: the window search prepares a sparse layer of a step in one launch instead of three.
+
+1.9.1 pools the new search keys, norms the queries and turns them in three launches one after the other, in every sparse layer of
+every token (the key and query products are one launch already). One kernel does the three: its parts do not read what each other
+writes. Not for pictures (M-RoPE), for a squeezed window or for prompts, and not on AMD: these go as before. The same bits.
+After Strata's STRATA_QSA_INDEX_FUSE (MIT), which makes one launch of five.
+An estimate: 0.1 to 0.3 % while writing. Off without the switch.
+The idea is Strata's; the code is ours, on RustingStrata's functions. Speed: not measured, on no card.
+Checked: the same bits as the three launches in tests/checks/rusting_kernels_check.py; compiles with NVCC for sm_86 and sm_75.
+For RustingStrata 1.9.1 by Vasyl Trefilov (RustingStrata License 1.0: LICENSE-RustingStrata, next to this patch; the patch is
+under the same licence).
+
+diff --git a/src/backend.rs b/src/backend.rs
+index 0a7dff5..ee2c755 100644
+--- a/src/backend.rs
++++ b/src/backend.rs
+@@ -1059,6 +1059,10 @@ pub trait Backend: Send {
+     fn qsa_pool_at(&self, _ik: u64, _ring: u64, _pool: u64, _w: u64, _step: u64, _rope: u64, _t: usize, _n_rot: usize, _base: f32, _eps: f32) -> anyhow::Result<()> {
+         anyhow::bail!("{}: no chats longer than the window", self.name())
+     }
++    /// bun-engine, `STRATA_QSA_INDEX_FUSE=1`, CUDA only: `qsa_pool`, then `rms_norm` of the `QSA_H` queries of each of the `t` tokens
++    /// (`q` with the norm weights `qw` into `qo`) and `rope_neox` of them by the positions in `rope`, all in one launch with the same
++    /// bits. false: not done, nothing was launched.
++    fn qsa_prep(&self, _ik: u64, _ring: u64, _pool: u64, _w: u64, _step: u64, _t: usize, _n_rot: usize, _base: f32, _eps: f32, _off: usize, _q: u64, _qw: u64, _qo: u64, _rope: u64) -> anyhow::Result<bool> { Ok(false) }
+     /// Count the blocks that the queries of rows `r0 .. r0 + rows` picked, from the lists or (`mw` > 0) the masks of `qsa_select`: `hits` holds a
+     /// count for each of `nbs` blocks, half as much for every `half` positions, and then the position (i32) of each one's last time.
+     #[allow(clippy::too_many_arguments)]
+diff --git a/src/cuda/kernels.cu b/src/cuda/kernels.cu
+index 2476ed2..0600d34 100644
+--- a/src/cuda/kernels.cu
++++ b/src/cuda/kernels.cu
+@@ -9909,6 +9909,37 @@ extern "C" __global__ void qsa_pool_at(const float* ik, float* ring, float* pool
+     qsa_pool_body(ik, ring, pool, w, step, t, n_rot, base, eps, rope[0] - step[0], sx);
+ }
+ 
++// bun-engine, STRATA_QSA_INDEX_FUSE=1: what qsa_pool, rms_norm and rope_neox do one after the other for a sparse layer of a step, in
++// one launch; after STRATA_QSA_INDEX_FUSE of Strata (engine/src/kernels/cuda/qsa_index.cu, MIT), the code is this file's own.
++// grid = t / 4 + 1 + t, block 128: the first t / 4 + 1 blocks are qsa_pool's, the one behind them for token j norms its QSA_H queries as
++// rms_norm does (the same sums in the same order: the further threads of its 512 add zeros) and turns them as rope_neox does, at position
++// rope[0] + j. Neither part reads what the other writes.
++#if STRATA_QSA_INDEX_FUSE
++extern "C" __global__ void qsa_prep(const float* ik, float* ring, float* pool, const float* w, const int* step, int t, int n_rot, float base,
++                                    float eps, int off, const float* q, const float* qw, float* qo, const int* rope) {
++    __shared__ float sx[QSA_D];
++    int j = (int)blockIdx.x - (t / 4 + 1);
++    if (j < 0) { qsa_pool_body(ik, ring, pool, w, step, t, n_rot, base, eps, off, sx); return; }
++    int d = threadIdx.x, half = n_rot / 2;
++    float* o = qo + (size_t)j * (QSA_H * QSA_D);
++    for (int h = 0; h < QSA_H; h++) {
++        float x = q[(size_t)(j * QSA_H + h) * QSA_D + d];
++        float sc = 1.0f / sqrtf(block_sum(x * x) / (float)QSA_D + eps);
++        o[h * QSA_D + d] = x * sc * qw[d];
++    }
++    __syncthreads();
++    if (d >= half) return;
++    double theta = (double)(rope[0] + j) * pow((double)base, -2.0 * d / n_rot);
++    float s = (float)sin(theta), c = (float)cos(theta);
++    for (int h = 0; h < QSA_H; h++) {
++        float* v = o + h * QSA_D;
++        float a = v[d], b = v[d + half];
++        v[d] = a * c - b * s;
++        v[d + half] = a * s + b * c;
++    }
++}
++#endif
++
+ // How often each block was picked, for the queries of rows r0 .. r0 + rows - 1: hits[b] counts them, half as much for every `half` positions
+ // since, and the int behind it (hits + nbs) is the position of the last time. mw = 0: from the lists of qsa_select (one block of
+ // 1024 threads); else from its masks (a word a thread). A row that attends densely picked nothing.
+diff --git a/src/cuda/mod.rs b/src/cuda/mod.rs
+index 97f21a8..a58eed8 100644
+--- a/src/cuda/mod.rs
++++ b/src/cuda/mod.rs
+@@ -1103,6 +1103,9 @@ impl Gpu {
+         let rows_dense = rows_dense_asked(std::env::var("STRATA_ROWS_DENSE").ok().as_deref());
+         let src = if rows_dense > 0 { format!("#define STRATA_ROWS_DENSE {rows_dense}\n{src}") } else { src };
+         let src = if qsa_chain { format!("#define STRATA_QSA_CHAIN 1\n{src}") } else { src };
++        // bun-engine: STRATA_QSA_INDEX_FUSE=1: a step's pooled keys and the norm and turn of its queries in one launch (kernels.cu qsa_prep).
++        let qsa_prep = std::env::var_os("STRATA_QSA_INDEX_FUSE").is_some_and(|v| v == "1") && !llama_numerics();
++        let src = if qsa_prep { format!("#define STRATA_QSA_INDEX_FUSE 1\n{src}") } else { src };
+         let chain = chain_requested(std::env::var("STRATA_DS_PREFILL_CHAIN").ok().as_deref());
+         let src = if chain { format!("#define STRATA_DS_PREFILL_CHAIN 1\n{src}") } else { src };
+         let module = ctx.load_module(ptx(&src, arch, (maj, min))?).context("load cubin")?;
+@@ -1128,6 +1131,7 @@ impl Gpu {
+             .chain(hc_fuse.then(|| "hc_up_mix_q8_0".to_string()))
+             .chain(hc_bf16.then(|| "hc_up_mix_bf16".to_string()))
+             .chain(pf_hc.then(|| "hc_write_norm_q8".to_string()))
++            .chain(qsa_prep.then(|| "qsa_prep".to_string()))
+             .chain(MOE_GUQ.iter().filter(|_| moe_swiglu).map(|&t| kname("moe_guq", t)))
+             .chain(["qsa_score_tc", "qsa_select_list", "attn_gather_tc"].into_iter().filter(|_| qsa_tc).map(String::from))
+             .chain(["qsa_sel_hist", "qsa_sel_count", "qsa_sel_write"].into_iter().filter(|_| qsa_chain).map(String::from)) {
+@@ -3040,6 +3044,13 @@ impl Backend for Gpu {
+ 
+     fn qsa_par_min(&self) -> usize { *QSA_PAR }
+ 
++    // bun-engine: STRATA_QSA_INDEX_FUSE: the kernel is there only with the switch.
++    fn qsa_prep(&self, ik: u64, ring: u64, pool: u64, w: u64, step: u64, t: usize, n_rot: usize, base: f32, eps: f32, off: usize, q: u64, qw: u64, qo: u64, rope: u64) -> anyhow::Result<bool> {
++        if !self.fns.contains_key("qsa_prep") { return Ok(false); }
++        launch!(self, "qsa_prep", cfg(((t / 4 + 1 + t) as u32, 1), 128, 0), ik, ring, pool, w, step, t as i32, n_rot as i32, base, eps, off as i32, q, qw, qo, rope);
++        Ok(true)
++    }
++
+     fn qsa_pool_at(&self, ik: u64, ring: u64, pool: u64, w: u64, step: u64, rope: u64, t: usize, n_rot: usize, base: f32, eps: f32) -> anyhow::Result<()> {
+         launch!(self, "qsa_pool_at", cfg(((t / 4 + 1) as u32, 1), 128, 0), ik, ring, pool, w, step, rope, t as i32, n_rot as i32, base, eps);
+         Ok(())
+diff --git a/src/gpu_model.rs b/src/gpu_model.rs
+index 575a5aa..db3c902 100644
+--- a/src/gpu_model.rs
++++ b/src/gpu_model.rs
+@@ -7683,13 +7683,19 @@ impl<'a> GpuModel<'a> {
+                         (Some(a), Some(b)) => {
+                             mv2(&a.qp, &a.kp, "iq", "ik")?;
+                             // A squeezed slot (`endless`): the block's position is in `rope`, so that the recorded forward outlives the next squeeze.
+-                            if kd > 0 && kw == 0 { g.qsa_pool_at(p("ik"), b.ring[self.cur].addr() + a.ring, a.pool[self.cur].addr(), a.kn.ptr, step, rope, nt, c.n_rot, c.rope_base, eps)?; }
+-                            else { g.qsa_pool(p("ik"), b.ring[self.cur].addr() + a.ring, a.pool[self.cur].addr(), a.kn.ptr, step, nt, c.n_rot, c.rope_base, eps, kd)?; }
+-                            g.rms_norm(p("iq"), QSA_D, a.qn.ptr, p("iqn"), QSA_D, QSA_D, nt * QSA_H, eps)?;
+-                            // An image row's query turns by its M-RoPE positions, as in attention.
+-                            match (self.mrope, c.mrope_sections) {
+-                                (true, Some(sec)) => g.rope_mrope(p("iqn"), QSA_D, nt * QSA_H, QSA_H, c.n_rot, self.mrope_buf.addr(), c.rope_base, sec)?,
+-                                _ => g.rope_neox(p("iqn"), QSA_D, nt * QSA_H, QSA_H, c.n_rot, if self.mrope { self.mrope_buf.addr() } else { rope }, c.rope_base)?,
++                            // bun-engine: STRATA_QSA_INDEX_FUSE: the pooled keys and the queries' norm and turn in one launch. Not for M-RoPE,
++                            // and not for a squeezed slot, whose blocks take their positions from `rope`.
++                            let fused = !self.mrope && !(kd > 0 && kw == 0) && g.qsa_prep(p("ik"), b.ring[self.cur].addr() + a.ring,
++                                a.pool[self.cur].addr(), a.kn.ptr, step, nt, c.n_rot, c.rope_base, eps, kd, p("iq"), a.qn.ptr, p("iqn"), rope)?;
++                            if !fused {
++                                if kd > 0 && kw == 0 { g.qsa_pool_at(p("ik"), b.ring[self.cur].addr() + a.ring, a.pool[self.cur].addr(), a.kn.ptr, step, rope, nt, c.n_rot, c.rope_base, eps)?; }
++                                else { g.qsa_pool(p("ik"), b.ring[self.cur].addr() + a.ring, a.pool[self.cur].addr(), a.kn.ptr, step, nt, c.n_rot, c.rope_base, eps, kd)?; }
++                                g.rms_norm(p("iq"), QSA_D, a.qn.ptr, p("iqn"), QSA_D, QSA_D, nt * QSA_H, eps)?;
++                                // An image row's query turns by its M-RoPE positions, as in attention.
++                                match (self.mrope, c.mrope_sections) {
++                                    (true, Some(sec)) => g.rope_mrope(p("iqn"), QSA_D, nt * QSA_H, QSA_H, c.n_rot, self.mrope_buf.addr(), c.rope_base, sec)?,
++                                    _ => g.rope_neox(p("iqn"), QSA_D, nt * QSA_H, QSA_H, c.n_rot, if self.mrope { self.mrope_buf.addr() } else { rope }, c.rope_base)?,
++                                }
+                             }
+                             g.qsa_select(p("iqn"), a.pool[self.cur].addr(), b.score.addr(), b.sel.addr(), 0, step, 0, nt, b.nbs, b.top, b.sst, 0, kw, il < c.n_layer && self.qsa_par(nt))?;
+                             if il < c.n_layer { self.note_picks(il, self.cur, b.sel.addr(), 0, step, rope, nt)?; }

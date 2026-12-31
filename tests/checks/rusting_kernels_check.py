@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The kernels of patches/rustingstrata (06 to 09, 54, 56 to 58) without a card: compiled with g++ and run thread by thread on a stand-in for CUDA.
+"""The kernels of patches/rustingstrata (06 to 09, 54, 56 to 58, 61) without a card: compiled with g++ and run thread by thread on a stand-in for CUDA.
 It finds wrong results and data races between the lanes of a warp; it says nothing about speed. Needs g++ and an x86 CPU with AVX2."""
 import os
 import re
@@ -67,7 +67,8 @@ def main():
         builds = [subprocess.Popen([cxx, "-std=c++20", "-O1", "-march=native", "-w", "-fpermissive", "-I" + d, "-I" + HERE, HERE + "/kernels.cpp", "-o", d + "/" + name, *flags])
                   for name, flags in (("rtx20", []), ("gtx16", ["-DDP4A"]), ("top2", ["-DDP4A", "-DSTRATA_ROUTE_TOP=2", "-DSTRATA_ROWS_IQ3=1"]),
                                     # 56 to 58: rows read together, as an RTX 20 and as a GTX 16; the first one with the fused stream kernels
-                                    ("rows1", ["-DSTRATA_ROWS_DENSE=1", "-DSTRATA_HC_FUSE=1", "-DSTRATA_HC_BF16=1", "-DSTRATA_PF_HC=1"]),
+                                    ("rows1", ["-DSTRATA_ROWS_DENSE=1", "-DSTRATA_HC_FUSE=1", "-DSTRATA_HC_BF16=1", "-DSTRATA_PF_HC=1",
+                                               "-DSTRATA_QSA_INDEX_FUSE=1"]),
                                     ("rows2", ["-DDP4A", "-DSTRATA_ROWS_DENSE=2"]), ("rows4", ["-DSTRATA_ROWS_DENSE=4", "-DSTRATA_HC_FUSE=1"]))]
         failed = any([b.wait() for b in builds])
         print("%s compiled with g++" % ("FAIL" if failed else "ok  "))

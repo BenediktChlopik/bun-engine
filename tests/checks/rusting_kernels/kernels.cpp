@@ -327,6 +327,26 @@ void streams_bf16() {
 }
 #endif
 
+#if STRATA_QSA_INDEX_FUSE
+// 61: qsa_prep against qsa_pool, rms_norm and rope_neox one after the other
+void window_prep() {
+    const int heads = QSA_H, d = QSA_D, n_rot = 64;
+    std::vector<float> w(d), qw(d); for (auto& v : w) v = 2 * U() - 1; for (auto& v : qw) v = 2 * U() - 1;
+    for (int t : {1, 2, 3, 4, 5, 8}) for (int p0 : {0, 1, 2, 3, 31, 250}) for (int off : {0, 128}) {
+        std::vector<float> ik(t * d), q(t * heads * d), ring(32 * d), pool(((p0 + t) / 4 + 2) * d, 0.0f), out(q.size(), 0.0f);
+        for (auto* v : {&ik, &q, &ring}) for (auto& x : *v) x = 4 * U() - 2;
+        std::vector<float> ring2 = ring, pool2 = pool, out2 = out, q1 = q;
+        int step[2] = {p0, 0}, rope[2] = {p0 + off, 0};
+        launch(t / 4 + 1, 1, 128, [&] { qsa_pool(ik.data(), ring.data(), pool.data(), w.data(), step, t, n_rot, 10000.0f, 1e-6f, off); });
+        launch(t * heads, 1, 512, [&] { rms_norm(q1.data(), d, qw.data(), out.data(), d, d, 1e-6f, nullptr, nullptr, 1); });
+        launch(t, 1, n_rot / 2, [&] { rope_neox(out.data(), d, heads, n_rot, rope, 10000.0f, 0, n_rot / 2, 0, 0, 0, 0, 0); });
+        launch(t / 4 + 1 + t, 1, 128, [&] { qsa_prep(ik.data(), ring2.data(), pool2.data(), w.data(), step, t, n_rot, 10000.0f, 1e-6f, off, q.data(), qw.data(), out2.data(), rope); });
+        CHECK(ring == ring2 && !memcmp(pool.data(), pool2.data(), 4 * pool.size()), "pooled keys, t %d p0 %d off %d", t, p0, off);
+        CHECK(!memcmp(out.data(), out2.data(), 4 * out.size()), "queries, t %d p0 %d off %d", t, p0, off);
+    }
+}
+#endif
+
 int main(int argc, char** argv) {
     dense_rows((std::string(argv[1]) + ".rows").c_str());
 #if STRATA_PF_HC
@@ -334,6 +354,9 @@ int main(int argc, char** argv) {
 #endif
 #if STRATA_HC_BF16
     streams_bf16();
+#endif
+#if STRATA_QSA_INDEX_FUSE
+    window_prep();
 #endif
 #if STRATA_ROWS_DENSE
     printf(bad ? "%d FAILED\n" : "all right\n", bad);
