@@ -19,7 +19,7 @@ function bubble(who, text) {
 
 // ---- playing
 const player = {
-  context: null, next: 0, parts: new Set(),
+  context: null, next: 0, parts: new Set(), log: [],
   open() { this.context = this.context || new AudioContext(); if (this.context.state === "suspended") this.context.resume(); },
   add(base64, rate) {
     const bytes = Uint8Array.from(atob(base64), c => c.charCodeAt(0)), sound = new Int16Array(bytes.buffer);
@@ -32,13 +32,25 @@ const player = {
     part.onended = () => this.parts.delete(part);
     this.next = Math.max(this.next, this.context.currentTime + 0.05);
     part.start(this.next);
+    this.log = this.log.filter(p => p.at + p.samples.length / p.rate > this.context.currentTime - 10);
+    this.log.push({at: this.next, samples: sound, rate});
     this.next += buffer.duration;
     this.parts.add(part);
   },
   get busy() { return this.parts.size > 0; },
   hold() { if (this.context) this.context.suspend(); },
   go() { if (this.context) this.context.resume(); },
-  quiet() { for (const p of this.parts) { p.onended = null; p.stop(); } this.parts.clear(); this.next = 0; this.go(); }
+  quiet() { for (const p of this.parts) { p.onended = null; p.stop(); } this.parts.clear(); this.log = []; this.next = 0; this.go(); },
+  echo(seconds, since) {  // what was played in the `seconds` that end now; nothing was played since it was held, `since` seconds ago
+    if (!this.log.length) return null;
+    const rate = this.log[this.log.length - 1].rate, all = new Int16Array(Math.round(seconds * rate)), from = this.context.currentTime + since - seconds;
+    const end = Math.min(all.length, Math.round((this.context.currentTime - from) * rate));
+    for (const p of this.log) {
+      const at = Math.round((p.at - from) * rate);
+      for (let i = Math.max(0, -at); i < p.samples.length && at + i < end; i++) all[at + i] = p.samples[i];
+    }
+    return {agent: base64(all), agent_rate: rate};
+  }
 };
 
 // ---- a turn
@@ -100,7 +112,7 @@ function take(mine, x) {
 
 // ---- the microphone
 const FRAME = 0.02;                                   // seconds of one piece from mic.js
-const mic = {on: false, floor: 0.005, loud: 0, still: 0, before: [], said: null};
+const mic = {on: false, floor: 0.005, loud: 0, still: 0, before: [], said: null, smart: false, asked: 0, over: 0};
 const listening = () => state(mic.on ? "listening" : "ready");
 
 function hear(piece) {
@@ -117,6 +129,7 @@ function hear(piece) {
     if (mic.loud >= (playing ? 0.2 : 0.08) / FRAME) {
       mic.said = mic.before.splice(0);
       mic.still = 0;
+      mic.over = playing ? mic.said.length : 0;   // where the answer was held, if one was playing
       player.hold();
       state("I hear you ...");
     }
@@ -124,22 +137,43 @@ function hear(piece) {
   }
   mic.said.push(piece);
   mic.still = speaks ? 0 : mic.still + 1;
-  if (mic.still >= 0.8 / FRAME || mic.said.length >= 60 / FRAME) {
-    const said = mic.said;
-    mic.said = null;
-    mic.loud = 0;
-    state("understanding ...");
-    turn(packed(said, mic.context.sampleRate));
-  }
+  if (speaks) mic.asked++;   // an answer that is still on its way is out of date
+  const wait = mic.smart ? 2 : 0.8;   // with DuplexTurn a finished sentence is sent sooner, an unfinished one later
+  if (mic.still >= wait / FRAME || mic.said.length >= 60 / FRAME) finish();
+  else if (mic.smart && mic.still === Math.round(0.2 / FRAME)) judge();
+}
+
+function finish() {
+  const said = mic.said;
+  mic.said = null;
+  mic.loud = 0;
+  state("understanding ...");
+  turn(packed(said, mic.context.sampleRate));
+}
+
+async function judge() {
+  const asked = ++mic.asked, said = mic.said;
+  const echo = mic.over ? player.echo(said.length * FRAME, (said.length - mic.over) * FRAME) : null;
+  try {
+    const r = await fetch("voice/judge", {method: "POST", headers: headers(), body: JSON.stringify(Object.assign(packed(said, mic.context.sampleRate), echo))});
+    const x = await r.json();
+    if (!r.ok || asked !== mic.asked || mic.said !== said) return;
+    if (x.backchannel) { mic.said = null; mic.loud = 0; player.go(); listening(); }   // "mhm": the answer goes on
+    else if (x.complete) finish();
+  } catch (e) { /* no answer: the longer pause ends the turn */ }
+}
+
+function base64(samples) {
+  const bytes = new Uint8Array(samples.buffer);
+  let text = "";
+  for (let i = 0; i < bytes.length; i += 32768) text += String.fromCharCode.apply(null, bytes.subarray(i, i + 32768));
+  return btoa(text);
 }
 
 function packed(pieces, rate) {
   const all = new Int16Array(pieces.length * pieces[0].length);
   pieces.forEach((p, i) => p.forEach((x, j) => { all[i * p.length + j] = Math.max(-1, Math.min(1, x)) * 32767; }));
-  const bytes = new Uint8Array(all.buffer);
-  let text = "";
-  for (let i = 0; i < bytes.length; i += 32768) text += String.fromCharCode.apply(null, bytes.subarray(i, i + 32768));
-  return {sound: btoa(text), rate};
+  return {sound: base64(all), rate};
 }
 
 async function listen() {
@@ -184,5 +218,6 @@ $("clear").onclick = () => { interrupt(); talk.length = 0; $("said").textContent
 fetch("voice/state", {headers: headers()}).then(async r => {
   const x = await r.json();
   if (!r.ok) throw new Error(x.error.message);
+  mic.smart = x.turn === "duplexturn";
   state(x.model ? x.model + ", voice " + x.voice : "no model answers yet: bun-engine start qwen");
 }).catch(e => trouble(e.message));

@@ -83,7 +83,7 @@ def download(args):
     if name.startswith("neutts"):
         python("speak.py", ["download"] + args)
     if name == "voice":
-        python("voice.py", ["download"])
+        python("voice.py", ["download"] + args[1:])
     need_submodule()
     verify_only = args[1:2] == ["--verify-only"]
 

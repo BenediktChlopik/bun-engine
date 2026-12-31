@@ -249,8 +249,8 @@ later        --file X --tokens N --quiet X --stay --door URL
 night        --tests --quiet X --minutes N --server X --door URL --dry-run
 embed        --gpu N --port N
 speak        --port N --language X --voice NAME --threads N --repeat N
-voice        --port N --engine URL --model X --voice X --language X --lan --lan-port N --rest MIN
-             --threads N --repeat N
+voice        --port N --engine URL --model X --stt X --tts X --turn X --bridge --language X --hear X
+             --lan --lan-port N --rest MIN --threads N --repeat N --reference FILE
 harness run  --port N --brain URL --model NAME --voice URL --queue --dry-run
 math         --json --no-jepa --from X --to X --var X --times N --side + --at X --terms N --digits N
              --x COL --y COL --url URL --key KEY --out FILE

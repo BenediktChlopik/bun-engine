@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """scripts/servers/voice.py without its models: a stand-in for the ear, the mouth and the model behind it. Where sentences are cut, what is read aloud, a
-turn over HTTP, hanging up, who is let in (this PC, and the network's door with key and https), refusals, and the download's checksum.
+turn over HTTP, hanging up, who is let in (this PC, and the network's door with key and https), refusals, and the download's checksum. The chosen parts of voice_extras.py (issue #109):
+bridge phrases, the turn judge and the language of TinyASR's files, with stand-ins for TinyASR, NeuTTS Mini 1, VoXtream3 and DuplexTurn.
 Whether the real ear understands a real microphone is not tested here. Needs numpy.
 
 usage: python3 tests/checks/voice_check.py"""
 import base64
+import gzip
 import hashlib
 import http.client
 import http.server
@@ -24,6 +26,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 sys.path.insert(0, ROOT + "/scripts")
 import script_folders  # noqa: E402,F401
 import voice  # noqa: E402
+import voice_extras as extras  # noqa: E402
 import voice_models as models  # noqa: E402
 
 failed = []
@@ -156,6 +159,90 @@ def openai(port):
         check("... a form without a boundary is refused", True)
 
 
+class Judge:
+    """stands in for DuplexTurn-Nano: a finished sentence if the sound ends quiet, a "mhm" if something was played"""
+
+    def predict(self, user, played):
+        done = float(abs(user[-160:]).max()) < 0.01
+        return {"eou": [0.9, 0.05, 0.05] if done else [0.1, 0.8, 0.1], "bargein": [0.0, 1.0, 0.0] if played is not None else [1.0, 0.0, 0.0]}
+
+
+class Lines:
+    """stands in for NeuTTS Mini 1: the package "neutts" with a model that says two pieces"""
+    def __init__(self, language, telemetry):
+        self.sample_rate, self.asked = 24000, (language, telemetry)
+
+    def infer_stream(self, text, speaker, language):
+        self.said = (text, speaker, language)
+        yield from ([0.5, -2.0], [0.0])
+
+
+WORKER = """import struct, sys
+def send(d=b""):
+    sys.stdout.buffer.write(struct.pack("<I", len(d)) + d); sys.stdout.flush()
+send()
+for line in sys.stdin:
+    for n in (1, 2, 3):
+        send(line.encode()[:4] * n)
+    send()
+"""
+
+
+def extra_checks(house, port):
+    import numpy as np
+    plain = ask(port, "POST", "/voice/judge", {"sound": "AAAA", "rate": 16000})
+    check("without --turn duplexturn there is no judge", plain[0] == 404, plain)
+    house.judge = extras.Turn(model=Judge())
+    state = json.loads(ask(port, "GET", "/voice/state")[1])
+    quiet = base64.b64encode(b"\0\0" * 4800).decode()
+    loud = base64.b64encode((np.sin(np.arange(4800) / 5) * 9000).astype("<i2").tobytes()).decode()
+    a = ask(port, "POST", "/voice/judge", {"sound": quiet, "rate": 48000})
+    b = ask(port, "POST", "/voice/judge", {"sound": loud, "rate": 48000, "agent": loud, "agent_rate": 24000})
+    check("the judge: finished, or a \"mhm\" over the answer; the page is told it has one", state.get("turn") == "duplexturn" and json.loads(a[1]) == {"complete": True, "backchannel": False}
+          and json.loads(b[1]) == {"complete": False, "backchannel": True}, state, a, b)
+    check("... and refuses nonsense", ask(port, "POST", "/voice/judge", {"sound": loud, "rate": 48000, "agent": 5, "agent_rate": 1})[0] == 400)
+    house.judge, house.a.bridge = None, True
+    lines = [json.loads(x) for x in ask(port, "POST", "/voice/turn", {"text": "Hallo"})[1].splitlines()]
+    check("--bridge: a ready phrase comes before the model's first word, then the answer's sound", lines[1].get("bridge") and lines[1].get("sound") and "text" in lines[2]
+          and sum("sound" in x for x in lines) == 5, lines[:3])
+    many = len(Mouth.said)
+    lines = [json.loads(x) for x in ask(port, "POST", "/voice/turn", {"text": "Hallo"})[1].splitlines()]
+    check("... made once and kept, and not for an answer as text only", len(Mouth.said) == many + 4 and b'"sound"' not in ask(port, "POST", "/voice/turn", {"text": "x", "mute": True})[1])
+    house.a.bridge = False
+
+
+def part_checks(d):
+    check("TinyASR: the model file of a language, and the languages it listens for", extras.tiny_file("de") == "fr-de.tzf" and extras.tiny_file("en") == "en-es-it-pt.tzf"
+          and extras.heard_languages("de") == ["de", "en"] and extras.heard_languages("de", "de, fr") == ["de", "fr"]
+          and extras.tiny_files(["de", "en"]) == ["fr-de.tzf", "en-es-it-pt.tzf", "silero_vad.onnx", "tinylid.bin"] and extras.tiny_files(["de", "fr"]) == ["fr-de.tzf", "silero_vad.onnx", "tinylid.bin"])
+    import numpy as np
+    tone, hush = (np.sin(np.arange(32000) / 5) * 0.3).astype("float32"), np.zeros(8000, "float32")
+    parts = extras.stretches(np.concatenate([tone, hush, tone, hush, tone[:4000]]))
+    check("... cut at pauses, so that each part's language is found; a short rest stays with the part before", len(parts) == 2 and 32000 < parts[0][1] < 40000 and parts[1] == (parts[0][1], 84000), parts)
+    sys.modules["neutts"] = types.SimpleNamespace(NeuTTSMini=Lines)
+    mouth = extras.NeuTTSMini("de")
+    sound = b"".join(mouth.speak("Hallo"))
+    check("NeuTTS Mini 1: German voice jonas, 16 bit, no telemetry", sound == b"\xff\x3f\x01\x80\0\0" and mouth.model.said == ("Hallo", "jonas", "de") and mouth.model.asked == ("de", False), sound, mouth.model.said)
+    del sys.modules["neutts"]
+    with open(d + "/worker.py", "w") as f:
+        f.write(WORKER)
+    vox = extras.VoXtream("de", "", command=[sys.executable, d + "/worker.py"])
+    first = list(vox.speak("a"))
+    half = vox.speak("b")
+    next(half)
+    half.close()  # the browser hung up in the middle of a sentence
+    check("VoXtream3's process: sound in pieces, and a sentence cut off leaves nothing behind", [len(x) for x in first] == [4, 8, 12] and list(vox.speak("c")) == first, first)
+    vox.worker.terminate()
+    vox.worker.wait()
+    a = voice.options("serve").parse_args(["--stt", "tinyasr", "--tts", "neutts-mini", "--turn", "duplexturn", "--bridge"])
+    check("the selectors: --stt, --tts (the same as --voice), --turn, --bridge; the defaults stay", (a.stt, a.voice, a.turn, a.bridge) == ("tinyasr", "neutts-mini", "duplexturn", True)
+          and voice.options("serve").parse_args([]).__dict__.items() >= {"stt": "parakeet", "voice": "auto", "turn": "silence", "bridge": False}.items(), a)
+    a.what = "serve"
+    check("... and the download that the start asks for has the same words", voice.chosen(a) == ["--stt", "tinyasr", "--tts", "neutts-mini", "--turn", "duplexturn"], voice.chosen(a))
+    gone = voice.missing(a)
+    check("... what they still need is named, not Parakeet or Thorsten", any("tinyasr" in f for f in gone) and any("duplexturn" in f for f in gone) and not any("parakeet" in f or "thorsten" in f for f in gone), gone)
+
+
 def door(house, d):
     voice.ROOT = d
     port = voice.ports.VOICE_LAN + 20000
@@ -176,6 +263,12 @@ def files(d):
     os.makedirs(d + "/models")
     with tarfile.open(d + "/hub/a.tar.bz2", "w:bz2") as tar:
         tar.addfile(tarfile.TarInfo("a/tokens.txt"))
+    with gzip.open(d + "/hub/b.tzf.gz", "wb") as f:
+        f.write(b"model")
+    with open(d + "/hub/b.tzf.gz", "rb") as f:
+        models.fetch("b.tzf.gz", "", hashlib.sha256(f.read()).hexdigest(), source="file://%s/hub/" % d, folder=d)
+    with open(d + "/b.tzf", "rb") as f:
+        check("download: a .gz is unpacked", f.read() == b"model" and not os.path.exists(d + "/b.tzf.gz.part"))
     with open(d + "/hub/a.tar.bz2", "rb") as f:
         good = hashlib.sha256(f.read()).hexdigest()
     models.fetch("a.tar.bz2", "", good)
@@ -214,7 +307,8 @@ def main():
     text_checks()
     engine = up(http.server.ThreadingHTTPServer(("127.0.0.1", 0), Model))
     voice.NeuTTS.runs = staticmethod(lambda: False)
-    house = voice.House(types.SimpleNamespace(language="de", voice="auto", engine="http://127.0.0.1:%d/v1" % engine, model=None, threads=1, rest=0))
+    house = voice.House(types.SimpleNamespace(language="de", voice="auto", engine="http://127.0.0.1:%d/v1" % engine, model=None, threads=1, rest=0,
+                                                stt="parakeet", hear=None, turn="silence", bridge=False, reference=None))
     house.ear, house.own = Ear(), Mouth()
     port = up(voice.Server(("127.0.0.1", 0), type("Handler", (voice.Handler,), {"house": house})))
     code, data = ask(port, "GET", "/")
@@ -225,7 +319,9 @@ def main():
     refusals(port)
     openai(port)
     through_web(port)
+    extra_checks(house, port)
     with tempfile.TemporaryDirectory() as d:
+        part_checks(d)
         door(house, d)
         files(d)
 

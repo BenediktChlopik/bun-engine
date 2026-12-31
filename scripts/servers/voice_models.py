@@ -2,6 +2,7 @@
 sherpa-onnx; Piper speaks with the German voice of Thorsten Müller (CC0). Both files come from the releases of sherpa-onnx, checked by SHA-256.
 Piper is GPL-3 and is installed into runs/voice, not part of this repository."""
 import ctypes
+import gzip
 import hashlib
 import os
 import re
@@ -52,45 +53,56 @@ def setup():
     if not os.path.isfile(python):
         subprocess.run([sys.executable, "-m", "venv", VENV], check=True)
     subprocess.run([python, "-m", "pip", "install", *PACKAGES], check=True)
-    print("ready: next bin/bun-engine download voice")
 
 
-def missing():
-    there = ("%s/encoder.int8.weights" % EAR, "%s/tokens.txt" % EAR, "%s/de_DE-thorsten-medium.onnx.json" % MOUTH, DETECTOR)
+def missing(ear=True, mouth=True):
+    """ear: Parakeet and its detector; mouth: the voice of Thorsten. Other ears and voices are in voice_extras.py"""
+    there = (("%s/encoder.int8.weights" % EAR, "%s/tokens.txt" % EAR, DETECTOR) if ear else ()) + (("%s/de_DE-thorsten-medium.onnx.json" % MOUTH,) if mouth else ())
     return [f for f in there if not os.path.isfile("%s/%s" % (MODELS, f))]
 
 
-def fetch(name, where, wanted):
-    part = "%s/%s.part" % (MODELS, name)
+def fetch(name, where, wanted, source=None, folder=None):
+    folder = folder or MODELS
+    part = "%s/%s.part" % (folder, name)
     print("fetching %s ..." % name, flush=True)
     seen = hashlib.sha256()
-    with urllib.request.urlopen(SOURCE + where + name, timeout=60) as r, open(part, "wb") as f:
+    with urllib.request.urlopen((source or SOURCE) + where + name, timeout=60) as r, open(part, "wb") as f:
         while data := r.read(2**20):
             seen.update(data)
             f.write(data)
     if seen.hexdigest() != wanted:
         os.replace(part, part[:-5] + ".wrong")
         die("wrong checksum: %s. Nothing of it is used" % name)
+    unpack(part, name, folder)
+
+
+def unpack(part, name, folder):
+    """the checked file into its place: an archive opened, a .gz unpacked, anything else as it is"""
     if name.endswith(".tar.bz2"):
-        folder = "%s/%s" % (MODELS, name[:-8])
-        shutil.rmtree(folder + ".new", ignore_errors=True)
+        target = "%s/%s" % (folder, name[:-8])
+        shutil.rmtree(target + ".new", ignore_errors=True)
         with tarfile.open(part) as tar:
-            tar.extractall(folder + ".new", filter="data")
-        shutil.rmtree(folder, ignore_errors=True)
-        os.replace("%s.new/%s" % (folder, name[:-8]), folder)
-        shutil.rmtree(folder + ".new")
+            tar.extractall(target + ".new", filter="data")
+        shutil.rmtree(target, ignore_errors=True)
+        os.replace("%s.new/%s" % (target, name[:-8]), target)
+        shutil.rmtree(target + ".new")
+        os.remove(part)
+    elif name.endswith(".gz"):
+        with gzip.open(part) as packed, open(part + ".open", "wb") as f:
+            shutil.copyfileobj(packed, f, 2**20)
+        os.replace(part + ".open", "%s/%s" % (folder, name[:-3]))
         os.remove(part)
     else:
-        os.replace(part, "%s/%s" % (MODELS, name))
+        os.replace(part, "%s/%s" % (folder, name))
 
 
-def download():
+def download(ear=True, mouth=True):
     os.makedirs(MODELS, exist_ok=True)
-    gone = missing()
+    gone = missing(ear, mouth)
     for name, (where, wanted) in FILES.items():
         if any(f.split("/")[0] == name.replace(".tar.bz2", "") for f in gone):
             fetch(name, where, wanted)
-    print("checksum ok, in %s. Next: bin/bun-engine start voice" % MODELS)
+    print("checksum ok, in %s" % MODELS)
 
 
 # ---- hearing
@@ -142,12 +154,15 @@ class Ear:
             time.sleep(min(self.rest, 15))
             with self.lock:
                 if self.model is not None and time.monotonic() - self.used > self.rest:
-                    self.model = None
+                    self.drop()
                     try:
                         ctypes.CDLL(None).malloc_trim(0)
                     except AttributeError:  # not glibc
                         pass
                     print("the ear rests: out of the RAM until somebody speaks", flush=True)
+
+    def drop(self):
+        self.model = None
 
     def speech(self, sound):
         """the parts of the sound with a voice in them"""
