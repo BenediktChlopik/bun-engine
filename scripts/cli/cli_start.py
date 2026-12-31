@@ -3,6 +3,7 @@
 import json
 import os
 import re
+import secrets
 import shlex
 import signal
 import subprocess
@@ -11,9 +12,10 @@ import time
 
 import ports
 from cli_base import (
-    address, alive, boot, die, forget, groups, health, LAUNCH, load, ON_GPU, path, POOLS, read_json, READY_WAIT, rel, ROOT, RUSTING, say, server_runs,
-    SERVERS, service_module, signal_group, stat, STATE, STRATA, tail, taken)
+    address, alive, boot, die, forget, health, LAUNCH, load, MARK, ON_GPU, one_at_a_time, path, POOLS, port_words, read_json, READY_WAIT, rel, ROOT, RUSTING,
+    say, server_runs, SERVERS, service_module, signal_server, stat, STATE, STRATA, tail, taken, write_state)
 
+GRACE = float(os.environ.get("BUN_ENGINE_GRACE", 3))  # seconds "--no-wait" watches that the server does not die at once
 PICKED = {}  # {server: (words, engine)} where "start" does not take the usual engine (choose_engine)
 TYPED = {}  # {server: the options as they were typed}: the web page shows them, and a job that stops the server starts it again with them
 
@@ -66,15 +68,25 @@ def pool_answers(port):
     return isinstance((ask(address(port), "/health") or {}).get("pools"), dict)
 
 
+def url_of_server(name, port):
+    """where it answers: some listen on 127.0.0.1 whatever Q4_HOST says"""
+    return "http://127.0.0.1:%d" % port if name == "web" or SERVERS[name].get("local") else address(port)
+
+
 def free_to_start(name, port):
+    """ends with a reason if the server or its port is in use. The caller holds one_at_a_time() until what it starts is written down"""
+    url = url_of_server(name, port)
     if alive(name):
         die("%s is already running. First: bun-engine stop %s" % (name, name))
-    if taken(address(port)):
-        holder = next((n for n in SERVERS if (load(n) or {}).get("port") == port and alive(n)), "another program")
-        if name == "pool" and holder == "another program" and pool_answers(port):
+    # also one that is still loading and does not listen yet
+    holder = next((n for n in SERVERS if (load(n) or {}).get("port") == port and alive(n)), None)
+    if holder:
+        die("port %d is taken by %s. Stop it (bun-engine stop %s), or choose another port" % (port, holder, holder))
+    if taken(url):
+        if name == "pool" and pool_answers(port):
             die("a pool already answers at %s, started outside bun-engine (by a systemd service of yours?). It is used as it is, nothing has to be started; "
-                "stop it where it was started (systemctl --user stop NAME)" % address(port))
-        die("port %d is taken by %s. Stop it, or choose another port" % (port, holder))
+                "stop it where it was started (systemctl --user stop NAME)" % url)
+        die("port %d is taken by %s" % (port, port_words(port)))
     for other in ON_GPU:
         if name in ON_GPU and other != name and alive(other):
             say("note    : %s is running too; the models then all have to fit the card" % other)
@@ -85,27 +97,102 @@ def free_to_start(name, port):
 def spawn(name, cmd, port, url=None, **env):
     os.makedirs(STATE, exist_ok=True)
     forget(name)
+    mark = None if name == "web" else secrets.token_hex(8)  # what the page starts is not the page's
+    env = dict(os.environ, PYTHONUNBUFFERED="1", **env)
+    env.pop(MARK, None)
+    if mark:
+        env[MARK] = mark
     with open(path(name, "log"), "w") as log:
-        p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True,
-                             env=dict(os.environ, PYTHONUNBUFFERED="1", **env))
-    s = {"pid": p.pid, "start": stat(p.pid)[2], "boot": boot(), "port": port, "url": url or address(port), "time": time.time(), "command": shlex.join(cmd),
-         "engine": PICKED.get(name, (None, None))[1], "typed": TYPED.get(name)}
-    with open(path(name, "json"), "w") as f:
-        json.dump(s, f, indent=1)
+        p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True, env=env)
+    s = {"pid": p.pid, "start": stat(p.pid)[2], "boot": boot(), "port": port, "url": url or url_of_server(name, port), "time": time.time(), "command": shlex.join(cmd),
+         "engine": PICKED.get(name, (None, None))[1], "typed": TYPED.get(name), "mark": mark}
+    write_state(name, s)
     return p, s
 
 
-def wait(name, done, exited):
-    """until done(); ends with the server's last lines if exited()"""
+# ---- a server that somebody runs in a terminal: written down as one of "start", so that "status", "stop" and the web page see it
+
+def terminal_server(argv):
+    """which server these words run in this terminal, or None. A further word is work of its own ("voice download", "share status"), not a server"""
+    words = argv[:argv.index("--")] if "--" in argv else argv
+    if {"-h", "--help", "--dry-run", "--plan-compare", "--worker", "--free"} & set(words):  # the last two: the other PC's part of a cluster
+        return None
+    first, rest = words[0], words[1:]
+    if first in ("rusting", "strata"):
+        if rest[:1] == ["cluster"]:
+            return "cluster"
+        return next((n for n in ("muse", "deepseek", "other") if "--" + n in words), "qwen") if rest[:1] == ["run"] else None
+    # the word that runs it is there: what follows is its own ("ternary run MODEL", "pool up FILE")
+    for run, name in ((["llama", "run"], "cluster"), (["cluster", "run"], "cluster"), (["glimmer15", "run"], "muse"), (["ternary", "run"], "ternary"),
+                      (["harness", "run"], "harness"), (["pool", "up"], "pool"), (["fpga", "run"], "fpga"), (["share", "run"], "share")):
+        if words[:len(run)] == run:
+            return name
+    # the name alone runs it, with options only; "speak" and "voice" also take "serve" for that
+    if rest and not (rest[0].startswith("-") or first in ("speak", "voice") and rest[0] == "serve"):
+        return None
+    if first == "fpga":
+        return "fpga" if rest else None
+    if first == "run":
+        return "bantam"
+    return first if first in ("muse", "embed", "speak", "voice", "diet", "door", "thoughts") else None
+
+
+def port_typed(name, words):
+    for i, word in enumerate(words):
+        if word == "--":
+            break
+        value = words[i + 1] if word == "--port" and i + 1 < len(words) else word[7:] if word.startswith("--port=") else ""
+        if value.isdigit():
+            return int(value)
+    if name == "pool":
+        return (read_json(POOLS) or {}).get("port", ports.POOL)
+    if name == "fpga" and os.environ.get("PORT", "").isdigit():
+        return int(os.environ["PORT"])
+    return SERVERS[name]["port"]
+
+
+def note_server(argv, name=None, refuse=None):
+    """before this process turns into a server: refused like "start" if it runs or its port is in use, else written down.
+    refuse: (name, options) of what else speaks against it"""
+    name = name or terminal_server(argv)
+    if not name:
+        return
+    port = port_typed(name, argv)
+    try:
+        with one_at_a_time():
+            if refuse:
+                refuse(name, {})
+            free_to_start(name, port)
+            forget(name)
+            os.environ[MARK] = mark = secrets.token_hex(8)
+            if name == "pool":
+                os.environ["POOLS_STATE"] = path("pool", "state.json")  # "cluster load" reaches it then
+            with open(path(name, "log"), "w") as log:
+                log.write("%s runs in a terminal (process %d): its output is there\n" % (name, os.getpid()))
+            write_state(name, {"pid": os.getpid(), "start": stat(os.getpid())[2], "boot": boot(), "port": port, "url": url_of_server(name, port), "time": time.time(),
+                               "command": shlex.join(["bun-engine"] + argv), "engine": "strata" if argv[0] == "strata" else None, "typed": None, "mark": mark, "terminal": True})
+    except OSError as error:  # a state folder that cannot be written must not stop the server
+        say("note    : \"status\" and the web page will not see this server: %s" % error)
+
+
+# ---- waiting for it
+
+def ended_elsewhere(name, s):
+    """True: "stop" took this server, from another terminal or from the web page"""
+    now = load(name)
+    return not now or now["pid"] != s["pid"] or bool(now.get("stopping"))
+
+
+def wait(name, done, exited, s=None):
+    """until done(); ends with the server's last lines if exited(), and says so if somebody stopped it meanwhile. s: the state of the server waited for"""
     began = told = time.time()
+    s = s or load(name)
     try:
         while True:
+            if ended_elsewhere(name, s):
+                die("%s was stopped while it was loading (\"stop\" in another terminal, or on the web page)" % name)
             if exited():
-                for group in groups(name, load(name)):
-                    signal_group(group, signal.SIGKILL)
-                forget(name)
-                say("\n".join(tail(name, 15)) or "(no output)")
-                die("%s did not start; the lines above are the end of %s" % (name, rel(path(name, "log"))))
+                failed(name, s)
             if done():
                 return time.time() - began
             if time.time() - began > READY_WAIT:
@@ -117,6 +204,30 @@ def wait(name, done, exited):
     except KeyboardInterrupt:
         say("\n%s keeps loading in the background. See: bun-engine status; end it: bun-engine stop %s" % (name, name))
         sys.exit(130)
+
+
+def failed(name, s):
+    """the server died while it started: what it left is ended and forgotten, and its last lines are the message"""
+    with one_at_a_time():
+        if ended_elsewhere(name, s):
+            die("%s was stopped while it was loading (\"stop\" in another terminal, or on the web page)" % name)
+        signal_server(name, s, signal.SIGKILL)
+        forget(name)
+    lines = tail(name, 15)
+    say("\n".join(lines) or "(no output)")
+    why = next((x.strip()[:200] for x in reversed(lines) if x.strip()), "no output")
+    die("%s did not start (%s); the lines above are the end of %s" % (name, why, rel(path(name, "log"))))
+
+
+def settle(name, p, s):
+    """for "--no-wait" (the web page): a server that dies at once is an error, not a start"""
+    end = time.time() + GRACE
+    while time.time() < end and not ended_elsewhere(name, s):
+        if p.poll() is not None and not alive(name):
+            failed(name, s)
+        if health(s["url"], SERVERS[name].get("page", "")) == "ready":
+            return
+        time.sleep(0.1)
 
 
 # ---- the web page: scripts/web.py serves it, and every button on it runs this tool
@@ -134,11 +245,12 @@ def start_web(port):
             die("the web page is a service on port %d. Another port: bun-engine web install --port %d" % (service.installed(STATE)["port"], port))
         service.start(STATE)
         return web_ready()
-    free_to_start("web", port)
-    web_link("")  # the key exists before the server reads it
-    url = "http://127.0.0.1:%d" % port  # this PC only, also with Q4_HOST
-    p, s = spawn("web", [sys.executable, ROOT + "/scripts/web.py", "--port", str(port), "--key-file", STATE + "/web.key"], port, url=url)
-    wait("web", lambda: p.poll() is None and health(url) == "ready", lambda: p.poll() is not None)
+    with one_at_a_time():
+        free_to_start("web", port)
+        web_link("")  # the key exists before the server reads it
+        url = "http://127.0.0.1:%d" % port  # this PC only, also with Q4_HOST
+        p, s = spawn("web", [sys.executable, ROOT + "/scripts/web.py", "--port", str(port), "--key-file", STATE + "/web.key"], port, url=url)
+    wait("web", lambda: p.poll() is None and health(url) == "ready", lambda: p.poll() is not None, s)
     say("web     : %s\nstop    : bun-engine stop web" % web_link(url))
     say("note    : only this PC can open it. From another one: ssh -L %d:127.0.0.1:%d USER@THIS-PC, then the same link" % (port, port))
     say("note    : always there, also after a restart of the PC: bun-engine web install (for the phone, too: --lan)")

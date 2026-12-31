@@ -2,7 +2,7 @@
 
 The parts, in the order in which they build on each other (each one only uses those above it):
 
-  cli_base.py           this file
+  cli_base.py           this file: also which processes are a server's, the lock for "one start or stop at a time", and who holds a port
   cli_build.py          where llama.cpp and the boards' files are, running a program, building
   cli_run.py            the servers that run in this terminal: run, cluster, muse, embed, worker, fpga run
   cli_fetch.py          download, and the list of models of "get" and "status"
@@ -29,11 +29,14 @@ The parts, in the order in which they build on each other (each one only uses th
 A new server is an entry in SERVERS here; a new command is a function with @command in one of the files called ..._commands.py, or a row in
 cli_terminal.py. Parser, help text and web page follow from these tables."""
 
+import contextlib
+import fcntl
 import json
 import os
 import shlex
 import socket
 import sys
+import time
 import urllib.error
 import urllib.request
 
@@ -51,6 +54,7 @@ POOLS = os.path.abspath(os.environ.get("BUN_ENGINE_POOLS") or ROOT + "/runs/pool
 READY_WAIT = float(os.environ.get("BUN_ENGINE_WAIT", 1800))  # seconds a start waits for the server
 STOP_WAIT = float(os.environ.get("BUN_ENGINE_STOP_WAIT", 20))  # seconds a server has to end by itself (the pool: 6 times that)
 LOCAL = urllib.request.build_opener(urllib.request.ProxyHandler({}))  # a proxy of the shell is not asked about this PC
+MARK = "BUN_ENGINE_SERVER"  # in the environment of every server and of all it starts, so that "stop" also finds what left its process group
 
 
 # The servers. "run": the command of this tool that is started; "path": of the API; "gpu": it wants the card; "options": it takes further ones (the
@@ -78,9 +82,9 @@ SERVERS = {
              "help": "bun-engine's own engine (C++, host/), the fourth engine: the ternary AitherZeal on the FPGA boards, or without them on the CPU; wants 32 GB of RAM"},
     "embed": {"run": ["embed"], "port": ports.EMBED, "path": "/v1/embeddings", "options": "--gpu 0",
               "help": "embeddings; options as for \"bun-engine embed\""},
-    "speak": {"run": ["speak"], "port": ports.SPEAK, "path": "/v1/audio/speech", "options": "--language de",
+    "speak": {"run": ["speak"], "port": ports.SPEAK, "path": "/v1/audio/speech", "local": True, "options": "--language de",
               "help": "text to speech (NeuTTS Mini 1) on the CPU; options as for \"bun-engine speak\""},
-    "voice": {"run": ["voice"], "port": ports.VOICE, "path": "/", "options": "--lan",
+    "voice": {"run": ["voice"], "port": ports.VOICE, "path": "/", "local": True, "options": "--lan",
               "help": "talk with the model that runs: a page with the microphone; hears and speaks on the CPU; settings on the web page \"Voice\", options as for \"bun-engine voice\""},
     "harness": {"run": ["harness", "run"], "port": ports.HARNESS, "path": "/", "page": "/", "local": True, "options": "--voice ws://127.0.0.1:8066/v1/realtime",
                 "dry_run": True, "help": "CPM-o Desktop, a second web interface: an agent with voice and tasks (first: \"harness build\", needs Node.js 22)"},
@@ -157,6 +161,14 @@ def load(name):
     return read_json(path(name, "json"))
 
 
+def write_state(name, s):
+    os.makedirs(STATE, exist_ok=True)
+    file = path(name, "json")
+    with open(file + ".new", "w") as f:  # "status" reads at any moment
+        json.dump(s, f, indent=1)
+    os.replace(file + ".new", file)
+
+
 def pool_state(s=None):
     """what the pool server says it runs, if it is the one of s"""
     state = read_json(path("pool", "state.json"))
@@ -170,18 +182,101 @@ def groups(name, s):
     return found
 
 
+def same_process(pid, start):
+    got = stat(pid)
+    return bool(got and got[2] == start and got[0] != "Z")
+
+
+def marked(mark):
+    """the processes that carry a server's mark, in whatever group or session they are"""
+    if not mark:
+        return []
+    wanted, found = ("%s=%s" % (MARK, mark)).encode(), []
+    for e in os.listdir("/proc"):
+        if e.isdigit() and int(e) != os.getpid():
+            try:
+                with open("/proc/%s/environ" % e, "rb") as f:
+                    if wanted in f.read().split(b"\0"):
+                        found.append(int(e))
+            except OSError:
+                pass
+    return [p for p in found if (got := stat(p)) and got[0] != "Z"]
+
+
+def leader(s):
+    """the started process itself, or what it left in its group. A server that runs in a terminal shares its group with others: only itself"""
+    if s.get("terminal"):
+        return [s["pid"]] if same_process(s["pid"], s["start"]) else []
+    return members(s["pid"], s["start"])
+
+
 def alive(name):
     """the processes of a started server that still run"""
     s = load(name)
     if not s or s["boot"] != boot():
         return []
-    return [p for group in groups(name, s) for p in members(*group)]
+    found = leader(s) + [p for group in groups(name, s)[1:] for p in members(*group)]
+    return sorted(set(found + marked(s.get("mark"))))
 
 
 def server_runs(name):
-    """the started process itself (or what it left in its group)"""
     s = load(name)
-    return bool(s and s["boot"] == boot() and members(s["pid"], s["start"]))
+    return bool(s and s["boot"] == boot() and leader(s))
+
+
+def signal_server(name, s, sig, all_of_it=True):
+    """to a server's own processes, and to nothing else: never to the group of a terminal. all_of_it: False = only the server itself, it ends its own"""
+    if not s or s["boot"] != boot():
+        return
+    own, terminal = groups(name, s), s.get("terminal")
+    if terminal:
+        send(s["pid"], s["start"], sig)
+    else:
+        signal_group(own[0], sig)
+    if all_of_it:
+        for group in own[1:]:
+            signal_group(group, sig)
+    # in a terminal there is no group of its own to signal: the mark says what belongs to it (the pool ends its models itself)
+    if all_of_it or terminal and name != "pool":
+        for pid in marked(s.get("mark")):
+            send(pid, (stat(pid) or (0, 0, -1))[2], sig)
+
+
+def send(pid, start, sig):
+    if same_process(pid, start):
+        try:
+            os.kill(pid, sig)
+        except (ProcessLookupError, PermissionError):
+            pass
+
+
+# ---- one start or stop at a time, over all terminals and the web page. The system takes the lock back when its holder ends, however it ends
+
+held = [0, None]  # how deep this process is inside, and the file
+
+
+@contextlib.contextmanager
+def one_at_a_time():
+    if not held[0]:
+        os.makedirs(STATE, exist_ok=True)
+        held[1] = os.open(STATE + "/lock", os.O_RDONLY | os.O_CREAT, 0o644)  # to read is enough for a lock, also after "sudo" made the file
+        told = time.time() + 2
+        while True:
+            try:
+                fcntl.flock(held[1], fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if told and time.time() > told:
+                    told = 0
+                    say("waiting : another bun-engine is starting or stopping a server")
+                time.sleep(0.1)
+    held[0] += 1
+    try:
+        yield
+    finally:
+        held[0] -= 1
+        if not held[0]:
+            os.close(held[1])
 
 
 def forget(name):
@@ -220,6 +315,43 @@ def taken(url):
         return True
     except OSError:
         return False
+
+
+def port_holder(port):
+    """(pid, its name, it carries a mark of ours) of who listens on this port; None: not to be seen (another user, a container)"""
+    sockets = set()
+    for table in ("/proc/net/tcp", "/proc/net/tcp6"):
+        try:
+            with open(table) as f:
+                rows = [line.split() for line in f.read().splitlines()[1:]]
+        except OSError:
+            continue
+        sockets |= {"socket:[%s]" % x[9] for x in rows if x[3] == "0A" and int(x[1].rsplit(":", 1)[1], 16) == port}
+    for e in os.listdir("/proc") if sockets else []:
+        try:
+            if not e.isdigit() or not any(os.readlink("/proc/%s/fd/%s" % (e, fd)) in sockets for fd in os.listdir("/proc/%s/fd" % e)):
+                continue
+            with open("/proc/%s/cmdline" % e, "rb") as f:
+                words = f.read().decode(errors="replace").split("\0")
+            with open("/proc/%s/environ" % e, "rb") as f:
+                ours = any(x.startswith(MARK.encode() + b"=") for x in f.read().split(b"\0"))
+        except OSError:
+            continue
+        name = os.path.basename(words[0])  # not the other words: they can hold a key
+        if name.startswith("python"):
+            name = next((os.path.basename(w) for w in words[1:] if w.endswith(".py") or w.endswith("/bun-engine")), name)
+        return int(e), name, ours
+    return None
+
+
+def port_words(port):
+    """who has the port, and what to do about it. Another program's process is never touched"""
+    got = port_holder(port)
+    if not got:
+        return "another program that cannot be seen from here (another user's, or a container). It is left alone: stop it where it was started, or choose another port"
+    if got[2]:
+        return "process %d (%s), left over from an earlier start of bun-engine. End it (kill %d), or choose another port" % (got[0], got[1], got[0])
+    return "another program: process %d (%s). It is left alone: stop it where it was started, or choose another port" % got[:2]
 
 
 def endpoint(name, url):

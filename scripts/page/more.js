@@ -190,7 +190,7 @@ function paintMore() {
   for (const [name, row] of Object.entries(serverRows)) {
     const s = services[name];
     row.live.replaceChildren(...(s && s.state === "loading" && s.last ? [dim("Loading: " + s.last)] : liveView("server " + name, s && s.live)));
-    row.info.textContent = runs(s) ? s.url + ", up " + since(s.up) : s ? s.last : spec.servers[name].models ? pool.file : "";
+    row.info.textContent = runs(s) ? s.url + ", up " + since(s.up) + (s.terminal ? ", in a terminal" : "") : s ? s.last : spec.servers[name].models ? pool.file : "";
     const states = [s ? s.state : "off", name in auto.servers, busy, pool.models.map(m => m.state)];
     redraw(row.mark, states, () => [badge(states[0]), states[1] ? badge("with the PC") : null]);
     if (row.buttons.dataset.from !== JSON.stringify(states)) {

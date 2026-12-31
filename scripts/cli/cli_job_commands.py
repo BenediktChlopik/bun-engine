@@ -6,7 +6,7 @@ import shlex
 import sys
 
 import cli_voice
-from cli_base import alive, die, say
+from cli_base import alive, die, one_at_a_time, say
 from cli_build import need_submodule
 from cli_fetch import models
 from cli_jobs import job_info, job_name, job_words, JOBS, LANES, last_lines, nightshift_on, nightshift_runs, run_job, start_job, start_nightshift, steps_of, stop_job, switch_nightshift
@@ -86,7 +86,8 @@ def job_start(names, got, extra):
             die("job start get what? %s" % ", ".join(known))
         return start_job(kind, j["title"].replace("{0}", names[1]), [{"words": s} for s in known[names[1]][2]])
     title = j["title"].replace("{0}", names[-1]) + (" (%s)" % shlex.join(extra) if extra else "")
-    start_job(kind, title, steps_of(kind, names[-1] if j.get("name") else "", extra, "restart" in got))
+    with one_at_a_time():  # no "start" between the look at the card and the job being there
+        start_job(kind, title, steps_of(kind, names[-1] if j.get("name") else "", extra, "restart" in got))
 
 
 @command("job stop", "stop a job; what it has done so far stays. A finished one is taken off the list", args=[arg("LANE", hint=" | ".join(LANES))], own=True)

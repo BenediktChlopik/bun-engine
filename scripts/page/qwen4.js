@@ -377,10 +377,10 @@ function paintTune() {
 function nextStep() {
   if (profile) return { text: "These are the settings of the agent " + profile + ". Qwen4 starts with those of Global.", label: "" };
   const q = state.qwen4, name = running(), s = state.services[name], jobs = state.jobs, now = command();
-  const card = jobs.work && jobs.work.state === "running" && jobs.work.card;
+  const card = Object.values(jobs).find(j => j.state === "running" && j.card);
   if (name) return pending() ? { text: "Your changes count after a restart.", label: "Restart with the changes", kind: "main", act: restart, bar: true } : { text: "", label: "" };
   if (pooled()) return { text: "Runs in the cluster as \"" + pooled().name + "\". Its settings are those of the cluster, on the page Cluster.", label: "" };
-  if (card) return { text: jobs.work.title + ". Qwen4 can start when that is done.", label: "" };
+  if (card) return { text: card.title + ". Qwen4 can start when that is done.", label: "" };
   if (now.wrong) return { text: now.wrong.label + ": this value is not possible.", label: "Start Qwen4", kind: "main", off: true };
   if (!chosen[ENGINE] && !chosen[PC]) {
     const it = modelOf(modelNow()), missing = !it.whole;

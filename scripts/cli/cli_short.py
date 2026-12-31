@@ -8,9 +8,9 @@ from cli_base import alive, before_dashes, die, engine_choice, load, say, server
 from cli_build import become, call, env, need_submodule, python
 from cli_fetch import models
 from cli_table import COMMANDS, terminal
-from cli_start import launch_command, PICKED, TYPED
+from cli_start import launch_command, note_server, PICKED, TYPED
 from cli_pool import cards_now, config, start_pool
-from cli_commands import port_of
+from cli_commands import port_of, refuse_card_job
 from cli_pool_commands import load_models, models_named
 
 ALIASES = {"aitherzeal": "bantam"}  # a model's name for the server that runs it
@@ -211,7 +211,7 @@ def other_file(args):
     return args
 
 
-def six(argv):
+def six(argv, typed=False):
     """rewrites what the six commands allow into what the table of commands takes; None: it is done here"""
     verb, args = argv[0], argv[1:]
     if verb in ("logs", "stop"):
@@ -273,7 +273,10 @@ def six(argv):
     if "--foreground" in args:
         args.remove("--foreground")
         port = option(args, "--port")
-        become(launch_command(name, args, port_of({} if port is None else {"port": port}, name)))
+        cmd = launch_command(name, args, port_of({} if port is None else {"port": port}, name))
+        if typed:
+            note_server(["start", name, "--foreground"] + ([] if port is None else ["--port", port]), name, refuse_card_job)
+        become(cmd)
     return ["start", name] + args
 
 

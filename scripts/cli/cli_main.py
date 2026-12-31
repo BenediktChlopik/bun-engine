@@ -12,6 +12,7 @@ import cli_job_commands  # noqa: F401
 import cli_terminal  # noqa: F401
 import cli_short  # noqa: F401
 import cli_help  # noqa: F401
+from cli_commands import refuse_card_job
 
 from cli_base import die, POOLS, read_json, rel, say, server_runs, STRATA
 from cli_build import RUNS
@@ -19,6 +20,7 @@ from cli_engines import engine_word, ENGINE_WORDS, ENGINES, GONE
 from cli_jobs import note_terminal
 from cli_table import cluster_alias, COMMANDS, parse, SHORTHANDS
 from cli_short import NOW, six
+from cli_start import note_server
 from cli_help import help_text
 
 
@@ -58,7 +60,7 @@ def main(argv):
     typed = not os.environ.get("BUN_ENGINE_INTERNAL") and not os.environ.get("BUN_ENGINE_JOB")  # by somebody, not by this tool
     os.environ["BUN_ENGINE_INTERNAL"] = "1"  # what this tool starts itself gets no such note
     if argv[0] in ("start", "stop", "logs"):
-        argv = six(argv)
+        argv = six(argv, typed)
         if argv is None:
             return
     for n in (2, 1):
@@ -66,6 +68,7 @@ def main(argv):
         if c:
             if typed:
                 note_terminal(argv)
+                note_server(argv, refuse=refuse_card_job)
             return c["run"](*parse(c, argv[n:]))
     if argv[0] in GONE:
         die("no such command any more: %s. It is: bun-engine %s" % (argv[0], GONE[argv[0]]))

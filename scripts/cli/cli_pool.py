@@ -12,11 +12,11 @@ import time
 
 import ports
 from cli_base import (
-    address, alive, die, endpoint, engine_choice, forget, groups, health, live_module, load, members, path, pool_state, POOLS, pools_module,
-    rel, ROOT, RUSTING, say, server_runs, SERVERS, signal_group, STATE, STOP_WAIT, tail)
+    address, alive, die, endpoint, engine_choice, forget, health, live_module, load, one_at_a_time, path, pool_state, POOLS, pools_module,
+    rel, ROOT, RUSTING, say, server_runs, SERVERS, signal_server, STATE, STOP_WAIT, tail)
 from cli_build import env
 from cli_fetch import models
-from cli_start import free_to_start, spawn, wait
+from cli_start import free_to_start, settle, spawn, wait
 
 
 def config():
@@ -102,26 +102,27 @@ def start_pool(waits, llama=False):
     later = cfg.get("auto") or any(m.get("wanted") for m in cfg["pools"].values())
     if not jobs and not pools_module().servers_of(cfg) and not later:
         die("no model is loaded: bun-engine cluster load NAME   (or: bun-engine cluster auto on, then a request starts them)")
-    free_to_start("pool", cfg.get("port", ports.POOL))
-    door_elsewhere(cfg)
-    for old in glob.glob(glob.escape(STATE) + "/pool-*.log"):  # of the models that ran the last time
-        os.remove(old)
-    p, s = spawn("pool", [sys.executable, ROOT + "/scripts/pool/pools.py", "up"] + ["--llama"] * llama + [POOLS], cfg.get("port", ports.POOL), POOLS_STATE=path("pool", "state.json"), POOLS_LOGS=STATE)
+    with one_at_a_time():
+        free_to_start("pool", cfg.get("port", ports.POOL))
+        door_elsewhere(cfg)
+        for old in glob.glob(glob.escape(STATE) + "/pool-*.log"):  # of the models that ran the last time
+            os.remove(old)
+        p, s = spawn("pool", [sys.executable, ROOT + "/scripts/pool/pools.py", "up"] + ["--llama"] * llama + [POOLS], cfg.get("port", ports.POOL), POOLS_STATE=path("pool", "state.json"), POOLS_LOGS=STATE)
     names = [j["name"] for j in jobs]
     if not names:
-        wait("pool", lambda: pool_state(s) is not None, lambda: p.poll() is not None)
+        wait("pool", lambda: pool_state(s) is not None, lambda: p.poll() is not None, s)
         return say("address : %s/v1; %s\nstop    : bun-engine stop pool" % (s["url"], "a model starts when somebody asks for it, or as soon as there is room: %s" % ", ".join(
             n for n, m in cfg["pools"].items() if "url" not in m) if later else "only servers on other PCs answer there"))
     if not waits:
+        settle("pool", p, s)
         say("starting: pool (%s). See: bun-engine status, bun-engine logs pool -f" % ", ".join(names))
         return
     say("starting: pool with %s (log: %s)" % (", ".join(names), rel(path("pool", "log"))))
     exited = lambda: p.poll() is not None
-    seconds = wait("pool", lambda: loaded_all(names, s), exited)
+    seconds = wait("pool", lambda: loaded_all(names, s), exited, s)
     state = pool_state(s)
     if all(state["models"][n]["state"] == "ended" for n in names):  # nothing came up: leave nothing behind
-        for group in groups("pool", s):
-            signal_group(group, signal.SIGTERM)
+        signal_server("pool", s, signal.SIGTERM)
         p.wait(STOP_WAIT * 6)
         forget("pool")
         say("\n".join(x for n in names for x in tail(log_of(n), 15)))
@@ -161,7 +162,7 @@ def apply(cfg, asked=(), waits=True, hint="", write=True, leave=()):
     s = load("pool")
     if not server_runs("pool"):
         die("the pool server is gone: bun-engine stop pool, then bun-engine start pool")
-    gone = lambda: not members(s["pid"], s["start"])
+    gone = lambda: not server_runs("pool")
     wait("pool", lambda: pool_state(s) is not None, gone)  # it takes the signal from now on
     before = pool_state(s)
     with open(path("pool", "state.json") + ".asked", "w") as f:
@@ -315,7 +316,10 @@ def service_info(name):
     s = load(name)
     if not s:
         return None
-    got = {"url": endpoint(name, s["url"]), "port": s["port"], "pid": s["pid"], "up": round(time.time() - s["time"]), "engine": s.get("engine"), "typed": s.get("typed")}
+    got = {"url": endpoint(name, s["url"]), "port": s["port"], "pid": s["pid"], "up": round(time.time() - s["time"]), "engine": s.get("engine"), "typed": s.get("typed"),
+           "terminal": bool(s.get("terminal"))}
+    if s.get("terminal") and not alive(name):
+        return None  # its end stood in its terminal
     if name == "pool" and alive(name) and not server_runs(name):
         return dict(got, state="broken")
     if not alive(name):

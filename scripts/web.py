@@ -35,6 +35,7 @@ ROOT = os.path.dirname(os.path.dirname(SELF))
 CLI = [sys.executable, ROOT + "/bin/bun-engine"]
 PAGE = ROOT + "/scripts/web.html"
 PARTS = ROOT + "/scripts/page/"  # its look and its code; the browser gets one file
+STATE = os.environ.get("BUN_ENGINE_STATE") or ROOT + "/runs/cli"  # where the tool writes down what runs
 ONE_AT_A_TIME = threading.Lock()  # two commands must not write the pool file at once
 TABLE_LOCK = threading.Lock()
 table_read = {"stamp": None, "table": None}
@@ -58,6 +59,15 @@ def at_home(address):
     """a private address, or one of a VPN such as Tailscale; nobody from the internet"""
     ip = ipaddress.ip_address(address)
     return ip.is_private or ip.is_loopback or ip in ipaddress.ip_network("100.64.0.0/10")
+
+
+def voice_port():
+    """the port "start voice" was given, if it was another than the usual one"""
+    try:
+        with open(STATE + "/voice.json") as f:
+            return int(json.load(f)["port"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return ports.VOICE
 
 
 def cli(args):
@@ -213,7 +223,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def voice(self, data=None):
         """the page "Voice": what it sends goes on to "start voice" on this PC, and the answer comes back as it is made"""
-        c = http.client.HTTPConnection("127.0.0.1", ports.VOICE, timeout=600)
+        c = http.client.HTTPConnection("127.0.0.1", voice_port(), timeout=600)
         try:
             c.request("GET" if data is None else "POST", "/voice/state" if data is None else "/voice/turn", data, {"Content-Type": "application/json"})
             r = c.getresponse()

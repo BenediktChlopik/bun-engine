@@ -106,7 +106,7 @@ def plan(name):
     """{"server", "port", "options", "env"}: how the running server starts again; None if it does not run, or is none that the night shift knows.
     "pool" is the cluster, if a model of it is one over several PCs; then also "split": the names of those, and "file": the pool file"""
     s = running(name)
-    if not s:
+    if not s or s.get("terminal"):  # one in a terminal cannot be started again as it was
         return None
     words = shlex.split(s["command"])
     if name == "pool":  # "python3 pools.py up [--llama] FILE"
@@ -273,8 +273,10 @@ def shift(p, a, quiet, todo):
     """one slice of tuning, or the tests that are left. Returns (what, its last lines if it did not work). what: "asked", "slice", "failed", "game" (a game
     spoiled the slice: no failure) or "gone" (no server afterwards). A finished test leaves todo"""
     t, what, said, name, cluster = None, "slice", "", todo[0] if todo else "tune", p["server"] == "pool"
+    with open("/proc/self/stat") as f:  # "start" from elsewhere is refused while this process has the card (cli_jobs.py)
+        me = {"pid": os.getpid(), "start": int(f.read().rsplit(") ", 1)[1].split()[19])}
     with open(NOTE + ".new", "w") as f:
-        json.dump({k: v for k, v in p.items() if k != "pid"}, f)
+        json.dump(dict({k: v for k, v in p.items() if k != "pid"}, holder=me), f)
     os.replace(NOTE + ".new", NOTE)
     try:
         stop_server(p)

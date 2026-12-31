@@ -5,7 +5,7 @@ function paint() {
   const auto = state.autostart || { servers: {}, told: "" };
   const unknown = state.foreign.filter(port => !clusterOn() || !state.cluster.url.includes(":" + port + "/"));  // the cluster has a place of its own
   problem(auto.told ? auto.told : Object.keys(auto.servers).length && !auto.works ? "Nothing starts with the PC yet. In a terminal: bun-engine web install"
-    : unknown.length ? "A server that was not started here answers on port " + unknown.join(", ") + "." : "");
+    : unknown.length ? "A server that was not started with bun-engine answers on port " + unknown.join(", ") + ". It is left alone: stop it where it was started." : "");
   paintEverything();
   paintOverview();
   paintPcs();

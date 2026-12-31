@@ -284,7 +284,8 @@ def the_cluster_switch():
 
 
 OPTIONS = ["--ctx", "8192", "--", "--note", "two words"]
-gate = subprocess.Popen(TOOL + ["door", "--port", str(front), "--engine", "http://127.0.0.1:%d" % port], stdout=subprocess.DEVNULL, env=env, start_new_session=True)
+# not written down as a door in a terminal (BUN_ENGINE_INTERNAL): behind_the_door() does that, when the check wants a door to be there
+gate = subprocess.Popen(TOOL + ["door", "--port", str(front), "--engine", "http://127.0.0.1:%d" % port], stdout=subprocess.DEVNULL, env=dict(env, BUN_ENGINE_INTERNAL="1"), start_new_session=True)
 try:
     until(lambda: D.Quiet("http://127.0.0.1:%d" % front).ask())
     tune("slice")

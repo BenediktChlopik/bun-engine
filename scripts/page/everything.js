@@ -20,7 +20,9 @@ function startPlan() {
 async function stopAll() {
   const names = startedHere();
   if (!confirm("Stop everything that runs (" + names.map(shown).join(", ") + ")? Running answers are cut off.")) return;
-  for (const name of names) if (!await run(cmd("stop"), [name], { sure: true })) return;
+  const left = [];  // one that does not stop must not keep the others running
+  for (const name of names) if (!await run(cmd("stop"), [name], { sure: true })) left.push(shown(name) + ": " + output.text.trim().split("\n").pop().replace(/^bun-engine: /, ""));
+  if (left.length) tell("Not stopped. " + left.join(" "), true);
 }
 
 const short = card => (card || "").replace("NVIDIA ", "").replace("GeForce ", "");

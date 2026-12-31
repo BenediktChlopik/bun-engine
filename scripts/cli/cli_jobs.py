@@ -67,10 +67,23 @@ def night_server():
     return qwen_running() or ("pool" if alive("pool") else None)
 
 
+def night_has_card():
+    """True: the night shift (a job, or in a terminal) has stopped the server to tune. Not so for the "start" by which it brings it back"""
+    by = (read_json(STATE + "/night.json") or {}).get("holder")
+    got = by and stat(by["pid"])
+    return bool(got and got[2] == by["start"] and got[0] != "Z" and by["pid"] != os.getppid())
+
+
 def card_job():
     """the running job that needs the card for itself, or None. Not asked by the job itself, when it starts the server again"""
     job = load(job_name("work"))
-    return job if job and not os.environ.get("BUN_ENGINE_JOB") and JOBS.get(job["kind"], {}).get("needs") == "card" and alive(job_name("work")) else None
+    if os.environ.get("BUN_ENGINE_JOB"):
+        return None
+    if job and JOBS.get(job["kind"], {}).get("needs") == "card" and alive(job_name("work")):
+        return job
+    if night_has_card():
+        return {"kind": "night", "title": JOBS["night"]["title"]}
+    return next((i for i in terminal_info().values() if i["card"]), None)  # "rusting tune" typed by somebody
 
 
 def start_again(name):
@@ -98,6 +111,8 @@ def steps_of(kind, name, extra, restart):
         return [{"words": words}]
     if kind == "pooltune" and busy == ["pool"]:  # the cluster: the pool stops for it and starts again
         server = "pool"
+    if restart and busy == [server] and load(server).get("terminal"):
+        die("%s runs in a terminal, so it could not be started again as it was. Stop it first" % server)
     if not restart or busy != [server]:
         die("this needs the card for itself, and %s runs. Stop it first%s" % (", ".join(busy), ", or add --restart: then it is stopped and started again afterwards" if busy == [server] else ""))
     return [{"words": ["stop", server]}, {"words": words}, {"words": start_again(server), "always": True}]
@@ -222,6 +237,9 @@ LONG = ("download", "get", "measure", "bench", "idletest", "fieldtest", "feature
 LONG_SECOND = ("build", "tune", "setup", "check", "load", "run", "download")  # "rusting tune", "math setup", "rusting run", ...
 
 
+CARD_WORDS = ("rusting tune", "rusting check", "strata tune", "strata check", "llama tune")  # they need the card for themselves
+
+
 def note_terminal(words):
     """writes down that this process runs "bun-engine words"; nothing has to take it away again: job_info() does, once the process is gone"""
     second = words[1] if len(words) > 1 and words[1] in LONG_SECOND and words[0] not in ("job", "autostart", "web", "share") else ""
@@ -248,7 +266,7 @@ def terminal_info():
             if s["boot"] != boot() or not now or now[2] != s["start"] or now[0] == "Z":
                 os.remove(file)
                 continue
-            out["terminal-%d" % s["pid"]] = {"kind": "terminal", "title": "In a terminal: bun-engine " + s["words"], "state": "running", "card": False, "seconds": round(time.time() - s["time"]),
+            out["terminal-%d" % s["pid"]] = {"kind": "terminal", "title": "In a terminal: bun-engine " + s["words"], "state": "running", "card": s["words"] in CARD_WORDS, "seconds": round(time.time() - s["time"]),
                                              "last": "", "terminal": True}
         except (OSError, KeyError, TypeError):
             continue  # half written, or gone in this moment
@@ -268,7 +286,7 @@ def job_info():
             back = "$ bun-engine " + shlex.join(job["steps"][-1]["words"])
             lines = lines[:lines.index(back)] if back in lines else lines
         state = "running" if runs else "stopped" if job.get("stopped") else "done" if job.get("code") == 0 else "failed"
-        info = {"kind": job["kind"], "title": job["title"], "state": state, "card": JOBS.get(job["kind"], {}).get("needs") == "card", "seconds": round((job.get("ended") or time.time()) - job["time"]),
+        info = {"kind": job["kind"], "title": job["title"], "state": state, "card": JOBS.get(job["kind"], {}).get("needs") == "card" or lane == "night" and runs and night_has_card(), "seconds": round((job.get("ended") or time.time()) - job["time"]),
                 "last": lines[-1][:300] if lines else ""}
         step = next((m for x in reversed(lines) if (m := STEP.search(x))), None)
         if step:

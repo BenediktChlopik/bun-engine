@@ -12,15 +12,15 @@ import time
 import cli_voice
 import ports
 from cli_base import (
-    address, alive, boot, die, endpoint, forget, groups, health, live_module, load, ON_GPU, path, POOLS, read_json, rel, ROOT, say, server_runs,
-    SERVERS, service_module, signal_group, STATE, STOP_WAIT, taken, TOOL)
+    address, alive, boot, die, endpoint, forget, health, live_module, load, ON_GPU, one_at_a_time, path, POOLS, port_words, read_json, rel, ROOT, say,
+    server_runs, SERVERS, service_module, signal_server, STATE, STOP_WAIT, taken, TOOL, write_state)
 from cli_build import become, script_path
 from cli_fetch import installed
 from cli_engines import ENGINES
 from cli_table import arg, command, NO_WAIT, opt, version
-from cli_start import free_to_start, launch_command, PICKED, spawn, start_web, TYPED, wait, web_link, web_ready
+from cli_start import free_to_start, launch_command, PICKED, settle, spawn, start_web, TYPED, url_of_server, wait, web_link, web_ready
 import cli_cards
-from cli_pool import engine_lines, gone, gpu_cards, note_missing, pool_info, service_info, since, start_pool
+from cli_pool import engine_lines, gpu_cards, note_missing, pool_info, service_info, since, start_pool
 from cli_chats import chats_now, with_games
 from cli_cluster import cluster_info, cluster_words, other_pcs
 from cli_loaded import loaded_info
@@ -38,13 +38,18 @@ def port_of(got, name):
     return int(text)
 
 
+def refuse_card_job(name, got):
+    if name in ON_GPU and "dry-run" not in got and (job := card_job()):
+        how = "end it in its terminal" if job.get("terminal") else "bun-engine job stop %s" % ("night" if job.get("kind") == "night" else "work")
+        die("%s needs the card for itself. Wait for it, or: %s" % (job["title"], how))
+
+
 @command("start", "start a server in the background; returns when it answers", args=[arg("SERVER", "servers")],
          options=[opt("port", "N", "port", web=False), NO_WAIT, opt("llama", label="on llama.cpp this time", needs="llama"), opt("dry-run", label="only show the plan", button="Check", needs="dry_run")],
          extra="server", when="stopped")
 def start(names, got, extra):
     name, waits = names[0], "no-wait" not in got
-    if name in ON_GPU and "dry-run" not in got and (job := card_job()):
-        die("%s needs the card for itself. Wait for it, or: bun-engine job stop work" % job["title"])
+    refuse_card_job(name, got)
     if name == "pool":
         if extra or set(got) - {"no-wait", "llama"}:
             die("start pool takes only --llama and --no-wait; models and port are in %s (bun-engine cluster add ...)" % rel(POOLS))
@@ -67,16 +72,18 @@ def start(names, got, extra):
     opts = ours + extra[cut:]
     if {"--dry-run", "--plan-compare", "-h", "--help"} & set(ours):  # these only print: nothing to put in the background
         become(launch_command(name, opts, port))
-    free_to_start(name, port)
-    if PICKED.get(name, (SERVERS[name]["run"],))[0][:1] == ["rusting"]:
-        note_missing([{"engine": "rusting"}])
-    url = "http://127.0.0.1:%d" % port if SERVERS[name].get("local") else None
-    p, s = spawn(name, launch_command(name, opts, port), port, url=url)
+    with one_at_a_time():
+        refuse_card_job(name, got)  # it may have begun meanwhile
+        free_to_start(name, port)
+        if PICKED.get(name, (SERVERS[name]["run"],))[0][:1] == ["rusting"]:
+            note_missing([{"engine": "rusting"}])
+        p, s = spawn(name, launch_command(name, opts, port), port, url=url_of_server(name, port))
     if not waits:
+        settle(name, p, s)
         say("starting: %s. See: bun-engine status, bun-engine logs %s -f" % (name, name))
         return
     say("starting: %s (log: %s)" % (name, rel(path(name, "log"))))
-    seconds = wait(name, lambda: p.poll() is None and health(s["url"], SERVERS[name].get("page", "")) == "ready", lambda: p.poll() is not None and not alive(name))
+    seconds = wait(name, lambda: p.poll() is None and health(s["url"], SERVERS[name].get("page", "")) == "ready", lambda: p.poll() is not None and not alive(name), s)
     say("ready   : %s after %.0f s\nstop    : bun-engine stop %s" % (endpoint(name, s["url"]), seconds, name))
 
 
@@ -85,36 +92,55 @@ def start(names, got, extra):
 def stop(names, got, extra):
     service = service_module().installed(STATE)
     everything = not names
-    names = names or [n for n in SERVERS if load(n) and not (n == "web" and service)]
+    names = names or [n for n in SERVERS if (s := load(n)) and not (n == "web" and service) and (alive(n) or not s.get("terminal"))]
     if not names:
         say("nothing to stop")
     if everything and service and server_runs("web"):
         say("web    stays, it is a service (bun-engine stop web)")
-    for name in names:
-        s = load(name)
-        if name == "web" and service:  # systemd would start it again
-            service_module().stop()
-            forget(name)
-            say("web    stopped until the next restart of the PC, or: bun-engine start web")
-            continue
-        if not s:
-            say("%-6s not running" % name)
-            continue
-        if not alive(name):
-            forget(name)
-            say("%-6s had already stopped by itself (bun-engine logs %s)" % (name, name))
-            continue
-        # the pool server stops its models itself; only if it is gone, their groups are asked directly
-        for group in (groups(name, s)[:1] if server_runs(name) else groups(name, s)):
-            signal_group(group, signal.SIGTERM)
-        if not gone(name, STOP_WAIT * (6 if name == "pool" else 1)):
-            say("%-6s does not end by itself; killing it" % name)
-            for group in groups(name, s):
-                signal_group(group, signal.SIGKILL)
-            if not gone(name, 10):
-                die("%s still runs (process %s)" % (name, ", ".join(map(str, alive(name)))))
+    with one_at_a_time():
+        for name in names:
+            stop_one(name, service)
+
+
+def stop_one(name, service):
+    s = load(name)
+    if name == "web" and service:  # systemd would start it again
+        service_module().stop()
         forget(name)
-        say("%-6s stopped" % name)
+        say("web    stopped until the next restart of the PC, or: bun-engine start web")
+        return
+    if not s:
+        port = SERVERS[name]["port"]
+        mine = any((load(n) or {}).get("port") == port and alive(n) for n in SERVERS)
+        say("%-6s not running%s" % (name, "" if mine or not taken(url_of_server(name, port)) else ". Port %d is held by %s" % (port, port_words(port))))
+        return
+    if not alive(name):
+        forget(name)
+        say("%-6s had already stopped by itself (bun-engine logs %s)" % (name, name))
+        return
+    write_state(name, dict(s, stopping=True))  # a "start" that waits for it says so, and not that it failed
+    # the pool server stops its models itself; only if it is gone, their groups are asked directly
+    signal_server(name, s, signal.SIGTERM, all_of_it=not server_runs(name))
+    if not ended(name, s, STOP_WAIT * (6 if name == "pool" else 1)):
+        say("%-6s does not end by itself; killing it" % name)
+        signal_server(name, s, signal.SIGKILL)
+        if not ended(name, s, 10):
+            die("%s still runs (process %s)" % (name, ", ".join(map(str, alive(name)))))
+    forget(name)
+    say("%-6s stopped" % name)
+
+
+def ended(name, s, seconds):
+    """waits until nothing of it runs. What the server left behind when it ended is asked to end, too"""
+    end, asked = time.time() + seconds, False
+    while alive(name):
+        if not asked and not server_runs(name):
+            signal_server(name, s, signal.SIGTERM)
+            asked = True
+        if time.time() > end:
+            return False
+        time.sleep(0.1)
+    return True
 
 
 @command("status", "what runs, where, since when", options=[opt("json", label="as JSON")], web=False)
@@ -137,7 +163,8 @@ def status(names, got, extra):
         elif i["state"] == "stopped":
             say("%-6s %-8s it ended by itself; bun-engine logs %s%s" % (name, "stopped", name, "\n       " + i["last"] if i["last"] else ""))
         else:
-            say("%-6s %-8s %-36s process %d, up %s%s" % (name, i["state"], i["url"], i["pid"], since(i["up"]), ", engine " + i["engine"] if i["engine"] else ""))
+            say("%-6s %-8s %-36s process %d, up %s%s%s" % (name, i["state"], i["url"], i["pid"], since(i["up"]), ", engine " + i["engine"] if i["engine"] else "",
+                                                          ", in a terminal" if i.get("terminal") else ""))
             if i.get("live"):
                 say("       %s" % live_module().words(i["live"]))
             if name == "pool":
@@ -152,7 +179,7 @@ def status(names, got, extra):
         say("job     : " + job_words(info))
     for port in foreign:
         if cluster["state"] == "off" or not cluster["url"].endswith(":%d/v1" % port):
-            say("note   : a server on port %d answers that was not started with bun-engine" % port)
+            say("note   : a server on port %d answers that was not started with bun-engine: %s" % (port, port_words(port)))
     for c in cards:
         say("card %s : %s, %s of %s in use" % (c["index"], c["name"], c["used"], c["total"]))
     auto = autostart_info()
@@ -331,7 +358,7 @@ def web_install(names, got, extra):
         if time.time() < end:
             time.sleep(0.2)
             continue
-        die("port %d is taken by another program. Another one: bun-engine web install --port N" % port)
+        die("port %d is taken by %s (bun-engine web install --port N)" % (port, port_words(port)))
     web_link("")
     forget("web")
     service.install(STATE, port, "lan" in got, say)
