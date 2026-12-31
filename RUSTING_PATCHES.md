@@ -2,7 +2,7 @@
 
 State: 30 December 2026, RustingStrata 1.9.1 by Vasyl Trefilov, 58 patches in [`patches/rustingstrata`](patches/rustingstrata/README.md). They are made for a
 GTX 1660 or an RTX 2060 with 6 GB, 16 GB of RAM and a window of 256K. **01 to 24 have run on a user's RTX 2060** ([numbers](docs/results.md#rtx-2060-measured)): 36 tok/s writing and 275 reading at 256K; 02, 12, 14 and 16 stayed on, the
-others were not kept by the tuner of that day, though 01 (SpecFit), 07 (LuckySpec) and 20 were clearly faster in single tries ([list](docs/results.md#rtx-2060-tries)). **25 to 60 have not run on a real card.** What was checked
+others were not kept by the tuner of that day, though 01 (SpecFit), 07 (LuckySpec) and 20 were clearly faster in single tries ([list](docs/results.md#rtx-2060-tries)). **25 to 62 have not run on a real card.** What was checked
 without one is [below](#what-was-checked).
 
 - **Set by themselves** on a card below 24 GB: 02, 12, 15 (its first switch), 16, 30 (its first switch), 31 and 49 (its first two switches); with the window in RAM, as on both 6 GB cards, also 14; with `--parallel` between 8 and 24 GB also 33. On every card: 34 and 39; with Qwen4 also 41, which only tells more in the server's statistics, 44, which only works where earlier thinking leaves a chat, and the first switch of 51, which only works where the model does not fit in RAM. On every card also 43, which by itself only reports.
@@ -74,6 +74,7 @@ bin/bun-engine rusting tune                                       # tries them a
 | 58 | `STRATA_HC_BF16=1` (off, tried by `rusting tune`) | patch 30's fused stream read for files whose stream matrices are BF16 (GSQ-RCO); does nothing for UD-IQ3_XXS. Speed not measured | the same |
 | 59 | `STRATA_PLE_RAW=1` (off, tried by `rusting tune`) | prompts: the n-gram rows go to the card packed, 1,408 instead of 8,192 bytes a token, and are unpacked there. After Strata's `PLE_COMPACT`. Estimate: 0.1 to 0.3 % of a prompt's time | the same |
 | 60 | `STRATA_RPC_HANDOVER=1` (N above 1: from N tokens on), by `cluster --rusting --hand-over` | the engine with `--rpc` loads all layers; a prompt of 2,048 tokens or more is read by it and the workers as a pipeline, then their K/V rows and recurrent state come back, and it writes alone ([how, and what to expect](docs/two-pcs.md#hand-over)) | the same answers on the simulated card; never run on two PCs, no speed measured |
+| 62 | with 51 (`STRATA_WARM`), no switch of its own | the quiet warm-up reads the experts in quarters by use, each quarter in the order of the file, so that a hard drive reads on (a warm-up of 8,924 MB took 257 s, #101) | only the order changes; a unit test of it; no speed measured |
 
 **Drafts**
 

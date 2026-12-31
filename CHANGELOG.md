@@ -4,6 +4,7 @@ One line per change; every single commit is in the [history](https://github.com/
 
 ## 2026-12-31
 
+- **The quiet warm-up reads the model in the order of the file** (patch 62, [#101](https://github.com/BenediktChlopik/bun-engine/issues/101)): the most used experts still first. Faster on a hard drive is expected, not measured
 - **DeepSeek V4.1 Flash on three PCs** (`cluster --deepseek PC --helper PC2`, patch 61): the helpers compute layers in the middle. A tiny model gives the same bits as one machine; never run on real PCs or with the real model ([#67](https://github.com/BenediktChlopik/bun-engine/issues/67))
 - **`cluster tune` tries `--hand-over`** ([#101](https://github.com/BenediktChlopik/bun-engine/issues/101)): kept where faster, with the split for a start on which the RAM is short; the pool picks by the RAM free then. Run with stand-ins only
 - **[`cluster --rusting --hand-over`](docs/two-pcs.md#hand-over) only where the writing PC can hold the model** ([#101](https://github.com/BenediktChlopik/bun-engine/issues/101)): else writing goes through all PCs and the start says why; `--hand-over-always` as before. A slow drive is named. Run with stand-ins only
