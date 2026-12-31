@@ -157,6 +157,8 @@ def over_pcs(pcs, p, part, chats):
             own["--split"] = found["split"]
         if found.get("first") in helpers:
             own.setdefault("--first", found["first"])
+    if own.get("--chunk") == "dynamic":  # for one PC alone ("pool tune" may have written it); all PCs read pieces of one size
+        del own["--chunk"]
     if found.get("chunk"):
         own.setdefault("--chunk", str(found["chunk"]))
     cmd = LAUNCH + ["cluster", "--rusting", pcs["files"]] + [w for h in helpers for w in ("--helper", h)]

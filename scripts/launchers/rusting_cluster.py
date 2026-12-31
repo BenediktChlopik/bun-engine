@@ -124,6 +124,14 @@ LAYERS, LAYER_MIB, CARD_OTHER = 40, 400, 1400
 NIX = "if [ -e /etc/NIXOS ] && [ -z \"$IN_NIX_SHELL\" ]; then exec nix-shell shell-rusting.nix --run %s; else %s; fi"
 
 
+def piece(value):
+    """--chunk: a size. "dynamic" (from pools.json or a tuned start of one PC) would end the start: all PCs read pieces of one size"""
+    if value != "dynamic":
+        return int(value)
+    print("chunk   : all PCs read pieces of one size: %d, not \"dynamic\"" % rusting.RPC_CHUNK, flush=True)
+    return rusting.RPC_CHUNK
+
+
 def parser(deepseek):
     ap = argparse.ArgumentParser(prog="bin/bun-engine cluster --" + ("deepseek" if deepseek else "rusting"), usage=__doc__, allow_abbrev=False)
     ap.add_argument("other")
@@ -150,7 +158,7 @@ def parser(deepseek):
         ap.add_argument("--hand-over", action="store_true")
         ap.add_argument("--tuned", choices=("on", "off"), default="on")
         ap.add_argument("--trim-loops", choices=("on", "off"))
-        ap.add_argument("--chunk", type=int, default=rusting.RPC_CHUNK)
+        ap.add_argument("--chunk", type=piece, default=rusting.RPC_CHUNK)
     return ap
 
 

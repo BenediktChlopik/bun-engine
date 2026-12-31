@@ -4,6 +4,7 @@ One line per change; every single commit is in the [history](https://github.com/
 
 ## 2026-12-31
 
+- **`--chunk dynamic` no longer ends `cluster --rusting`** (#101): all PCs read pieces of one size, 512
 - **[`voice` with other parts, each chosen](docs/extras.md#other-parts-chosen-one-by-one)** (#109): `--stt tinyasr`, `--tts neutts-mini|voxtream3`, `--turn duplexturn`, `--bridge`. Run here: TinyASR (real), the bridge phrases and the page with a stand-in model. NeuTTS Mini 1, VoXtream3 and DuplexTurn: not run with their models
 - **[The cluster takes over what `rusting tune` found on each PC](docs/two-pcs.md#tuned-in-the-cluster) (#116):** each card its own kernels and experts settings; drafts and the lent prompt buffer on the PC that writes, with `--users 1`. The start says what is on and what is not; `--tuned off` starts without. **Not measured, not run on real PCs**
 - **[Agents' settings are on the page Settings](docs/commands.md#the-dashboard-web-page)** ([#108](https://github.com/BenediktChlopik/bun-engine/issues/108)): sub-tabs Behaviour, Sampling, Limits and Rights for the agent picked as profile; **Edit** on Agents leads there
