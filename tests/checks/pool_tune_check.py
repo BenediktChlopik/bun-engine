@@ -122,7 +122,8 @@ with tempfile.TemporaryDirectory() as d:
         f.write("x")
     # ssh ... USER@PC LINE: runs the line with that PC's own programs, card and settings
     script(d + "/bin/ssh", 'for x; do host=$line; line=$x; done; pc=${host#me@}; [ -d "%s/$pc" ] || { echo "ssh: no such PC" >&2; exit 255; }\n'
-           'case $pc in laptop) c=2060;; *) c=3060;; esac\nexport HOME=%s/$pc RUSTING_DIR=%s/$pc/rusting TEST_CARD=$c PATH="%s/$pc/bin:$PATH"\ncd "$HOME" && exec bash -c "$line"\n' % (d, d, d, d))
+           '[ -f "%s/$pc/broken" ] && { cat "%s/$pc/broken"; echo "Connection to $pc closed." >&2; exit 2; }\n'
+           'case $pc in laptop) c=2060;; *) c=3060;; esac\nexport HOME=%s/$pc RUSTING_DIR=%s/$pc/rusting TEST_CARD=$c PATH="%s/$pc/bin:$PATH"\ncd "$HOME" && exec bash -c "$line"\n' % (d, d, d, d, d, d))
     env = dict(os.environ, PATH="%s/bin:%s/bin:%s" % (d, here, os.environ["PATH"]), RUSTING_DIR=here + "/rusting", TEST_CARD="1660", RUSTING_BIN=d + "/server", RUSTING_MODEL=d + "/model.gguf",
                POOL_TUNE_DIR=d + "/state", POOL_TUNE_PACE="0.025", BUN_ENGINE_STATE=d + "/cli", BUN_ENGINE_POOLS=d + "/pools.json", XDG_CACHE_HOME=d + "/cache", PYTHONDONTWRITEBYTECODE="1", BUN_ENGINE_WAIT="60")
 
@@ -135,6 +136,11 @@ with tempfile.TemporaryDirectory() as d:
     check("without PCs: says how to name them", code != 0 and "laptop=me@" in out, out)
     code, out = tune("laptop=me@laptop", "gaming=me@nowhere", "--dry-run")
     check("a PC that does not answer is left out, with the reason", code == 0 and "gaming  : LEFT OUT: ssh: no such PC" in out and "laptop  : NVIDIA GeForce RTX 2060" in out and "never tuned" in out, out)
+    with open(d + "/gaming/broken", "w") as f:
+        f.write("python3: can't open file 'scripts/pool/pool_tune_pc.py'\n")
+    code, out = tune(*both, "--dry-run")
+    check("the reason is what went wrong there, not ssh's \"Connection closed\"", "gaming  : LEFT OUT: python3: can't open file" in out, out)
+    os.remove(d + "/gaming/broken")
     with open(d + "/gaming/free", "w") as f:
         f.write("2000")
     code, out = tune(*both, "--dry-run")

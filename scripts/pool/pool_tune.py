@@ -31,6 +31,7 @@ Stop the servers on all PCs first (bin/bun-engine stop), and do not play on the 
 import argparse
 import json
 import os
+import re
 import shlex
 import shutil
 import signal
@@ -56,6 +57,9 @@ WORSE = {"mean": 1.05, "total": 1.05, "wait": 1.2}  # so much worse may the othe
 FREE = 0.8  # of a card's memory: with less somebody plays, or a model is still loaded
 FREE_MIB = {}  # --free-mib: {PC name: MiB that are enough, because a desktop keeps the rest}
 
+NOISE = re.compile(r"(Shared )?[Cc]onnection to \S+ closed|Warning: Permanently added")  # what ssh says, not what happened there
+WRONG = re.compile(r"error|can't|cannot|not found|denied|no such|fail|refused|timed out", re.I)
+
 
 def say(text=""):
     print(text, flush=True)
@@ -67,6 +71,13 @@ def die(text):
 
 DOCKER = {}  # USER@PC: (container, repository in it), for the PCs that run the engine in a Docker container (the_docker)
 ADDRESS = "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}"
+
+
+def reason(text):
+    """the line that says why: the last one that names an error, else the last one. ssh -tt ends with "Connection to ... closed.", which would hide it"""
+    said = [x.strip() for x in text.splitlines() if x.strip() and not NOISE.match(x.strip())]
+    errors = [x for x in said if WRONG.search(x)]
+    return (errors or said or ["no output"])[-1]
 
 
 class Pc:
@@ -113,7 +124,7 @@ class Pc:
         found = [x for x in r.stdout.splitlines() if x.startswith(here.MARK)]
         if found:
             return json.loads(found[-1][len(here.MARK):])
-        last = ([x.strip() for x in (r.stdout + r.stderr).splitlines() if x.strip()] or ["no output"])[-1]
+        last = reason(r.stdout + r.stderr)
         return {"error": "%s   (does \"ssh %s true\" ask for nothing, and is this version of the repository in %s there?)" % (last[:200], self.to, self.box[1] if self.box else self.repo) if self.to else last[:200]}
 
     def problem(self):
@@ -128,7 +139,7 @@ class Pc:
         if not h["model"]:
             return "the model is not there: bin/bun-engine download UD-IQ3_XXS"
         if h["free"] is not None and h["free"] < FREE_MIB.get(self.name, FREE * h["mib"]):
-            return "its card is in use (%d of %d MiB free): stop the server (bin/bun-engine stop) or the game there" % (h["free"], h["mib"])
+            return "its card is in use (%d of %d MiB free): stop the server (bin/bun-engine stop, or the service that runs the pool) or the game there" % (h["free"], h["mib"])
         return None
 
     def to_tune(self):
