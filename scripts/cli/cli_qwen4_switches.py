@@ -109,6 +109,8 @@ CHATS = [
     number("STRATA_CKPT_DIR", "Folder for the points to go back to", "The engine keeps points in a chat to go on from; they lie in this folder in place of the RAM, up to 32 a chat. Unencrypted.",
            r"[^\s].{0,300}", "~/bun-engine-points"),
     number("STRATA_CKPT_EVERY", "Tokens between two such points", "Automatic: 4096.", r"\d{3,6}", "4096", "tokens"),
+    number("STRATA_SHELF_APART", "Chats on the SSD: fewer states inside a chat", "Only with \"Keep chats on the SSD\". Automatic: 16384 tokens apart. Further apart, the SSD holds more chats, same bits; "
+           "a chat that is changed far back reads up to that many tokens again. Sizes are calculated, not measured. " + NEVER, r"\d{4,6}", "32768", "tokens"),
     auto("STRATA_DROP_GONE", "A program that hangs up leaves", "Its prompt is no longer read to the end. Automatic: on. " + NEVER),
     auto("STRATA_KEEP_THINKING", "Replies keep the words the model wrote", "So its thinking is not read again. Automatic: on. " + NEVER),
 ]
