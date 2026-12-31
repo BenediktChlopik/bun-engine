@@ -20,6 +20,12 @@ Vorgänger: logs/rawdata-20261229 (Issue #48, 27.–29.12.) und logs/rawdata-202
 | laptop-HANDOVER.md | 1989 B | 2026-12-31 13:15 |
 | laptop-journal/bun-engine-cluster.log | 111036 B | 2026-12-31 13:15 |
 | laptop-journal/bun-engine-pool.log | 820700 B | 2026-12-31 13:15 |
+| Datei | Größe | Geändert |
+|---|---|---|
+| laptop-CHANGELOG.md | 1467 B | 2026-12-31 13:15 |
+| laptop-HANDOVER.md | 1989 B | 2026-12-31 13:15 |
+| laptop-journal/bun-engine-cluster.log | 111036 B | 2026-12-31 13:15 |
+| laptop-journal/bun-engine-pool.log | 820700 B | 2026-12-31 13:15 |
 | laptop-OFFEN.md | 939 B | 2026-12-31 13:15 |
 | laptop-repo/build-2060-1205.log | 515 B | 2026-12-31 13:15 |
 | laptop-repo/build-2060-1412.log | 453 B | 2026-12-31 13:15 |
@@ -141,6 +147,8 @@ Vorgänger: logs/rawdata-20261229 (Issue #48, 27.–29.12.) und logs/rawdata-202
 | tower-repo/cli/terminal-179043.json | 136 B | 2026-12-31 13:15 |
 | tower-repo/cli/terminal-182545.json | 136 B | 2026-12-31 13:15 |
 | tower-repo/cli/terminal-190557.json | 134 B | 2026-12-31 13:15 |
+| tower-repo/fieldtest/REPORT.md | 3993 B | 2026-12-31 13:35 |
+| tower-repo/fieldtest/state.json | 2944 B | 2026-12-31 13:35 |
 | tower-repo/rusting/pool-tune.pid | 16 B | 2026-12-31 13:15 |
 | tower-repo/rusting/serve-8991.log | 57893 B | 2026-12-31 13:15 |
 | tower-repo/rusting/start-tuned-gtx-1660.sh | 351 B | 2026-12-31 13:15 |
