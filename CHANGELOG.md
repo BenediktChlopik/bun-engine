@@ -2,6 +2,10 @@
 
 One line per change; every single commit is in the [history](https://github.com/BenediktChlopik/bun-engine/commits/main). "Not run" means: not on a real card. After an update of RustingStrata's patches: `rusting build`.
 
+## 2027-01-01
+
+- **The README's picture is a new diagram**: from what you use through the engines and models to the hardware, with the optional parts dashed.
+
 ## 2026-12-31
 
 - **[Every option of a cluster start on the web page](docs/pools.md#one-model-over-all-pcs-rpc)**: the page Cluster has a card "Start a cluster" for RustingStrata, DeepSeek and llama.cpp, with check, start and the line for a terminal; the server checks every value. Stand-ins only, not run

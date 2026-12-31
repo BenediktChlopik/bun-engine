@@ -1,6 +1,6 @@
 # ⚡ bun-engine
 
-![bun-engine: one API, one pool per model, optional FPGA boards](docs/media/repo-banner.png)
+![bun-engine: programs, web page, voice and terminal; optional front door, pool, context diet and embeddings; the engines RustingStrata (standard), llama.cpp, Strata and fpga; Qwen4 and Muse; graphics card, RAM, SSD, optional second PC and FPGA boards](docs/media/repo-banner.png)
 
 **Qwen4-35B and Muse Glimmer 30B on one small graphics card, with a window of 256K tokens.** One command line for four engines, with an OpenAI-compatible API, a web page and a pool for several models, cards and PCs. Linux x86-64, NVIDIA from 6 GB on.
 

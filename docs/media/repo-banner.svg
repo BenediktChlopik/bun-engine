@@ -1,32 +1,116 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="640" viewBox="0 0 1280 640" font-family="DejaVu Sans, sans-serif">
-<defs><linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#0b1020"/><stop offset="1" stop-color="#171f3a"/></linearGradient></defs>
-<rect width="1280" height="640" fill="url(#bg)"/>
-<text x="80" y="130" font-size="84" fill="#e8ecf8" font-weight="bold" text-anchor="start" font-family="DejaVu Sans Mono, monospace">bun-engine</text>
-<text x="84" y="188" font-size="34" fill="#c3cbe6" font-weight="normal" text-anchor="start">Big models on small hardware.</text>
-<text x="84" y="234" font-size="23" fill="#8794bb" font-weight="normal" text-anchor="start">Local LLM inference on consumer GPUs and used FPGA boards</text>
-<rect x="80" y="340" width="230" height="130" rx="16" fill="#111830" stroke="#8fb4ff" stroke-width="3"/>
-<text x="195.0" y="401.0" font-size="26" fill="#8fb4ff" font-weight="bold" text-anchor="middle">one API</text>
-<text x="195.0" y="435.0" font-size="19" fill="#9aa6c8" font-weight="normal" text-anchor="middle">OpenAI style</text>
-<path d="M310 405 C370 405 370 340 430 340" fill="none" stroke="#6ee7a8" stroke-width="4" stroke-linecap="round" opacity="0.8"/>
-<path d="M310 405 C370 405 370 500 430 500" fill="none" stroke="#ffc46b" stroke-width="4" stroke-linecap="round" opacity="0.8"/>
-<rect x="430" y="285" width="270" height="110" rx="16" fill="#111830" stroke="#6ee7a8" stroke-width="3"/>
-<text x="565.0" y="336.0" font-size="26" fill="#6ee7a8" font-weight="bold" text-anchor="middle">Qwen4 35B</text>
-<text x="565.0" y="370.0" font-size="19" fill="#9aa6c8" font-weight="normal" text-anchor="middle">3-bit MoE</text>
-<rect x="430" y="445" width="270" height="110" rx="16" fill="#111830" stroke="#ffc46b" stroke-width="3"/>
-<text x="565.0" y="496.0" font-size="26" fill="#ffc46b" font-weight="bold" text-anchor="middle">Muse 30B</text>
-<text x="565.0" y="530.0" font-size="19" fill="#9aa6c8" font-weight="normal" text-anchor="middle">ternary hybrid</text>
-<path d="M700 340 L820 340" fill="none" stroke="#6ee7a8" stroke-width="4" stroke-linecap="round" opacity="0.8"/>
-<path d="M700 500 L820 500" fill="none" stroke="#ffc46b" stroke-width="4" stroke-linecap="round" opacity="0.8"/>
-<rect x="820" y="285" width="240" height="110" rx="16" fill="#111830" stroke="#6ee7a8" stroke-width="3"/>
-<text x="940.0" y="336.0" font-size="26" fill="#6ee7a8" font-weight="bold" text-anchor="middle">GPU pool 1</text>
-<text x="940.0" y="370.0" font-size="19" fill="#9aa6c8" font-weight="normal" text-anchor="middle">GTX 1660, RTX 2060</text>
-<rect x="820" y="445" width="240" height="110" rx="16" fill="#111830" stroke="#ffc46b" stroke-width="3"/>
-<text x="940.0" y="496.0" font-size="26" fill="#ffc46b" font-weight="bold" text-anchor="middle">GPU pool 2</text>
-<text x="940.0" y="530.0" font-size="19" fill="#9aa6c8" font-weight="normal" text-anchor="middle">RTX 3060</text>
-<rect x="1100" y="285" width="100" height="270" rx="16" fill="#111830" stroke="#c99bff" stroke-width="3" stroke-dasharray="10 8"/>
-<text x="1150" y="428" font-size="24" fill="#c99bff" font-weight="bold" text-anchor="middle">FPGA</text>
-<text x="1150" y="458" font-size="16" fill="#9aa6c8" font-weight="normal" text-anchor="middle">optional</text>
-<path d="M1060 340 L1100 340" fill="none" stroke="#c99bff" stroke-width="4" stroke-linecap="round" opacity="0.8"/>
-<path d="M1060 500 L1100 500" fill="none" stroke="#c99bff" stroke-width="4" stroke-linecap="round" opacity="0.8"/>
-<text x="80" y="605" font-size="20" fill="#6f7ba3" font-weight="normal" text-anchor="start">Linux · NVIDIA from 6 GB on · 256K window · Qwen4 at 33 to 36 tok/s, measured by a user</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="940" viewBox="0 0 1280 940" font-family="Inter, Helvetica, Arial, DejaVu Sans, sans-serif">
+<rect width="1280" height="940" fill="#ffffff"/>
+<text x="56" y="72" font-size="40" fill="#14171a" font-weight="700" text-anchor="start">bun-engine</text>
+<text x="56" y="104" font-size="18" fill="#667078" font-weight="400" text-anchor="start">Big models on small hardware: one command line, four engines, one API.</text>
+<text x="56" y="176" font-size="15" fill="#667078" font-weight="400" text-anchor="start">You</text>
+<rect x="200.0" y="140" width="241.0" height="68" rx="6" fill="#ffffff" stroke="#14171a" stroke-width="1.2"/>
+<text x="320.5" y="170.5" font-size="18" fill="#14171a" font-weight="600" text-anchor="middle">Your programs</text>
+<text x="320.5" y="192.5" font-size="14" fill="#667078" font-weight="400" text-anchor="middle">OpenAI-style API</text>
+<rect x="461.0" y="140" width="241.0" height="68" rx="6" fill="#ffffff" stroke="#14171a" stroke-width="1.2"/>
+<text x="581.5" y="170.5" font-size="18" fill="#14171a" font-weight="600" text-anchor="middle">Web page</text>
+<text x="581.5" y="192.5" font-size="14" fill="#667078" font-weight="400" text-anchor="middle">:8090, also for the phone</text>
+<rect x="722.0" y="140" width="241.0" height="68" rx="6" fill="#ffffff" stroke="#14171a" stroke-width="1.2"/>
+<text x="842.5" y="170.5" font-size="18" fill="#14171a" font-weight="600" text-anchor="middle">Voice</text>
+<text x="842.5" y="192.5" font-size="14" fill="#667078" font-weight="400" text-anchor="middle">:8083, talk to the model</text>
+<rect x="983.0" y="140" width="241.0" height="68" rx="6" fill="#ffffff" stroke="#14171a" stroke-width="1.2"/>
+<text x="1103.5" y="170.5" font-size="18" fill="#14171a" font-weight="600" text-anchor="middle">Terminal</text>
+<text x="1103.5" y="192.5" font-size="14" fill="#667078" font-weight="400" text-anchor="middle">bin/bun-engine</text>
+<path d="M320.5 208V233.0" fill="none" stroke="#c9ced3" stroke-width="1.5"/>
+<path d="M581.5 208V233.0" fill="none" stroke="#c9ced3" stroke-width="1.5"/>
+<path d="M842.5 208V233.0" fill="none" stroke="#c9ced3" stroke-width="1.5"/>
+<path d="M1103.5 208V233.0" fill="none" stroke="#c9ced3" stroke-width="1.5"/>
+<path d="M320.5 233.0H1103.5" fill="none" stroke="#c9ced3" stroke-width="1.5"/>
+<path d="M712.0 233.0V258" fill="none" stroke="#c9ced3" stroke-width="1.5"/>
+<text x="56" y="304" font-size="15" fill="#667078" font-weight="400" text-anchor="start">Extras,</text>
+<text x="56" y="324" font-size="15" fill="#667078" font-weight="400" text-anchor="start">if you want</text>
+<rect x="200.0" y="276" width="241.0" height="68" rx="6" fill="#ffffff" stroke="#667078" stroke-width="1.2" stroke-dasharray="5 5"/>
+<text x="320.5" y="306.5" font-size="18" fill="#14171a" font-weight="600" text-anchor="middle">Front door</text>
+<text x="320.5" y="328.5" font-size="14" fill="#667078" font-weight="400" text-anchor="middle">holds questions while loading</text>
+<rect x="461.0" y="276" width="241.0" height="68" rx="6" fill="#ffffff" stroke="#667078" stroke-width="1.2" stroke-dasharray="5 5"/>
+<text x="581.5" y="306.5" font-size="18" fill="#14171a" font-weight="600" text-anchor="middle">Pool</text>
+<text x="581.5" y="328.5" font-size="14" fill="#667078" font-weight="400" text-anchor="middle">several models, one address</text>
+<rect x="722.0" y="276" width="241.0" height="68" rx="6" fill="#ffffff" stroke="#667078" stroke-width="1.2" stroke-dasharray="5 5"/>
+<text x="842.5" y="306.5" font-size="18" fill="#14171a" font-weight="600" text-anchor="middle">Context diet</text>
+<text x="842.5" y="328.5" font-size="14" fill="#667078" font-weight="400" text-anchor="middle">shortens long chats</text>
+<rect x="983.0" y="276" width="241.0" height="68" rx="6" fill="#ffffff" stroke="#667078" stroke-width="1.2" stroke-dasharray="5 5"/>
+<text x="1103.5" y="306.5" font-size="18" fill="#14171a" font-weight="600" text-anchor="middle">Embeddings</text>
+<text x="1103.5" y="328.5" font-size="14" fill="#667078" font-weight="400" text-anchor="middle">finds text by meaning</text>
+<path d="M190 258H1234V362H190Z" fill="none" stroke="#c9ced3" stroke-width="1"/>
+<rect x="200.0" y="412" width="241.0" height="88" rx="6" fill="#ffffff" stroke="#0b7a5c" stroke-width="2.5"/>
+<text x="320.5" y="443.0" font-size="18" fill="#0b7a5c" font-weight="600" text-anchor="middle">RustingStrata</text>
+<text x="320.5" y="465.0" font-size="14" fill="#667078" font-weight="400" text-anchor="middle">the standard</text>
+<text x="320.5" y="484.0" font-size="14" fill="#667078" font-weight="400" text-anchor="middle">Qwen4 and Muse</text>
+<rect x="461.0" y="412" width="241.0" height="88" rx="6" fill="#ffffff" stroke="#14171a" stroke-width="1.2"/>
+<text x="581.5" y="452.5" font-size="18" fill="#14171a" font-weight="600" text-anchor="middle">llama.cpp</text>
+<text x="581.5" y="474.5" font-size="14" fill="#667078" font-weight="400" text-anchor="middle">--llama</text>
+<rect x="722.0" y="412" width="241.0" height="88" rx="6" fill="#ffffff" stroke="#14171a" stroke-width="1.2"/>
+<text x="842.5" y="443.0" font-size="18" fill="#14171a" font-weight="600" text-anchor="middle">Strata</text>
+<text x="842.5" y="465.0" font-size="14" fill="#667078" font-weight="400" text-anchor="middle">--engine strata</text>
+<text x="842.5" y="484.0" font-size="14" fill="#667078" font-weight="400" text-anchor="middle">Qwen4</text>
+<rect x="983.0" y="412" width="241.0" height="88" rx="6" fill="#ffffff" stroke="#14171a" stroke-width="1.2"/>
+<text x="1103.5" y="443.0" font-size="18" fill="#14171a" font-weight="600" text-anchor="middle">fpga</text>
+<text x="1103.5" y="465.0" font-size="14" fill="#667078" font-weight="400" text-anchor="middle">our own C++ engine</text>
+<text x="1103.5" y="484.0" font-size="14" fill="#667078" font-weight="400" text-anchor="middle">ternary</text>
+<text x="56" y="462" font-size="15" fill="#667078" font-weight="400" text-anchor="start">Engine</text>
+<path d="M712.0 362V387.0" fill="none" stroke="#c9ced3" stroke-width="1.5"/>
+<path d="M320.5 387.0H1103.5" fill="none" stroke="#c9ced3" stroke-width="1.5"/>
+<path d="M320.5 387.0V412" fill="none" stroke="#c9ced3" stroke-width="1.5"/>
+<path d="M581.5 387.0V412" fill="none" stroke="#c9ced3" stroke-width="1.5"/>
+<path d="M842.5 387.0V412" fill="none" stroke="#c9ced3" stroke-width="1.5"/>
+<path d="M1103.5 387.0V412" fill="none" stroke="#c9ced3" stroke-width="1.5"/>
+<path d="M320.5 500V528.0" fill="none" stroke="#c9ced3" stroke-width="1.5"/>
+<path d="M581.5 500V528.0" fill="none" stroke="#c9ced3" stroke-width="1.5"/>
+<path d="M842.5 500V528.0" fill="none" stroke="#c9ced3" stroke-width="1.5"/>
+<path d="M1103.5 500V528.0" fill="none" stroke="#c9ced3" stroke-width="1.5"/>
+<path d="M320.5 528.0H1103.5" fill="none" stroke="#c9ced3" stroke-width="1.5"/>
+<path d="M451.0 528.0V556" fill="none" stroke="#c9ced3" stroke-width="1.5"/>
+<path d="M973.0 528.0V556" fill="none" stroke="#c9ced3" stroke-width="1.5"/>
+<text x="56" y="596" font-size="15" fill="#667078" font-weight="400" text-anchor="start">Model</text>
+<rect x="200.0" y="556" width="502.0" height="72" rx="6" fill="#ffffff" stroke="#14171a" stroke-width="1.2"/>
+<text x="451.0" y="588.5" font-size="18" fill="#14171a" font-weight="600" text-anchor="middle">Qwen4-35B-A3B</text>
+<text x="451.0" y="610.5" font-size="14" fill="#667078" font-weight="400" text-anchor="middle">3 bit (UD-IQ3_XXS), 256K window</text>
+<rect x="722.0" y="556" width="502.0" height="72" rx="6" fill="#ffffff" stroke="#14171a" stroke-width="1.2"/>
+<text x="973.0" y="588.5" font-size="18" fill="#14171a" font-weight="600" text-anchor="middle">Muse Glimmer 30B</text>
+<text x="973.0" y="610.5" font-size="14" fill="#667078" font-weight="400" text-anchor="middle">ternary hybrid (TQ1_0)</text>
+<path d="M451.0 628V656.0" fill="none" stroke="#c9ced3" stroke-width="1.5"/>
+<path d="M973.0 628V656.0" fill="none" stroke="#c9ced3" stroke-width="1.5"/>
+<path d="M451.0 656.0H973.0" fill="none" stroke="#c9ced3" stroke-width="1.5"/>
+<path d="M712.0 656.0V684" fill="none" stroke="#c9ced3" stroke-width="1.5"/>
+<text x="56" y="748" font-size="15" fill="#667078" font-weight="400" text-anchor="start">Hardware</text>
+<rect x="200.0" y="706" width="192.0" height="108" rx="6" fill="#ffffff" stroke="#14171a" stroke-width="1.2"/>
+<text x="296.0" y="737.5" font-size="18" fill="#14171a" font-weight="600" text-anchor="middle">Graphics card</text>
+<text x="296.0" y="759.5" font-size="14" fill="#667078" font-weight="400" text-anchor="middle">from 6 GB</text>
+<text x="296.0" y="778.5" font-size="14" fill="#667078" font-weight="400" text-anchor="middle">computes every layer</text>
+<text x="296.0" y="797.5" font-size="14" fill="#667078" font-weight="400" text-anchor="middle">busy experts</text>
+<path d="M296.0 684V706" fill="none" stroke="#c9ced3" stroke-width="1.5"/>
+<rect x="408.0" y="706" width="192.0" height="108" rx="6" fill="#ffffff" stroke="#14171a" stroke-width="1.2"/>
+<text x="504.0" y="737.5" font-size="18" fill="#14171a" font-weight="600" text-anchor="middle">RAM</text>
+<text x="504.0" y="759.5" font-size="14" fill="#667078" font-weight="400" text-anchor="middle">16 GB</text>
+<text x="504.0" y="778.5" font-size="14" fill="#667078" font-weight="400" text-anchor="middle">experts, chat window</text>
+<text x="504.0" y="797.5" font-size="14" fill="#667078" font-weight="400" text-anchor="middle">chats put aside</text>
+<path d="M504.0 684V706" fill="none" stroke="#c9ced3" stroke-width="1.5"/>
+<rect x="616.0" y="706" width="192.0" height="108" rx="6" fill="#ffffff" stroke="#14171a" stroke-width="1.2"/>
+<text x="712.0" y="747.0" font-size="18" fill="#14171a" font-weight="600" text-anchor="middle">SSD</text>
+<text x="712.0" y="769.0" font-size="14" fill="#667078" font-weight="400" text-anchor="middle">what does not fit in RAM</text>
+<text x="712.0" y="788.0" font-size="14" fill="#667078" font-weight="400" text-anchor="middle">chats kept on disk</text>
+<path d="M712.0 684V706" fill="none" stroke="#c9ced3" stroke-width="1.5"/>
+<rect x="824.0" y="706" width="192.0" height="108" rx="6" fill="#ffffff" stroke="#667078" stroke-width="1.2" stroke-dasharray="5 5"/>
+<text x="920.0" y="747.0" font-size="18" fill="#14171a" font-weight="600" text-anchor="middle">Second PC</text>
+<text x="920.0" y="769.0" font-size="14" fill="#667078" font-weight="400" text-anchor="middle">shares the model</text>
+<text x="920.0" y="788.0" font-size="14" fill="#667078" font-weight="400" text-anchor="middle">or lends its card</text>
+<path d="M920.0 684V706" fill="none" stroke="#c9ced3" stroke-width="1.5" stroke-dasharray="5 5"/>
+<rect x="1032.0" y="706" width="192.0" height="108" rx="6" fill="#ffffff" stroke="#667078" stroke-width="1.2" stroke-dasharray="5 5"/>
+<text x="1128.0" y="747.0" font-size="18" fill="#14171a" font-weight="600" text-anchor="middle">FPGA boards</text>
+<text x="1128.0" y="769.0" font-size="14" fill="#667078" font-weight="400" text-anchor="middle">extra memory for experts</text>
+<text x="1128.0" y="788.0" font-size="14" fill="#667078" font-weight="400" text-anchor="middle">used boards</text>
+<path d="M1128.0 684V706" fill="none" stroke="#c9ced3" stroke-width="1.5" stroke-dasharray="5 5"/>
+<path d="M296.0 684H1128.0" fill="none" stroke="#c9ced3" stroke-width="1.5"/>
+<path d="M56 858H1224" fill="none" stroke="#c9ced3" stroke-width="1.5"/>
+<path d="M56 892H92" fill="none" stroke="#14171a" stroke-width="1.2"/>
+<text x="102" y="897" font-size="14" fill="#667078" font-weight="400" text-anchor="start">core</text>
+<path d="M164 892H200" fill="none" stroke="#667078" stroke-width="1.2" stroke-dasharray="5 5"/>
+<text x="210" y="897" font-size="14" fill="#667078" font-weight="400" text-anchor="start">optional</text>
+<path d="M300 892H336" fill="none" stroke="#0b7a5c" stroke-width="2.5"/>
+<text x="346" y="897" font-size="14" fill="#667078" font-weight="400" text-anchor="start">the standard</text>
+<text x="1224" y="897" font-size="14" fill="#667078" font-weight="400" text-anchor="end">Linux x86-64, NVIDIA. Speeds are measured by users; we have no graphics card.</text>
 </svg>
