@@ -1,7 +1,7 @@
 // ---- show the state, every two seconds
 function paint() {
   if (!spec || !state) return;
-  $("cards").replaceChildren(...state.cards.map(c => el("div", {}, c.name.replace("NVIDIA ", "").replace("GeForce ", "") + "  " + c.used.replace(" MiB", "") + " of " + c.total.replace("MiB", "MB"), meter(100 * parseInt(c.used, 10) / parseInt(c.total, 10) || 0))));
+  paintCards();
   const auto = state.autostart || { servers: {}, told: "" };
   const unknown = state.foreign.filter(port => !clusterOn() || !state.cluster.url.includes(":" + port + "/"));  // the cluster has a place of its own
   problem(auto.told ? auto.told : Object.keys(auto.servers).length && !auto.works ? "Nothing starts with the PC yet. In a terminal: bun-engine web install"
@@ -15,6 +15,18 @@ function paint() {
   paintProfile();
   paintSeveral();
   paintSide();
+}
+
+// every graphics card, top right: this PC's, then those of the other PCs that the user named (cli_cards.py)
+function paintCards() {
+  const others = state.pc_cards || [];
+  const card = (c, pc, away) => el("div", { className: away ? "away" : "", title: away ? "last known" : "" },
+    (pc ? pc + ": " : "") + c.name.replace("NVIDIA ", "").replace("GeForce ", "") + "  " + c.used.replace(" MiB", "") + " of " + c.total.replace("MiB", "MB")
+      + (away ? ", not reachable" : c.busy ? ", used by " + c.busy : ""), meter(100 * parseInt(c.used, 10) / parseInt(c.total, 10) || 0));
+  const far = others.flatMap(p => p.cards.length ? p.cards.map(c => card(c, p.pc, p.state === "away"))
+    : [el("div", { className: "away" }, p.pc + ": " + (p.state === "away" ? "not reachable" : p.state === "asked" ? "asking …" : "no NVIDIA card"))]);
+  $("cards").classList.toggle("several", others.length > 0);
+  redraw($("cards"), [state.cards, others], () => [...state.cards.map(c => card(c, others.length ? "This PC" : "", false)), ...far]);
 }
 
 function problem(text) {

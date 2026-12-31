@@ -106,6 +106,16 @@ def cluster_info(services, cards):
     return {"state": next((s for s in ("ready", "loading") if s in states), "empty"), "kind": kind, "ours": ours, "older": old, "url": url + "/v1", "devices": shown}
 
 
+def other_pcs(services):
+    """the other PCs that the user named: those of "cluster pcs", and those a running cluster was started with"""
+    pcs = (read_json(POOLS) or {}).get("pcs") or {}
+    out = [pcs.get("files"), *pcs.get("helpers", [])] if pcs else []
+    split = services.get("cluster")
+    if split and split["state"] != "stopped":
+        out += re.findall(r"(?:--rusting|--deepseek|--helper)[ =](\S+)", " ".join(split.get("typed") or []))
+    return [p for p in out if p]
+
+
 def cluster_words(info):
     """lines for "status" """
     words = {"off": "off", "empty": "runs, no model is loaded", "loading": "loading", "ready": "ready"}

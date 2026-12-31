@@ -110,7 +110,7 @@ bun-engine web install            # always there, under the same address
 
 Look and way of use follow [CPM-o Desktop](https://github.com/OpenBMB/CPM-o-Desktop) of OpenBMB (Apache 2.0): a list of pages at the side, one page at a time, a big button for the next step. The colors are those of its "ocean" scheme,
 dark unless **Light colors** at the foot of the list is switched on (each browser remembers it); the code is our own, plain HTML with a little script and no framework. On a wide screen the list stays at the left, on a phone it opens with the button at the top. The name of each page is in the address
-(`#/settings`), so **Back** works. At the top: the name of the page and how full each card is. At the foot of the list: whether Qwen4 is off, loading or ready.
+(`#/settings`), so **Back** works. At the top: the name of the page and how full each card is, of this PC and of every other PC that is set up (`cluster pcs`, or the running cluster's), with its name; those are asked over SSH every 20 s in the background, and a PC that does not answer or a card that a game holds says so. At the foot of the list: whether Qwen4 is off, loading or ready.
 
 - **Start,** the card **Status:** **Start all** and **Stop all**, and below them every loaded model: on which PCs and graphics cards it lies (over several: one bar, divided as the layers are), and **input and output in tok/s** (now, else of its last answer),
   how full its window is and how many requests it had. While the [cluster](pools.md) runs, its address stands there to copy, also when it was not started from this page or runs on another PC and is reached through a tunnel on port 8000

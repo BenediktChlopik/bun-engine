@@ -11,6 +11,7 @@ The parts, in the order in which they build on each other (each one only uses th
   cli_jepa.py           everything about JEPA here, for "jepa" and the web page
   cli_table.py          the table of commands (@command), the parser, "help --json" for the web page
   cli_start.py          a server in the background, and the web page's own start
+  cli_cards.py          the graphics cards of the other PCs, asked over SSH in the background, for the web page's header
   cli_pool.py           the pool file, the pool server, what "status" shows
   cli_cluster.py        the pool as a whole: which PC or card works, and how fast, also if it was started elsewhere
   cli_logs.py           the output of all models in one
