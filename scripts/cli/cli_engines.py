@@ -93,7 +93,7 @@ ENGINES = {
                          "tune": ("find the fastest settings for this card", None), "check": ("are the answers still the same with them?", None),
                          "load": ("how busy card and CPU are while it works", None), "calibrate": ("the engine's own search", None)}},
     "llama": {"what": "llama.cpp, for Qwen4, Muse and any GGUF file", "built": lambda: engine_built(),
-              "does": {"build": ("compile it with the boards' plugin, or take it from another PC of yours (--again); further words are cmake options", build),
+              "does": {"build": ("compile it with the boards' plugin, or take it from another PC of yours (--again; --rtx20: tensor cores of an RTX 20, untested); further words are cmake options", build),
                        "run": ("Qwen4 on one or several cards, in this terminal: the options of \"cluster\"", cluster),
                        "tune": ("find the fastest settings for \"llama run\"", of_script("tune.py")),
                        "check": ("the devices it sees, and does it accept the boards' plugin?", check_only)}},

@@ -13,6 +13,9 @@ Whose build is taken: a program from another PC runs here with your rights, and 
 So this PC takes one only from a PC you named yourself ("cluster --rusting | --deepseek PC"), which you then trust as much as this one. A PC
 that is only an address in the pool file is asked and can be given a build, but none is taken from it. BUN_ENGINE_TAKE_BUILDS=0: from nobody.
 
+llama.cpp with sm_75 code (the tensor cores of an RTX 20, in place of the Pascal code) is compiled only with "llama build --rtx20", and only if
+this PC and every PC that answers has an RTX 20 or newer and one of them an RTX 20. No PC with another card takes such a build.
+
 Used through SSH on the other PC:  binaries.py here ENGINE | give ENGINE | take ENGINE
 """
 import gzip
@@ -51,6 +54,9 @@ ANY_CPU_CMAKE = ["-DGGML_NATIVE=OFF", "-DCMAKE_BUILD_RPATH_USE_ORIGIN=ON"]  # th
 # what a compiler may use beyond that if it compiles for the CPU of its own PC
 MORE_CPU = ("adx", "aes", "clflushopt", "clwb", "clzero", "fma4", "fsgsbase", "gfni", "lwp", "movdir64b", "movdiri", "mwaitx", "pclmulqdq", "pku", "rdpid", "rdrand",
             "rdseed", "serialize", "sha_ni", "sse4a", "tbm", "vaes", "vpclmulqdq", "waitpkg", "wbnoinvd", "xop", "xsavec", "xsaveopt", "xsaves")
+# among the CPU instructions of a note: the build has sm_75 code, not Pascal code. Of a state: that PC's cards run it well. Among them, so that a
+# repository from before knows nothing of it and refuses such a build
+SM75 = "cuda:sm_75"
 
 
 def die(text):
@@ -71,6 +77,30 @@ def cpu():
     except OSError:
         flags = []
     return sorted(x for x in flags if x in ANY_CPU + MORE_CPU or x.startswith(("avx512", "avx_", "avx10", "amx")))
+
+
+def rtx():
+    """"20": an RTX 20 and no card older than it. "30": RTX 30 or newer only. "": a GTX 16 (sm_75 too, but without tensor cores: far slower with that
+    code), an older card (cannot run it), no card, or nvidia-smi does not tell"""
+    try:
+        r = subprocess.run(["nvidia-smi", "--query-gpu=compute_cap,name", "--format=csv,noheader"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                           stderr=subprocess.DEVNULL, text=True, errors="replace", timeout=60)
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    found = set()
+    for line in r.stdout.splitlines() if not r.returncode else []:
+        cap, _, name = line.partition(",")
+        try:
+            cap = float(cap)
+        except ValueError:
+            return ""
+        if cap >= 8:
+            found.add("30")
+        elif cap == 7.5 and "RTX" in name:  # by what it is called: every other sm_75 card counts as one without tensor cores
+            found.add("20")
+        else:
+            return ""
+    return "20" if "20" in found else "30" if found else ""
 
 
 def wanted(name):
@@ -110,19 +140,20 @@ def drop_note(name):
         pass
 
 
-def write_note(name, any_cpu):
+def write_note(name, any_cpu, sm75=False):
     if not os.path.isfile(program(name)):
         return
-    note = {"engine": name, "key": wanted(name), "arch": platform.machine(), "cpu": sorted(ANY_CPU) if any_cpu else cpu(), "any": bool(any_cpu),
-            "by": platform.node(), "sha": sha(program(name))}
+    needs = (sorted(ANY_CPU) if any_cpu else cpu()) + ([SM75] if sm75 else [])
+    note = {"engine": name, "key": wanted(name), "arch": platform.machine(), "cpu": needs, "any": bool(any_cpu), "by": platform.node(), "sha": sha(program(name))}
     with open(ENGINES[name]["folder"] + "/" + NOTE, "w") as f:
         json.dump(note, f)
 
 
 def state(name):
     """what this PC has and wants, for the PC that asks"""
-    return {"engine": name, "want": wanted(name), "note": read_note(name), "arch": platform.machine(), "cpu": cpu(), "node": platform.node(),
-            "own": [x for x in ENGINES[name]["own"] if os.environ.get(x)]}
+    cards = rtx() if name == "llama.cpp" else ""
+    return {"engine": name, "want": wanted(name), "note": read_note(name), "arch": platform.machine(), "cpu": cpu() + ([SM75] if cards else []),
+            "cuda": cards, "node": platform.node(), "own": [x for x in ENGINES[name]["own"] if os.environ.get(x)]}
 
 
 def why_not(note, there):
@@ -130,6 +161,8 @@ def why_not(note, there):
     if note["arch"] != there["arch"]:
         return "it is made for %s, that PC is %s" % (note["arch"], there["arch"])
     missing = sorted(set(note["cpu"]) - set(there["cpu"]))
+    if SM75 in missing:
+        return "it has sm_75 code for the tensor cores of an RTX 20, and that PC has a GTX 16 or an older card, or its nvidia-smi does not tell"
     return "its CPU does not know %s" % ", ".join(missing) if missing else ""
 
 
@@ -396,24 +429,53 @@ def fetched(name, others, need):
     return False
 
 
-def build(name, compile, again=False):
-    """what "rusting build" and "build" do. compile(any_cpu) compiles here and writes the note. Returns true if it was compiled"""
+def sm75_for(states):
+    """sm_75 code in a llama.cpp for these PCs: it helps one of them and harms none"""
+    return all(s.get("cuda") for s in states) and any(s["cuda"] == "20" for s in states)
+
+
+def has_sm75(s):
+    return bool(s["note"]) and SM75 in s["note"]["cpu"]
+
+
+def hint_sm75(mine, states):
+    """one line if --rtx20 was not given and would apply"""
+    if not has_sm75(mine) and sm75_for(states):
+        say("note    : \"llama build --rtx20\" would use the tensor cores of the RTX 20 (not tested on a card)")
+
+
+def build(name, compile, again=False, rtx20=False):
+    """what "rusting build" and "build" do. compile(any_cpu) compiles here and writes the note, for llama.cpp also with sm75= (rtx20: --rtx20 was given).
+    Returns true if it was compiled"""
     mine = state(name)
+
+    def make(any_cpu, states):
+        if rtx20 and not sm75_for(states):
+            say("note    : --rtx20 left out: it needs an RTX 20, and no GTX 16, older card or silent nvidia-smi on any PC that shares this llama.cpp")
+        compile(any_cpu, **({"sm75": rtx20 and sm75_for(states)} if name == "llama.cpp" else {}))
     if mine["own"] or not known():
-        note = None if again else received(name)
+        note = None if again or rtx20 and sm75_for([mine]) and not has_sm75(mine) else received(name)
         if note:  # this PC only receives, and has the version already
             say("%-20s has this version, compiled on %s (--again compiles it here)" % ("this PC", note["by"]))
-            return False
-        compile(False)
-        return True
+        else:
+            make(False, [mine])
+        if not rtx20:
+            hint_sm75(mine, [mine])
+        return not note
     others, compiled = ask_all(name, mine["want"]), False
     lacking = [pc for pc, s in others.items() if not current(s)]
     need = [mine] + [others[pc] for pc in lacking]
-    ready = current(mine) and movable(mine) and (mine["note"]["any"] or not any(why_not(mine["note"], x) for x in need))
-    if again or not ready and not fetched(name, others, need):
-        compile(platform.machine() == "x86_64" and not set(ANY_CPU) - set(cpu()))
+    everyone = [mine, *others.values()]  # also those that have a build already: they may take this one later
+    ready = current(mine) and movable(mine) and (mine["note"]["any"] and SM75 not in mine["note"]["cpu"] or not any(why_not(mine["note"], x) for x in need))
+    wish = rtx20 and sm75_for(everyone)  # then a build without sm_75 code is neither kept nor taken
+    if again or wish and not (ready and has_sm75(mine)) or not ready and not fetched(name, others, need):
+        make(platform.machine() == "x86_64" and not set(ANY_CPU) - set(cpu()), everyone)
         compiled = True
     mine = state(name)
+    if not rtx20:
+        hint_sm75(mine, everyone)
+    elif not compiled and not wish and not has_sm75(mine):
+        say("note    : --rtx20 did not apply, the llama.cpp here stays as it is")
     for pc in lacking:
         why = why_not(mine["note"], others[pc]) if current(mine) and movable(mine) else "this build only runs here"
         if why:

@@ -205,14 +205,17 @@ def check_plugin(quiet=False, binary=None, plugin=PLUGIN):
     return True
 
 
-def compile_llama(args, any_cpu=False):
-    """any_cpu: also for the CPUs of other PCs (scripts/binaries.py)"""
+def compile_llama(args, any_cpu=False, sm75=False):
+    """any_cpu: also for the CPUs of other PCs (scripts/binaries.py). sm75: sm_75 code for an RTX 20 in place of the Pascal code (--rtx20, the cards
+    already checked). A GTX 16 needs the Pascal code: without it, it reads far slower"""
     cpu_only, binaries = "-DGGML_CUDA=OFF" in args, binaries_module()
     if not cpu_only and not shutil.which("nvcc"):
         die("no nvcc (the CUDA toolkit): on NixOS run this inside nix-shell; without a GPU add -DGGML_CUDA=OFF")
     need_submodule()  # "run" is planned by Bantam's run.sh
     engines().checkout("llama.cpp", LLAMA)
-    cuda = [] if cpu_only else ["-DGGML_CUDA=ON", "-DGGML_CUDA_FORCE_MMQ=ON", "-DCMAKE_CUDA_ARCHITECTURES=61-virtual;80-virtual"]  # for Turing
+    sm75 = sm75 and not cpu_only
+    # FORCE_MMQ and 61: the Pascal code for a GTX 16. 80: RTX 30 and newer
+    cuda = [] if cpu_only else ["-DGGML_CUDA=ON", "-DGGML_CUDA_FORCE_MMQ=ON", "-DCMAKE_CUDA_ARCHITECTURES=%d-virtual;80-virtual" % (75 if sm75 else 61)]
     binaries.drop_note("llama.cpp")
     call(["cmake", "-B", LLAMA + "/build", "-S", LLAMA, "-DCMAKE_BUILD_TYPE=Release", "-DGGML_RPC=ON", "-DLLAMA_BUILD_TESTS=OFF", *cuda,
           *(binaries.ANY_CPU_CMAKE if any_cpu else []), *args])
@@ -220,17 +223,21 @@ def compile_llama(args, any_cpu=False):
           "llama-server", "tandem-server", "llama-cli", "llama-fit-params", "llama-quantize", "ggml-rpc-server"])
     call([LLAMA + "/build/bin/llama-server", "--list-devices"])
     if any_cpu:  # only such a build runs in another folder and on another CPU
-        binaries.write_note("llama.cpp", True)
+        binaries.write_note("llama.cpp", True, sm75)
 
 
 def build(args):
-    """the one llama.cpp and the boards' plugin; further words are cmake options (--rpc: always built now)"""
+    """the one llama.cpp and the boards' plugin; --again, --rtx20; further words are cmake options (--rpc: always built now)"""
     args = [x for x in args if x != "--rpc"]
-    again, args = "--again" in args, [x for x in args if x != "--again"]
+    again, rtx20 = "--again" in args, "--rtx20" in args
+    args = [x for x in args if x not in ("--again", "--rtx20")]
     engines().ready("llama.cpp")
     if args:  # cmake options of your own: for this PC alone
-        compile_llama(args)
-    elif not binaries_module().build("llama.cpp", lambda any_cpu: compile_llama([], any_cpu), again):
+        sm75 = rtx20 and binaries_module().rtx() == "20"
+        if rtx20 and not sm75:
+            say("note    : --rtx20 left out: it needs an RTX 20, and no GTX 16, older card or silent nvidia-smi")
+        compile_llama(args, sm75=sm75)
+    elif not binaries_module().build("llama.cpp", lambda any_cpu, sm75: compile_llama([], any_cpu, sm75), again, rtx20):
         say("built   : %s (the plugin for the boards: build --again)" % rel(LLAMA + "/build/bin"))
         return
     if not shutil.which("clang++"):

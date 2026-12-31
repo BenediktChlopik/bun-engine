@@ -85,8 +85,15 @@ it accepts the backend. That does not run a model, so run the end-to-end test be
 
 ## GPUs
 Bantam runs on NVIDIA cards from Pascal on. `scripts/gpu_driver.sh` checks the card, the driver (525.60.13 or newer for CUDA 12.x) and the
-toolkit; `scripts/gpu_driver.sh install` installs Ubuntu's recommended driver after asking. The RTX 2060 needs no special build: it is a
-Turing card like the GTX 1660 family, and Bantam sizes its memory plan from the VRAM it finds (6 or 12 GB). Not tested on a real card.
+toolkit; `scripts/gpu_driver.sh install` installs Ubuntu's recommended driver after asking. Bantam sizes its memory plan from the VRAM it
+finds (6 or 12 GB). Not tested on a real card.
+
+**RTX 20 and GTX 16** are both Turing (sm_75), but only the RTX 20 has tensor cores, and `llama build` compiles the Pascal code for both.
+`bin/bun-engine llama build --rtx20` compiles sm_75 code instead (`75-virtual;80-virtual` in place of `61-virtual;80-virtual`), only if there is
+an RTX 20 and every NVIDIA card is an RTX 20 or newer; for a build shared with other PCs that holds for all of them that answer. A PC with a
+GTX 16, an older card or no answer from `nvidia-smi` takes no such build, also later. Give the switch each time it compiles, also after an
+update; after a change of cards run `llama build` again (a folder copied by hand is not checked). Own cmake options
+(`-DCMAKE_CUDA_ARCHITECTURES=...`) win. Neither compiled nor tried on a card, and answers may differ in rounding.
 
 ## Sharing a GPU over the network (llama.cpp RPC)
 The plugin works with llama.cpp's RPC backend: the trunk runs on the remote GPU, the experts on the boards of the machine that runs

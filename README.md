@@ -188,7 +188,7 @@ rusting calibrate  --model NAME --ctx N --main N --cards X --plain --fast --minu
 rusting ahead      --port N --engine URL --files FOLDER --quiet
 
 LLAMA.CPP, BOARDS, SEVERAL CARDS
-llama build        --again
+llama build        --again --rtx20
 cluster, llama run --ctx N --port N --main DEV --rpc HOST:PORT --mtp --dflash --kv f16|q8_0|q4_0 --ub N
                    --vram DEV=MIB --board-layers N --experts X --cpu-share F --cache-cpu-share F --miss-share F
                    --users N --dry-run
