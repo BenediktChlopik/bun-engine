@@ -72,6 +72,7 @@ Our changes to [RustingStrata](https://github.com/RustingStudio/RustingStrata) 1
 | 67 | no switch of its own, with 64: a request with tools is drafted until `<tool_call>` and again behind the call, not inside it. Checked with MTP drafts at temperature 0 on the simulated card only | ours |
 | 68 | the J-Lens file and its readout (`src/jlens.rs`); does nothing by itself | ours; method: [2607.15495](https://arxiv.org/abs/2607.15495) |
 | 69 | `--jlens FILE` (`rusting run --jlens`), off: a request with `"jlens"` gets [the likeliest tokens at chosen layers](../../docs/rustingstrata.md#rusting-jlens) for its reply. Run with a tiny model on a simulated card and the CPU only | ours |
+| 70 | `STRATA_KV_STORE=127.0.0.1:PORT` (`cluster --rusting --kv-store PC`), off: a parked chat that `--cache-ram` would drop goes to a store on a third PC, the workers' share with it, and comes back when its prompt arrives. Checked on the simulated card only | ours; [#122](https://github.com/BenediktChlopik/bun-engine/issues/122) |
 
 \* `rusting run` sets it on a card below 24 GB, \*\* there and with a window of 65,536 tokens or more (14: only with the window in RAM, as on 8 GB or less); \*\*\* with `--parallel` between 8 and 24 GB, or where you give `--mtp`; `--plain` sets none. All others are off: `rusting run --set NAME=VALUE`
 turns one on, `rusting tune` tries them and keeps what is faster. What changes the answers it only reports, unless it runs with `--lossy`.

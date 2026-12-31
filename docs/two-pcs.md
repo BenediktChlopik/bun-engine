@@ -154,6 +154,16 @@ bin/bun-engine start rusting --model abliterated
   and only one helper computes at a time. With it a step of the chats, or a piece of a prompt, goes from one PC to the next while the other PCs work on others: `cluster --rusting me@gaming --helper me@laptop --stages --users 3`.
   It needs a helper (three PCs or more) and three chats that write at once; one chat alone writes as before. Same answers. Not with `--endless` or `--hand-over`. `cluster tune` tries it and keeps it where it is faster.
   **Expected, not measured:** #101 calculated 1.6 to 1.7 times the writing speed with three chats or more. Checked on a simulated card only, **never run on real PCs**.
+- <a id="kv-store"></a>**Chats put aside on one more PC** ([#122](https://github.com/BenediktChlopik/bun-engine/issues/122)). A chat that is put aside and would be dropped because the RAM for such chats (`--cache-ram`) is full
+  goes to an RTX 3060 in one more Linux PC and comes back when its next prompt arrives, without being read again. That PC computes nothing and needs no model: only this repository (`git pull` there), the NVIDIA driver and a key login from the server.
+  It keeps the chats on its card (all but 1 GiB) and in its RAM (at most 8 GiB, leaving 4 GiB available); the data goes through the server, through SSH, and the store listens on 127.0.0.1 only (port 50070).
+  - **By itself:** the start takes a PC with an RTX 3060 that an earlier `cluster --rusting` named and that does not compute in this one (not a helper, not the laptop, not one whose card `share` or the pool uses).
+    No other address is asked. A helper keeps computing: to make it the store instead, take it out of the helpers (`cluster pcs me@laptop`).
+  - **By hand:** `cluster --rusting me@laptop --kv-store me@gaming` names one and it is remembered; `--kv-store off` starts without.
+  - **All engines of the cluster need [patch 70](../RUSTING_PATCHES.md)** (`rusting build`). Without it, with `--hand-over`, with port 50070 taken on the laptop, or with no such PC, the cluster starts as before and one line `store   : none:` says why. In a pool: `"args": ["--kv-store", "off"]`.
+  - **A game there** takes the card: the chats stay as far as they fit in RAM, and after the game they go back to the card. **The loss of that PC stops nothing:** its chats are read again, and once it has answered for two minutes the store is started anew.
+    The start says `store   : there, N GiB more for chats put aside`, later `store   : gone:` with the reason if it ends.
+  - Only Qwen4. **Never run on real PCs; no speed is measured.**
 - **What it expects on the laptop:** an SSH server (NixOS: `services.openssh.enable = true;`), this repository in `~/bun-engine` (else `--repo DIR`), the model where its `rusting run` finds it (else `--dir DIR`).
   It must not go to sleep, and it should be plugged in.
 - **Nothing big is stored on the server.** It mounts the laptop's model folder with `sshfs`, read-only, and reads its own layers once, about 5 GB; the first answer waits for that. `--copy DIR` reads a copy from the server's
@@ -164,7 +174,7 @@ bin/bun-engine start rusting --model abliterated
   file by itself, `-- --vision off` leaves it out. A chat with a picture writes without drafts and without guesses, so slower than one with text alone. Checked on a simulated card with made-up pictures, **never with the real file or on two PCs.**
 - **Not with it:** saving chats to files, `--boards`, `--loops`, `--fast`, drafts beside several chats (patch 33).
 - **Security:** everything goes through SSH, both engines listen on 127.0.0.1 only. `Q4_HOST=0.0.0.0` before the command opens the API on the server to the network, without a key: trusted LAN only.
-- **If a PC or the network fails,** everything stops with a message; start it again.
+- **If a PC or the network fails,** everything stops with a message; start it again. Not so for the PC that [keeps chats put aside](#kv-store).
 - By hand, without SSH: the engine's `rpc-worker` on one PC and `bin/bun-engine rusting run --rpc HOST:PORT` on the other; both need the same `--kv`. The connection is then not encrypted.
 
 ## The gaming PC helps while nobody plays

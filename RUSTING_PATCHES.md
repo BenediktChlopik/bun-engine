@@ -169,6 +169,7 @@ It is RustingStrata's pull request 268 (by rislanov), rebuilt after what the mai
 | 36 | the engine's `--parallel N` with `--rpc`, set by [`cluster --rusting --users N`](docs/two-pcs.md#qwen4-as-one-model-on-two-pcs) | several chats on two PCs, which 1.9.3 refuses. While two or more write, one PC computes the step of one half of the chats and the other PC the other half's, so both cards work all the time. A chat that writes alone goes through one PC after the other, and none drafts | the same bits |
 | 38 | `STRATA_RPC_GUESS=auto`, set by `cluster --rusting --users 1` and `rusting run --rpc` with one chat; `1`: always | one chat keeps both PCs busy: while one computes a token, the other computes its layers for the token that the draft head expects next, and takes it back if it was wrong. `auto` measures it against the usual drafts and stays with what is faster | those without drafts |
 | 66 | `STRATA_RPC_STAGES=1`, set by `cluster --rusting --stages` | three PCs or more: a step of the chats, or a piece of a prompt, goes on to the next PC while the others work on others, so writing gains from 3 chats on. Calculated in #101: 1.6 to 1.7 times | the same bits |
+| 70 | `STRATA_KV_STORE=127.0.0.1:PORT`, set by `cluster --rusting --kv-store PC` | a chat that the RAM for parked chats would drop goes to a store on a third PC and comes back when its prompt arrives, in place of being read again. Every PC that computes needs the patch | the same answers on the simulated card; never run on real PCs |
 
 **DeepSeek V4.1 Flash**
 
