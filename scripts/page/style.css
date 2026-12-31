@@ -97,6 +97,12 @@ body[data-at=agents] main > [data-page]:not([data-page~=agents]), body[data-at=j
 .device.away { opacity: .65; }
 .device .name { font-weight: 600; overflow-wrap: anywhere; }
 .holds { display: grid; gap: 4px; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(15rem, 100%), 1fr)); gap: 10px; }
+.tile { display: grid; gap: 4px; align-content: start; border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; overflow-wrap: anywhere; }
+.tile.away { opacity: .65; }
+.tile .name { font-weight: 600; }
+.tile .figure { font-size: .84rem; font-variant-numeric: tabular-nums; }
+.tile p { margin: 2px 0 0; font-size: .84rem; }
 .holds .name { font-weight: 400; min-width: 6em; }
 /* one model over several cards: each card's part, in its own color */
 .split { display: flex; gap: 2px; height: 10px; border-radius: 5px; overflow: hidden; }

@@ -4,6 +4,7 @@ One line per change; every single commit is in the [history](https://github.com/
 
 ## 2026-12-31
 
+- **The start page shows the cluster at work** (#118): every chat that is answered with its own tok/s and how far it has read, and every graphics card of every PC with how busy it is and which model lies on it. `status --json` has this as `chats`. Run with stand-ins and made-up cards only, not on real PCs
 - **A helper in Docker no longer blocks the next start of `cluster --rusting`** ([#101](https://github.com/BenediktChlopik/bun-engine/issues/101)): the worker an earlier start left in the container is ended. Run with stand-ins only
 - **The quiet warm-up reads the model in the order of the file** (patch 62, [#101](https://github.com/BenediktChlopik/bun-engine/issues/101)): the most used experts still first. Faster on a hard drive is expected, not measured
 - **DeepSeek V4.1 Flash on three PCs** (`cluster --deepseek PC --helper PC2`, patch 61): the helpers compute layers in the middle. A tiny model gives the same bits as one machine; never run on real PCs or with the real model ([#67](https://github.com/BenediktChlopik/bun-engine/issues/67))

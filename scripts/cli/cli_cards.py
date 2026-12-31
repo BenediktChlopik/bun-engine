@@ -12,10 +12,11 @@ import sys
 import time
 
 EVERY = 20  # seconds between two rounds of asking
+BUSY_EVERY = 5  # while a chat is answered, so that the page shows which card computes
 GAME = 1500  # MiB of video memory from which another program is named (share.py counts the same as a game)
 OURS = ("rustingstrata", "llama-server", "llama-", "strata", "rpc-worker", "rpc-server", "bun-engine", "python")
 DESKTOP = ("xorg", "xwayland", "gnome-shell", "kwin", "plasmashell", "sway", "hyprland", "cosmic-comp", "steam")
-ASK = ("hostname; nvidia-smi --query-gpu=index,name,memory.used,memory.total --format=csv,noheader; "
+ASK = ("hostname; nvidia-smi --query-gpu=index,name,memory.used,memory.total,utilization.gpu --format=csv,noheader; "
        "echo ===; nvidia-smi pmon -c 1 -s m 2>/dev/null")
 
 
@@ -47,9 +48,9 @@ def parse(text):
         return "", []
     games, cards = game_on(programs.splitlines()), []
     for line in lines[1:]:
-        got = [x.strip() for x in line.split(",", 3)]
-        if len(got) == 4 and got[0].isdigit():
-            cards.append(dict(zip(("index", "name", "used", "total"), got), busy=games.get(got[0], "")))
+        got = [x.strip() for x in line.split(",", 4)]
+        if len(got) >= 4 and got[0].isdigit():
+            cards.append(dict(zip(("index", "name", "used", "total", "util"), got), busy=games.get(got[0], "")))
     return lines[0].strip(), cards
 
 
@@ -80,7 +81,7 @@ def write(file, value):
     os.replace(new, file)
 
 
-def shown(file, pcs, now=None, start=None):
+def shown(file, pcs, now=None, start=None, every=EVERY):
     """[{"pc", "state": "ok" | "away" | "asked", "cards"}] of these PCs, from what is known; asks anew in the background when that is old"""
     hosts = list(dict.fromkeys(h for h in map(host_of, pcs) if h))
     if not hosts:
@@ -88,7 +89,7 @@ def shown(file, pcs, now=None, start=None):
     now = time.time() if now is None else now
     got = read(file)
     known = got.get("pcs", {})
-    if now - got.get("asked", 0) >= EVERY or set(hosts) - set(known) and now - got.get("asked", 0) >= 2:
+    if now - got.get("asked", 0) >= every or set(hosts) - set(known) and now - got.get("asked", 0) >= 2:
         write(file, {"asked": now, "pcs": known})
         (start or background)(file, hosts)
     here, out = socket.gethostname(), []

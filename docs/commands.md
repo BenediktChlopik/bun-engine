@@ -110,11 +110,15 @@ bun-engine web install            # always there, under the same address
 
 Look and way of use follow [CPM-o Desktop](https://github.com/OpenBMB/CPM-o-Desktop) of OpenBMB (Apache 2.0): a list of pages at the side, one page at a time, a big button for the next step. The colors are those of its "ocean" scheme,
 dark unless **Light colors** at the foot of the list is switched on (each browser remembers it); the code is our own, plain HTML with a little script and no framework. On a wide screen the list stays at the left, on a phone it opens with the button at the top. The name of each page is in the address
-(`#/settings`), so **Back** works. At the top: the name of the page and how full each card is, of this PC and of every other PC that is set up (`cluster pcs`, or the running cluster's), with its name; those are asked over SSH every 20 s in the background, and a PC that does not answer or a card that a game holds says so. At the foot of the list: whether Qwen4 is off, loading or ready.
+(`#/settings`), so **Back** works. At the top: the name of the page and how full each card is, of this PC and of every other PC that is set up (`cluster pcs`, or the running cluster's), with its name; those are asked over SSH every 20 s in the background (every 5 s while a chat is answered), and a PC that does not answer or a card that a game holds says so. At the foot of the list: whether Qwen4 is off, loading or ready.
 
 - **Start,** the card **Status:** **Start all** and **Stop all**, and below them every loaded model: on which PCs and graphics cards it lies (over several: one bar, divided as the layers are), and **input and output in tok/s** (now, else of its last answer),
   how full its window is and how many requests it had. While the [cluster](pools.md) runs, its address stands there to copy, also when it was not started from this page or runs on another PC and is reached through a tunnel on port 8000
   ([what is asked](pools.md#the-log-and-the-speed-of-each-pc)). The switch **Several chats at once**, and **One model over several PCs** (`cluster pcs`). Starting does not switch on the other PCs or their engines: one that does not answer shows as "away".
+- **Start,** the card **Chats right now:** how many chats are answered and on how many cards of how many PCs how many models lie; below, one line per chat with its model, whether it is read, written or answered in one piece, **its own tok/s**, how far it has read and for how long it runs.
+  Through the cluster's server (**Start all**) each chat is counted there; neither its text nor who asked is kept. Without it (`cluster run` alone) there is what the engine tells: RustingStrata says for each chat how far it has read, but writes one figure for all of them, so two chats that write at once show **tok/s together**. Strata and Muse get one line for all their chats if they tell no more.
+- **Start,** the card **Graphics cards:** one box per card of every PC: computing, waiting (for its turn), free, used by another program or not reachable; how busy it computes, how full it is, which models lie on it with their share of the layers, and what that model does in tok/s.
+  A model over several cards answers each chat with all of them together, so its speed is the model's and not a card's; which card computes right now shows in its percent.
 - **Start,** the card **Qwen4 on this PC** (not there while Qwen4 runs in the cluster): what it does right now and always one next step: **Set up**, **Start**, **Stop**, or **Restart with the changes**. The bars are the speed of the last two minutes,
   reading blue and writing green; reading is some ten times as fast, so their height counts powers of ten. **Start options** says what will start and opens model, chats at once, thinking and pictures.
 - **Logs of all models,** also on Start: opens a terminal that collects the logs of every model and shows new lines within a second or two, each with the name and color of its model. In the terminal: `bun-engine logs all -f`.
@@ -212,6 +216,9 @@ No root needed: it is a service of your user (`~/.config/systemd/user/bun-engine
 | RustingStrata | tok/s, how much, how long still | tok/s | yes |
 | Strata | only that it reads | tok/s | yes |
 | llama.cpp | how much | tok/s | yes |
+
+**Chat by chat:** the cluster's server counts the pieces of every streamed answer (about one token each) over the last 10 s, so it knows each chat's writing speed with every engine; an answer in one piece, or from a PC the server only passes it on to, has no speed.
+The engines' own `/slots` add how far each chat has read (RustingStrata, llama.cpp) and, llama.cpp only, what each has written. Tried with stand-ins only, not on a real card or several PCs.
 
 **"about" and "up to":** RustingStrata does not say how much of a prompt its cache already holds. If a chat goes on, the page takes the last one as known and says "about". In a test it said 90 where 122 tokens were new.
 Read from the real RustingStrata (a tiny model, simulated card) and the real llama.cpp (a tiny model, CPU); Strata only with a stand-in.

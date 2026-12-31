@@ -56,7 +56,7 @@ def parts_of(process, cards, users, placed):
     for kin, index, used in users:
         if process in kin and index in by_index:
             here[index] = here.get(index, 0) + (used or 0)
-    parts = [{"pc": "this PC", "card": by_index[x]["name"], "mib": mib or None, "total": int(by_index[x]["total"].split()[0]), "share": None}
+    parts = [{"pc": "this PC", "index": x, "card": by_index[x]["name"], "mib": mib or None, "total": int(by_index[x]["total"].split()[0]), "share": None}
              for x, mib in sorted(here.items())]
     if placed and process in family(placed.get("pid")):  # one model over several PCs: the layers go from PC to PC in this order
         mine, ordered = next((x for x in parts if x["pc"] == "this PC"), None), []

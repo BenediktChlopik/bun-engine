@@ -353,8 +353,29 @@ def live_checks():
     check("live: Strata", got["state"] == "writing" and got["write_rate"] == 12.5 and got["window"] == 500 and got["ctx"] == 1000, got)
     got, text = now(slots=[{"n_ctx": 4096, "is_processing": True, "n_prompt_tokens": 700, "n_prompt_tokens_processed": 650, "next_token": [{"n_decoded": 0}]}, {"n_ctx": 4096, "is_processing": False}])
     check("live: llama.cpp", text == "reading 650 tokens; window 700 of 4,096 (17 %)", text)
+    check("... and the chat on its own", got["each"] == [{"slot": 0, "state": "reading", "read": 650, "written": 0}], got)
+    slot = {"id": 1, "n_ctx": 10000, "is_processing": True, "n_prompt_tokens": 3000, "n_prompt_tokens_processed": 3000}
+    wrapped = {"slots": [dict(slot, id=0, is_processing=False), slot, dict(slot, id=2, n_prompt_tokens_processed=380)], "n_slots": 3}
+    got, text = now(api_stats=dict(stats, state="generating", busy=2, live_tokens=50), slots=wrapped)
+    check("live: RustingStrata tells each chat apart, as far as it can", got["each"] == [{"slot": 1, "state": "writing", "read": 3000, "to_read": 3000}, {"slot": 2, "state": "reading", "read": 380, "to_read": 3000}], got)
+    check("... and says nothing where it is not asked: idle", "each" not in now(api_stats=dict(stats, state="idle", busy=0), slots=wrapped)[0])
     check("live: an engine that tells nothing, and one that has no time", now()[0] is None and now(slow=True)[1].startswith("busy"))
     server.shutdown()
+
+
+def chat_checks():
+    """the chats that are answered now, one by one, for the start page"""
+    import cli_chats
+    live = {"state": "writing", "at": 9, "chats": 2, "written": 60, "each": [{"slot": 0, "state": "writing", "read": 30, "to_read": 30}, {"slot": 1, "state": "reading", "read": 5, "to_read": 40}]}
+    cluster = {"kind": "split", "devices": [{"name": "One model", "where": "this PC and me@laptop", "live": live, "running": None}]}
+    rows = cli_chats.chats_now({"cluster": {"state": "ready", "live": live}}, cluster)
+    check("chats: one row each; what all write together stays apart from what one writes", [(c["engine"], c["state"], c.get("all_written")) for c in rows] == [("cluster", "writing", 60), ("cluster", "reading", None)], rows)
+    pool = {"kind": "pool", "devices": [{"name": "near", "where": "this PC", "live": live, "running": [{"id": 4, "model": "qwen4", "state": "writing", "written": 12, "rate": 3.5, "since": 8}]}]}
+    rows = cli_chats.chats_now({}, pool)
+    check("... through the pool its own count is taken", [(c["key"], c["engine"], c["where"], c["rate"]) for c in rows] == [("pool 4", "near", "near", 3.5)], rows)
+    rows = cli_chats.chats_now({"qwen": {"live": {"state": "writing", "at": 1, "chats": 3, "write_rate": 9.0}}}, {"kind": "pool", "devices": []})
+    check("... an engine that tells none apart: one line for all of them", [(c["engine"], c["chats"], c["write_rate"]) for c in rows] == [("qwen", 3, 9.0)], rows)
+    check("... idle engines have none", cli_chats.chats_now({"qwen": {"live": {"state": "idle"}}}, {"kind": "pool", "devices": []}) == [])
 
 
 def update_checks(d, env):
@@ -1007,6 +1028,7 @@ def main():
         web_checks(d, env, cli)
         service_checks(d, env, cli)
         live_checks()
+        chat_checks()
         update_checks(d, env)
         if len(os.sched_getaffinity(0)) < 2:
             print("skip  the pool: needs two physical cores")

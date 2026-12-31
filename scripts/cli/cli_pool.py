@@ -332,11 +332,11 @@ def service_info(name):
 
 def gpu_cards():
     try:
-        found = subprocess.run(["nvidia-smi", "--query-gpu=index,name,memory.used,memory.total", "--format=csv,noheader"],
+        found = subprocess.run(["nvidia-smi", "--query-gpu=index,name,memory.used,memory.total,utilization.gpu", "--format=csv,noheader"],
                                capture_output=True, text=True, timeout=20, check=True).stdout.strip().splitlines()
     except (OSError, subprocess.SubprocessError):
         return []
-    return [dict(zip(("index", "name", "used", "total"), (x.strip() for x in line.split(",", 3)))) for line in found]
+    return [dict(zip(("index", "name", "used", "total", "util"), (x.strip() for x in line.split(",", 4)))) for line in found]
 
 
 def cards_now():

@@ -17,6 +17,7 @@ import live
 KEPT = 3000  # lines for those who ask at the address
 EDGE = 16384  # bytes of an answer that are kept from its start and its end, for the engine's figures
 LIVE = 0.8  # seconds an engine's word on what it does is good for
+WINDOW = 10  # seconds that the speed of one chat is taken over
 ADDRESS = re.compile(r"\b\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?\b|\[[0-9a-fA-F:]{3,}\](?::\d+)?|(?<=//)[^\s/,;:]+(?::\d+)?")
 WORDS = re.compile(rb'"(?:content|reasoning_content|text|thinking|delta|partial_json|arguments)"\s*:\s*"((?:[^"\\]|\\.)+)"')
 NUMBERS = {"new": "prompt_n", "cache": "cache_n", "out": "predicted_n", "read_rate": "prompt_per_second", "write_rate": "predicted_per_second", "drafts": "draft_n", "taken": "draft_n_accepted",
@@ -75,6 +76,7 @@ class Record:
 
     def fresh(self):
         self.start, self.first, self.head, self.tail, self.written, self.status, self.over = time.monotonic(), None, b"", b"", 0, None, False
+        self.pieces, self.times = 0, collections.deque()  # pieces of a streamed answer (about one token each), and when they came
 
     def goes(self, server):
         """it is handed to this server"""
@@ -94,10 +96,25 @@ class Record:
         if len(self.head) < EDGE:
             self.head += piece[:EDGE - len(self.head)]
         self.tail = (self.tail + piece)[-EDGE:]
-        if self.stream and (words := sum(map(len, WORDS.findall(piece)))):
+        if self.stream and (words := WORDS.findall(piece)):
+            now = time.monotonic()
             if self.first is None:
-                self.first = time.monotonic()
-            self.written += words
+                self.first = now
+            self.written += sum(map(len, words))
+            self.pieces += len(words)
+            self.times.append((now, self.pieces))
+            while len(self.times) > 2 and now - self.times[0][0] > WINDOW:
+                self.times.popleft()
+
+    def now(self):
+        """this chat while it is answered, for the web page: {"id", "model": as asked for, "state": "reading", "writing" or "working" (the pool cannot tell:
+        the answer comes in one piece, or from the other PC), "written": tokens so far, "rate": tokens per second over the last seconds or None, "since": seconds}"""
+        now, rate = time.monotonic(), None
+        state = "working" if not self.stream or self.server.endswith(" (other PC)") else "reading" if self.first is None else "writing"
+        if state == "writing" and self.times:
+            began, had = self.times[0]
+            rate = round((self.pieces - had) / (now - began), 1) if now - began >= 1 else None
+        return {"id": self.number, "model": str(self.asked or self.name)[:80], "state": state, "written": self.pieces, "rate": rate, "since": round(now - self.start)}
 
     def refused(self, text):
         """no server answers it"""
@@ -176,6 +193,15 @@ class Book:
             lines = list(self.lines)[max(at - first, 0):] if at <= self.next else list(self.lines)  # a number from before a restart: all
             return [t if who is None else t + " | for " + (who if person in (None, who) else "somebody else") for t, who in lines], self.next
 
+    def chats(self, name, live):
+        """the chats that are at this server now (Record.now). live: what its engine says; how far it has read is one chat's, if one chat is reading"""
+        with self.lock:
+            out = [r.now() for r in self.open.get(name, ())]
+        reading = [c for c in out if c["state"] == "reading"]
+        if len(reading) == 1 and live and live.get("state") == "reading":
+            reading[0].update({k: live[k] for k in ("read", "to_read", "guess", "read_rate") if live.get(k) is not None})
+        return out
+
     def guessed(self, name):
         """what the pool itself sees of a server whose engine tells nothing"""
         with self.lock:
@@ -221,11 +247,11 @@ class Book:
         for n, x in servers.items():
             here = isinstance(x, int)
             devices.append({"name": n, "here": here, "state": "ready" if n in where else "loading" if here and desk.alive.get(n) else "ended" if here else "away", "live": now.get(n),
-                            "chats": desk.places.shown(n, desk.running.get(n, 0)), "sums": self.sums.get(n)})
+                            "chats": desk.places.shown(n, desk.running.get(n, 0)), "sums": self.sums.get(n), "running": self.chats(n, now.get(n))})
         for n, other in dict(desk.far).items():  # the same model on a PC that helps out
             name = n + " (other PC)"
             devices.append({"name": name, "here": False, "state": {"ready": "ready", "busy": "in use there"}.get(other.state, other.state), "live": self.guessed(name) if other.state == "ready" else None,
-                            "chats": None, "sums": self.sums.get(name)})
+                            "chats": None, "sums": self.sums.get(name), "running": self.chats(name, None)})
         return {"object": "cluster", "at": time.time(), "began": int(self.began), "pc": socket.gethostname() if open_door else None, "devices": devices, "names": sorted(desk.among)}
 
 

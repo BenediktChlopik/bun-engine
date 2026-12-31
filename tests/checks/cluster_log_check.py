@@ -14,6 +14,7 @@ sys.path.insert(0, ROOT + "/scripts")
 TMP = tempfile.TemporaryDirectory()
 os.environ.update(BUN_ENGINE_STATE=TMP.name, BUN_ENGINE_POOLS=TMP.name + "/pools.json", USERS_FILE=TMP.name + "/users.txt", REMOTE_KEYS=TMP.name + "/keys.json")
 import script_folders  # noqa: E402,F401
+import cli_chats  # noqa: E402
 import cli_cluster  # noqa: E402
 import cli_logs  # noqa: E402
 import pools  # noqa: E402
@@ -136,6 +137,31 @@ check("RustingStrata's last line of a request in the same words", cli_logs.told(
 line = "[strata] request prompt 1000 cached 900 output 300 prompt_read 500 ms total 8500 ms prefill 200.0 tok/s decode 37.5 tok/s"
 check("... Strata's", cli_logs.told(line).startswith("[strata] done: input 1,000 tok (900 cached, 100 read) at 200.0 tok/s | output 300 tok at 37.5 tok/s | first word 0.5 s, 8.5 s"), cli_logs.told(line))
 check("... every other line stays", cli_logs.told("[15:45:06] decode: 37.5 tok/s, 847 tok") == "[15:45:06] decode: 37.5 tok/s, 847 tok")
+
+# ---- the chats that are answered right now
+desk.book.open.clear()
+one, two, three = (L.Record(desk.book, n, "near", CHAT, {"model": "qwen4", "stream": s, "messages": hi}, 100, "anna") for n, s in ((11, True), (12, True), (13, False)))
+for record in (one, two, three):
+    desk.book.begin(record)
+    record.goes("near")
+clock = L.time.monotonic
+for second in range(5):
+    L.time.monotonic = lambda: one.start + 1 + second
+    one.add(stream[0] * 3)
+L.time.monotonic = lambda: one.start + 5
+rows = desk.book.chats("near", {"state": "reading", "read": 380, "to_read": 3000, "read_rate": 100.0})
+check("each chat that is answered has its own count and speed", [(c["id"], c["state"], c["written"], c["rate"]) for c in rows] == [(11, "writing", 15, 3.0), (12, "reading", 0, None), (13, "working", 0, None)], rows)
+check("... how far the engine has read is the one chat's that is reading", rows[1]["read"] == 380 and rows[1]["to_read"] == 3000 and "read" not in rows[0], rows)
+check("... without the person or a word of the chat", not any(x in json.dumps(rows) for x in ("anna", "secret", "Hello")), rows)
+L.time.monotonic = clock
+check("... and it is in /v1/cluster", [c["id"] for c in json.loads(ask("/v1/cluster"))["devices"][0]["running"]] == [11, 12, 13])
+seen, usual = json.loads(ask("/v1/cluster")), cli_cluster.ask
+cli_cluster.ask = lambda url, path: seen if path == "/v1/cluster" else None
+got = cli_chats.chats_now({}, cli_cluster.cluster_info({}, []))
+check("... and reaches status, with the server it is on", [(c["engine"], c["id"], c["state"]) for c in got] == [("near", 11, "writing"), ("near", 12, "reading"), ("near", 13, "working")], got)
+cli_cluster.ask = usual
+desk.book.open.clear()
+check("... gone when it is answered", json.loads(ask("/v1/cluster"))["devices"][0]["running"] == [])
 
 # ---- status: a pool that this tool did not start
 with open(os.environ["BUN_ENGINE_POOLS"], "w") as f:

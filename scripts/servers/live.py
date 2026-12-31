@@ -38,6 +38,22 @@ def rate(tokens, ms):
     return round(1000 * tokens / ms, 1) if tokens > 0 and ms > 0 else None
 
 
+def each_of(slots):
+    """one record for every chat that the engine works on right now, from its /slots: {"slot", "state": "reading" | "writing", "read": tokens of the prompt, and
+    where the engine says it "to_read" (RustingStrata) or "written" (llama.cpp)}; [] if it does not say"""
+    slots = slots.get("slots") if isinstance(slots, dict) else slots  # RustingStrata wraps them in an object
+    out = []
+    for i, x in enumerate(slots if isinstance(slots, list) else []):
+        if not isinstance(x, dict) or not x.get("is_processing"):
+            continue
+        tokens = x.get("next_token")  # only llama.cpp has it
+        written = sum(number(t.get("n_decoded")) for t in (tokens if isinstance(tokens, list) else [tokens]) if isinstance(t, dict))
+        read, prompt = number(x.get("n_prompt_tokens_processed")), number(x.get("n_prompt_tokens"))
+        one = {"slot": x.get("id", i), "state": "writing" if written or tokens is None and 0 < prompt <= read else "reading", "read": read}
+        out.append(dict(one, written=written) if tokens is not None else dict(one, to_read=prompt))
+    return out
+
+
 def rusting(url):
     s = ask(url + "/api/stats")
     if not isinstance(s, dict) or "live_prompt" not in s:
@@ -62,6 +78,11 @@ def rusting(url):
         got.update(read=number(s.get("live_prompt_read")), read_rate=round(number(s.get("live_prefill_tok_s")), 1) or None, prompt=prompt, to_read=prompt, guess="up to " if last else "")
         if 0 < known < prompt and got["read"] <= prompt - known:
             got.update(to_read=prompt - known, guess="about ")
+    if got["state"] in ("reading", "writing"):
+        try:
+            got["each"] = each_of(ask(url + "/slots"))
+        except Silent:  # what the engine does is known; only the chats one by one are not
+            pass
     return got
 
 
@@ -93,7 +114,7 @@ def llama(url):
     full = max(busy or s, key=lambda x: number(x.get("n_prompt_tokens")))
     got = {"state": "idle", "ctx": number(full.get("n_ctx")), "chats": len(busy), "window": number(full.get("n_prompt_tokens"))}
     if busy:
-        got.update(state="writing" if any(written(x) for x in busy) else "reading", written=sum(written(x) for x in busy))
+        got.update(state="writing" if any(written(x) for x in busy) else "reading", written=sum(written(x) for x in busy), each=each_of(s))
         if got["state"] == "reading":  # it does not say how long the prompt is
             got["read"] = sum(number(x.get("n_prompt_tokens_processed")) for x in busy)
     return got
@@ -101,7 +122,8 @@ def llama(url):
 
 def of(url):
     """{"state": "idle" | "reading" | "writing" | "loading" | "busy", "at", "ctx", "window": tokens in it, "chats", "last": {...} "card": its name if the engine says it, and, while it reads, "read",
-    "to_read", "guess": "", "about " or "up to ", "read_rate", while it writes "written" (and "write_rate" if the engine says it)}, or None"""
+    "to_read", "guess": "", "about " or "up to ", "read_rate", while it writes "written" (and "write_rate" if the engine says it), and while it does either "each": the chats one by one
+    (each_of), where the engine says them}, or None"""
     try:
         got = rusting(url) or strata(url) or llama(url)
     except Silent:
