@@ -118,6 +118,7 @@ What stands in front of an engine or beside it.
 | [`front.py`](servers/front.py) | what the servers in front of an engine share (`users.py`, `pools.py`, `diet.py`, `read_ahead.py`, `door.py`): who may ask, what goes on, refusals, passing an answer back |
 | [`harness.py`](servers/harness.py) | a second web interface, CPM-o Desktop: fetches, compiles and starts it with our model ([guide](../docs/harness.md)) |
 | [`share.py`](servers/share.py) | a gaming PC's card for the pool of another PC while nobody plays: the watcher on that PC |
+| [`kv_store.py`](servers/kv_store.py) | chats put aside in the video memory and RAM of another PC (`cluster --rusting --kv-store`): frees the card when a game starts and goes on from RAM |
 | [`speak.py`](servers/speak.py) | text to speech with NeuTTS Mini 1 on the CPU, an OpenAI-compatible server on this PC ([guide](../docs/extras.md#speech-text-to-speech)) |
 | [`live.py`](servers/live.py) | what an engine does right now: reading, writing, speed, window; for `status` and the web page |
 | [`web_service.py`](servers/web_service.py) | the page as a service of the user (`web install`) |
