@@ -604,6 +604,49 @@ def idle(port):
     return not got or got.get("state") == "idle" and not got.get("chats")
 
 
+def established(port, tables=("/proc/net/tcp", "/proc/net/tcp6")):
+    """whether a TCP connection to PORT of this PC is open"""
+    for table in tables:
+        try:
+            with open(table) as f:
+                rows = [x.split() for x in f.read().splitlines()[1:]]
+        except OSError:
+            continue
+        if any(len(r) > 3 and r[1].endswith(":%04X" % port) and r[3] == "01" for r in rows):
+            return True
+    return False
+
+
+def left_workers(addr):
+    """the process numbers of engine workers of this checkout that were started for ADDR (IP:PORT). "docker exec" hands no signal on, so the worker of a cluster whose
+    connection ended stays in its container, and the next start cannot listen (issue #101: ten starts in a row failed)"""
+    found = []
+    for pid in filter(str.isdigit, os.listdir("/proc")):
+        try:
+            with open("/proc/%s/cmdline" % pid, "rb") as f:
+                words = f.read().decode(errors="replace").split("\0")
+        except OSError:
+            continue
+        if rusting.BIN in words[:2] and "rpc-worker" in words and addr in words:
+            found.append(int(pid))
+    return found
+
+
+def end_leftovers(ip, port):
+    """ends those that nobody is connected to"""
+    addr = "%s:%d" % (ip, port)
+    left = [] if established(port) else left_workers(addr)
+    for pid in left:
+        print("leftover: the worker of an earlier start still holds port %d, ended (process %d)" % (port, pid), flush=True)
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except OSError:
+            pass
+    until = time.time() + 15
+    while left and left_workers(addr) and time.time() < until:
+        time.sleep(0.2)
+
+
 def serve_as_helper(argv):
     """on a helper, run through the connection of tunnel(): MODEL_FILE and the window's options. Runs the worker, and ends it when a game starts"""
     file, window = argv[0], argv[1:]
@@ -613,6 +656,8 @@ def serve_as_helper(argv):
     os.path.isfile(rusting.BIN) or rusting.die("not built yet: bin/bun-engine rusting build")
     os.path.isfile(file) or rusting.die("no file " + file)
     env = rusting.card_env(use, dict(os.environ))
+    if os.environ.get("RPC_ADDR"):  # in a container (there() sets it); elsewhere the worker ends with its connection
+        end_leftovers(os.environ["RPC_ADDR"], PORT)  # before the card is looked at: it would hold that too
     w = watch(use[0][0])
     w.look()
     if w.why:

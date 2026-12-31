@@ -325,6 +325,16 @@ with tempfile.TemporaryDirectory() as d:
     check("rusting --helper: a second SIGTERM does not cut the stopping short", p.returncode == 0 and "Traceback" not in out and not left, out + left)
     for pid in left.split():
         os.kill(int(pid), signal.SIGKILL)  # this check's own engines: a failed try leaves none behind
+    # a worker that "docker exec" left running is ended before the next one starts
+    old = subprocess.Popen([d + "/engine", "rpc-worker", "--addr", "0.0.0.0:49871"], env=dict(env, LOG=log), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    other = subprocess.Popen([d + "/engine", "rpc-worker", "--addr", "127.0.0.1:49871"], env=dict(env, LOG=log), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    time.sleep(1)
+    r = subprocess.run([sys.executable, "-c", "import sys; sys.path[:0] = [%r]; import script_folders; import rusting_cluster as c; c.end_leftovers('0.0.0.0', 49871)" % os.path.join(ROOT, "scripts")],
+                       env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=60)
+    check("a helper in a container ends the worker that an earlier start left there, and no other", r.returncode == 0 and "leftover: " in r.stdout and old.wait(10) is not None
+          and other.poll() is None, r.stdout)
+    other.kill()
+    other.wait()
     # --hand-over: the PC that writes has to hold the model; a 16 GB file (sparse) on a 12 GB card
     on_gaming = ("--rusting", "me@gaming", "--helper", "me@laptop", "--copy", home + "/q4", "--hand-over")
     os.truncate(home + "/q4/" + QWEN, 16 << 30)
