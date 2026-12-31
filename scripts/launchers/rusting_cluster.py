@@ -58,6 +58,11 @@ usage: bin/bun-engine cluster --rusting [USER@]OTHER_PC [options]       Qwen4 (t
        --endless     a chat may grow longer than its window: at three quarters each attention layer keeps what was looked at most, on both PCs
                      beside the chat (patch 47, docs/long-chats.md; never run)
        --trim-loops X  off: earlier thinking that looped is shown to the model again as it was (default: left out, as "rusting run" does)
+       --kv-store [USER@]PC|off   one more PC that only keeps, on its card and in its RAM, the chats put aside that no longer fit in the
+                     engine's RAM. By itself: a PC with an RTX 3060 that an earlier cluster named and that does not compute in this one (not a
+                     helper, not the other PC, not one whose card "share" or the pool uses). It computes nothing and needs no model, only this
+                     repository. A game there takes the card, not the chats in its RAM; the loss of that PC stops nothing: its chats are read
+                     again. Not with --hand-over, and only if all engines of the cluster have patch 70. Never run on real PCs
      DeepSeek:
        --helper [USER@]PC   one more PC that computes layers in the middle, as for Qwen4 (--docker too); give it once for each. Without
                      the five model files (104 GB) in its models/deepseek it reads its layers over the network, through this PC, with
@@ -76,10 +81,13 @@ import os
 import shlex
 import shutil
 import signal
+import socket
+import struct
 import subprocess
 import sys
 import threading
 import time
+import urllib.parse
 import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -96,6 +104,8 @@ import rusting_tuned
 from launchlib import DEEPSEEK_FILES, gpu_speed
 
 PORT = standard.WORKER  # of the worker, on 127.0.0.1 of both PCs
+STORE = standard.KVSTORE  # of the store for chats put aside (--kv-store), on 127.0.0.1 of its PC, this one and the other one
+STORE_CARD = "RTX 3060"  # the card of a PC that keeps the store without --kv-store
 DOCKER = {}  # a PC whose engine runs only in a Docker container (an Unraid host): {"root@192.0.2.10": ("bun-qwen4", "/work/repo")}
 DOCKER_FILE = os.environ.get("CLUSTER_DOCKER") or os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))) + "/runs/cluster-docker.json"
 ADDRESS = "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}"
@@ -179,6 +189,7 @@ def parser(deepseek):
         ap.add_argument("--tuned", choices=("on", "off"), default="on")
         ap.add_argument("--lossy-set", action="append", default=[], type=on_every, metavar="NAME=VALUE")  # "cluster tune --lossy"
         ap.add_argument("--trim-loops", choices=("on", "off"))
+        ap.add_argument("--kv-store", metavar="[USER@]PC|off")
         ap.add_argument("--chunk", type=piece, default=rusting.RPC_CHUNK)
         for flag in ("--threads-on", "--margin-on"):  # one PC's CPU threads and MB of its card kept free ("cluster tune" tries them)
             ap.add_argument(flag, action="append", default=[], type=on_one, metavar="PC=N")
@@ -233,13 +244,15 @@ def started(run, switches=()):
 def ssh(a, script, forward, workers=1):
     """forward: the connection that runs the engine there; it reaches the WORKERS of this PC (ports PORT, PORT+1, ...) and hands the API back"""
     ports = [x for n in range(workers) for x in ("-R", "127.0.0.1:%d:127.0.0.1:%d" % (PORT + n, PORT + n))]
+    ports += ["-R", "127.0.0.1:%d:127.0.0.1:%d" % (STORE, STORE)] if getattr(a, "store", None) else []  # the engine there reaches the store through this PC
     ports += ["-L", "%s:%d:127.0.0.1:%d" % (os.environ.get("Q4_HOST") or "127.0.0.1", a.port, a.port)]
     return ["ssh", *(["-tt", "-o", "ExitOnForwardFailure=yes", *ports] if forward else ["-o", "BatchMode=yes"]), "-o", "ServerAliveInterval=15", a.other, script]
 
 
-def tunnel(pc, port, script, dest="127.0.0.1"):
-    """the connection to a helper: it runs the worker there, which this PC reaches at PORT. DEST: where the worker listens there (a container's address)"""
-    return ["ssh", "-tt", "-o", "BatchMode=yes", "-o", "ExitOnForwardFailure=yes", "-L", "127.0.0.1:%d:%s:%d" % (port, dest, PORT),
+def tunnel(pc, port, script, dest="127.0.0.1", remote=PORT):
+    """the connection to a helper or to the store: it runs the worker or the store there, which this PC reaches at PORT. DEST, REMOTE: where that listens
+    there (DEST: a container's address)"""
+    return ["ssh", "-tt", "-o", "BatchMode=yes", "-o", "ExitOnForwardFailure=yes", "-L", "127.0.0.1:%d:%s:%d" % (port, dest, remote),
             "-o", "ServerAliveInterval=15", pc, script]
 
 
@@ -379,6 +392,154 @@ def shares(a, use, said, order, cards, memory):
     return split
 
 
+def host_of(pc):
+    return pc.rpartition("@")[2]
+
+
+def has_store():
+    """is patch 70, the engine's side of the store, in the engine of this PC?"""
+    try:
+        with open(rusting.BIN, "rb") as f:
+            return b"STRATA_KV_STORE" in f.read()
+    except OSError:
+        return False
+
+
+def port_free(port):
+    with socket.socket() as s:
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)  # a connection of an earlier run that is just closing does not count
+        try:
+            s.bind(("127.0.0.1", port))
+        except OSError:
+            return False
+    return True
+
+
+def has_store_there(x):
+    """(patch 70 is in the engine of that PC, the store's port is free there)"""
+    try:
+        r = subprocess.run(ssh(x, there(x, "python3 scripts/launchers/rusting_cluster.py --has-store"), False), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                           stderr=subprocess.DEVNULL, text=True, timeout=600)
+    except subprocess.TimeoutExpired:
+        return False, True
+    return "kvstore=1" in r.stdout, "taken=1" not in r.stdout
+
+
+def pool_hosts():
+    """the hosts of the pool's addresses ("cluster add --url", "cluster remote"): PCs that you let compute, so their cards are taken"""
+    try:
+        with open(binaries.POOLS) as f:
+            models = json.load(f)["pools"].values()
+        return {urllib.parse.urlsplit(u).hostname for m in models for u in (m.get("url"), m.get("remote")) if u}
+    except (OSError, ValueError, KeyError, AttributeError, TypeError):
+        return set()
+
+
+def named_before(computing):
+    """[(PC, its repository there)] of the PCs that earlier clusters named (runs/pool-pcs.json) and whose hosts are not in COMPUTING. No other PC is ever asked"""
+    try:
+        with open(binaries.PCS) as f:
+            named = [x.partition(":") for x in json.load(f) if isinstance(x, str) and not x.startswith("-")]
+    except (OSError, ValueError):
+        return []
+    found = {host_of(pc): (pc, repo or "bun-engine") for pc, _, repo in named}
+    return [x for host, x in found.items() if host not in computing and x[0] not in DOCKER]
+
+
+def probe(x):
+    """what the PC of X says that could keep the store: {"card": its name, "old": its repository has no store, "shares": "share" runs there}; None: no answer"""
+    line = ("cd %s && echo card=$(nvidia-smi --query-gpu=name --format=csv,noheader | head -n 1) && { test -f scripts/servers/kv_store.py || echo old=1; "
+            "python3 scripts/servers/share.py status 2>/dev/null | grep -q '^card ' && echo shares=1; true; }" % shlex.quote(x.repo))
+    try:
+        r = subprocess.run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", x.other, line], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                           stderr=subprocess.DEVNULL, text=True, timeout=30)
+    except subprocess.TimeoutExpired:
+        return None
+    said = dict(row.strip().split("=", 1) for row in r.stdout.splitlines() if "=" in row)
+    return said if r.returncode == 0 and "card" in said else None
+
+
+def without_store(why):
+    print("store   : none: %s" % why, flush=True)
+
+
+def store_for(a, cluster_pcs):
+    """the PC that keeps the chats put aside that no longer fit in RAM, as A with that PC as .other, or None after a line that says why. CLUSTER_PCS: A for
+    each PC of the cluster but this one. Whatever is missing, the cluster starts as it would without a store"""
+    if a.kv_store == "off":
+        return None
+    if a.hand_over:
+        return without_store("not with --hand-over (untested)")
+    computing = {host_of(pc) for pc in [a.other, *getattr(a, "computing", a.helper)]}  # also a helper that is left out now
+    if a.kv_store:
+        if host_of(a.kv_store) in computing:
+            return without_store("%s computes in this cluster, so it keeps no chats" % a.kv_store)
+        if a.kv_store in DOCKER:
+            return without_store("a PC of --docker cannot keep them")
+        candidates = [helper(a, a.kv_store)]
+    else:
+        candidates = [argparse.Namespace(**dict(vars(a), other=pc, repo=repo)) for pc, repo in named_before(computing)]
+    if a.dry_run:
+        if a.kv_store:
+            return candidates[0]
+        if candidates:
+            print("store   : --dry-run asks no PC; a start looks for an %s on %s" % (STORE_CARD, ", ".join(x.other for x in candidates)), flush=True)
+        return None
+    nobody = "no other PC with an %s is known (--kv-store [USER@]PC names one)" % STORE_CARD
+    if not candidates:
+        return without_store(nobody)
+    if not has_store():
+        return without_store("the engine here is without patch 70 (\"bin/bun-engine rusting build\")")
+    file = rusting.STATE + "/store-cards.json"  # {PC: its card}, so that a 3060 PC that is off at a start is still waited for
+    try:
+        with open(file) as f:
+            cards = dict(json.load(f))
+    except (OSError, ValueError, TypeError):
+        cards = {}
+    found, why, pool = None, [], pool_hosts()
+    for x in candidates:
+        if not a.kv_store and host_of(x.other) in pool:
+            why.append("%s answers for the pool" % x.other)
+            continue
+        said = probe(x)
+        if said:
+            cards[x.other] = said["card"]
+        if not a.kv_store and STORE_CARD not in cards.get(x.other, ""):
+            why += [] if said else ["%s does not answer" % x.other]
+        elif said and "old" in said:
+            why.append("%s has no kv_store.py yet (\"git pull\" there)" % x.other)
+        elif said and "shares" in said and not a.kv_store:
+            why.append("%s shares its card" % x.other)
+        else:  # also one that does not answer now: the store is started once it does
+            found = x
+            break
+    os.makedirs(rusting.STATE, exist_ok=True)
+    with open(file, "w") as f:
+        json.dump(cards, f)
+    if not found:
+        return without_store("; ".join(why) or nobody)
+    for x in cluster_pcs:
+        patched, free = has_store_there(x)
+        if not patched:
+            return without_store("the engine on %s is without patch 70 (\"bin/bun-engine rusting build\")" % x.other)
+        if x.other == a.other and not free:  # the connection to the engine there would fail as a whole on it
+            return without_store("port %d is taken on %s" % (STORE, x.other))
+    if a.kv_store:
+        binaries.remember("%s:%s" % (found.other, found.repo))  # the next start finds it by itself
+    return found
+
+
+def with_store(a, cluster_pcs, over):
+    """sets a.store (see store_for); with one, OVER tells the engine where it is, and this returns (its PC, the command that runs it there)"""
+    if a.kv_store and a.kv_store.startswith("-"):
+        rusting.die("--kv-store is [USER@]PC or off, not %r" % a.kv_store)
+    a.store = store_for(a, cluster_pcs)
+    if not a.store:
+        return None
+    over.append("STRATA_KV_STORE=127.0.0.1:%d" % STORE)
+    return a.store, tunnel(a.store.other, STORE, there(a.store, "exec python3 scripts/servers/kv_store.py --port %d" % STORE), remote=STORE)
+
+
 def qwen(a, use):
     """the plan for Qwen4: {"mount", "here", "file", "worker", "env", "ssh"}"""
     if a.users is not None and a.users < 1 or a.chunk < 64:
@@ -451,12 +612,12 @@ def qwen(a, use):
     over = ["STRATA_RPC_HANDOVER=" + os.environ.get("STRATA_RPC_HANDOVER", "1")] if a.hand_over else []
     over += ["STRATA_RPC_STAGES=1"] if a.stages else []
     over += rusting_tuned.told(differ)
+    store = with_store(a, [a] + others, over)  # asked last: by now every PC has the engine it starts with
     if a.hand_over:
         print("hand-over: long prompts are read by all PCs, answers are written on %s alone" % a.other, flush=True)
-    script = first + there(a, started(run, over))
     return {"mount": mounting(a, folder, here), "here": here, "file": name, "worker": worker, "env": env, "helpers": helpers,
             "streams": [rusting_stream.commands(a.other, x.other, folder, functools.partial(there, x)) for x in others if x.other in lacking],
-            "ssh": ssh(a, script, True, 1 + len(others)),
+            "store": store, "ssh": ssh(a, first + there(a, started(run, over)), True, 1 + len(others)),
             "missing": "no %%s in %s: is the model on the other PC (\"bin/bun-engine download %s\" there, or --download here), or --dir right?"
                        % (a.copy or folder, a.model or qwen4_files.asked_as(os.environ.get("QUANT_NAME", "UD-IQ3_XXS")))}
 
@@ -614,6 +775,68 @@ def look_at(a, pc):
     return None if r.returncode == 0 else why if r.returncode == BUSY and why else "it does not answer (ssh, this repository in %s there, the engine's card)" % x.repo
 
 
+def store_room(port):
+    """GiB that the store behind PORT of this PC can still take, by its STAT, or None"""
+    try:
+        with socket.create_connection(("127.0.0.1", port), timeout=10) as s:
+            s.sendall(struct.pack("<4sB16sQ", b"BKV1", 4, b"", 0))
+            with s.makefile("rb") as f:
+                status, _ = struct.unpack("<BQ", f.read(9))
+                total, used = struct.unpack("<QQ", f.read(16))
+    except (OSError, struct.error):
+        return None
+    return (total - used) / 2**30 if status == 0 else None
+
+
+class Store:
+    """the store on the PC of A (A.other), run through CMD. It is beside the cluster, not a part of it: its end stops and restarts nothing. It is started again once
+    its PC has answered for BACK seconds, whether or not somebody is asking or playing there"""
+
+    def __init__(self, a, cmd):
+        self.a, self.cmd, self.child = a, cmd, None
+        self.over, self.lock = threading.Event(), threading.Lock()
+        threading.Thread(target=self.keep, daemon=True).start()
+
+    def keep(self):
+        while True:
+            with self.lock:
+                if self.over.is_set():
+                    return
+                self.child = subprocess.Popen(self.cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace",
+                                              start_new_session=True)
+            why = self.listen(self.child)
+            if self.over.is_set():
+                return
+            print("store   : gone: %s" % why, flush=True)
+            since = None
+            while since is None or time.monotonic() - since < BACK:
+                if self.over.wait(LOOK):
+                    return
+                away = (look_at(self.a, self.a.other) or "").startswith("it does not answer")  # a game there does not matter to the store
+                since = None if away else since or time.monotonic()
+
+    def listen(self, child):
+        """pass its messages on until it ends; why it did. Its room changes while it runs: it is said again when a game takes the card or gives it back"""
+        last = ""
+        for line in child.stdout:
+            line = line.rstrip()
+            last = line or last
+            print("[store] %s" % line, flush=True)
+            where = (line.partition(" (")[2].removesuffix(")") if "listening on " in line else
+                     "RAM only" if line.startswith("card freed for ") else "card and RAM" if line == "card taken back" else None)
+            if where:
+                room = store_room(STORE)
+                print("store   : there, %s for chats put aside (%s)" % ("room of unknown size" if room is None else "%.1f GiB more" % room, where), flush=True)
+        code = child.wait()
+        return last or "it ended with %d" % code
+
+    def stop(self):
+        with self.lock:
+            self.over.set()
+        if self.child:
+            rusting_stream.stop([self.child])
+
+
 def idle(port):
     """does nobody ask the engine right now?"""
     import live
@@ -708,6 +931,8 @@ def cluster(argv):
         return serve_as_helper(argv[1:])
     if argv == ["--free"]:
         return free_as_helper()
+    if argv == ["--has-store"]:
+        return print("kvstore=%d\ntaken=%d" % (has_store(), not port_free(STORE)))
     cut = argv.index("--") if "--" in argv else len(argv)
     argv, more = argv[:cut], argv[cut + 1:]
     ds = "--deepseek" in argv
@@ -766,6 +991,7 @@ def one_round(a, ds, use, away, told):
     arrive while it stops"""
     b = argparse.Namespace(**vars(a))
     b.helper = [x for x in a.helper if x not in away]
+    b.computing = list(a.helper)  # one that is left out for now computes again later: it keeps no store
     b.split = a.split if not away or a.split in NAMED else None  # its numbers are for all of them
     if not ds:
         b.else_split = a.else_split if not away or a.else_split in NAMED else None
@@ -777,13 +1003,13 @@ def one_round(a, ds, use, away, told):
         print("env     : %s" % " ".join("%s=%s" % (k, shlex.quote(v)) for k, v in p["env"].items()))
     helpers = p.get("helpers", [])
     streams = p.get("streams", [])
-    for name, cmd in (("mount  ", p["mount"]), ("here   ", p["worker"]), *(("network", cmd) for _, *both in streams for cmd in both), *(("helper ", cmd) for _, cmd in helpers), ("there  ", p["ssh"])):
+    for name, cmd in (("mount  ", p["mount"]), ("here   ", p["worker"]), *(("network", cmd) for _, *both in streams for cmd in both), *(("helper ", cmd) for _, cmd in helpers), ("store  ", p["store"][1] if p.get("store") else None), ("there  ", p["ssh"])):
         if cmd:
             print("%s : %s" % (name, " ".join(map(shlex.quote, cmd))), flush=True)
     if a.dry_run:
         return False
     os.path.isfile(rusting.BIN) or rusting.die("not built yet: bin/bun-engine rusting build")
-    mounted = False
+    mounted, store = False, None
     children, flows, busy = [], [], {}  # flows: the connections through which helpers read the model
 
     def left(n):
@@ -809,6 +1035,7 @@ def one_round(a, ds, use, away, told):
                 if left(len(children) - 1):
                     return True
                 rusting.die("the worker on %s did not start" % pc)
+        store = Store(*p["store"]) if p.get("store") else None  # not one of the children: nothing waits for it
         children.append(subprocess.Popen(p["ssh"], stdin=subprocess.DEVNULL))
         threading.Thread(target=tell_ready, args=("http://127.0.0.1:%d/v1" % a.port, children[-1]), daemon=True).start()
         if watched(a, away, children + flows, busy):
@@ -830,6 +1057,8 @@ def one_round(a, ds, use, away, told):
         # Ctrl-C or "stop" again must not leave workers behind (a killed parent sends its SIGTERM once for each of its threads)
         was = [(s, signal.signal(s, lambda *_: told.append(1))) for s in (signal.SIGINT, signal.SIGTERM)]
         rusting_stream.stop(children[::-1] + flows[::-1])
+        if store:
+            store.stop()
         if mounted:
             unmount(p["here"])
         for s, handler in was:

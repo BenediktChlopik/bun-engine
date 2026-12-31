@@ -40,6 +40,21 @@ HTTPServer((host, int(port)), H).serve_forever()
 failed = []
 
 
+# a stand-in for kv_store.py on its PC: a game takes the card and gives it back (one STAT after each line), then it ends
+STORE = '''#!%s
+import socket, struct, sys
+s = socket.create_server(("127.0.0.1", 50070))
+for line, gib in (("listening on 127.0.0.1:50070, 11.0 GiB for chats put aside (card and RAM)", 11),
+                  ("card freed for a game: 0 chats stay in RAM", 8), ("card taken back", 11)):
+    print(line, flush=True)
+    c = s.accept()[0]
+    c.recv(29)
+    c.sendall(struct.pack("<BQQQ", 0, 16, gib << 30, 0))
+    c.close()
+sys.exit("error: the stand-in ends")
+''' % sys.executable
+
+
 def memory_split():
     """by_memory of the launcher for a few sets of cards"""
     code = ("import sys, json; sys.path[:0] = [%r]; import script_folders; from rusting_cluster import by_memory as m; "
@@ -87,11 +102,12 @@ with tempfile.TemporaryDirectory() as d:
     for name in (QWEN, QWEN.replace("00001", "00002")):
         open(home + "/q4/" + name, "w").close()
     script(d + "/engine", ENGINE)
+    script(d + "/store", STORE)
     # this PC has a GTX 1660 (or CARD_HERE), the other one an RTX 2060
     script(d + "/bin/nvidia-smi", "#!/bin/sh\nif [ \"$THERE\" = gaming ]; then card='NVIDIA GeForce RTX 3060, 12288'; elif [ -n \"$THERE\" ]; then card='NVIDIA GeForce RTX 2060, 6144'; else card=${CARD_HERE:-NVIDIA GeForce GTX 1660, 6144}; fi\n"
            "case \"$*\" in *index*) echo \"0, $card\";; *) echo \"$card\";; esac\n")
     # the other PC is this one, seen from its home folder; ssh hands its last argument to a shell there
-    script(d + "/bin/ssh", '#!/bin/sh\necho "ssh $*" >> "$LOG"\nfor last; do :; done\ncase "$last" in *sftp-server*) exec cat;; *"bun-engine download"*) [ -n "$FULL_DISK" ] && case "$*" in *me@gaming*) exit 1;; *) exit 0;; esac;; esac\ncase "$*" in *me@gaming*) there=gaming; export SHARE_DIR="$HOME/share-gaming"; export RUSTING_DIR="$RUSTING_DIR-gaming"; [ -n "$GAMING_EMPTY" ] && export RUSTING_MODEL="/nowhere/${RUSTING_MODEL##*/}";; *) there=1;; esac\ncd "$HOME" && THERE=$there RUSTING_RAM_KB=${RAM_THERE_KB:-16000000} RUSTING_AVAIL_KB=${AVAIL_THERE_KB:-14000000} exec sh -c "$last"\n')
+    script(d + "/bin/ssh", '#!/bin/sh\necho "ssh $*" >> "$LOG"\nfor last; do :; done\ncase "$last" in *"test -f scripts/servers/kv_store.py"*) last=$(printf %s "$last" | sed "s|test -f scripts/servers/kv_store.py|true|");; esac\ncase "$last" in *sftp-server*) exec cat;; *"kv_store.py --port"*) exec "' + d + '/store";; *"bun-engine download"*) [ -n "$FULL_DISK" ] && case "$*" in *me@gaming*) exit 1;; *) exit 0;; esac;; esac\ncase "$*" in *me@gaming*) there=gaming; export SHARE_DIR="$HOME/share-gaming"; export RUSTING_DIR="$RUSTING_DIR-gaming"; [ -n "$GAMING_EMPTY" ] && export RUSTING_MODEL="/nowhere/${RUSTING_MODEL##*/}";; *) there=1;; esac\ncd "$HOME" && THERE=$there RUSTING_RAM_KB=${RAM_THERE_KB:-16000000} RUSTING_AVAIL_KB=${AVAIL_THERE_KB:-14000000} exec sh -c "$last"\n')
     script(d + "/bin/sshfs", '#!/bin/sh\necho "sshfs $*" >> "$LOG"\ncase "$1" in *missing*) exit 1;; esac\n[ -n "$NO_READING" ] && [ "$THERE" = gaming ] && exit 1\ncd "$HOME" && cp "${1#*:}"/* "$2"\n# "passive": it stays until the connection ends\ncase "$*" in *passive*) trap "rm -f \\"$2\\"/*; exit 0" TERM; exec 3<&0; cat <&3 > /dev/null & wait; rm -f "$2"/*;; esac\n')
     script(d + "/bin/fusermount3", '#!/bin/sh\necho "fusermount3 $*" >> "$LOG"\nrm -f "$2"/*\n')
     env = dict(os.environ, PATH=d + "/bin:" + os.environ["PATH"], HOME=home, RUSTING_DIR=state, RUSTING_BIN=d + "/engine", LOG=log, IN_NIX_SHELL="1", BUN_ENGINE_FREE_GIB="60", POOL_PCS=d + "/pcs.json",
@@ -345,6 +361,50 @@ with tempfile.TemporaryDirectory() as d:
           and other.poll() is None, r.stdout)
     other.kill()
     other.wait()
+    # chats put aside on one more PC (#122): an engine with patch 70, and one PC with an RTX 3060 that an earlier cluster named
+    script(d + "/engine70", ENGINE + "# STRATA_KV_STORE\n")
+    with open(d + "/store-pcs.json", "w") as f:
+        json.dump(["me@gaming:bun-engine"], f)
+    bare = lambda out: "".join(x for x in out.splitlines(True) if not x.startswith("store   : "))
+    way, name = "-R 127.0.0.1:50070:127.0.0.1:50070 ", "env STRATA_KV_STORE=127.0.0.1:50070 "
+    plain, off, chosen = (run(*q, "--dry-run", *x)[1] for x in ((), ("--kv-store", "off"), ("--kv-store", "me@gaming")))
+    check("rusting --kv-store: a connection to that PC, the way to it and its name for the engine; without it and with \"off\" the commands are as before",
+          way in chosen and name in chosen and "-L 127.0.0.1:50070:127.0.0.1:50070" in chosen and "kv_store.py --port 50070" in chosen
+          and bare(plain) == bare(off) == bare(chosen.replace(way, "").replace(name, "")) and "50070" not in plain + off, plain + off + chosen)
+    none = [run(*q, "--dry-run", "--kv-store", *x) for x in (("me@laptop",), ("me@gaming", "--helper", "me@gaming"), ("me@gaming", "--hand-over"))]
+    check("rusting --kv-store on a PC that computes, or with --hand-over: one line, and the cluster starts without",
+          all(code == 0 and "store   : none: " in out and "STRATA_KV_STORE" not in out for code, out, _ in none), none)
+    stored = dict(env, POOL_PCS=d + "/store-pcs.json", CLUSTER_LOOK="1", CLUSTER_BACK="1")
+    words = (*q, "--copy", home + "/q4")
+    out, did, left, code = live(*words, POOL_PCS=d + "/store-pcs.json")
+    check("rusting with an engine without patch 70: no store, it says so, and no other PC is asked for one",
+          "store   : none: the engine here is without patch 70" in out and "STRATA_KV_STORE" not in did and "me@gaming" not in did and not left, out + did)
+    out, did, left, code = live(*words, "--helper", "me@gaming", POOL_PCS=d + "/store-pcs.json", RUSTING_BIN=d + "/engine70")
+    check("rusting: a 3060 PC that is a helper computes and keeps no store", "store   : none: no other PC with an RTX 3060 is known" in out
+          and "STRATA_KV_STORE" not in did and "kv_store.py" not in did and not left, out + did)
+    with socket.create_server(("127.0.0.1", 50070)):
+        out, did, left, code = live(*words, POOL_PCS=d + "/store-pcs.json", RUSTING_BIN=d + "/engine70")
+    check("rusting: with the store's port taken on the other PC the cluster starts without it, and says so", "store   : none: port 50070 is taken on me@laptop" in out
+          and "ready   : " in out and "STRATA_KV_STORE" not in did and not left, out + did)
+    open(log, "w").close()
+    p = subprocess.Popen([ROOT + "/bin/bun-engine", "cluster", "--port", port, *words], env=dict(stored, RUSTING_BIN=d + "/engine70"),
+                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, start_new_session=True)
+    watchdog = threading.Timer(60, os.killpg, (p.pid, signal.SIGKILL))
+    watchdog.start()
+    out = ""
+    for line in p.stdout:
+        out += line
+        if out.count("store   : there, 11.0 GiB more") >= 3 and "ready   : " in out:
+            break
+    running, did = p.poll() is None, open(log).read()
+    os.killpg(p.pid, signal.SIGINT)
+    out += p.communicate(timeout=30)[0]
+    watchdog.cancel()
+    left = subprocess.run(["pgrep", "-f", d + "/(engine|store)"], stdout=subprocess.PIPE, text=True).stdout
+    check("rusting: the known 3060 PC keeps the store without any option; a game there changes its room only; its end is no \"again\", it is started again, Ctrl-C ends it",
+          running and name in did and "8.0 GiB more for chats put aside (RAM only)" in out and "store   : gone: " not in out.partition("card taken back")[0]
+          and "store   : gone: error: the stand-in ends" in out and out.count("store   : there, 11.0 GiB more for chats put aside (card and RAM)") >= 3 and "again   : " not in out
+          and sum(x.startswith("serve") for x in did.splitlines()) == 1 and p.returncode == 0 and not left, out + did + left)
     # --hand-over: the PC that writes has to hold the model; a 16 GB file (sparse) on a 12 GB card
     on_gaming = ("--rusting", "me@gaming", "--helper", "me@laptop", "--copy", home + "/q4", "--hand-over")
     os.truncate(home + "/q4/" + QWEN, 16 << 30)

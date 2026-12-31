@@ -147,6 +147,24 @@ def hold(name, **h):
     os.replace("%s/hold/.%s" % (DIR, name), "%s/hold/%s" % (DIR, name))
 
 
+def is_store(pid):
+    """kv_store.py (#122): the chats it keeps are on the card only while nobody else wants it, and it goes on from RAM"""
+    return any(last(w) == "kv_store.py" for w in words_of(pid)[:4])
+
+
+def claimed():
+    """for such a store beside a "share" on this PC: that one loads or runs its model, so the card is its own"""
+    s = current()
+    return "\"share\"" if s and s["pid"] != os.getpid() and s.get("card") in ("loading", "ready") else None
+
+
+def store_leaves(card, seconds=15):
+    """before a model is loaded: the store has given its video memory back, or the model would be planned for a full card"""
+    end = time.time() + seconds
+    while time.time() < end and any(mib >= 300 and is_store(pid) for pid, _, mib, _ in on_card(card) or []):
+        time.sleep(.3)
+
+
 class Watch(threading.Thread):
     """looks who else needs the card; .why: None or what for"""
 
@@ -165,7 +183,7 @@ class Watch(threading.Thread):
         mine, clock = self.ours(), None
         for pid, cores, memory, name in seen:
             name = last(name) or "?"
-            if pid in mine or name in DESKTOP or name in self.o.ignore:
+            if pid in mine or name in DESKTOP or name in self.o.ignore or is_store(pid):
                 continue
             light = any(b in name for b in BROWSERS)
             if cores >= self.o.load and clock is None:
@@ -187,7 +205,7 @@ class Watch(threading.Thread):
         return next((name for _, times, name in self.hot.values() if times >= 2), None)  # twice in a row: no short peak
 
     def look(self):
-        why = holds() or game(self.o.game)
+        why = holds() or claimed() or game(self.o.game)
         if not why and time.time() - self.looked >= (10 if self.why else self.o.every):  # asking the driver costs a game a little, so rarely then
             why = self.programs()
             self.looked = time.time()
@@ -314,10 +332,11 @@ def run(argv):
                 free_from = time.time() + 60 * o.after
                 now("waiting", "nobody needs it any more; the model comes back in %g minutes" % o.after)
             elif not why and card == "waiting" and time.time() >= free_from:
+                now("loading", "free, loading %s (%s)" % (name, o.engine))  # said first: a store on this PC leaves the card for it
+                store_leaves(o.gpu)
                 ports[name] = users.free_port()
                 env = dict(os.environ, **{k: v.replace("{port}", str(ports[name])) for k, v in job["env"].items()})
                 proc = subprocess.Popen(["taskset", "-c", job["cpus"]] + [a.replace("{port}", str(ports[name])) for a in job["cmd"]], env=env, start_new_session=True, preexec_fn=with_us)
-                now("loading", "free, loading %s (%s)" % (name, o.engine))
             elif card == "loading" and dual.healthy(ports[name]):
                 failed, alive[name] = 0, True
                 now("ready", "%s answers" % name)
