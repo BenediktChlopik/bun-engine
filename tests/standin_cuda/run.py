@@ -40,6 +40,10 @@ usage: run.py plan ENGINE [--mem MB] [--used MB] [--ctx N] [--prompt N] [--chats
        run.py parks ENGINE [-- engine options]
            its server and two chats in turn on one place: every chat that comes back had to leave it. Prints the answers, and to stderr how many
            tokens each turn read. With WORKERS=1 and STRATA_RPC_PARK=1 (patch 55): the same answers as without a worker, and as few tokens read
+       run.py store ENGINE [-- engine options]
+           "parks" with three chats, a worker and STRATA_RPC_PARK=1, twice: with all the RAM it wants, and with a --cache-ram that holds
+           one parked chat, so that others go to the store of parked chats (patch 70, scripts/servers/kv_store.py). Fails unless the
+           answers and the tokens read are the same and a chat went to the store and came back. 5 minutes
        run.py rest ENGINE [-- engine options]
            its server with STRATA_REST (patch 51): three turns of a chat with a pause between them, in which it leaves the RAM for the SSD.
            Beside it the same turns without: how many tokens each reads, and whether the answers are the same
@@ -525,12 +529,13 @@ def pictures(program, model, env, options):
                 print("%-7s with the other: %s" % (name, json.dumps(got[name].get("content"))))
 
 
-def parks(program, model, env, options, cluster=0):
+def parks(program, model, env, options, cluster=0, long=20, name="parks", who="ab"):
     """two chats in turn on one place: whoever comes back had to leave it (patch 55 keeps it with --rpc too)"""
     r = random.Random(3)
     words = lambda n: " ".join(r.choice(("wind", "rain", "north", "seven", "station", "low", "tide", "report")) for _ in range(n))
-    chats = {name: [{"role": "user", "content": name + " " + words(20)}] for name in "ab"}
-    with server(program, model, env, options, "parks", 4096, cluster=cluster) as send:
+    chats = {name: [{"role": "user", "content": name + " " + words(long)}] for name in who}
+    seen = []
+    with server(program, model, env, options, name, 4096, cluster=cluster) as send:
         for turn in range(2):
             for name, said in chats.items():
                 if turn:
@@ -541,6 +546,34 @@ def parks(program, model, env, options, cluster=0):
                 print("%s %d %s" % (name, turn + 1, json.dumps(said[-1]["content"])), flush=True)
                 t = a["timings"]
                 print("%s %d read %d of %d" % (name, turn + 1, t["prompt_n"], t["prompt_n"] + t["cache_n"]), file=sys.stderr, flush=True)
+                seen.append((said[-1]["content"], t["prompt_n"], t["cache_n"]))
+    return seen
+
+
+def store(program, model, env, options):
+    """the store of parked chats (patch 70): what --cache-ram drops comes back from it, the workers' share too"""
+    env.update(STRATA_RPC_PARK="1", STRATA_KEEP_THINKING="1", STRATA_VERBOSE="1")  # as "rusting run --rpc" sets them
+    script = os.environ.get("KV_STORE_PY") or ROOT + "/scripts/servers/kv_store.py"
+    large = parks(program, model, dict(env), options, 1, 20, "store-without", "abc")
+    with open(OUT + "/store-without.log", errors="replace") as f:  # two parked chats at most: a --cache-ram between one and two of them
+        cap = max(map(int, re.findall(r"park: 2 states, (\d+) of", f.read()))) * 3 // 5 // (1 << 20) + 1
+    port = free_port()
+    kept = subprocess.Popen([sys.executable, script, "--port", str(port)], env=dict(env, FK_MEM="2000", SHARE_DIR=OUT + "/share"),
+                            stdout=subprocess.PIPE, text=True)
+    try:
+        line = kept.stdout.readline()
+        while line and "listening on" not in line:
+            line = kept.stdout.readline()
+        if not line:
+            sys.exit("the store ended")
+        small = parks(program, model, dict(env, STRATA_KV_STORE="127.0.0.1:%d" % port), ["--cache-ram", str(cap)] + options, 1, 20, "store-with", "abc")
+    finally:
+        kept.terminate()
+        kept.wait()
+    log = open(OUT + "/store-with.log", errors="replace").read()
+    put, got = len(re.findall(r"kv-store: put ", log)), len(re.findall(r"kv-store: got ", log))
+    print("the same answers and tokens read: %s; chats put into the store: %d, got back: %d" % (small == large, put, got))
+    sys.exit(not (small == large and put and got))
 
 
 def calls(program, model, env, options):
@@ -624,7 +657,7 @@ def users(program, model, env, options, cluster=False):
 
 
 def main():
-    if len(sys.argv) < 3 or sys.argv[1] not in ("plan", "sessions", "users", "cluster", "turns", "restart", "ahead", "scores", "gone", "cycles", "long", "drafts", "pictures", "waits", "rest", "parks", "test", "calls"):
+    if len(sys.argv) < 3 or sys.argv[1] not in ("plan", "sessions", "users", "cluster", "turns", "restart", "ahead", "scores", "gone", "cycles", "long", "drafts", "pictures", "waits", "rest", "parks", "test", "calls", "store"):
         sys.exit(__doc__)
     what, program, rest = sys.argv[1], os.path.abspath(sys.argv[2]), sys.argv[3:]
     if what == "calls":
@@ -634,7 +667,7 @@ def main():
         return users(program, model, env, rest[1:] if rest[:1] == ["--"] else rest, int(os.environ.get("WORKERS", "1")))
     if what == "parks":
         return parks(program, model, env, rest[1:] if rest[:1] == ["--"] else rest, int(os.environ.get("WORKERS", "0")))
-    if what in ("users", "turns", "restart", "ahead", "gone", "cycles", "long", "drafts", "pictures", "waits", "rest", "calls"):
+    if what in ("users", "turns", "restart", "ahead", "gone", "cycles", "long", "drafts", "pictures", "waits", "rest", "calls", "store"):
         return globals()[what](program, model, env, rest[1:] if rest[:1] == ["--"] else rest)
     if what == "test":
         env.setdefault("STRATA_FIXED_EXPERTS", "1")

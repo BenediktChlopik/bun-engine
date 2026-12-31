@@ -118,6 +118,8 @@ TWO_PCS = [
     auto("STRATA_RPC_AHEAD", "Both PCs read at once", "Automatic: on. " + NEVER, **PCS),
     auto("STRATA_RPC_HISTORY", "Next turn reads only the last reply", "Automatic: on. " + NEVER, **PCS),
     auto("STRATA_RPC_PARK", "Keep a chat that lost its place", "In RAM, each PC its own part. Automatic: on. " + NEVER, **PCS),
+    number("STRATA_KV_STORE", "Store for chats put aside", "A chat that the RAM would drop goes to another PC and comes back. The address of a store that runs already; "
+           "\"cluster --rusting --kv-store PC\" starts one and sets this. " + NEVER, r"127\.0\.0\.1:\d{1,5}", "127.0.0.1:50070", **PCS),
     auto("STRATA_RPC_EXIT", "End when the other PC is lost", "In place of failing every later request. Automatic: on. " + NEVER, **PCS),
     pick("STRATA_RPC_GUESS", "Keep both PCs busy in one chat", "One computes a guessed word ahead. STRATA_RPC_GUESS. " + NEVER, choice("", "Automatic"),
          choice("on", "Always", "", sets("STRATA_RPC_GUESS=1")), choice("off", "Off", "", sets("STRATA_RPC_GUESS=0")), sets=True, **PCS),

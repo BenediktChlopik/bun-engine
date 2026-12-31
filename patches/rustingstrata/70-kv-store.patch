@@ -1,0 +1,174 @@
+bun-engine: STRATA_KV_STORE=127.0.0.1:PORT: a parked chat that --cache-ram drops goes to a store on another PC and comes back when its prompt arrives.
+
+The store is scripts/servers/kv_store.py of bun-engine, on a PC whose card computes nothing, reached through SSH ("cluster --rusting --kv-store PC").
+When insert_parked drops a state, the workers hand over their share of it (new messages GIVE, GIVEN and TAKE; a worker needs this patch too), it
+is put into the store under 16 random bytes, and only its tokens stay here. A prompt that goes on from such a state further than from anything in
+RAM gets it back first; then it is a parked state like any other. Any failure, or a share over the 1 GiB of a message: the state is gone, as
+without a store, and the chat is read again. A store that does not answer is left alone for 30 s. Transfers run in the thread of the model: the
+other chats wait meanwhile. Off without the switch. Checked: `run.py store` of tests/standin_cuda (one worker: the same answers and tokens read
+as with all the RAM; chats went to the store and came back). Not run: a card, two PCs, a store that goes away in between, more than one
+worker, chats of long windows. That run was before patches 68 and 69; ported onto them, only compiled (cargo check). Ours.
+
+diff --git a/src/kv_store.rs b/src/kv_store.rs
+new file mode 100644
+index 00000000..72fcd03a
+--- /dev/null
++++ b/src/kv_store.rs
+@@ -0,0 +1,157 @@
++//! bun-engine, `STRATA_KV_STORE=127.0.0.1:PORT`: the store of parked chats (scripts/servers/kv_store.py of bun-engine, on the PC
++//! of a graphics card that computes nothing, reached through SSH tunnels). A parked state that `--cache-ram` would drop goes there
++//! and comes back when its prompt arrives. Every state has a random key of 16 bytes, which only this process knows.
++//! One request per connection: `BKV1`, op, key, length, payload; the reply: status, length, payload.
++
++use crate::gpu_model::{PartCopy, Rows};
++use anyhow::{Context, bail, ensure};
++use std::io::{self, Read, Write};
++use std::net::{SocketAddr, TcpStream};
++use std::sync::{LazyLock, Mutex};
++use std::time::{Duration, Instant};
++
++const PUT: u8 = 1;
++const GET: u8 = 2;
++const DEL: u8 = 3;
++const STAT: u8 = 4;
++
++pub(crate) type Key = [u8; 16];
++
++static AT: LazyLock<Option<SocketAddr>> = LazyLock::new(|| {
++    let v = std::env::var("STRATA_KV_STORE").ok().filter(|v| !v.is_empty())?;
++    let at = v.parse::<SocketAddr>().ok().filter(|a| a.ip().is_loopback());
++    if at.is_none() { crate::say!("kv-store: STRATA_KV_STORE={v} is not a loopback address with a port: off"); }
++    at
++});
++/// A store that did not answer is left alone until then.
++static DOWN: Mutex<Option<Instant>> = Mutex::new(None);
++
++/// The switch is on and the store is not known to be gone.
++pub(crate) fn up() -> bool { AT.is_some() && DOWN.lock().map_or(true, |d| d.is_none_or(|t| Instant::now() >= t)) }
++
++pub(crate) fn new_key() -> io::Result<Key> {
++    let mut key = [0u8; 16];
++    std::fs::File::open("/dev/urandom")?.read_exact(&mut key)?;
++    Ok(key)
++}
++
++/// One request of `len` bytes of payload, which `body` writes; `reply` reads the payload of the answer. `wait`: how long one
++/// read or write may take.
++fn call<T>(op: u8, key: &Key, len: u64, wait: u64, body: impl FnOnce(&mut TcpStream) -> io::Result<()>,
++           reply: impl FnOnce(u8, &mut io::Take<TcpStream>) -> anyhow::Result<T>) -> anyhow::Result<T> {
++    ensure!(up(), "the store is gone");
++    let run = || -> anyhow::Result<T> {
++        let wait = Duration::from_secs(wait);
++        let mut s = TcpStream::connect_timeout(&AT.context("off")?, Duration::from_secs(1))?;
++        s.set_read_timeout(Some(wait))?;
++        s.set_write_timeout(Some(wait))?;
++        s.set_nodelay(true)?;
++        let mut head = b"BKV1".to_vec();
++        head.push(op);
++        head.extend_from_slice(key);
++        head.extend_from_slice(&len.to_le_bytes());
++        // A store that has no room answers before it has read everything: its answer counts, not the failed write.
++        let sent = s.write_all(&head).and_then(|()| body(&mut s));
++        let mut h = [0u8; 9];
++        if let Err(e) = s.read_exact(&mut h) { sent?; return Err(e.into()); }
++        let n = u64::from_le_bytes(h[1..].try_into().unwrap());
++        ensure!(h[0] <= 2, "status {}", h[0]);
++        reply(h[0], &mut s.take(n))
++    };
++    let r = run();
++    if let Err(e) = &r {
++        crate::say!("kv-store: {e:#}; left alone for 30 s");
++        if let Ok(mut d) = DOWN.lock() { *d = Some(Instant::now() + Duration::from_secs(30)); }
++    }
++    r
++}
++
++/// (what the store can hold, what it holds)
++pub(crate) fn stat() -> anyhow::Result<(u64, u64)> {
++    call(STAT, &[0; 16], 0, 3, |_| Ok(()), |_, r| Ok((u64_of(r)?, u64_of(r)?)))
++}
++
++/// False: the store has no room for it.
++pub(crate) fn put(key: &Key, len: u64, body: impl FnOnce(&mut TcpStream) -> io::Result<()>) -> anyhow::Result<bool> {
++    call(PUT, key, len, 30, body, |status, _| Ok(status == 0))
++}
++
++/// None: the store does not have it (any more). `len`: the bytes that were put.
++pub(crate) fn get<T>(key: &Key, len: u64, read: impl FnOnce(&mut io::Take<TcpStream>) -> anyhow::Result<T>) -> anyhow::Result<Option<T>> {
++    call(GET, key, 0, 30, |_| Ok(()), |status, r| {
++        if status != 0 { return Ok(None); }
++        ensure!(r.limit() == len, "{} bytes back instead of {len}", r.limit());
++        read(r).map(Some)
++    })
++}
++
++pub(crate) fn del(key: &Key) {
++    if up() { let _ = call(DEL, key, 0, 3, |_| Ok(()), |_, _| Ok(())); }
++}
++
++pub(crate) fn u32_of(r: &mut impl Read) -> io::Result<u32> {
++    let mut b = [0u8; 4];
++    r.read_exact(&mut b)?;
++    Ok(u32::from_le_bytes(b))
++}
++
++pub(crate) fn u64_of(r: &mut impl Read) -> io::Result<u64> {
++    let mut b = [0u8; 8];
++    r.read_exact(&mut b)?;
++    Ok(u64::from_le_bytes(b))
++}
++
++/// A length and so many bytes; no more than what `r` still has is set aside for them.
++fn buf(r: &mut io::Take<impl Read>) -> anyhow::Result<Vec<u8>> {
++    let n = u64_of(r)?;
++    if n > r.limit() { bail!("a buffer of {n} bytes in {} bytes", r.limit()); }
++    let mut b = vec![0u8; n as usize];
++    r.read_exact(&mut b)?;
++    Ok(b)
++}
++
++fn put_buf(w: &mut impl Write, b: &[u8]) -> io::Result<()> {
++    w.write_all(&(b.len() as u64).to_le_bytes())?;
++    w.write_all(b)
++}
++
++/// The bytes `encode` writes.
++pub(crate) fn encoded_len(parts: &[PartCopy]) -> u64 {
++    let of = |n: usize| 8 + n as u64;
++    4 + parts.iter().map(|p| 16 + 4 + p.slot.iter().map(|b| of(b.len())).sum::<u64>() + 4 + p.kv.iter().map(|b| of(b.len())).sum::<u64>()
++        + 1 + p.head.as_ref().map_or(0, |h| 8 + of(h.1.len()) + of(h.2.len()))).sum::<u64>()
++}
++
++pub(crate) fn encode(parts: &[PartCopy], w: &mut impl Write) -> io::Result<()> {
++    w.write_all(&(parts.len() as u32).to_le_bytes())?;
++    for p in parts {
++        for t in p.ple_prev { w.write_all(&t.to_le_bytes())?; }
++        w.write_all(&(p.slot.len() as u32).to_le_bytes())?;
++        for b in &p.slot { put_buf(w, b)?; }
++        w.write_all(&(p.kv.len() as u32).to_le_bytes())?;
++        for b in &p.kv { put_buf(w, b)?; }
++        w.write_all(&[u8::from(p.head.is_some())])?;
++        if let Some((drop, k, v)) = &p.head {
++            w.write_all(&(*drop as u64).to_le_bytes())?;
++            put_buf(w, k)?;
++            put_buf(w, v)?;
++        }
++    }
++    Ok(())
++}
++
++pub(crate) fn decode(r: &mut io::Take<impl Read>) -> anyhow::Result<Vec<PartCopy>> {
++    let mut parts = vec![];
++    for _ in 0..u32_of(r)? {
++        let ple_prev = [u64_of(r)? as i64, u64_of(r)? as i64];
++        let mut slot = vec![];
++        for _ in 0..u32_of(r)? { slot.push(buf(r)?); }
++        let mut kv: Vec<Rows> = vec![];
++        for _ in 0..u32_of(r)? { kv.push(buf(r)?.into()); }
++        let mut some = [0u8; 1];
++        r.read_exact(&mut some)?;
++        let head = if some[0] == 0 { None } else { Some((u64_of(r)? as usize, buf(r)?.into(), buf(r)?.into())) };
++        parts.push(PartCopy { ple_prev, slot, kv, head });
++    }
++    Ok(parts)
++}
