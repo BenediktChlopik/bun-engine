@@ -63,6 +63,10 @@ usage: run.py plan ENGINE [--mem MB] [--used MB] [--ctx N] [--prompt N] [--chats
            picture of that size, a bigger one behind other text, text alone, the first picture once more; with "--parallel 2" also a picture
            while another chat writes. Prints the answers and how many tokens were read anew. Same answers = same results.
            ON=cpu: the engine without a card, to compare with
+       run.py calls ENGINE [-- engine options]
+           its server with STRATA_TOOL_CHECK (patch 64) on the model whose drafts are often right, with one of its words renamed to <tool_call>:
+           a reply that begins before it, without and with drafts (patch 67). Fails unless the replies are the same, the call opened, <tool_call>
+           was a draft and nothing was drafted after it
        run.py test BINARY [test options]
            an integration test of the engine that wants a card and a Qwen4 (tests/rpc.rs: "cargo test --test rpc --no-run" names the binary):
            it gets the tiny model as STRATA_RPC_QWEN4 and the stand-in as its only backend. 20 minutes for tests/rpc.rs
@@ -539,6 +543,51 @@ def parks(program, model, env, options, cluster=0):
                 print("%s %d read %d of %d" % (name, turn + 1, t["prompt_n"], t["prompt_n"] + t["cache_n"]), file=sys.stderr, flush=True)
 
 
+def calls(program, model, env, options):
+    """drafts end at <tool_call> and start again behind the call (patch 67). The random model cannot be told to call a tool, but this one writes
+    the word after the last one: a word is renamed to <tool_call>, and the reply is begun two words before it, so it comes as a draft.
+    Fails unless the replies without and with drafts are the same, what follows <tool_call> fits the call's grammar (whitespace alone does), <tool_call> was a draft and
+    nothing was drafted after it (not checked: drafting again behind a finished call)"""
+    def word(token):  # words(n) of model.py counts a..z, aa..zz, aaa.. from token 256 on
+        n, w = token - 255, ""
+        while n:
+            n, c = divmod(n - 1, 26)
+            w = chr(ord("a") + c) + w
+        return w
+
+    first = 2002  # not a multiple of 3, nor is the next one: after both the model goes on with the following word
+    token = first + 2
+    tools = [{"type": "function", "function": {"name": "note", "parameters": {"type": "object", "properties": {}}}}]
+    body = {"messages": [{"role": "user", "content": "tide"}, {"role": "assistant", "content": "tide " + word(first)}], "tools": tools,
+            "max_tokens": 24, "temperature": 0, "ignore_eos": True, "chat_template_kwargs": {"enable_thinking": False}}
+    env.setdefault("STRATA_WARMUP", "0")
+    called = OUT + "/echo-call.gguf"
+    subprocess.run([sys.executable, "-I", HERE + "/model.py", ROOT + "/tests/checks/make_synthetic_model.py", called, "--echo", "--call=" + word(token)], check=True)
+
+    def ask(name, drafts):
+        with server(program, called, dict(env, STRATA_TOOL_CHECK="1", STRATA_MTP_TRACE="1"), options + (["--mtp", "3"] if drafts else []), name, 4096) as send:
+            a = send("/v1/chat/completions", body)
+        m = a["choices"][0]["message"]
+        for call in m.get("tool_calls") or []:
+            call.pop("id", None)
+        log = open("%s/%s.log" % (OUT, name), errors="replace").read()
+        return m, [[int(x) for x in ids.split(",") if x.strip()] for ids in re.findall(r"mtp-trace pos \d+ drafts \[([^\]]*)\]", log)]
+
+    one, none = ask("calls-without", False)
+    print("without drafts: %s" % json.dumps(one)[:300], flush=True)
+    two, made = ask("calls-with", True)
+    print("with drafts:    %s" % json.dumps(two)[:300])
+    text = two.get("content") or ""
+    after = text.split("<tool_call>", 1)[1].lstrip() if "<tool_call>" in text else None
+    opened = [c["function"]["name"] for c in two.get("tool_calls") or []] == ["note"] or after is not None and (
+        after.startswith("<function=note>") or "<function=note>".startswith(after))
+    at = next((i for i, ids in enumerate(made) if token in ids), None)
+    ended = at is not None and ("</function>" in text or not any(made[at + 1:]))
+    print("draft passes: %s" % made[:6])
+    print("the replies are the same: %s; the call opened: %s; <tool_call> was drafted: %s; no drafts inside: %s" % (one == two, opened, at is not None, ended))
+    sys.exit(not (one == two and not none and opened and ended))
+
+
 def users(program, model, env, options, cluster=False):
     r = random.Random(3)
     words = lambda n: " ".join(r.choice(("wind", "rain", "north", "seven", "station", "low", "tide", "report")) for _ in range(n))
@@ -575,15 +624,17 @@ def users(program, model, env, options, cluster=False):
 
 
 def main():
-    if len(sys.argv) < 3 or sys.argv[1] not in ("plan", "sessions", "users", "cluster", "turns", "restart", "ahead", "scores", "gone", "cycles", "long", "drafts", "pictures", "waits", "rest", "parks", "test"):
+    if len(sys.argv) < 3 or sys.argv[1] not in ("plan", "sessions", "users", "cluster", "turns", "restart", "ahead", "scores", "gone", "cycles", "long", "drafts", "pictures", "waits", "rest", "parks", "test", "calls"):
         sys.exit(__doc__)
     what, program, rest = sys.argv[1], os.path.abspath(sys.argv[2]), sys.argv[3:]
+    if what == "calls":
+        os.environ["FK_ECHO"] = "1"  # drafts that are accepted
     model, env = prepare(what == "plan")
     if what == "cluster":
         return users(program, model, env, rest[1:] if rest[:1] == ["--"] else rest, int(os.environ.get("WORKERS", "1")))
     if what == "parks":
         return parks(program, model, env, rest[1:] if rest[:1] == ["--"] else rest, int(os.environ.get("WORKERS", "0")))
-    if what in ("users", "turns", "restart", "ahead", "gone", "cycles", "long", "drafts", "pictures", "waits", "rest"):
+    if what in ("users", "turns", "restart", "ahead", "gone", "cycles", "long", "drafts", "pictures", "waits", "rest", "calls"):
         return globals()[what](program, model, env, rest[1:] if rest[:1] == ["--"] else rest)
     if what == "test":
         env.setdefault("STRATA_FIXED_EXPERTS", "1")

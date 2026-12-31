@@ -1,0 +1,193 @@
+bun-engine: with STRATA_TOOL_CHECK=1 (patch 64) a request with tools is drafted until a tool call starts (no switch of its own).
+
+Patch 64 wrote the whole reply of such a request without drafts, the thinking too. Drafts are checked against picks from the logits anyway, so only
+what is between `<tool_call>` and `</function>` has to be without them: there nothing is drafted and the draft head only takes the tokens, and a
+draft accepted up to `<tool_call>` is the last one of its step (the next token is picked, as without drafts, not compared with a further draft:
+with a temperature above 0 the two would cut the candidates differently). Behind the call drafting goes on. A request with its own grammar,
+logit_bias or a refused repeated call (patch 43) is written without drafts as before. Off without the switch of patch 64. With a temperature above
+0 the same seed draws other text than without drafts, as with any drafting. Checked: unit test in src/grammar.rs, and `run.py calls` of tests/standin_cuda
+(MTP drafts, temperature 0: the same reply with and without drafts, `<tool_call>` accepted as a draft, nothing drafted behind it; inside the call
+the random model wrote only whitespace). Not run: drafting again behind a finished call, DFlash, an external draft model, the n-gram drafts,
+temperatures above 0, a card. Ours; the idea of switching a grammar on and off as in XGrammar-2 (arXiv), no code taken.
+
+diff --git a/src/gpu_model.rs b/src/gpu_model.rs
+index 96bbd5d9506aff70f82c00c5afee673ae1554ff8..096000672237e559d262a09105822726df8fa579 100644
+--- a/src/gpu_model.rs
++++ b/src/gpu_model.rs
+@@ -5279,7 +5279,7 @@ impl<'a> GpuModel<'a> {
+             let mut n = 0;
+             loop {
+                 let row = &mut l[n * nvoc..(n + 1) * nvoc];
+-                if n == m { return Ok((n, smp.pick_mut(row)? as u32)); }
++                if n == m || smp.in_call() { return Ok((n, smp.pick_mut(row)? as u32)); }  // bun-engine: `in_call`
+                 match smp.accept_mut(row, toks[n + 1] as usize)? { None => n += 1, Some(x) => return Ok((n, x as u32)) }
+             }
+         }
+@@ -5287,7 +5287,7 @@ impl<'a> GpuModel<'a> {
+         let mut n = 0;
+         loop {
+             let row = &mut l[n * nvoc..(n + 1) * nvoc];
+-            if n == m { return Ok((n, smp.pick_mut(row)? as u32)); }
++            if n == m || smp.in_call() { return Ok((n, smp.pick_mut(row)? as u32)); }
+             match smp.accept_mut(row, toks[n + 1] as usize)? { None => n += 1, Some(x) => return Ok((n, x as u32)) }
+         }
+     }
+@@ -7496,7 +7496,8 @@ impl<'a> GpuModel<'a> {
+                 blk.clamp(2, df.cfg.block_size) - 1
+             }
+         }).min(cap_delta).min(self.tmax() - 1);
+-        let k_eff = self.limit().saturating_sub(self.pos + 1).min(max_k);
++        // bun-engine: none inside a checked tool call.
++        let k_eff = if smp.in_call() { 0 } else { self.limit().saturating_sub(self.pos + 1).min(max_k) };
+         if k_eff == 0 || self.rope_offset != 0 || self.tail().dflash.is_none() {
+             let next = if smp.is_raw_greedy() { self.step_greedy(t)? } else { smp.pick(&self.step(t)?)? as u32 };
+             return Ok((vec![t], next, 0));
+@@ -7701,7 +7702,7 @@ impl<'a> GpuModel<'a> {
+             let l = self.verify(&toks)?;
+             let mut n = 0;
+             loop {
+-                if n == k_prop { break (n, smp.pick(&l[n])? as u32); }
++                if n == k_prop || smp.in_call() { break (n, smp.pick(&l[n])? as u32); }
+                 match smp.accept_dist(&l[n], toks[n + 1] as usize, &q_dists[n])? {
+                     None => n += 1,
+                     Some(x) => break (n, x as u32),
+@@ -7801,8 +7802,11 @@ impl<'a> GpuModel<'a> {
+     /// and `--temp > 0` (Leviathan residual rejection sampling).
+     pub fn ext_draft_spec_step(&mut self, t: u32, smp: &mut Sampler) -> anyhow::Result<(Vec<u32>, u32, usize)> {
+         let cap_delta = if self.has_delta() { self.nsnap } else { self.tmax() - 1 };
+-        let k_eff = self.limit().saturating_sub(self.pos + 1).min(self.k).min(cap_delta).min(self.tmax() - 1);
++        let most = if smp.in_call() { 0 } else { self.k };  // bun-engine: none inside a checked tool call
++        let k_eff = self.limit().saturating_sub(self.pos + 1).min(most).min(cap_delta).min(self.tmax() - 1);
+         if k_eff == 0 || self.rope_offset != 0 || self.tail().ext_draft.is_none() {
++            // bun-engine: the draft model reads the call's tokens when it drafts again.
++            if smp.in_call() { self.tail_mut().ext_draft_pend.push(t); }
+             let next = if smp.is_raw_greedy() { self.step_greedy(t)? } else { smp.pick(&self.step(t)?)? as u32 };
+             return Ok((vec![t], next, 0));
+         }
+@@ -7868,7 +7872,7 @@ impl<'a> GpuModel<'a> {
+             let l = self.verify(&toks)?;
+             let mut n = 0;
+             loop {
+-                if n == k_eff { break (n, smp.pick(&l[n])? as u32); }
++                if n == k_eff || smp.in_call() { break (n, smp.pick(&l[n])? as u32); }
+                 match smp.accept_dist(&l[n], toks[n + 1] as usize, &q_dists[n])? {
+                     None => n += 1,
+                     Some(x) => break (n, x as u32),
+@@ -7929,7 +7933,7 @@ impl<'a> GpuModel<'a> {
+         if self.tail().ext_draft.is_some() {
+             return self.ext_draft_spec_step(t, smp);
+         }
+-        let k = self.k;
++        let k = if smp.in_call() { 0 } else { self.k };  // bun-engine: inside a checked tool call the head only takes the tokens
+         // No draft head (an image prompt dropped it, see `prefill_image`): plain steps.
+         if self.pos + k + 1 > self.limit() || self.tail().mtp.is_none() {
+             let next = if smp.is_raw_greedy() { self.step_greedy(t)? } else { self.step_sampled(t, smp)? };
+@@ -8055,7 +8059,7 @@ impl<'a> GpuModel<'a> {
+         } else {
+             self.ngram.as_ref().map_or(self.k, |ng| ng.cfg.draft_max).min(self.tmax() - 1)
+         };
+-        let room = self.limit().saturating_sub(self.pos + 1).min(max_draft);
++        let room = if smp.in_call() { 0 } else { self.limit().saturating_sub(self.pos + 1).min(max_draft) };
+         if self.tail().dflash.is_some() {
+             let (draft, order) = match self.ngram.as_mut() {
+                 Some(ng) if room > 0 => ng.draft_with_order(t, room),
+@@ -8165,7 +8169,7 @@ impl<'a> GpuModel<'a> {
+         } else {
+             self.ngram.as_ref().map_or(self.k, |ng| ng.cfg.draft_max.max(self.k)).min(self.tmax() - 1)
+         };
+-        let room = self.limit().saturating_sub(self.pos + 1).min(max_draft);
++        let room = if smp.in_call() { 0 } else { self.limit().saturating_sub(self.pos + 1).min(max_draft) };
+         let mut draft = match self.ngram.as_mut() {
+             Some(ng) if room > 0 => ng.draft(t, room),
+             _ => Vec::new(),
+@@ -8228,7 +8232,7 @@ impl<'a> GpuModel<'a> {
+     /// paper's early loading of the experts that a draft shows to be missing.
+     pub fn cache_spec_step(&mut self, t: u32, smp: &mut Sampler) -> anyhow::Result<(Vec<u32>, u32)> {
+         let most = if self.has_delta() { self.nsnap } else { self.tmax() - 1 };
+-        let room = self.limit().saturating_sub(self.pos + 1).min(self.cache_drafts()).min(most);
++        let room = if smp.in_call() { 0 } else { self.limit().saturating_sub(self.pos + 1).min(self.cache_drafts()).min(most) };
+         let p = self.own.rates.chain(room);
+         let m = if room == 0 { 0 } else { self.own.costs.choose(&p) };
+         let (start, t0) = (self.pos, std::time::Instant::now());
+diff --git a/src/grammar.rs b/src/grammar.rs
+index fdbb8e2f70612576bc0bf47d33ecff1f6632832d..24d7644fef0baf98ed3f883ea8096549518c0a05 100644
+--- a/src/grammar.rs
++++ b/src/grammar.rs
+@@ -809,6 +809,13 @@ impl Constraint {
+         (self.open, self.idle) = (Some(open), true);
+     }
+ 
++    /// bun-engine: whether drafts may be made at all: nothing but the tool check, which leaves the text between calls free.
++    pub fn drafting(&self) -> bool { self.open.is_some() && self.bias.is_empty() && self.ban.is_none() }
++
++    /// bun-engine: inside a checked tool call, from `<tool_call>` to `</function>`: nothing is drafted, and a draft that
++    /// is being checked ends here (`Sampler::in_call`).
++    pub fn holds(&self) -> bool { self.open.is_some() && !self.idle }
++
+     /// The reply starts inside a think block that `close` ends: the grammar waits for it.
+     pub fn after_think(&mut self, close: u32) {
+         if self.gram.is_some() { self.wait = Some(close); }
+@@ -911,13 +918,23 @@ mod tests {
+         // token 0 is <tool_call>, 1 end of turn, then one token a byte
+         let bytes = Arc::new([vec![vec![], vec![]], (0..=255u8).map(|b| vec![b]).collect()].concat());
+         let mut c = Constraint { bias: vec![], gram: None, eos: vec![1], wait: None, think: None, ban: None, open: None, idle: false };
++        assert!(!c.drafting());
+         c.calls(g, 0, bytes);
++        assert!(c.drafting() && !c.holds());
++        // Behind a think block the grammar waits, and a call that is only thought about does not hold drafts back.
++        let mut thought = c.clone();
++        thought.after_think(1);
++        thought.accept(0);
++        assert!(thought.drafting() && !thought.holds());
++        let mut biased = c.clone();
++        biased.bias = vec![(2, 1.0)];
++        assert!(!biased.drafting());
+         let say = |c: &mut Constraint, s: &str| s.bytes().all(|b| { let t = b as u32 + 2; let ok = c.allows(t); if ok { c.accept(t); } ok });
+         assert!(say(&mut c, "free <text>") && c.allows(1));
+         c.accept(0);
+-        assert!(!c.allows(1));
++        assert!(!c.allows(1) && c.holds());
+         assert!(say(&mut c, "\n<function=write>\n<parameter=path>\na </b> </parameterx <\n</parameter>\n<parameter=text>\n\n</parameter>\n</function>"));
+-        assert!(say(&mut c, "\n</tool_call> done") && c.allows(1));
++        assert!(!c.holds() && say(&mut c, "\n</tool_call> done") && c.allows(1));
+         c.accept(0);
+         assert!(!say(&mut c, "\n<function=read>"));
+         // the refused name left no trace: the call goes on behind `<function=`
+diff --git a/src/main.rs b/src/main.rs
+index 3f137707b185dbf121fcbb41f942190e33216886..d5aae54312e56c796182837f16a5cd22cccf0723 100644
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -6291,7 +6291,8 @@ fn decode(r: &mut Runner, tok: &Tokenizer, mtp: bool, smp: &mut Sampler, mut log
+     smp.temp = smp.phase_temp(in_think, base_temp);
+     // With a logit_bias or grammar every token is picked from the logits here: no speculation, no argmax on the GPU.
+     // bun-engine: the same when the reply goes out as vectors, which are made from the logits.
+-    let free = smp.limit.is_none() && smp.latent.is_none();
++    // bun-engine: but the tool check alone drafts: its drafts are compared with picks from the logits, and end at `<tool_call>` (`in_call`).
++    let free = smp.limit.as_ref().is_none_or(|c| c.drafting()) && smp.latent.is_none();
+     // A token's text out (once it ends on a whole character), tracking the think block for the budget; true: stop.
+     macro_rules! out_text { () => {{
+         let s = tok.decode(&out[start..])?;
+@@ -8728,7 +8729,7 @@ fn handle(mut w: TcpStream, q: anyhow::Result<serve::Request>, l: Option<&mut Lo
+                     }
+                 }
+             }
+-            // bun-engine, `STRATA_TOOL_CHECK`: tool calls name a tool and parameters of the request (no drafting then).
++            // bun-engine, `STRATA_TOOL_CHECK`: tool calls name a tool and parameters of the request. Drafts until a call starts.
+             if std::env::var("STRATA_TOOL_CHECK").is_ok_and(|v| v.trim() == "1") && req.tool_calls && matches!(tpl, Template::Xml | Template::Qwen4 { .. })
+                 && let Some(open) = tok.token_id("<tool_call>") && let Some(src) = rusting_strata::tool_check::grammar(&req.tools) {
+                 match rusting_strata::grammar::Grammar::parse(&src) {
+diff --git a/src/ops.rs b/src/ops.rs
+index 16f528d8f9e1ec212fe14d5ec36e73d4504b565b..c7fe68351b0d6b993b8a9ce47c607e23eff2c1f5 100644
+--- a/src/ops.rs
++++ b/src/ops.rs
+@@ -409,6 +409,10 @@ impl Sampler {
+         self.temp <= 0.0 && !self.has_penalties() && self.limit.is_none()
+     }
+ 
++    /// bun-engine: inside a checked tool call (`Constraint::holds`). Tokens are picked one at a time there, as without
++    /// drafts: at temperature above 0 `accept` masks before the cut to `top_k` / `top_p` and `pick` after it.
++    pub fn in_call(&self) -> bool { self.limit.as_ref().is_some_and(|c| c.holds()) }
++
+     /// The temperature for the current phase: the phase's own value, else `base` (the request's or the server's).
+     pub fn phase_temp(&self, in_think: bool, base: f32) -> f32 {
+         if in_think { self.think_temp.unwrap_or(base) } else { self.answer_temp.unwrap_or(base) }

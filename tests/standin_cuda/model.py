@@ -1,12 +1,14 @@
 """A tiny random qwen4exp model (or, with --hole, the real shapes as an empty file) for the stand-in driver.
-model.py MAKER OUT.gguf [--hole | [--echo] [--q8hc]]: MAKER is tests/checks/make_synthetic_model.py, whose functions are reused.
+model.py MAKER OUT.gguf [--hole | [--echo] [--q8hc] [--call=WORD]]: MAKER is tests/checks/make_synthetic_model.py, whose functions are reused.
 --echo: after word t mostly comes t + 1 (not where t is a multiple of 3), which the draft layer guesses: about two of three drafts are right.
+--call=WORD: the word WORD is the token <tool_call> instead (run.py calls); the ids and the weights are as before.
 --q8hc: the hyper-connection matrices in Q8_0 with a rank of 256, as the kernels of STRATA_HC_FUSE want them."""
 import struct, sys, types
 import numpy as np
 
 maker, out, hole, echo = sys.argv[1], sys.argv[2], "--hole" in sys.argv, "--echo" in sys.argv
 rank = 256 if "--q8hc" in sys.argv else 64
+sys_argv = list(sys.argv)
 sys.argv = ["m", out, "7", "iq3mtp"]
 src = open(maker).read()
 
@@ -63,6 +65,8 @@ if echo:
 m = types.ModuleType("maker")
 if not hole:
     m.SPECIAL, m.WORDS = special, words(V - 256 - len(special))
+    for word in (a[7:] for a in sys_argv if a.startswith("--call=")):
+        m.WORDS[0][m.WORDS[0].index("\u0120" + word)] = "<tool_call>"
 exec(compile(src, maker, "exec"), m.__dict__)
 if echo:
     plain, kept = m.fill, []
