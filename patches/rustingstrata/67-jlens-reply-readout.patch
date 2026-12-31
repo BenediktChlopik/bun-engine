@@ -1,0 +1,403 @@
+bun-engine: J-Lens, part 2 of 2: --jlens FILE, a reply is read at layers of the model while it is written (needs patch 66), issue #120.
+
+"jlens": {"layers": [20, 30], "top": 8} on /v1/chat/completions (up to 8 layers, top 1 to 50) adds "jlens" to the reply's message (streaming:
+to the last chunk): per picked token the likeliest tokens at each layer, with their logits. The state is the one after the layer, a control
+vector applied, the hyper-connection streams one after the other; on the card it is copied between the layers, and recorded graphs are not
+used while a reply is read. The readout is computed on the CPU, so such a reply is slow, and it is written without drafts. The first token of
+a reply has none (the prompt is not read). Qwen models; the whole model on one card (or the CPU); not with --parallel, --split, --rpc or a
+dense rotated file. Off without --jlens, and without "jlens" in a request nothing changes.
+Checked: unit test (the output head on the state after the last layer gives the step's logits), and a tiny random qwen4exp model on the CPU
+and on a simulated card: the same text with and without the readout, and the same top tokens on both. Never run on a real card, nor with a
+real model or lens.
+For RustingStrata 1.9.3 by Vasyl Trefilov (RustingStrata License 1.0: LICENSE-RustingStrata, next to this patch; the patch is under the same
+licence).
+
+diff --git a/src/gpu_model.rs b/src/gpu_model.rs
+index efdd4dc..afb5b1a 100644
+--- a/src/gpu_model.rs
++++ b/src/gpu_model.rs
+@@ -1548,6 +1548,10 @@ pub struct GpuModel<'a> {
+     mtp: Option<MtpHead>,
+     /// Standalone DFlash parallel block-diffusion draft model (loaded via `--draft-model`).
+     dflash: Option<DFlashGpu>,
++    /// bun-engine, `--jlens`: while a reply is read, the layers asked for and the card's copy of their states
++    /// (`jlens_arm`); `jlens_seen` has a bit for each one a forward has written since the last `jlens_take`.
++    jlens_cap: Option<(Vec<u32>, Buf)>,
++    jlens_seen: std::cell::Cell<u64>,
+     /// Standalone external causal LM draft model (e.g. `nvidia/Qwen3.5-4B-Qwen3.8-27B-Draft`, loaded via `--draft-model`).
+     ext_draft: Option<Box<GpuModel<'a>>>,
+     ext_draft_pend: Vec<u32>,
+@@ -3370,7 +3374,7 @@ impl<'a> GpuModel<'a> {
+             }
+         }
+         let short = if dense_stream.is_some() && chunk > 0 { 2 } else { 32 };
+-        Ok(GpuModel { m, endless: None, x_of: None, query: false, away: vec![], pf_cpu_time: Duration::ZERO, rpc_early: Default::default(), rpc_rope_at: Default::default(), rpc_park_next: 1, rpc_park_gone: Default::default(), rpc_held: Default::default(), handover: None, skip: 0, guess: guess::Pace::from_env(), shelf: None, rpc_ahead: Default::default(), look_ahead: *RPC_AHEAD, keep_history: *RPC_HISTORY, own: Default::default(), blocks, card_cap, _expert_reg: expert_reg, _held: held, gpu, layers, output_norm, output_hc, output, ple_ring, qsa, ple_prev: [-1, -1], saved_ple_prev: [-1, -1], ple_undo: ([-1, -1], vec![]), bufs, x, worker, logits, amax, ids, slots, step_buf, ple_step, rope_buf, rope_offset: 0, hada, mrope: false, mrope_buf: gpu_mrope, pf_mrope: None, pf_mrope_buf: None, ctx, pos: 0, last_head: None, saved, saved_pos: 0, saved_ids: vec![], reply_base: vec![], reply_mark: 0, reply_kept: false, checkpoints: vec![], parked: vec![], owner: 0, saved_owner: 0, saved_cvec: false, #[cfg(feature = "cvec")] slot_cvec: false, #[cfg(feature = "cvec")] cvec: None, cache_ram: 0, ck_max: CK_DEFAULT, ck_step: CK_STEP, ck_next: 0, slot_used: vec![0; ns], use_tick: 1, cache, adapt_every, adapt_swaps, keep_decode_set, hits: 0, misses: 0, tokens: 0, mailbox_writes: Default::default(), mailbox_reads: Default::default(), pids, loops, dense_pf, host_exp, hc_defer: Default::default(), hc_pend: Default::default(), hc_cnt, cpu_time: Duration::ZERO, handoff_route_scratch: Default::default(), handoff_cpu_y: Default::default(), resumed: Default::default(), lora_applied: Default::default(), lora_down, lora_tmp, output_lora, output_lora_zero, output_lora_tmp, lora_host, lora_host_deltas: lora_host || std::env::var_os("STRATA_LORA_HOST").is_some(), drafts: (0, 0), split_time: Default::default(), k, nsnap, short, pf, pf_auto, pf_arena, prompt_cache_path: None, bt, mtp, dflash, ext_draft, ext_draft_pend: Vec::new(), drafts_off: None, mhc_ones, graph_tag: 0, ngram: None, first: range.start, next: None, rpc: Vec::new(), vram_margin,
++        Ok(GpuModel { m, endless: None, x_of: None, query: false, away: vec![], pf_cpu_time: Duration::ZERO, rpc_early: Default::default(), rpc_rope_at: Default::default(), rpc_park_next: 1, rpc_park_gone: Default::default(), rpc_held: Default::default(), handover: None, skip: 0, guess: guess::Pace::from_env(), shelf: None, rpc_ahead: Default::default(), look_ahead: *RPC_AHEAD, keep_history: *RPC_HISTORY, own: Default::default(), blocks, card_cap, _expert_reg: expert_reg, _held: held, gpu, layers, output_norm, output_hc, output, ple_ring, qsa, ple_prev: [-1, -1], saved_ple_prev: [-1, -1], ple_undo: ([-1, -1], vec![]), bufs, x, worker, logits, amax, ids, slots, step_buf, ple_step, rope_buf, rope_offset: 0, hada, mrope: false, mrope_buf: gpu_mrope, pf_mrope: None, pf_mrope_buf: None, ctx, pos: 0, last_head: None, saved, saved_pos: 0, saved_ids: vec![], reply_base: vec![], reply_mark: 0, reply_kept: false, checkpoints: vec![], parked: vec![], owner: 0, saved_owner: 0, saved_cvec: false, #[cfg(feature = "cvec")] slot_cvec: false, #[cfg(feature = "cvec")] cvec: None, cache_ram: 0, ck_max: CK_DEFAULT, ck_step: CK_STEP, ck_next: 0, slot_used: vec![0; ns], use_tick: 1, cache, adapt_every, adapt_swaps, keep_decode_set, hits: 0, misses: 0, tokens: 0, mailbox_writes: Default::default(), mailbox_reads: Default::default(), pids, loops, dense_pf, host_exp, jlens_cap: None, jlens_seen: Default::default(), hc_defer: Default::default(), hc_pend: Default::default(), hc_cnt, cpu_time: Duration::ZERO, handoff_route_scratch: Default::default(), handoff_cpu_y: Default::default(), resumed: Default::default(), lora_applied: Default::default(), lora_down, lora_tmp, output_lora, output_lora_zero, output_lora_tmp, lora_host, lora_host_deltas: lora_host || std::env::var_os("STRATA_LORA_HOST").is_some(), drafts: (0, 0), split_time: Default::default(), k, nsnap, short, pf, pf_auto, pf_arena, prompt_cache_path: None, bt, mtp, dflash, ext_draft, ext_draft_pend: Vec::new(), drafts_off: None, mhc_ones, graph_tag: 0, ngram: None, first: range.start, next: None, rpc: Vec::new(), vram_margin,
+                       cur: 0, seqs, kv_cap: if grow { vec![kv0; ns] } else { vec![] }, kv0, kv_ready: steps.map_or(vec![], |n| vec![n; ns]), kv_first: steps.unwrap_or(0),
+                       kv_win: if grow { vec![0; ns] } else { vec![] }, kv_drop: vec![0; ns.max(1)],
+                       kv_window_on: std::env::var_os("STRATA_KV_WINDOW").is_some_and(|v| v != "0"), rows: vec![], row_keys: HashMap::new(), row_tokens: 0, cpu_frac: 0.5, cpu_unsampled: 0, kv_stage, stage_rows: 0, pf_total: 0, pf_nested: false, mid_wave: false, ahead: None, ahead_at: Default::default(), ahead_log: None, pf_new: 0, pf_all_cpu: false, pinned_host, hand: Vec::new(), stream: dense_stream, ledger, host_kv_bytes: kv_mapped_host, paged_kv_pinned_bytes, kvrt, ptables, kv_pl,
+@@ -6876,7 +6880,32 @@ impl<'a> GpuModel<'a> {
+ 
+     // Explicit handoff submits a route and waits on the host during the forward.
+     fn forward_graph_allowed(&self) -> bool {
+-        self.graph_allowed() && !(self.worker.is_some() && !self.expert_fast_path() && self.gpu.moe_explicit_handoff())
++        // bun-engine: a forward that is read copies states between its layers, which a recorded graph would not have.
++        self.jlens_cap.is_none() && self.graph_allowed() && !(self.worker.is_some() && !self.expert_fast_path() && self.gpu.moe_explicit_handoff())
++    }
++
++    /// bun-engine: keep the states after `layers` of each following forward's last token; empty: stop.
++    /// One card only: with more parts the layers lie elsewhere.
++    pub fn jlens_arm(&mut self, layers: &[u32]) -> anyhow::Result<()> {
++        self.jlens_cap = None;
++        self.jlens_seen.set(0);
++        if layers.is_empty() { return Ok(()); }
++        anyhow::ensure!(self.next.is_none() && self.rpc.is_empty() && self.first == 0, "jlens needs the whole model on one card of this PC");
++        anyhow::ensure!(layers.len() <= crate::jlens::MAX_ASKED, "jlens takes up to {} layers", crate::jlens::MAX_ASKED);
++        let c = &self.m.cfg;
++        let buf = self.gpu.alloc(layers.len() * 4 * c.hc_n.max(1) * c.n_embd)?;
++        self.jlens_cap = Some((layers.to_vec(), buf));
++        Ok(())
++    }
++
++    /// bun-engine: the states of the last forward, or nothing if none has run since the last call.
++    pub fn jlens_take(&mut self) -> anyhow::Result<Option<Vec<(u32, Vec<f32>)>>> {
++        let seen = self.jlens_seen.replace(0);
++        let Some((layers, buf)) = &self.jlens_cap else { return Ok(None) };
++        if seen != (1u64 << layers.len()) - 1 { return Ok(None); }
++        let n = self.m.cfg.hc_n.max(1) * self.m.cfg.n_embd;
++        layers.iter().enumerate().map(|(i, &l)| Ok((l, self.gpu.get::<f32>(buf, i * n, n)?)))
++            .collect::<anyhow::Result<Vec<_>>>().map(Some)
+     }
+ 
+     /// Run the forward of `nt` tokens as a recorded graph (graph key `nt` and the attention regime), recorded on first use.
+@@ -6912,7 +6941,7 @@ impl<'a> GpuModel<'a> {
+             #[cfg(feature = "cvec")] { self.cvec.is_none() }
+             #[cfg(not(feature = "cvec"))] { true }
+         };
+-        self.hc_defer.set(no_cvec && c.hc_n > 0 && from.is_none() && self.dflash.is_none() && self.mtp.as_ref().is_none_or(|h| h.eagle.is_none()));
++        self.hc_defer.set(no_cvec && self.jlens_cap.is_none() && c.hc_n > 0 && from.is_none() && self.dflash.is_none() && self.mtp.as_ref().is_none_or(|h| h.eagle.is_none()));
+         let flush = || -> anyhow::Result<()> {
+             self.hc_defer.set(false);
+             let pend = self.hc_pend.take();
+@@ -6957,6 +6986,14 @@ impl<'a> GpuModel<'a> {
+                 };
+                 g.cvec_apply(target, cv.dir.addr(), cv.s.addr(), on_addr, cv.mode, il as i32, ne, hc_streams, nt, on_stride)?;
+             }
++            // bun-engine, `--jlens`: the state after this layer, of the last of the `nt` tokens.
++            if let Some((layers, cap)) = &self.jlens_cap
++                && let Some(i) = layers.iter().position(|&l| l as usize == il) {
++                if res != 0 { g.add(x, res, nt * ne)?; res = 0; }
++                let bytes = 4 * c.hc_n.max(1) * ne;
++                g.dtod(&self.x, (nt - 1) * bytes, cap, i * bytes, bytes)?;
++                self.jlens_seen.set(self.jlens_seen.get() | 1 << i);
++            }
+             self.finish_stream_layer(il)?;
+             #[cfg(test)]
+             self.inject_stream_fault(StreamFault::BetweenLayers(il))?;
+diff --git a/src/main.rs b/src/main.rs
+index 31f6113..feb8c0f 100644
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -279,6 +279,11 @@ struct Engine {
+     /// token through the middle layers two or three times. Slower, takes a longer window per token and changes the answers.
+     #[arg(long, value_name = "DIR")]
+     loop_adapter: Option<PathBuf>,
++    /// bun-engine: J-Lens file (BEJLENS1). A request with `"jlens": {"layers": [...]}` on /v1/chat/completions then also
++    /// gets the likeliest tokens at those layers for the reply. Slow (computed on the CPU), no drafts for that reply,
++    /// not with --parallel, --split or --rpc. Off without this.
++    #[arg(long, value_name = "FILE")]
++    jlens: Option<PathBuf>,
+     /// GGUF control vector(s) to apply on the residual stream at runtime (scale 1.0; repeatable).
+     #[cfg(feature = "cvec")]
+     #[arg(long = "control-vector", value_name = "FILE", action = clap::ArgAction::Append)]
+@@ -768,6 +773,25 @@ impl Runner<'_> {
+     fn model(&self) -> Option<&Model<'_>> {
+         match self { Runner::Cpu(m, _) => Some(m), Runner::Gpu(g) => Some(g.model()), _ => None }
+     }
++    /// bun-engine: keep the states a reply is read at (`--jlens`); no layers: stop.
++    fn jlens_arm(&mut self, layers: &[u32]) -> anyhow::Result<()> {
++        match self {
++            Runner::Cpu(m, _) => { m.jlens_arm(layers); Ok(()) }
++            Runner::Gpu(g) => g.jlens_arm(layers),
++            _ if layers.is_empty() => Ok(()),
++            _ => anyhow::bail!("jlens needs the main engine without --parallel"),
++        }
++    }
++    /// bun-engine: `token` was picked: the readout of the forward that gave its logits, if one was seen.
++    fn jlens_step(&mut self, token: u32, trace: &mut rusting_strata::jlens::Trace) -> anyhow::Result<()> {
++        let states = match self { Runner::Cpu(m, _) => m.jlens_take(), Runner::Gpu(g) => g.jlens_take()?, _ => None };
++        let (Some(states), Some(m)) = (states, self.model()) else { return Ok(()) };
++        let read = states.iter()
++            .map(|(l, h)| Ok((*l, rusting_strata::jlens::top_k(&m.jlens_logits(*l, h)?, trace.ask.top))))
++            .collect::<anyhow::Result<Vec<_>>>()?;
++        trace.push(token, read);
++        Ok(())
++    }
+     /// Forget the sequence so far.
+     fn reset(&mut self) -> anyhow::Result<()> {
+         match self { Runner::Spark(m) => { m.reset(); Ok(()) } Runner::Cpu(m, st) => { st.reset(&m.cfg); Ok(()) } Runner::Gpu(g) => g.reset(), Runner::Slot(_) | Runner::Own(_) => Ok(()) }
+@@ -2467,6 +2491,7 @@ impl Engine {
+             m.set_cvec(host);
+         }
+         if let Some(dir) = &self.loop_adapter { m.set_loops(rusting_strata::loops::LoopAdapter::load(dir, m.cfg.n_layer)?)?; }
++        if let Some(file) = &self.jlens { m.set_jlens(rusting_strata::jlens::Lens::open(file)?)?; }
+         Ok(m)
+     }
+ 
+@@ -6291,7 +6316,13 @@ fn decode(r: &mut Runner, tok: &Tokenizer, mtp: bool, smp: &mut Sampler, mut log
+     smp.temp = smp.phase_temp(in_think, base_temp);
+     // With a logit_bias or grammar every token is picked from the logits here: no speculation, no argmax on the GPU.
+     // bun-engine: the same when the reply goes out as vectors, which are made from the logits.
+-    let free = smp.limit.is_none() && smp.latent.is_none();
++    let free = smp.limit.is_none() && smp.latent.is_none() && smp.jlens.is_none();
++    // bun-engine, `--jlens`: armed here, after the prompt, so the first token has no readout (the prompt's chunks
++    // are not read) and no readout of an earlier position can be taken for it. A reply started again starts empty.
++    if let Some(t) = smp.jlens.as_mut() {
++        t.clear();
++        r.jlens_arm(&t.ask.layers)?;
++    }
+     // A token's text out (once it ends on a whole character), tracking the think block for the budget; true: stop.
+     macro_rules! out_text { () => {{
+         let s = tok.decode(&out[start..])?;
+@@ -6321,6 +6352,7 @@ fn decode(r: &mut Runner, tok: &Tokenizer, mtp: bool, smp: &mut Sampler, mut log
+             None => {
+                 let t = smp.pick(&logits)? as u32;
+                 if let Some(l) = smp.latent.as_mut() { l.take(t, &logits); }
++                if let Some(j) = smp.jlens.as_mut() { r.jlens_step(t, j)?; }
+                 t
+             }
+         };
+@@ -6477,6 +6509,8 @@ fn decode(r: &mut Runner, tok: &Tokenizer, mtp: bool, smp: &mut Sampler, mut log
+     })();
+     // Phase temperatures are scoped to this decode: a sampler reused for a continuation, tool-call round or retry
+     // must start again from the request/server temperature, not the last phase temperature.
++    // bun-engine: stop reading, on every way out.
++    if smp.jlens.is_some() { r.jlens_arm(&[])?; }
+     smp.temp = base_temp;
+     result
+ }
+@@ -8532,6 +8566,16 @@ fn handle(mut w: TcpStream, q: anyhow::Result<serve::Request>, l: Option<&mut Lo
+             if (latents || req.latent.is_some()) && (anth || r.model().is_none()) {
+                 return send(&mut w, "400 Bad Request", json!({"error": {"message": "latent messages work on /v1/chat/completions, with a model of the main engine and without --parallel", "type": "invalid_request_error"}}));
+             }
++            // bun-engine: a J-Lens readout needs the lens, and the same engine as latent replies.
++            if let Some(ask) = &req.jlens {
++                let lens = r.model().filter(|_| !anth).and_then(|m| m.jlens());
++                if let Some(why) = match lens {
++                    None => Some("jlens works on /v1/chat/completions of a server started with --jlens, without --parallel".to_string()),
++                    Some(l) => ask.layers.iter().find(|x| !l.layers().contains(x)).map(|x| format!("the lens has no layer {x}")),
++                } {
++                    return send(&mut w, "400 Bad Request", json!({"error": {"message": why, "type": "invalid_request_error"}}));
++                }
++            }
+             let key_name = if who.name.is_empty() { "open" } else { who.name.as_str() };
+             // The `done:` line of a chat request, and its line in the usage log.
+             let log = |last: &serve::Last, experts: &str, drafts: &str| {
+@@ -8762,6 +8806,7 @@ fn handle(mut w: TcpStream, q: anyhow::Result<serve::Request>, l: Option<&mut Lo
+                 if think_open { return send(&mut w, "400 Bad Request", json!({"error": {"message": "a latent reply needs thinking off (reasoning_effort none)", "type": "invalid_request_error"}})); }
+                 smp.latent = Some(rusting_strata::latent::Trace::new(mix));
+             }
++            if let Some(ask) = req.jlens.clone() { smp.jlens = Some(rusting_strata::jlens::Trace::new(ask)); }
+             if think_open && let (Some(c), Some(close)) = (smp.limit.as_mut(), tok.token_id("</think>")) { c.after_think(close); }
+             // bun-engine: this chat with the reply `m` at its end, as the next prompt has it.
+             let with_reply = |m: Msg| tpl.prompt(jinja, &[&req.messages[..], &[m]].concat(), &req.tools, think, preserve, false).ok();
+@@ -8945,6 +8990,8 @@ fn handle(mut w: TcpStream, q: anyhow::Result<serve::Request>, l: Option<&mut Lo
+                 let (dim, embed) = (m.cfg.n_embd, |t: u32, o: &mut [f32]| m.embed_into(t, o));
+                 t.wire(&out, dim, &rusting_strata::latent::space(dim, m.cfg.n_vocab, &embed), &embed).map_err(|e| say!("request {i}: {e:#}")).ok()
+             });
++            // bun-engine, `--jlens`: the readouts of this reply.
++            let jlens = smp.jlens.take().map(|t| t.json(&|id| tok.decode(&[id]).unwrap_or_default()));
+             // Fall back to completed tool calls when the reply was cut off in a later call. A malformed first call
+             // goes out as plain text. An incomplete reply can still finish with "length".
+             let (whole, calls) = if tools && let Some(at) = call_start(&hold.text) {
+@@ -9069,6 +9116,7 @@ fn handle(mut w: TcpStream, q: anyhow::Result<serve::Request>, l: Option<&mut Lo
+                 last["usage"] = usage;
+                 last["timings"] = timings;
+                 if let Some(l) = latent { last["choices"][0]["delta"]["latent"] = l; }
++                if let Some(j) = jlens { last["choices"][0]["delta"]["jlens"] = j; }
+                 Ok(write!(w, "data: {last}\n\ndata: [DONE]\n\n")?)
+             } else {
+                 let mut message = match &calls { Some(c) => calls_json(c, false), None => {
+@@ -9076,6 +9124,7 @@ fn handle(mut w: TcpStream, q: anyhow::Result<serve::Request>, l: Option<&mut Lo
+                     if r.is_empty() { json!({"role": "assistant", "content": a}) } else { json!({"role": "assistant", "content": a, "reasoning_content": r}) }
+                 } };
+                 if let Some(l) = latent { message["latent"] = l; }
++                if let Some(j) = jlens { message["jlens"] = j; }
+                 send(&mut w, "200 OK", json!({"id": id, "object": "chat.completion", "created": created, "model": name,
+                     "choices": [{"index": 0, "message": message, "finish_reason": finish}], "usage": usage, "timings": timings}))
+             }
+diff --git a/src/model.rs b/src/model.rs
+index b5f790a..1bc16e5 100644
+--- a/src/model.rs
++++ b/src/model.rs
+@@ -39,6 +39,9 @@ pub struct Model<'a> {
+     pub draft_model: Option<Box<Model<'a>>>,
+     /// bun-engine, `--loop-adapter` (`set_loops`): the middle layers run several times.
+     pub loops: Option<crate::loops::LoopAdapter>,
++    /// bun-engine, `--jlens` (`set_jlens`), and the hidden states of the CPU forward that a reply is read at.
++    jlens: Option<crate::jlens::Lens>,
++    jlens_tap: std::sync::Mutex<crate::jlens::Tap>,
+     ple: Option<Ple>,
+     /// Precomputed F64 NeoX RoPE frequency profile for 1-D (non-M-RoPE) models.
+     rope_default: Option<ops::RopeFreq>,
+@@ -267,6 +270,34 @@ impl Default for Mtp {
+ }
+ 
+ impl<'a> Model<'a> {
++    /// bun-engine: read this model with `lens`. Refused if it does not fit the model's shape.
++    pub fn set_jlens(&mut self, lens: crate::jlens::Lens) -> anyhow::Result<()> {
++        let c = &self.cfg;
++        anyhow::ensure!(c.arch.starts_with("qwen") && c.mhc_streams == 0, "--jlens is for Qwen models, not '{}'", c.arch);
++        anyhow::ensure!(!c.hadamard.as_ref().is_some_and(|r| r.dense), "--jlens does not read dense rotated files");
++        let (out, inp) = (c.n_embd, c.hc_n.max(1) * c.n_embd);
++        anyhow::ensure!(lens.d_out() == out && lens.d_in() == inp,
++            "--jlens: matrices of {} x {}, this model needs {out} x {inp}", lens.d_out(), lens.d_in());
++        if let Some(l) = lens.layers().iter().find(|&&l| l as usize >= c.n_layer) {
++            anyhow::bail!("--jlens: layer {l}, the model has layers 0 to {}", c.n_layer - 1);
++        }
++        self.jlens = Some(lens);
++        Ok(())
++    }
++    pub fn jlens(&self) -> Option<&crate::jlens::Lens> { self.jlens.as_ref() }
++    /// bun-engine: keep the states after `layers` of the next CPU steps; none: stop.
++    pub fn jlens_arm(&self, layers: &[u32]) { self.jlens_tap.lock().unwrap().arm(layers); }
++    pub fn jlens_take(&self) -> Option<Vec<(u32, Vec<f32>)>> { self.jlens_tap.lock().unwrap().take() }
++    fn jlens_put(&self, il: usize, h: &[f32]) {
++        if self.jlens.is_some() { self.jlens_tap.lock().unwrap().put(il as u32, h); }
++    }
++    /// bun-engine: the token logits of `J_l h` through the output matrix, on the CPU (without output LoRA).
++    pub fn jlens_logits(&self, layer: u32, h: &[f32]) -> anyhow::Result<Vec<f32>> {
++        let v = self.jlens.as_ref().context("no lens loaded (--jlens)")?.apply(layer, h)?;
++        let head = self.w.get("output.weight").or_else(|_| self.w.get("token_embd.weight"))?;
++        Ok(self.mv(&head, &v))
++    }
++
+     #[cfg(feature = "cvec")]
+     pub fn set_cvec(&mut self, host: crate::cvec::CvecHost) {
+         self.cvec_on.store(host.default_on, std::sync::atomic::Ordering::Relaxed);
+@@ -835,6 +866,8 @@ impl<'a> Model<'a> {
+             loras: Vec::new(),
+             draft_model,
+             loops: None,
++            jlens: None,
++            jlens_tap: Default::default(),
+             ple,
+             rope_default,
+             mellum_rope,
+@@ -1013,6 +1046,7 @@ impl<'a> Model<'a> {
+         for il in 0..self.cfg.n_layer {
+             self.block(il, &mut x, &mut st.layers[il], kv_pos, rope_pos);
+             self.apply_cvec(&mut x, il, 1);
++            self.jlens_put(il, &x);
+         }
+         st.pos += 1;
+         st.rope_pos = [rope_pos[0] + 1; 4];
+@@ -1148,6 +1182,7 @@ impl<'a> Model<'a> {
+             let ffn = if c.is_moe_layer(il) { self.moe(il, &h) } else { self.dense_ffn(il, &h) };
+             Self::hc_write(&mut r, &ffn, &inj);
+             self.apply_cvec(&mut r, il, c.hc_n);
++            self.jlens_put(il, &r);
+         }
+         st.pos += 1;
+         st.rope_pos = [rope_pos[0] + 1; 4];
+@@ -3242,4 +3277,48 @@ mod tests {
+ 
+         let _ = std::fs::remove_dir_all(&dir);
+     }
++
++    /// bun-engine: what `--jlens` reads is the state after that layer: the head on the last one gives the step's logits.
++    #[test]
++    fn jlens_reads_the_state_after_a_layer() {
++        let dir = std::env::temp_dir().join(format!("jlens-model-{}", std::process::id()));
++        std::fs::create_dir_all(&dir).unwrap();
++        let path = dir.join("m.gguf");
++        crate::testutil::make_qwen3(&path, 0);
++        let g = Gguf::open(&path).unwrap();
++        let mut m = Model::load(&g).unwrap();
++        let (n, last) = (m.cfg.n_embd, m.cfg.n_layer as u32 - 1);
++        let identity: Vec<f32> = (0..n * n).map(|i| (i / n == i % n) as u32 as f32).collect();
++        let lens = |d_out: usize, d_in: usize, layer: u32| {
++            let file = dir.join("lens.bin");
++            let new = dir.join("lens.new");
++            std::fs::write(&new, crate::jlens::file_bytes(d_out, d_in, &[(layer, vec![0.0; d_out * d_in])])).unwrap();
++            std::fs::rename(&new, &file).unwrap();
++            crate::jlens::Lens::open(&file).unwrap()
++        };
++        assert!(m.set_jlens(lens(n, n + 1, 0)).is_err(), "width");
++        assert!(m.set_jlens(lens(n, n, last + 1)).is_err(), "layer");
++        let file = dir.join("identity.bin");
++        std::fs::write(&file, crate::jlens::file_bytes(n, n, &[(last, identity)])).unwrap();
++        m.set_jlens(crate::jlens::Lens::open(&file).unwrap()).unwrap();
++
++        let mut st = State::new(&m.cfg);
++        let plain = m.step(&mut st, 1);
++        assert!(m.jlens_take().is_none(), "nothing is kept unless asked");
++        let mut st = State::new(&m.cfg);
++        m.jlens_arm(&[last]);
++        let logits = m.step(&mut st, 1);
++        assert_eq!(logits, plain, "reading changes nothing");
++        let got = m.jlens_take().unwrap();
++        assert_eq!((got.len(), got[0].0, got[0].1.len()), (1, last, n));
++        let norm = m.w.get("output_norm.weight").unwrap().to_f32();
++        assert_eq!(m.head(&got[0].1, &norm), logits);
++        let head = m.w.get("output.weight").or_else(|_| m.w.get("token_embd.weight")).unwrap();
++        assert_eq!(m.jlens_logits(last, &got[0].1).unwrap(), m.mv(&head, &got[0].1), "no norm between lens and head");
++        assert!(m.jlens_take().is_none());
++        m.jlens_arm(&[]);
++        m.step(&mut st, 2);
++        assert!(m.jlens_take().is_none());
++        let _ = std::fs::remove_dir_all(&dir);
++    }
+ }
+diff --git a/src/ops.rs b/src/ops.rs
+index 16f528d..e6a9591 100644
+--- a/src/ops.rs
++++ b/src/ops.rs
+@@ -353,6 +353,8 @@ pub struct Sampler {
+     pub limit: Option<crate::grammar::Constraint>,
+     /// bun-engine: the request wants its reply as vectors too (`latent`).
+     pub latent: Option<crate::latent::Trace>,
++    /// bun-engine: the J-Lens readouts of the reply (`jlens`), made at each picked token.
++    pub jlens: Option<crate::jlens::Trace>,
+     /// Temperature while inside `<think>` and after `</think>`; `None` keeps `temp` for that phase.
+     #[doc(hidden)]
+     pub think_temp: Option<f32>,
+@@ -395,7 +397,7 @@ impl Sampler {
+     pub fn greedy() -> Self {
+         Sampler { temp: 0.0, top_k: 0, top_p: 1.0, min_p: 0.0, rng: 1, presence: 0.0, frequency: 0.0, repeat: 1.0, last_n: 64,
+             dry_mult: 0.0, dry_base: 1.75, dry_allowed: 2, dry_breakers: Default::default(), tool_tags: None,
+-            hist: Vec::new(), in_tool: false, limit: None, latent: None, think_temp: None, answer_temp: None, count_mult: 0.0, entropy: None }
++            hist: Vec::new(), in_tool: false, limit: None, latent: None, jlens: None, think_temp: None, answer_temp: None, count_mult: 0.0, entropy: None }
+     }
+ 
+     /// True when any sampling penalty is active, so raw unpenalized GPU argmax is NOT equivalent to `pick`.
+diff --git a/src/serve.rs b/src/serve.rs
+index b5509b3..c78a528 100644
+--- a/src/serve.rs
++++ b/src/serve.rs
+@@ -952,6 +952,8 @@ pub struct ChatRequest {
+     pub grammar: Option<std::sync::Arc<crate::grammar::Grammar>>,
+     /// bun-engine: the reply as vectors too, with this much of the prediction in them (`latent`).
+     pub latent: Option<f32>,
++    /// bun-engine: the layers to read the reply at (`jlens`).
++    pub jlens: Option<crate::jlens::Ask>,
+     /// Per-request control vector toggle (`cvec` or `chat_template_kwargs.cvec`).
+     #[cfg(feature = "cvec")]
+     pub cvec: Option<bool>,
+@@ -1044,6 +1046,7 @@ pub fn chat_request(body: &[u8]) -> anyhow::Result<ChatRequest> {
+             x => Some(x.as_u64().context("chat_template_kwargs.thinking_budget must be an integer >= 0")? as usize),
+         },
+     };
++    let jlens = crate::jlens::Ask::parse(&v["jlens"])?;
+     let latent = match &v["latent"] {
+         Value::Null | Value::Bool(false) => None,
+         Value::Bool(true) => Some(crate::latent::MIX),
+@@ -1079,7 +1082,7 @@ pub fn chat_request(body: &[u8]) -> anyhow::Result<ChatRequest> {
+         dry_multiplier: num("dry_multiplier", |f| (0.0..=5.0).contains(&f), "a number in [0, 5]")?,
+         dry_base: num("dry_base", |f| f > 1.0 && f <= 4.0, "a number in (1, 4]")?,
+         dry_allowed_length: int("dry_allowed_length", 1)?.map(|n| n as usize), seed: int("seed", 0)?, stop,
+-        logit_bias: crate::grammar::parse_bias(&v["logit_bias"])?, grammar, latent, #[cfg(feature = "cvec")] cvec, head_sent: false, head_out: Default::default() })
++        logit_bias: crate::grammar::parse_bias(&v["logit_bias"])?, grammar, latent, jlens, #[cfg(feature = "cvec")] cvec, head_sent: false, head_out: Default::default() })
+ }
+ 
+ impl ChatRequest {

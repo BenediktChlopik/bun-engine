@@ -376,8 +376,8 @@ class Tries:
 
 def by_patch(ended):
     """{what became of it: [patch numbers]} from the (label, end) of every try; of a patch's tries the best one counts"""
-    order = ("turned on", "turned off", "stays on", "faster, your choice", "slower elsewhere", "no gain", "failed", "always on", "only for \"pool talk\"", "only with --boards", "only with --loops", "only for DeepSeek", "only on two PCs", "only with --shelf", "not tried here")
-    found = {13: "always on", 52: "always on", 17: "only for \"pool talk\"", 18: "always on", 50: "always on", 51: "always on", 25: "only with --boards", 26: "only for DeepSeek", 27: "only with --loops", 28: "only for DeepSeek", 29: "only on two PCs", 55: "only on two PCs", 31: "always on", 34: "always on", 37: "only with --shelf", 39: "always on", 41: "always on", 43: "always on", 44: "always on"}
+    order = ("turned on", "turned off", "stays on", "faster, your choice", "slower elsewhere", "no gain", "failed", "always on", "only for \"pool talk\"", "only with --boards", "only with --loops", "only for DeepSeek", "only on two PCs", "only with --shelf", "only with --jlens", "not tried here")
+    found = {13: "always on", 52: "always on", 17: "only for \"pool talk\"", 18: "always on", 50: "always on", 51: "always on", 25: "only with --boards", 26: "only for DeepSeek", 27: "only with --loops", 28: "only for DeepSeek", 29: "only on two PCs", 55: "only on two PCs", 31: "always on", 34: "always on", 37: "only with --shelf", 39: "always on", 41: "always on", 43: "always on", 44: "always on", 66: "only with --jlens", 67: "only with --jlens"}
     for label, end in ended:
         named = re.search(r"patch(?:es)? ([\d, ]+?)(?: instead of ([\d, ]+))?\)", label)
         without = "turned off" if end == "kept" else "stays on"
