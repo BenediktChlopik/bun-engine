@@ -4,7 +4,8 @@ One line per change; every single commit is in the [history](https://github.com/
 
 ## 2027-01-01
 
-- **The README's picture is a new diagram**: from what you use through the engines and models to the hardware, with the optional parts dashed.
+- **The README's picture is a new diagram**: from what you use through the engines and models to the hardware, with ports, sizes and the optional parts dashed.
+- **[Diagrams for programmers](README.md#diagrams)**: who talks to whom, one request, where the code is, the build, several PCs, checks and releases.
 
 ## 2026-12-31
 
