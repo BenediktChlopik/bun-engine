@@ -111,6 +111,7 @@ What stands in front of an engine or beside it.
 | [`diet.py`](servers/diet.py) | a server between a program and its model that shortens long chats to what fits the question, with the embedding model; also with its database on another PC ([guide](../docs/long-chats.md#context-diet)) |
 | [`read_ahead.py`](servers/read_ahead.py) | `rusting ahead`: a server in front of the engine that lets it read a tool's result while the tool still runs |
 | [`users.py`](servers/users.py) | `serve`: one model for several people at the same time, everybody with the same share of the speed; the keys (`users add`) |
+| [`diet_recall.py`](servers/diet_recall.py) | `diet --recall`: the model asks for left-out text, the call is answered inside the server, streamed or not |
 | [`front.py`](servers/front.py) | what the servers in front of an engine share (`users.py`, `pools.py`, `diet.py`, `read_ahead.py`, `door.py`): who may ask, what goes on, refusals, passing an answer back |
 | [`harness.py`](servers/harness.py) | a second web interface, CPM-o Desktop: fetches, compiles and starts it with our model ([guide](../docs/harness.md)) |
 | [`share.py`](servers/share.py) | a gaming PC's card for the pool of another PC while nobody plays: the watcher on that PC |

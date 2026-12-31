@@ -242,7 +242,7 @@ pool talk    --task --continue --join --turns N --words N --with A,B --role-a TE
 BESIDE THE MODEL
 job start    --file BUILD --new --restart
 share run    --engine X --gpu X --port N --after X --grace X --load X --dry-run
-diet         --on X --url URL --budget X --share X --port N --db X --no-embed --no-ahead --embed-port N --dry-run
+diet         --on X --url URL --budget X --share X --port N --db X --no-embed --no-ahead --recall --embed-port N --dry-run
 door         --port N --engine URL --wait X --preserve X
 preserve     --door URL
 later        --file X --tokens N --quiet X --stay --door URL

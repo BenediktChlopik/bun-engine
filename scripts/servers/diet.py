@@ -11,6 +11,8 @@ the latest messages word for word. The program keeps its whole chat and notices 
   --url URL     the model's address, as seen from this PC (http://127.0.0.1:8000/v1, the pool; one server: port 8080)
   --on PC       embedding model and database are on that PC, through SSH: --on me@laptop. "ssh me@laptop true" has to work without a question. The program
                 still uses the address on this PC
+  --recall      the model can ask for text that was left out: the shortened request gets one more tool, recall, and its calls are answered here, out of the
+                chat that the program sent. The program sees one answer. At most 3 times in a reply, each at most an eighth of the budget (at least 1024 tokens)
   --db FILE     the database (runs/diet/memory.sqlite where the embedding model runs): vectors and checksums, no text
   --no-embed    find passages by their words only, without the embedding model
   --no-ahead    prepare nothing ahead (below)
@@ -20,7 +22,7 @@ What is shortened stays the same from one request to the next, and new messages 
 budget is full it is put together anew, and read once from the system prompt on. That happens ahead: from three quarters of the budget on the next
 version is put together after an answer and given to the model to read, while you read the answer; your next message then finds it read. A message that
 comes earlier goes on with the old version, and stops the reading if the model takes one chat at a time ("cluster --users 1" cannot stop: --no-ahead). The model does not see what was left out; the text in front of the
-passages says so.  Only /v1/chat/completions is shortened; everything else goes through.
+passages says so (--recall: and can ask for it).  Only /v1/chat/completions is shortened; everything else goes through.
 """
 import argparse
 import array
@@ -51,6 +53,7 @@ import script_folders  # noqa: E402,F401  every folder of scripts/ is on the imp
 import users  # noqa: E402  keys, hung-up clients
 import front  # noqa: E402  what the servers in front of an engine share
 import ports  # noqa: E402  every standard port, in one place
+import diet_recall  # noqa: E402  --recall
 
 EMBED = shlex.split(os.environ.get("DIET_EMBED", "")) or [ROOT + "/bin/bun-engine", "embed"]  # the tests replace it
 PIECE = 1200  # characters of a passage, about 300 tokens
@@ -61,6 +64,7 @@ PATIENCE = 1.0  # seconds that a request waits for the vector of its question; t
 INSTRUCT = "Instruct: Given the latest messages of a chat, retrieve earlier passages of it that help to answer them\nQuery: "
 NOTE = ("[This chat was shortened: %d earlier messages are left out. Below are passages from them that a search found, oldest first; they may be incomplete. "
         "If something you need is missing, say so or look it up again instead of guessing.]\n")
+RECALL_NOTE = "[Left out are messages %d to %d. The tool recall gets their text word for word: recall(query) searches them, recall(message) reads one.]\n"
 WORD = re.compile(r"\w{3,}")
 
 
@@ -225,8 +229,8 @@ class Diet:
     """budget, share: tokens. A layout says how a chat was shortened: {"cut": first message that goes word for word, "front": passages before it,
     "added": {index of a later user message: passages}}; it is found again by the checksum of the chat's beginning"""
 
-    def __init__(self, memory, budget, share):
-        self.memory, self.budget, self.share = memory, budget, budget * share // 100
+    def __init__(self, memory, budget, share, recall=False):
+        self.memory, self.budget, self.share, self.recall = memory, budget, budget * share // 100, recall
         self.layouts, self.lock, self.ratio = collections.OrderedDict(), threading.Lock(), 3.5  # characters per token, learned from the answers
         self.ready = collections.OrderedDict()  # {checksum of the chat's beginning: the next layout, which the model has read}
 
@@ -275,7 +279,7 @@ class Diet:
             while len(where) > CHATS:
                 where.popitem(last=False)
 
-    def prepare(self, messages):
+    def prepare(self, messages, recall=False):
         """after an answer to MESSAGES: (mark, the next layout, the messages it makes), or None while there is room or if it is there already"""
         lead, texts, marks = self.lead(messages), [text_of(m) for m in messages], chain(messages)
         if lead == len(messages):
@@ -291,10 +295,10 @@ class Diet:
         new = self.cut(messages, texts, lead, self.questions(messages, texts, asks), asks, patience=30)
         if not new or self.size(messages, texts, lead, new) > 0.9 * size:  # one message fills it: nothing would be won
             return None
-        return marks[-1], new, self.build(messages, lead, new)
+        return marks[-1], new, self.build(messages, lead, new, recall)
 
-    def shorten(self, messages):
-        """(messages for the model, what was done)"""
+    def shorten(self, messages, recall=False):
+        """(messages for the model, what was done, the layout; None if the chat goes whole). recall: the request gets the tool"""
         lead = self.lead(messages)
         texts = [text_of(m) for m in messages]
         whole = sum(map(self.cost, texts[lead:]))
@@ -311,7 +315,7 @@ class Diet:
                 if late and (not layout or late["cut"] > layout["cut"]):
                     layout, ahead = late, True
         if not layout and whole <= self.budget or lead == len(messages):
-            return messages, "whole, %d tokens" % whole
+            return messages, "whole, %d tokens" % whole, None
         asks = [i for i, m in enumerate(messages) if m.get("role") == "user" and texts[i].strip()]
         questions = self.questions(messages, texts, asks)
         done = "prepared before" if ahead else "goes on"
@@ -325,10 +329,35 @@ class Diet:
         if not layout or self.size(messages, texts, lead, layout) > self.budget:
             layout, done = self.cut(messages, texts, lead, questions, asks), "put together anew"
         if not layout:
-            return messages, "whole, %d tokens: the newest message alone fills the budget" % whole
+            return messages, "whole, %d tokens: the newest message alone fills the budget" % whole, None
         self.store(self.layouts, marks[-1], layout)
         found = len(layout["front"]) + sum(map(len, layout["added"].values()))
-        return self.build(messages, lead, layout), "%d -> %d tokens, %d passages, %s" % (whole, self.size(messages, texts, lead, layout), found, done)
+        done = "%d -> %d tokens, %d passages, %s" % (whole, self.size(messages, texts, lead, layout), found, done)
+        return self.build(messages, lead, layout, recall), done, layout
+
+    def recalled(self, messages, layout, arguments):
+        """the text for the model's recall: out of the messages of this request before the cut, and out of nothing else"""
+        lead, cut = self.lead(messages), layout["cut"]
+        most = max(self.budget // 8, 1024) * 3  # characters
+        try:
+            asked = json.loads(arguments or "{}")
+            number, query = asked.get("message"), asked.get("query")
+            if number is not None:
+                at, part = int(number) - 1, int(asked.get("part") or 1)
+                if not lead <= at < cut:
+                    return "Message %d is not among the left-out ones: they are %d to %d." % (at + 1, lead + 1, cut)
+                text = text_of(messages[at])
+                parts = max(1, math.ceil(len(text) / most))
+                part = min(max(part, 1), parts)
+                return "--- message %d, %s, part %d of %d:\n%s" % (at + 1, messages[at].get("role"), part, parts, text[(part - 1) * most:part * most])
+        except (ValueError, TypeError, AttributeError, OverflowError):
+            query = None
+        if not isinstance(query, str) or not query.strip():
+            return "recall needs query (words to search for) or message (a number)."
+        shown = {p.key for ps in [layout["front"], *layout["added"].values()] for p in ps}
+        old = [p for p in pieces_of(messages[:cut], lead) if p.key not in shown]
+        found = self.pick(old, [query[:600]], most / self.ratio, least=1e-9)
+        return self.show(found) if found else "Nothing further was found. Try other words, or a message number from %d to %d." % (lead + 1, cut)
 
     def size(self, messages, texts, lead, layout):
         found = sum(self.cost(p.text) + 6 for ps in [layout["front"], *layout["added"].values()] for p in ps)
@@ -368,8 +397,9 @@ class Diet:
         layout["front"] = self.pick(old, questions, self.share, patience=patience)
         return layout
 
-    def build(self, messages, lead, layout):
-        cut, note = layout["cut"], NOTE % (layout["cut"] - lead)
+    def build(self, messages, lead, layout, recall=False):
+        cut = layout["cut"]
+        note = NOTE % (cut - lead) + (RECALL_NOTE % (lead + 1, cut) if recall else "")
         front, ask = self.show(layout["front"], note), self.asked(messages, lead, cut)
         rest = [with_text(m, self.show(layout["added"][i], "[More passages from the part that was left out:]\n")) if layout["added"].get(i) else m
                 for i, m in enumerate(messages[cut:], cut)]
@@ -407,13 +437,13 @@ class Model:
             except (OSError, AttributeError):
                 pass
 
-    def read_ahead(self, path, headers, body, messages):
+    def read_ahead(self, path, headers, body, messages, recall=False):
         """after an answer: the next version of the chat, before it is needed"""
         if not self.ahead or not self.one_at_a_time.acquire(blocking=False):
             return
         up = None
         try:
-            plan = self.diet.prepare(messages)
+            plan = self.diet.prepare(messages, recall)
             if not plan or self.reading.get("asking"):
                 return
             mark, layout, less = plan
@@ -432,6 +462,8 @@ class Model:
                 return
             for k in ("max_completion_tokens", "stream_options", "n"):
                 body.pop(k, None)
+            if recall:  # the tools are read with the system prompt: the next request carries this one, too
+                body = diet_recall.with_tool(body)
             up.request("POST", self.base + path, json.dumps(dict(body, messages=less, max_tokens=1, stream=False)).encode(), headers)
             r = up.getresponse()
             r.read()
@@ -497,7 +529,7 @@ class Handler(BaseHTTPRequestHandler):
         n = self.headers.get("Content-Length", "")
         if not n.isdigit() or int(n) > users.MAX_BODY:
             return self.refuse(413, "a Content-Length of at most %d bytes is needed" % users.MAX_BODY)
-        data, sent, messages, counted = self.rfile.read(int(n)), 0, None, False
+        data, sent, messages, counted, recall, again = self.rfile.read(int(n)), 0, None, False, False, None
         if self.path.split("?")[0].endswith("/chat/completions"):
             try:
                 body = json.loads(data)
@@ -507,15 +539,24 @@ class Handler(BaseHTTPRequestHandler):
                     self.model.reading["asking"] = self.model.reading.get("asking", 0) + 1
                 counted = True
                 self.model.asks_now()
-                less, what = self.model.diet.shorten(messages)
+                recall = self.model.diet.recall and self.path.split("?")[0] == "/v1/chat/completions" and diet_recall.offered(body)
+                less, what, layout = self.model.diet.shorten(messages, recall)
+                onward = body
                 if less is not messages:
-                    data = json.dumps(dict(body, messages=less)).encode()
-                sent = sum(len(text_of(m)) for m in less) + len(json.dumps(body.get("tools") or ""))
+                    onward = dict(body, messages=less)
+                    if recall:
+                        onward = diet_recall.with_tool(onward)
+                        again = onward, lambda arguments: self.model.diet.recalled(messages, layout, arguments)
+                    data = json.dumps(onward).encode()
+                sent = sum(len(text_of(m)) for m in less) + len(json.dumps(onward.get("tools") or ""))
                 print("diet    : %d messages, %s (%.1f s)" % (len(messages), what, time.monotonic() - t0), flush=True)
             except (ValueError, KeyError, TypeError, AttributeError):  # not a chat: the model's server says what is wrong
                 messages = None
         try:
-            self.relay("POST", data, sent)
+            if again:
+                self.converse(*again, sent)
+            else:
+                self.relay("POST", data, sent)
         finally:
             if counted:
                 with self.model.diet.lock:
@@ -523,7 +564,7 @@ class Handler(BaseHTTPRequestHandler):
         if messages:  # while the model has nothing to do and the user reads
             self.model.diet.memory.want(pieces_of(messages, self.model.diet.lead(messages)))
             self.close_now()
-            self.model.read_ahead(self.path, self.passed_on(), body, messages)
+            self.model.read_ahead(self.path, self.passed_on(), body, messages, recall)
 
     def close_now(self):
         """the client has its answer; what follows is not its business"""
@@ -536,6 +577,18 @@ class Handler(BaseHTTPRequestHandler):
     def passed_on(self):
         return {k: v for k, v in self.headers.items() if k.lower() in ("content-type", "accept", "authorization", "x-api-key", "anthropic-version", "anthropic-beta")} \
             | front.forwarded(self.client_address[0])
+
+    def converse(self, body, answer, sent):
+        """a shortened request whose answer may ask for left-out text (diet_recall.py)"""
+        reply = diet_recall.Reply(self, self.model.connect, self.model.base + self.path, self.passed_on(), body, answer)
+        try:
+            used = reply.run()
+            if sent and used:
+                self.model.diet.learn(sent, used)
+        except front.NoAnswer as e:
+            self.refuse(502, "no answer from the model at %s (%s)" % (self.model.url, e))
+        if reply.asked:
+            print("diet    : the model asked %d times for left-out text" % reply.asked, flush=True)
 
     def relay(self, method, data, sent=0):
         up, tail = self.model.connect(), [b""]
@@ -596,7 +649,8 @@ def elsewhere(a):
         die("--on needs an --url like http://127.0.0.1:8000/v1")
     there = a.port + 10000  # the model's address, as seen from there
     words = ["bin/bun-engine", "diet", "--url", "http://127.0.0.1:%d%s" % (there, to.path), "--port", str(a.port), "--budget", str(a.budget), "--share", str(a.share),
-             "--embed-port", str(a.embed_port)] + (["--db", a.db] if a.db else []) + (["--no-embed"] if a.no_embed else []) + (["--no-ahead"] if a.no_ahead else [])
+             "--embed-port", str(a.embed_port)] + (["--db", a.db] if a.db else []) + (["--no-embed"] if a.no_embed else []) + (["--no-ahead"] if a.no_ahead else []) \
+        + (["--recall"] if a.recall else [])
     line = " ".join(map(shlex.quote, words))
     script = "cd %s && if [ -e /etc/NIXOS ] && [ -z \"$IN_NIX_SHELL\" ]; then exec nix-shell --run %s; else exec %s; fi" % (shlex.quote(folder or "bun-engine"), shlex.quote("exec " + line), line)
     listen = os.environ.get("Q4_HOST") or "127.0.0.1"
@@ -616,6 +670,7 @@ def main(argv):
     ap.add_argument("--db")
     ap.add_argument("--no-embed", action="store_true")
     ap.add_argument("--no-ahead", action="store_true")
+    ap.add_argument("--recall", action="store_true")
     ap.add_argument("--embed-port", type=int, default=ports.EMBED)
     ap.add_argument("--dry-run", action="store_true")
     a = ap.parse_args(argv)
@@ -637,7 +692,7 @@ def main(argv):
     helper = None if a.no_embed else embedding(a.embed_port)
     try:
         memory = Memory(db, None if a.no_embed else "http://127.0.0.1:%d/v1/embeddings" % a.embed_port)
-        s = server(address, a.port, a.url, Diet(memory, a.budget, a.share), open_door, not a.no_ahead)
+        s = server(address, a.port, a.url, Diet(memory, a.budget, a.share, a.recall), open_door, not a.no_ahead)
         print("ready   : http://%s:%d/v1" % (address, a.port), flush=True)
         s.serve_forever()
     except KeyboardInterrupt:

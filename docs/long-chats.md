@@ -118,6 +118,15 @@ Your program then talks to `http://127.0.0.1:8088/v1`. A chat of up to `--budget
 - **`--on PC`** needs an SSH key (`ssh me@laptop true` asks for nothing) and this repository there, in `~/bun-engine` or `--on me@laptop:DIR`. The chat goes through SSH, encrypted.
 - `/v1/messages` and `/v1/responses` go through unchanged; only `/v1/chat/completions` is shortened.
 
+**`--recall`** (off; `bin/bun-engine start diet --recall ...`): the model can ask for what was left out. A shortened request gets one more tool, `recall`: `query` searches the left-out messages, `message` (and `part`)
+reads one of them. The diet answers the call itself and lets the model go on; your program sees one answer, streamed or not, and nothing of the call. The text comes from the chat that the request brought, so no program reaches another one's.
+The idea is that of [Penro Loop](https://github.com/BenediktChlopik/bun-engine/issues/114); no code was taken. **It was run with stand-ins only:** whether Qwen4 calls the tool when it should, and whether its answers get better, nobody has measured.
+
+- **Bounds:** 3 answers in one reply, each at most an eighth of the budget in tokens (at least 1,024), counted as 3 characters a token. A call after that is told "no more", one more ends the reply. `max_tokens` holds for the whole reply.
+- **Your tools pass through.** If the model calls one of them and `recall` at once, your program gets its own call and `recall` is dropped; the model asks again later. A tool of yours named `recall` keeps the diet's out.
+- **Not offered** with `tool_choice` other than `auto`, `n` above 1, `response_format` other than text, `grammar`, `json_schema` or the old `functions`.
+- **What it costs:** the engine reads the found text, and it is gone from the next request, so from the last answer on the engine reads again, possibly from an earlier saved state. The model's server must take tools (llama.cpp: `--jinja`).
+
 ### Endless window
 
 ```bash
