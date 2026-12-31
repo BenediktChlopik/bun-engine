@@ -56,13 +56,13 @@ with tempfile.TemporaryDirectory() as d:
             return f.read()
 
     code, out, calls = test("--list")
-    check("--list names nine steps and starts nothing", code == 0 and out.count("min   open") == 9 and not calls and not os.path.exists(d + "/out"), out)
+    check("--list names eleven steps and starts nothing", code == 0 and out.count("min   open") == 11 and not calls and not os.path.exists(d + "/out"), out)
     code, out, calls = test(QWEN="ready")
     check("a server that holds the card: refused, the web page does not count", code == 1 and "qwen runs" in out and "web" not in out and not calls, out)
     code, out, calls = test("--short", FAIL="rusting load")
     check("--short: no tuning", code == 1 and not any("tune" in x or "check" in x for x in calls), calls)
     check("a step that fails: the server it started is stopped, the rest is measured, the end says so",
-          calls[-3:] == ["start rusting --ctx 262144", "rusting load --fill 30000", "stop rusting"] and "not measured: load" in out, (calls, out))
+          calls[-4:-1] == ["start rusting --ctx 262144", "rusting load --fill 30000", "stop rusting"] and "not measured: load" in out, (calls, out))
     check("one log of two is enough for the day", "| day | " in text() and "| done |" in text().split("| day |")[1].splitlines()[0], text())
     code, out, calls = test()
     check("the same command goes on: only what failed and what is new", code == 0 and calls[0].startswith("start rusting") and "rusting build" not in calls
@@ -70,7 +70,7 @@ with tempfile.TemporaryDirectory() as d:
     report = text()
     check("the table has the figures", "| tuned | the tuned engine behind the same prompt | done |" in report
           and "writes 31.4 tok/s, 29.5 behind the long prompt; read it at 333 tok/s (22.5K new)" in report and "best    : writes 36.0" in report, report)
-    check("the steps' reports are in it, long output is cut", report.count("### Report") == 3 and "line 199" in report and "line 100\n" not in report, report)
+    check("the steps' reports are in it, long output is cut", report.count("### Report") == 4 and "line 199" in report and "line 100\n" not in report, report)
     check("addresses and names are masked, 127.0.0.1 stays", "192.168" not in report and "ADDRESS" in report and "127.0.0.1" in report
           and (len(os.path.expanduser("~")) < 6 or os.path.expanduser("~") not in report), report)
     code, out, calls = test()

@@ -53,8 +53,10 @@ def steps(extra):
         dict(name="build", what="the engine with today's patches", minutes=7, commands=[["rusting", "build"]]),
         dict(name="usual", what="RustingStrata as it starts by itself, behind a new prompt", minutes=10, commands=[measure("rusting", "=mtp 1", *window) + behind], report="rusting"),
         dict(name="strata", what="Strata on the same prompt (only if it is set up)", minutes=10, commands=[measure("qwen", "=strata")], report="qwen", optional=True),
+        dict(name="shelf", what="does a chat come back from the SSD after a restart, and how fast?", minutes=12, commands=[["featuretest", "--only", "shelf"]], optional=True),
         dict(name="load", what="how busy card, CPU and SSD are; is the SSD read during a prompt?", minutes=8,
              commands=[["start", "rusting", *port, *window, *extra], ["rusting", "load", *port, "--fill", "30000"]], after=["stop", "rusting"]),
+        dict(name="nocpu", what="the same prompt without the CPU's help: does it pay off?", minutes=10, commands=[measure("rusting", "=mtp 1", *window) + ["--"] + extra + ["--no-prefill-cpu"]], report="rusting"),
         dict(name="tune", what="the fastest settings", minutes=50, commands=[["rusting", "tune", "--quick", "--no-report", *(window if window[1] != WINDOW else ()), *extra]], long=True),
         dict(name="check", what="does the tuned engine give the same answers?", minutes=8, commands=[["rusting", "check"]], long=True, needs="tune"),
         dict(name="tuned", what="the tuned engine behind the same prompt", minutes=10, commands=[measure("rusting", "=tuned", *window) + behind], report="rusting", long=True, needs="tune")]
@@ -140,7 +142,7 @@ def figures(got):
             out.append("writes %.1f tok/s%s%s" % (r["gen"], ", %.1f behind the long prompt" % r["filled"] if r.get("filled") else "",
                                                   "; read it at %.0f tok/s (%.1fK new)" % (r["long_read"][1], r["long_read"][0] / 1000) if r.get("long_read") else ""))
     if not out:
-        out = [x.strip() for x in got["output"] if re.match(r"\s*(best|goal|result|reading|writing|built)\s*:", x)][-4:]
+        out = [x.strip() for x in got["output"] if re.match(r"\s*(best|goal|result|reading|writing|built|shelf)\s*:", x)][-4:]
     if not out and got["state"] != "done":
         out = [x.strip() for x in got["output"] if x.strip()][-1:]
     return " / ".join(out).replace("|", "\\|")

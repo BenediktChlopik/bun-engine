@@ -5,6 +5,7 @@ One line per change; every single commit is in the [history](https://github.com/
 ## 2026-12-31
 
 - `cluster tune` reads from each PC how many experts its card holds and tries the split that follows from it (by speed within that room, and every card equally full); it shows the count for each PC. Run with stand-ins only ([#101](https://github.com/BenediktChlopik/bun-engine/issues/101)).
+- **`fieldtest` also asks:** does a chat come back from the SSD after a restart (`--shelf`), and is reading faster without the CPU's help? Stand-ins only
 - **`rusting run --tool-check`** (patch 64, off): a tool call has to name a tool of the request and its parameters; no drafting then. Unit test and compile only, never run with a model
 - **The start page shows the cluster at work** (#118): every chat that is answered with its own tok/s and how far it has read, and every graphics card of every PC with how busy it is and which model lies on it. `status --json` has this as `chats`. Run with stand-ins and made-up cards only, not on real PCs
 - **With `cluster --rusting --hand-over` the writing PC limits `--cache-ram` by its free RAM** ([#101](https://github.com/BenediktChlopik/bun-engine/issues/101)), as one PC alone does; it was 4096 MB. Run with stand-ins only

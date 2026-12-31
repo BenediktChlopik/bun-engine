@@ -157,6 +157,7 @@ def shelf(t):
             t.works("after a restart it comes from the SSD", "from the SSD" in e.program.said(), "no line \"from the SSD\" in engine.log")
             t.works("... and only what is new is read", b.cached > 0.6 * b.prompt, "%d of %d cached, %.1f s instead of %.1f s" % (b.cached, b.prompt, b.seconds, a.seconds))
             t.good("the chat is the right one", holds(b.text, number), "%s instead of %s" % (b.text, number))
+            print("shelf: %d of %d tokens not read again, %.1f s after a restart instead of %.1f s" % (b.cached, b.prompt, b.seconds, a.seconds), flush=True)
     finally:
         shutil.rmtree(folder, ignore_errors=True)
 
