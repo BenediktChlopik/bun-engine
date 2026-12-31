@@ -352,6 +352,8 @@ def start_environment(r):
             mine["STRATA_TRIM_LOOPS"] = "0" if a.trim_loops == "off" else "1"
         if qwen and a.count_term:
             mine["STRATA_COUNT_TERM"] = "%g" % a.count_term
+        if qwen and a.tool_check:
+            mine["STRATA_TOOL_CHECK"] = "1"
         mine.update(kept)
         if smooth and kept and "STRATA_REST" not in env:  # ten minutes after the last request the chats are on the SSD only (51)
             mine["STRATA_REST"] = SMOOTH_REST

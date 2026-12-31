@@ -7,7 +7,7 @@ without one is [below](#what-was-checked).
 
 - **Set by themselves** on a card below 24 GB: 02, 12, 15 (its first switch), 16, 30 (its first switch), 31 and 49 (its first two switches); with the window in RAM, as on both 6 GB cards, also 14; with `--parallel` between 8 and 24 GB also 33. On every card: 34 and 39; with Qwen4 also 41, which only tells more in the server's statistics, 44, which only works where earlier thinking leaves a chat, and the first switch of 51, which only works where the model does not fit in RAM. On every card also 43, which by itself only reports.
   Always on: 13, 18, 26, 50 and the first half of 31.
-- **Off until you ask:** 01, 03 to 11, 19 to 24, 32, 40, 53, 54, 56 to 59 and 63 (from 40 on made for the RTX 3060 first). `rusting tune` tries every one that fits the card and keeps what is faster.
+- **Off until you ask:** 01, 03 to 11, 19 to 24, 32, 40, 53, 54, 56 to 59, 63 and 64 (from 40 on made for the RTX 3060 first). `rusting tune` tries every one that fits the card and keeps what is faster.
 - **Only with the draft model DFlash2:** 46, with `rusting run --dflash` ([how](docs/rusting-research.md#rusting-dflash)). `rusting tune` tries it if the file is there.
 - **Only for [`pool talk`](docs/pools.md#two-qwen4-talk-with-each-other):** 17. It changes nothing else.
 - **Only with FPGA boards:** 25, with `rusting run --boards N` ([how](docs/rustingstrata.md#rusting-boards)).
@@ -76,6 +76,7 @@ bin/bun-engine rusting tune                                       # tries them a
 | 60 | `STRATA_RPC_HANDOVER=1` (N above 1: from N tokens on), by `cluster --rusting --hand-over` | the engine with `--rpc` loads all layers; a prompt of 2,048 tokens or more is read by it and the workers as a pipeline, then their K/V rows and recurrent state come back, and it writes alone ([how, and what to expect](docs/two-pcs.md#hand-over)) | the same answers on the simulated card; never run on two PCs, no speed measured |
 | 62 | with 51 (`STRATA_WARM`), no switch of its own | the quiet warm-up reads the experts in quarters by use, each quarter in the order of the file, so that a hard drive reads on (a warm-up of 8,924 MB took 257 s, #101) | only the order changes; a unit test of it; no speed measured |
 | 63 | `STRATA_QSA_INDEX_FUSE=1` (off, tried by `rusting tune`) | writing: a sparse layer's search is prepared in one launch instead of three. After Strata's `QSA_INDEX_FUSE`. Estimate: 0.1 to 0.3 % | the same |
+| 64 | `STRATA_TOOL_CHECK=1` (off; `rusting run --tool-check`) | agents: a tool call names a tool of the request and that tool's parameters. Requests with tools are then written without drafting. Unit test only, never run with a model | only calls change |
 
 **Drafts**
 

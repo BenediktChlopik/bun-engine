@@ -532,6 +532,15 @@ def dflash_there():
 
 
 # name, what it is about, minutes (a guess), what runs, only without --short
+def tool_check(t):
+    with t.engine("--tool-check") as e:
+        a = e.ask("Is the build done? Use the tool, for the part \"kernel\".", 200, tools=TOOLS)
+        t.good("the model calls a tool", bool(a.calls), a.text)
+        if a.calls:
+            f = a.calls[0].get("function") or {}
+            t.works("the call names the tool and only its parameters", f.get("name") == "status" and set(json.loads(f["arguments"])) <= {"part"}, a.calls)
+
+
 CASES = [
     ("checks", "the repository's own checks, with stand-ins", 25, own_checks, True),
     ("usual", "RustingStrata as it starts by itself: answers, tools, Messages API, hanging up", 8, usual, False),
@@ -544,6 +553,7 @@ CASES = [
     ("rest", "--smooth: chats leave the RAM while nobody asks (patch 51)", 7, rest, False),
     ("loop-guard", "--loop-guard act,note and --count-term (patch 43)", 8, loop_guard, False),
     ("trim-loops", "--trim-loops on: thinking that went in circles leaves the chat (patch 52)", 5, plain_start("--trim-loops", "on"), True),
+    ("tool-check", "--tool-check: tool calls stay with the request's tools (patch 64)", 4, tool_check, False),
     ("several", "--parallel 3: three people at once, nothing gets mixed up (patches 33, 50)", 10, several, False),
     ("diet", "the context diet: long chats, shortened", 10, diet, False),
     ("door", "the front door, #preserve, and tasks for later", 8, door, False),

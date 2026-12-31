@@ -178,8 +178,8 @@ rusting run        --model NAME --main N --cards 0,1|all --split X --ctx N --por
                    --dflash [FILE] --kv q4|q8|f16 --kv-host all|N|none --chunk N|dynamic --spec X
                    --threads N --vram-margin MB --ple-rows X --pin --fast-cpu --prefill-cpu --arena
                    --no-prefill-cpu --keep-thinking --smooth --endless --drop-thinking
-                   --loop-guard X --trim-loops X --count-term X --shelf GB --tail-skip N --short N
-                   --set NAME=VALUE --build any
+                   --loop-guard X --trim-loops X --count-term X --tool-check --shelf GB
+                   --tail-skip N --short N --set NAME=VALUE --build any
 rusting tune       those of run (not --rpc --muse --deepseek), and --quick --prompt --jepa --math --report
                    --each --fresh --minutes N --tokens N --fill N --far N --goal N --no-jepa --no-math --no-report
 rusting check      those of run (not --rpc --muse --deepseek)

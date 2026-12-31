@@ -225,6 +225,11 @@ ROWS = [
     row("""       --count-term X  a penalty against loops of short lines, which DRY lets through (patch 43; X = 1 is a guess, 0 to 5, off by default)
 """,
         opt("--count-term X", qwen=True, type=float, metavar="X")),
+    row("""       --tool-check    a tool call has to name a tool of the request and that tool's parameters (patch 64, STRATA_TOOL_CHECK=1). The program's
+                     other text is not touched; values are not checked and no parameter is forced. Requests with tools are then written without
+                     drafting, so slower (how much is not measured). Never run with a real model
+""",
+        opt("--tool-check", qwen=True, action="store_true")),
     row("""       --shelf GB      what was read of a chat stays on the SSD (runs/rusting/shelf, up to so many GB): after a restart, another model in between
                      or when the RAM had no room for the chat, only new text is read (patch 37). The chats lie there unencrypted, readable for
                      your user only. RUSTING_SHELF=GB: always; --shelf 0: not this time. 10 GB of the disk stay free
