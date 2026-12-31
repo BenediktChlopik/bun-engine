@@ -2,9 +2,10 @@ bun-engine: STRATA_READ_AHEAD=1, for a chat whose earlier thinking leaves it (ch
 or a program that does not send it back). With the user's next message the thinking of the whole turn before it, often a long loop of tool calls,
 is gone from the prompt at once. The cached state holds it, and a recurrent state cannot be cut, so everything behind the first of that thinking is
 read again while the user waits: minutes on a small card. Two things against it:
-  1. The state where the user's message ended, before any thinking of the turn, stays as a checkpoint until the user's next message, however many
-     tool calls follow, also while another chat has the slot (then in RAM beside the parked chat). One state, about 66 MB with Qwen4, of --cache-ram.
-     The engine's own points are the last reply, and with STRATA_KEEP_TURNS the last two requests.
+  1. The state where the user's message ended, before any thinking of the turn, stays as one of upstream's context checkpoints until the user's next
+  message, however many tool calls follow, also while another chat has the slot (then in RAM beside the parked chat). One state, about 66 MB with
+  Qwen4, of --cache-ram. It needs --ctx-checkpoints above 0 (8 unless set), counts among them and is dropped last when room is short. The other
+  points are the last reply, those inside long prompts and, with STRATA_KEEP_TURNS, the last two requests.
   2. When a reply ends without a tool call the next prompt is known up to the words of the next message. After a second in which nothing was asked
      it is read, from that checkpoint on, with the same tokens that would be read later. A request of any kind ends it behind the piece being read;
      what was read stays, and it goes on once that request is answered. The first message of a chat says nothing yet about a program that leaves
@@ -13,8 +14,9 @@ N above 1: only when N tokens or more would be read (1: 256). A guess that was w
 missing cache costs: the turn is read again from the checkpoint. Not with --rpc, pictures or other templates than ChatML.
 From papers and code: a point at the last real user message as in llama.cpp (MIT, tools/server); reading in idle time as in Speculative
 Pre-Positioning (arXiv 2606.29565). Sources: reports/Erhaltenes Denken ohne Neulesen.md (German). The code is ours.
-Off unless asked; `rusting run` sets it for Qwen4. For RustingStrata 1.9.1 by Vasyl Trefilov (RustingStrata License 1.0: LICENSE-RustingStrata, next
-to this patch; the patch is under the same licence). Run with a tiny model on a simulated card only (tests/standin_cuda/run.py ahead).
+Off unless asked; `rusting run` sets it for Qwen4. For RustingStrata 1.9.3 by Vasyl Trefilov (RustingStrata License 1.0: LICENSE-RustingStrata, next
+to this patch; the patch is under the same licence). With 1.9.1: run with a tiny model on a simulated card only (tests/standin_cuda/run.py ahead).
+The query point is a context checkpoint, which only models with recurrent layers have (Qwen4 does).
 
 diff --git a/src/ahead.rs b/src/ahead.rs
 new file mode 100644
@@ -265,24 +267,26 @@ index 9e79e6a..7c49741 100644
      fn without_the_switch_the_queue_is_as_before() {
          let open = Arc::new(AtomicUsize::new(0));
 diff --git a/src/gpu_model.rs b/src/gpu_model.rs
-index 3271cfd..740c24c 100644
+index bf2a4df..a835b9f 100644
 --- a/src/gpu_model.rs
 +++ b/src/gpu_model.rs
-@@ -399,8 +399,8 @@ static CKPT_EVERY: std::sync::LazyLock<usize> = std::sync::LazyLock::new(|| std:
- fn share_min() -> usize { (*CKPT_EVERY).min(512) }
+@@ -1174,9 +1174,10 @@ impl Drop for CheckpointFile { fn drop(&mut self) { if let Some(p) = &self.path
+ /// slot's cache and are not copied.
+ /// `sys`: the state at the end of the system prompt (`stash`) or the history before a kept reply (`save_reply_state`);
+ /// a slot keeps at most one of those. The others are context checkpoints taken while a prompt is prefilled
+-/// (`checkpoint`). `turn`: where a turn of the chat began (`STRATA_KEEP_TURNS`).
++/// (`checkpoint`). `turn`: where a turn of the chat began (`STRATA_KEEP_TURNS`). `query`: where the user's last message ended
++/// (`STRATA_READ_AHEAD`).
+ #[derive(Clone)]
+-struct Checkpoint { ids: Vec<u32>, owner: u64, sys: bool, cvec: bool, parts: Vec<CheckpointPart>, file: Option<std::sync::Arc<CheckpointFile>>, turn: bool }
++struct Checkpoint { ids: Vec<u32>, owner: u64, sys: bool, cvec: bool, parts: Vec<CheckpointPart>, file: Option<std::sync::Arc<CheckpointFile>>, turn: bool, query: bool }
  
- /// A state inside a prompt that is still in its slot's K/V: the recurrent buffers, in RAM or in a file.
--/// `turn`: where a turn of the chat began (`STRATA_KEEP_TURNS`).
--struct Checkpoint { state: Parked, file: Option<CheckpointFile>, turn: bool }
-+/// `turn`: where a turn of the chat began (`STRATA_KEEP_TURNS`). `query`: where the user's last message ended (`STRATA_READ_AHEAD`).
-+struct Checkpoint { state: Parked, file: Option<CheckpointFile>, turn: bool, query: bool }
- 
- impl std::ops::Deref for Checkpoint { type Target = Parked; fn deref(&self) -> &Parked { &self.state } }
- 
-@@ -1276,6 +1276,10 @@ pub struct GpuModel<'a> {
+ /// One pipeline part's share of a `Checkpoint`.
+ #[derive(Clone)]
+@@ -1357,6 +1358,10 @@ pub struct GpuModel<'a> {
+     checkpoints: Vec<Checkpoint>,
+     /// Saved states that a request with another history replaced, most recent first (`park`).
      parked: Vec<Parked>,
-     // Only the recurrent state. KV rows belong to the live text prefix.
-     branches: Vec<Checkpoint>,
 +    /// bun-engine, `STRATA_READ_AHEAD`: the prompt to be read ends with a message of the user, not with the result of a tool.
 +    pub query: bool,
 +    /// Those states (`Checkpoint::query`) of chats that are parked: their rows are the first ones of the parked chat's.
@@ -290,80 +294,105 @@ index 3271cfd..740c24c 100644
      /// Whose request `prefill_cached` serves (an API key's number): it reuses only states of the same owner, so one
      /// key cannot learn from the cached-token count or the response time what another key sent.
      pub owner: u64,
-@@ -2700,7 +2704,7 @@ impl<'a> GpuModel<'a> {
-         crate::weights::trim_working_set();
-         let mut cache = cache;
-         if let Some(c) = &mut cache { let _ = c.pin_evicted(&*gpu); }
--        Ok(GpuModel { m, _expert_reg: expert_reg, gpu, layers, output_norm, output_hc, output, ple_ring, qsa, ple_prev: [-1, -1], saved_ple_prev: [-1, -1], ple_undo: ([-1, -1], vec![]), bufs, x, worker, logits, amax, ids, slots, step_buf, ple_step, rope_buf, rope_offset: 0, hada, mrope: false, mrope_buf: gpu_mrope, pf_mrope: None, pf_mrope_buf: None, ctx, pos: 0, last_head: None, saved, saved_pos: 0, saved_ids: vec![], reply_base: vec![], reply_mark: 0, x_of: None, reply_kept: false, sys: None, parked: vec![], branches: vec![], owner: 0, saved_owner: 0, sys_owner: 0, saved_cvec: false, sys_cvec: false, #[cfg(feature = "cvec")] slot_cvec: false, #[cfg(feature = "cvec")] cvec: None, cache_ram: 0, cache, adapt_every, adapt_swaps, keep_decode_set, hits: 0, misses: 0, tokens: 0, mailbox_writes: Default::default(), mailbox_reads: Default::default(), pids, loops, dense_pf, host_exp, hc_defer: Default::default(), hc_pend: Default::default(), hc_cnt, cpu_time: Duration::ZERO, pf_cpu_time: Duration::ZERO, handoff_route_scratch: Default::default(), handoff_cpu_y: Default::default(), resumed: Default::default(), lora_applied: Default::default(), lora_down, lora_tmp, lora_host, lora_host_deltas: lora_host || std::env::var_os("STRATA_LORA_HOST").is_some(), drafts: (0, 0), split_time: Default::default(), k, nsnap, short: 32, pf, pf_auto, pf_arena, prompt_cache_path: None, shelf: None, bt, mtp, dflash, ext_draft, ext_draft_pend: Vec::new(), drafts_off: None, mhc_ones, graph_tag: 0, ngram: None, own: Default::default(), blocks, first: range.start, next: None, rpc: Vec::new(), rpc_ahead: Default::default(), rpc_early: Default::default(), guess: guess::Pace::from_env(), look_ahead: *RPC_AHEAD, keep_history: *RPC_HISTORY, vram_margin,
-+        Ok(GpuModel { m, _expert_reg: expert_reg, gpu, layers, output_norm, output_hc, output, ple_ring, qsa, ple_prev: [-1, -1], saved_ple_prev: [-1, -1], ple_undo: ([-1, -1], vec![]), bufs, x, worker, logits, amax, ids, slots, step_buf, ple_step, rope_buf, rope_offset: 0, hada, mrope: false, mrope_buf: gpu_mrope, pf_mrope: None, pf_mrope_buf: None, ctx, pos: 0, last_head: None, saved, saved_pos: 0, saved_ids: vec![], reply_base: vec![], reply_mark: 0, x_of: None, reply_kept: false, sys: None, parked: vec![], branches: vec![], query: false, away: vec![], owner: 0, saved_owner: 0, sys_owner: 0, saved_cvec: false, sys_cvec: false, #[cfg(feature = "cvec")] slot_cvec: false, #[cfg(feature = "cvec")] cvec: None, cache_ram: 0, cache, adapt_every, adapt_swaps, keep_decode_set, hits: 0, misses: 0, tokens: 0, mailbox_writes: Default::default(), mailbox_reads: Default::default(), pids, loops, dense_pf, host_exp, hc_defer: Default::default(), hc_pend: Default::default(), hc_cnt, cpu_time: Duration::ZERO, pf_cpu_time: Duration::ZERO, handoff_route_scratch: Default::default(), handoff_cpu_y: Default::default(), resumed: Default::default(), lora_applied: Default::default(), lora_down, lora_tmp, lora_host, lora_host_deltas: lora_host || std::env::var_os("STRATA_LORA_HOST").is_some(), drafts: (0, 0), split_time: Default::default(), k, nsnap, short: 32, pf, pf_auto, pf_arena, prompt_cache_path: None, shelf: None, bt, mtp, dflash, ext_draft, ext_draft_pend: Vec::new(), drafts_off: None, mhc_ones, graph_tag: 0, ngram: None, own: Default::default(), blocks, first: range.start, next: None, rpc: Vec::new(), rpc_ahead: Default::default(), rpc_early: Default::default(), guess: guess::Pace::from_env(), look_ahead: *RPC_AHEAD, keep_history: *RPC_HISTORY, vram_margin,
-                       cur: 0, seqs, kv_cap: if grow { vec![kv0; ns] } else { vec![] }, kv0, card_cap, kv_ready: steps.map_or(vec![], |n| vec![n; ns]), kv_first: steps.unwrap_or(0),
+@@ -3271,7 +3276,7 @@ impl<'a> GpuModel<'a> {
+             }
+         }
+         let short = if dense_stream.is_some() && chunk > 0 { 2 } else { 32 };
+-        Ok(GpuModel { m, x_of: None, pf_cpu_time: Duration::ZERO, rpc_early: Default::default(), guess: guess::Pace::from_env(), shelf: None, rpc_ahead: Default::default(), look_ahead: *RPC_AHEAD, keep_history: *RPC_HISTORY, own: Default::default(), blocks, card_cap, _expert_reg: expert_reg, _held: held, gpu, layers, output_norm, output_hc, output, ple_ring, qsa, ple_prev: [-1, -1], saved_ple_prev: [-1, -1], ple_undo: ([-1, -1], vec![]), bufs, x, worker, logits, amax, ids, slots, step_buf, ple_step, rope_buf, rope_offset: 0, hada, mrope: false, mrope_buf: gpu_mrope, pf_mrope: None, pf_mrope_buf: None, ctx, pos: 0, last_head: None, saved, saved_pos: 0, saved_ids: vec![], reply_base: vec![], reply_mark: 0, reply_kept: false, checkpoints: vec![], parked: vec![], owner: 0, saved_owner: 0, saved_cvec: false, #[cfg(feature = "cvec")] slot_cvec: false, #[cfg(feature = "cvec")] cvec: None, cache_ram: 0, ck_max: CK_DEFAULT, ck_step: CK_STEP, ck_next: 0, slot_used: vec![0; ns], use_tick: 1, cache, adapt_every, adapt_swaps, keep_decode_set, hits: 0, misses: 0, tokens: 0, mailbox_writes: Default::default(), mailbox_reads: Default::default(), pids, loops, dense_pf, host_exp, hc_defer: Default::default(), hc_pend: Default::default(), hc_cnt, cpu_time: Duration::ZERO, handoff_route_scratch: Default::default(), handoff_cpu_y: Default::default(), resumed: Default::default(), lora_applied: Default::default(), lora_down, lora_tmp, output_lora, output_lora_zero, output_lora_tmp, lora_host, lora_host_deltas: lora_host || std::env::var_os("STRATA_LORA_HOST").is_some(), drafts: (0, 0), split_time: Default::default(), k, nsnap, short, pf, pf_auto, pf_arena, prompt_cache_path: None, bt, mtp, dflash, ext_draft, ext_draft_pend: Vec::new(), drafts_off: None, mhc_ones, graph_tag: 0, ngram: None, first: range.start, next: None, rpc: Vec::new(), vram_margin,
++        Ok(GpuModel { m, x_of: None, query: false, away: vec![], pf_cpu_time: Duration::ZERO, rpc_early: Default::default(), guess: guess::Pace::from_env(), shelf: None, rpc_ahead: Default::default(), look_ahead: *RPC_AHEAD, keep_history: *RPC_HISTORY, own: Default::default(), blocks, card_cap, _expert_reg: expert_reg, _held: held, gpu, layers, output_norm, output_hc, output, ple_ring, qsa, ple_prev: [-1, -1], saved_ple_prev: [-1, -1], ple_undo: ([-1, -1], vec![]), bufs, x, worker, logits, amax, ids, slots, step_buf, ple_step, rope_buf, rope_offset: 0, hada, mrope: false, mrope_buf: gpu_mrope, pf_mrope: None, pf_mrope_buf: None, ctx, pos: 0, last_head: None, saved, saved_pos: 0, saved_ids: vec![], reply_base: vec![], reply_mark: 0, reply_kept: false, checkpoints: vec![], parked: vec![], owner: 0, saved_owner: 0, saved_cvec: false, #[cfg(feature = "cvec")] slot_cvec: false, #[cfg(feature = "cvec")] cvec: None, cache_ram: 0, ck_max: CK_DEFAULT, ck_step: CK_STEP, ck_next: 0, slot_used: vec![0; ns], use_tick: 1, cache, adapt_every, adapt_swaps, keep_decode_set, hits: 0, misses: 0, tokens: 0, mailbox_writes: Default::default(), mailbox_reads: Default::default(), pids, loops, dense_pf, host_exp, hc_defer: Default::default(), hc_pend: Default::default(), hc_cnt, cpu_time: Duration::ZERO, handoff_route_scratch: Default::default(), handoff_cpu_y: Default::default(), resumed: Default::default(), lora_applied: Default::default(), lora_down, lora_tmp, output_lora, output_lora_zero, output_lora_tmp, lora_host, lora_host_deltas: lora_host || std::env::var_os("STRATA_LORA_HOST").is_some(), drafts: (0, 0), split_time: Default::default(), k, nsnap, short, pf, pf_auto, pf_arena, prompt_cache_path: None, bt, mtp, dflash, ext_draft, ext_draft_pend: Vec::new(), drafts_off: None, mhc_ones, graph_tag: 0, ngram: None, first: range.start, next: None, rpc: Vec::new(), vram_margin,
+                       cur: 0, seqs, kv_cap: if grow { vec![kv0; ns] } else { vec![] }, kv0, kv_ready: steps.map_or(vec![], |n| vec![n; ns]), kv_first: steps.unwrap_or(0),
                        kv_win: if grow { vec![0; ns] } else { vec![] }, kv_drop: if grow { vec![0; ns] } else { vec![] },
-                       kv_window_on: std::env::var_os("STRATA_KV_WINDOW").is_some_and(|v| v != "0"), rows: vec![], row_keys: HashMap::new(), row_tokens: 0, cpu_frac: 0.5, cpu_unsampled: 0, kv_stage, stage_rows: 0, pf_total: 0, pf_nested: false, ahead: None, ahead_at: std::cell::Cell::new(None), ahead_log: None, pf_new: 0, pf_all_cpu: false, mid_wave: false, hand: Vec::new(), ledger,
-@@ -3062,7 +3066,9 @@ impl<'a> GpuModel<'a> {
-         if by != owner { return 0; }
-         if ids.starts_with(saved) { return saved.len(); }
-         let (kept, sys, sys_by) = if s == self.cur { (self.reply_kept, &self.sys, self.sys_owner) } else { (self.seqs[s].reply_kept, &self.seqs[s].sys, self.seqs[s].sys_owner) };
--        sys.as_ref().filter(|x| kept && sys_by == owner && saved.starts_with(&x.3) && ids.starts_with(&x.3)).map_or(0, |x| x.3.len())
-+        let stash = sys.as_ref().filter(|x| kept && sys_by == owner && saved.starts_with(&x.3) && ids.starts_with(&x.3)).map_or(0, |x| x.3.len());
-+        let marks = if s == self.cur { &self.branches } else { &self.seqs[s].branches };
-+        marks.iter().filter(|b| b.query && b.owner == owner && saved.starts_with(&b.ids) && ids.starts_with(&b.ids)).map(|b| b.ids.len()).fold(stash, usize::max)
+                       kv_window_on: std::env::var_os("STRATA_KV_WINDOW").is_some_and(|v| v != "0"), rows: vec![], row_keys: HashMap::new(), row_tokens: 0, cpu_frac: 0.5, cpu_unsampled: 0, kv_stage, stage_rows: 0, pf_total: 0, pf_nested: false, mid_wave: false, ahead: None, ahead_at: Default::default(), ahead_log: None, pf_new: 0, pf_all_cpu: false, pinned_host, hand: Vec::new(), stream: dense_stream, ledger, host_kv_bytes: kv_mapped_host, paged_kv_pinned_bytes, kvrt, ptables, kv_pl,
+@@ -5278,7 +5283,7 @@ impl<'a> GpuModel<'a> {
+         if self.rpc.is_empty() && !self.saved_ids.is_empty() && self.saved_pos == self.saved_ids.len() && self.saved_owner == self.owner && self.saved_cvec == self.cvec_enabled() {
+             let (ids, owner, cv) = (self.saved_ids.clone(), self.saved_owner, self.saved_cvec);
+             let parts = self.read_parts()?;
+-            self.set_sys(Checkpoint { ids, owner, sys: true, cvec: cv, parts, file: None, turn: false });
++            self.set_sys(Checkpoint { ids, owner, sys: true, cvec: cv, parts, file: None, turn: false, query: false });
+         }
+         self.save_state()?;
+         let t = self.tail();
+@@ -5373,14 +5378,16 @@ impl<'a> GpuModel<'a> {
+ 
+     /// Drop the oldest context checkpoint (the `sys` entry stays) and return the bytes it held.
+     fn take_oldest_checkpoint(&mut self) -> Option<usize> {
+-        let i = self.checkpoints.iter().position(|c| !c.sys)?;
++        // bun-engine: where the user's message ended goes last.
++        let i = self.checkpoints.iter().position(|c| !c.sys && !c.query).or_else(|| self.checkpoints.iter().position(|c| !c.sys))?;
+         Some(self.checkpoints.remove(i).bytes())
      }
  
-     /// bun-engine, `STRATA_KEEP_TURNS`: `keep_reply` for the reply `fed` that slot `s` has just written with plain steps.
-@@ -4686,7 +4692,7 @@ impl<'a> GpuModel<'a> {
+     /// `take_oldest_checkpoint` of slot `s`, whichever is current.
+     fn take_oldest_checkpoint_of(&mut self, s: usize) -> Option<usize> {
+         if s == self.cur { return self.take_oldest_checkpoint(); }
+-        let i = self.seqs[s].checkpoints.iter().position(|c| !c.sys)?;
++        let cks = &self.seqs[s].checkpoints;
++        let i = cks.iter().position(|c| !c.sys && !c.query).or_else(|| cks.iter().position(|c| !c.sys))?;
+         Some(self.seqs[s].checkpoints.remove(i).bytes())
+     }
+ 
+@@ -5440,8 +5447,10 @@ impl<'a> GpuModel<'a> {
+                 Err(e) => { crate::say!("checkpoint: {}: {e}; the prompt goes on without it", dir.display()); return Ok(()); }
+             }
+         }
++        // bun-engine: what the one it replaces was kept for holds for the new one, too.
++        let (turn, query) = self.checkpoints.iter().find(|c| !c.sys && c.ids == ids).map_or((false, false), |c| (c.turn, c.query));
+         self.checkpoints.retain(|c| c.sys || c.n() != n);
+-        self.insert_checkpoint(Checkpoint { ids: ids.to_vec(), owner: self.owner, sys: false, cvec: cv, parts, file, turn: false });
++        self.insert_checkpoint(Checkpoint { ids: ids.to_vec(), owner: self.owner, sys: false, cvec: cv, parts, file, turn, query });
+         let k = self.checkpoints.iter().filter(|c| !c.sys).count();
+         crate::detail!("checkpoint: slot {} at {n} ({} MiB in {ms:.1} ms, {k} of {}, {dropped} dropped)",
+             self.cur, bytes as f64 / 1048576.0, self.ck_max);
+@@ -5478,7 +5487,7 @@ impl<'a> GpuModel<'a> {
+             q.saved_cvec = cv;
+             p = q.next.as_deref_mut();
+         }
+-        self.set_sys(Checkpoint { ids: ids.to_vec(), owner: self.owner, sys: true, cvec: cv, parts, file: None, turn: false });
++        self.set_sys(Checkpoint { ids: ids.to_vec(), owner: self.owner, sys: true, cvec: cv, parts, file: None, turn: false, query: false });
+         // Also keep it among the parked states: the per-slot stash holds one system prompt, a caller that alternates
+         // two would otherwise read each from scratch.
+         if let Some(mut pk) = self.snapshot_saved(self.cache_ram)? {
+@@ -5597,7 +5606,7 @@ impl<'a> GpuModel<'a> {
      /// bun-engine: the host memory of all parked states; rows that two of them share count once.
      fn parked_bytes(&self) -> usize {
          let mut seen = Default::default();
 -        self.parked.iter().map(|p| p.bytes_beside(&mut seen)).sum()
-+        self.parked.iter().map(|p| p.bytes_beside(&mut seen)).sum::<usize>() + self.away.iter().map(|p| p.bytes() + p.ids.len() * 4).sum::<usize>()
++        self.parked.iter().map(|p| p.bytes_beside(&mut seen)).sum::<usize>() + self.away.iter().map(Checkpoint::bytes).sum::<usize>()
      }
  
-     fn trim_branches(&mut self) {
-@@ -4696,10 +4702,11 @@ impl<'a> GpuModel<'a> {
-         let most = if CKPT_DIR.is_some() { 32 } else { 8 };
-         while self.branches.len() > most || bytes > room && !self.branches.is_empty() {
-             // Preserve coverage of early and late edits even on very long prompts.
--            let i = (0..self.branches.len().saturating_sub(1)).min_by_key(|&i| {
-+            // Where the user's message ended stays: the next one may take the chat back there, however many calls lie between.
-+            let i = (0..self.branches.len().saturating_sub(1)).filter(|&i| !self.branches[i].query).min_by_key(|&i| {
-                 let left = if i == 0 { 0 } else { self.branches[i - 1].ids.len() };
-                 self.branches[i + 1].ids.len() - left
--            }).unwrap_or(0);
-+            }).or_else(|| self.branches.iter().position(|b| !b.query)).unwrap_or(0);
-             let p = self.branches.remove(i);
-             bytes -= p.bytes() + p.ids.len() * 4;
-         }
-@@ -4722,10 +4729,66 @@ impl<'a> GpuModel<'a> {
-         let bytes = n * 4 + if CKPT_DIR.is_some() { 0 } else { self.parts().flat_map(|q| q.slot_lens()).sum::<usize>() };
-         if bytes + self.parked_bytes() > self.cache_ram { return Ok(()); }
-         let old = self.branches.iter().filter(|b| b.turn).count();
--        if old >= TURNS && let Some(i) = self.branches.iter().position(|b| b.turn) { self.branches.remove(i); }
-+        if old >= TURNS && let Some(i) = self.branches.iter().position(|b| b.turn) {
-+            if self.branches[i].query { self.branches[i].turn = false; } else { self.branches.remove(i); }
+     /// bun-engine, `STRATA_KEEP_TURNS`: the saved state, from which a prompt starts, as a context checkpoint; of this
+@@ -5609,7 +5618,72 @@ impl<'a> GpuModel<'a> {
+         let bytes = if CKPT_DIR.is_some() { 4 * n } else { self.ck_bytes_at(n) };
+         if bytes + self.host_states_bytes() > self.cache_ram { return Ok(()); }
+         let turns = self.checkpoints.iter().filter(|c| c.turn).count();
+-        if turns >= TURNS && let Some(i) = self.checkpoints.iter().position(|c| c.turn) { self.checkpoints.remove(i); }
++        if turns >= TURNS && let Some(i) = self.checkpoints.iter().position(|c| c.turn) {
++            if self.checkpoints[i].query { self.checkpoints[i].turn = false; } else { self.checkpoints.remove(i); }
 +        }
-         self.push_branch(true)
-     }
- 
++        self.push_saved(true)
++    }
++
 +    /// bun-engine, `STRATA_READ_AHEAD`: the saved state, behind the user's message, stays as a checkpoint until the user's next one, in
 +    /// place of the one before. All thinking of the turn lies behind it.
 +    fn keep_query(&mut self) -> anyhow::Result<()> {
 +        let n = self.saved_ids.len();
-+        if !crate::ahead::asked() || self.cache_ram == 0 || n == 0 || self.saved_pos != n || self.windowed(self.cur) || !self.rpc.is_empty() { return Ok(()); }
-+        self.branches.retain(|b| !b.query || b.turn || b.ids.len() == n);
-+        for b in &mut self.branches { b.query = false; }
-+        if self.branches.last().is_none_or(|b| b.ids.len() != n) {
-+            let bytes = n * 4 + if CKPT_DIR.is_some() { 0 } else { self.parts().flat_map(|q| q.slot_lens()).sum::<usize>() };
-+            if bytes + self.parked_bytes() > self.cache_ram { return Ok(()); }
-+            self.push_branch(false)?;
++        if !crate::ahead::asked() || self.ck_max == 0 || self.cache_ram == 0 || n == 0 || self.saved_pos != n || self.windowed(self.cur)
++            || !self.rpc.is_empty() { return Ok(()); }
++        self.checkpoints.retain(|c| c.sys || !c.query || c.turn || c.n() == n);
++        for c in &mut self.checkpoints { c.query = false; }
++        if !self.checkpoints.iter().any(|c| !c.sys && c.n() == n) {
++            let bytes = if CKPT_DIR.is_some() { 4 * n } else { self.ck_bytes_at(n) };
++            if bytes + self.host_states_bytes() > self.cache_ram { return Ok(()); }
++            self.push_saved(false)?;
 +        }
-+        if let Some(b) = self.branches.last_mut().filter(|b| b.ids.len() == n) { b.query = true; }
++        if let Some(c) = self.checkpoints.iter_mut().find(|c| !c.sys && c.n() == n) { c.query = true; }
 +        Ok(())
 +    }
 +
 +    /// The checkpoint of `keep_query`, if this slot's chat is about to make room for the prompt `ids` of another one.
 +    fn query_leaves(&mut self, ids: &[u32]) -> Option<Checkpoint> {
-+        let i = self.branches.iter().position(|b| b.query && self.saved_ids.starts_with(&b.ids) && !ids.starts_with(&b.ids))?;
-+        Some(self.branches.remove(i))
++        let i = self.checkpoints.iter().position(|c| c.query && self.saved_ids.starts_with(&c.ids) && !ids.starts_with(&c.ids))?;
++        Some(self.checkpoints.remove(i))
 +    }
 +
 +    /// ... and once that chat is parked. It is of use only as long as the chat's rows are.
@@ -377,44 +406,58 @@ index 3271cfd..740c24c 100644
 +
 +    /// The longest state of `put_away` that `ids` goes on from and that is longer than `floor`: its place, that of its parked chat, tokens.
 +    fn away_state(&self, ids: &[u32], own: u64, cv: bool, floor: usize) -> Option<(usize, usize, usize)> {
-+        self.away.iter().enumerate().filter(|(_, q)| q.ids.len() > floor && q.owner == own && q.cvec == cv && ids.starts_with(&q.ids))
-+            .filter_map(|(k, q)| Some((k, self.parked.iter().position(|p| p.owner == own && p.cvec == cv && p.ids.starts_with(&q.ids) && self.parked_fits(p))?, q.ids.len())))
++        self.away.iter().enumerate().filter(|(_, q)| q.n() > floor && q.owner == own && q.cvec == cv && ids.starts_with(&q.ids))
++            .filter_map(|(k, q)| Some((k, self.parked.iter().position(|p| p.owner == own && p.cvec == cv && p.ids.starts_with(&q.ids) && self.parked_fits(p))?, q.n())))
 +            .max_by_key(|x| x.2)
 +    }
 +
 +    /// Take parked chat `i` back and go to its state `k` of `put_away`.
 +    fn unpark_query(&mut self, k: usize, i: usize) -> anyhow::Result<usize> {
 +        let q = self.away.remove(k);
++        let n = q.n();
 +        self.unpark(i)?;
-+        self.branches = vec![q];
-+        self.rewind_branch(0)
++        self.insert_checkpoint(q);
++        let at = self.checkpoints.iter().position(|c| c.query && c.n() == n).context("the state behind the user's message is gone")?;
++        self.restore_checkpoint(at)?;
++        Ok(n)
 +    }
 +
 +    /// A parked chat has come back into this slot: so does its state of `put_away`.
 +    fn query_returns(&mut self) {
 +        if let Some(k) = self.away.iter().position(|q| q.owner == self.saved_owner && q.cvec == self.saved_cvec && self.saved_ids.starts_with(&q.ids)) {
 +            let q = self.away.remove(k);
-+            self.branches = vec![q];
++            self.insert_checkpoint(q);
 +        }
 +    }
 +
-     /// The saved state as this slot's last checkpoint.
-     fn push_branch(&mut self, turn: bool) -> anyhow::Result<()> {
-         let mut parts = vec![];
-@@ -4740,7 +4803,7 @@ impl<'a> GpuModel<'a> {
-                 Err(e) => { crate::say!("checkpoint: {}: {e}; the prompt goes on without it", dir.display()); return Ok(()); }
++    /// The saved state as one of this slot's checkpoints.
++    fn push_saved(&mut self, turn: bool) -> anyhow::Result<()> {
+         while self.checkpoints.iter().filter(|c| !c.sys).count() >= self.ck_max && self.take_oldest_checkpoint().is_some() {}
+         let mut parts = self.read_parts()?;
+         let mut file = None;
+@@ -5620,7 +5694,7 @@ impl<'a> GpuModel<'a> {
              }
          }
--        self.branches.push(Checkpoint { state: Parked { ids: self.saved_ids.clone(), owner: self.saved_owner, parts, sys: false, cvec: self.saved_cvec }, file, turn });
-+        self.branches.push(Checkpoint { state: Parked { ids: self.saved_ids.clone(), owner: self.saved_owner, parts, sys: false, cvec: self.saved_cvec }, file, turn, query: false });
-         self.trim_branches();
+         let (ids, owner, cvec) = (self.saved_ids.clone(), self.saved_owner, self.saved_cvec);
+-        self.insert_checkpoint(Checkpoint { ids, owner, sys: false, cvec, parts, file, turn: true });
++        self.insert_checkpoint(Checkpoint { ids, owner, sys: false, cvec, parts, file, turn, query: false });
          Ok(())
      }
+     /// `STRATA_CKPT`: the slot, other than the current one, that holds the longest state of `own` which `ids` continues and
+@@ -6267,7 +6341,7 @@ impl<'a> GpuModel<'a> {
+         self.checkpoints.retain(|c| !c.sys);
+         if let Some(st) = states.next().filter(|st| st.ids.len() < n && self.saved_ids.starts_with(&st.ids) && st.parts.len() == self.parts().count()) {
+             self.set_sys(Checkpoint { ids: st.ids.clone(), owner, sys: true, cvec: st.cvec, parts: st.parts.iter()
+-                .map(|c| CheckpointPart { data: c.slot.clone(), pos: st.ids.len(), ple_prev: c.ple_prev }).collect(), file: None, turn: false });
++                .map(|c| CheckpointPart { data: c.slot.clone(), pos: st.ids.len(), ple_prev: c.ple_prev }).collect(), file: None, turn: false, query: false });
+         }
+         Ok(n)
+     }
 diff --git a/src/gpu_model/prefill.rs b/src/gpu_model/prefill.rs
-index b94b02b..f4e19c3 100644
+index ee84c5f..247af7e 100644
 --- a/src/gpu_model/prefill.rs
 +++ b/src/gpu_model/prefill.rs
-@@ -783,7 +783,8 @@ impl GpuModel<'_> {
+@@ -841,7 +841,8 @@ impl GpuModel<'_> {
          -> anyhow::Result<(Vec<f32>, usize)> {
          let r = self.prefill_cached_body(tokens, sys, keep, between);
          (self.pf_total, self.pf_new) = (0, 0);
@@ -424,8 +467,8 @@ index b94b02b..f4e19c3 100644
              self.keep_read(tokens, keep)?;
              if self.pf_end()? { self.adapt_experts()?; }
          } else if r.is_err() { let _ = self.pf_end(); }
-@@ -795,10 +796,10 @@ impl GpuModel<'_> {
-     pub fn may_stop(&self) -> bool { !self.mid_wave && self.rpc.is_empty() }
+@@ -854,10 +855,10 @@ impl GpuModel<'_> {
+     pub fn may_stop(&self) -> bool { !self.mid_wave && self.rpc.is_empty() && self.stream.is_none() }
  
      /// bun-engine, `STRATA_DROP_GONE`: what was read of `tokens` before the client left becomes the saved state, from which the next try goes on.
 +    /// `STRATA_READ_AHEAD`: the same when a request ends the reading ahead.
@@ -436,14 +479,16 @@ index b94b02b..f4e19c3 100644
          if n == 0 || n > keep || self.windowed(self.cur) { return Ok(()); }
          self.save_state()?;
          (self.saved_ids, self.saved_owner, self.saved_cvec) = (tokens[..n].to_vec(), self.owner, self.cvec_enabled());
-@@ -809,13 +810,13 @@ impl GpuModel<'_> {
+@@ -868,7 +869,7 @@ impl GpuModel<'_> {
      /// bun-engine: `prefill_cached` for a short prompt in slot `slot` while a longer one of another slot is being read,
      /// from its `between`: with the buffer that one has, which stays as it is, as do the experts' places.
      pub fn prefill_nested(&mut self, slot: usize, owner: u64, tokens: &[u32], sys: usize, keep: usize) -> anyhow::Result<(Vec<f32>, usize)> {
 -        let (cur, own, new, all_cpu) = (self.cur, self.owner, self.pf_new, self.pf_all_cpu);
 +        let (cur, own, new, all_cpu, query) = (self.cur, self.owner, self.pf_new, self.pf_all_cpu, std::mem::take(&mut self.query));
+         // The interrupted prompt's next context checkpoint; the nested one counts its own.
+         let ck = self.ck_next;
          self.use_slot(slot);
-         self.owner = owner;
+@@ -876,7 +877,7 @@ impl GpuModel<'_> {
          self.pf_nested = true;
          let r = self.prefill_cached_body(tokens, sys, keep, &mut |_| Ok(()));
          self.pf_nested = false;
@@ -451,64 +496,73 @@ index b94b02b..f4e19c3 100644
 +        (self.pf_new, self.pf_all_cpu, self.query) = (new, all_cpu, query);
          self.use_slot(cur);
          self.owner = own;
-         r
-@@ -877,6 +878,7 @@ impl GpuModel<'_> {
+         self.ck_next = ck;
+@@ -930,6 +931,7 @@ impl GpuModel<'_> {
                  crate::say!("warning: could not save prompt cache: {e:#}");
              }
          }
 +        if std::mem::take(&mut self.query) && self.saved_ids.len() == keep { self.keep_query()?; }
-         let logits = self.prefill_with(&tokens[keep..], between)?;
+         let logits = self.prefill_with_ckpt(&tokens[keep..], Some(tokens), between)?;
          let resting = !self.pf_nested && self.pf_end().unwrap_or_else(|e| { crate::say!("prefill buffer: {e:#}; the reply runs with the buffer it has"); false });
          if resting { if let Err(e) = self.adapt_experts() { crate::say!("prefill buffer: {e:#}; the experts stay where they are"); } }
-@@ -915,12 +917,18 @@ impl GpuModel<'_> {
-             && tokens[..keep].starts_with(&b.ids));
-         let here = branch.map_or(floor, |i| self.branches[i].ids.len());
-         let far = self.other_slot(&tokens[..keep], own, cv, here + super::share_min() - 1);
-+        // bun-engine, `STRATA_READ_AHEAD`: the chat that was here takes the state behind its user's message with it, and one that comes back
-+        // without its thinking goes on from there.
+@@ -974,17 +976,24 @@ impl GpuModel<'_> {
+             .filter(|&(_, n)| n > local);
+         // bun-engine: `STRATA_CKPT`: another slot of the same key may know more of this prompt than this one does.
+         let far = self.other_slot(&tokens[..keep], own, cv, best.map_or(local, |(_, n)| n) + self.ck_step.min(512) - 1);
++        // bun-engine, `STRATA_READ_AHEAD`: the chat that was here takes the state behind its user's message with it, and one that
++        // comes back without its thinking goes on from there.
 +        let leaves = self.query_leaves(&tokens[..keep]);
-+        let away = self.away_state(&tokens[..keep], own, cv, far.map_or(here, |(.., n)| n));
++        let away = self.away_state(&tokens[..keep], own, cv, far.map_or(best.map_or(local, |(_, n)| n), |(.., n)| n));
          let mut copied = false;
--        if let Some((s, b, n)) = far {
-+        if let Some((s, b, n)) = far.filter(|_| away.is_none()) {
-             copied = self.copy_slot(s, b)?;
+-        if let Some((s, c, n)) = far {
++        if let Some((s, c, n)) = far.filter(|_| away.is_none()) {
+             copied = self.copy_slot(s, c)?;
              crate::detail!("cache_begin: {n} tokens of slot {s} {}", if copied { "copied" } else { "do not fit into cache_ram" });
          }
 -        let reused = if let Some((.., n)) = far.filter(|_| copied) {
 +        let reused = if let Some((k, i, _)) = away {
 +            self.unpark_query(k, i)?
 +        } else if let Some((.., n)) = far.filter(|_| copied) {
-             self.sys = None;
              n
-         } else if let Some(i) = branch {
-@@ -929,6 +937,7 @@ impl GpuModel<'_> {
+         } else if let Some((i, n)) = best {
              let copy = self.parked[i].sys.then(|| self.parked[i].clone());
              self.unpark(i)?;
              if let Some(c) = copy { self.insert_parked(c); }
 +            self.query_returns();
              n
-         } else if extends {
+         } else if extends && hit >= stashed && hit >= ckn {
              self.restore_state()?;
-@@ -944,12 +953,13 @@ impl GpuModel<'_> {
+@@ -1012,6 +1021,7 @@ impl GpuModel<'_> {
              self.reset()?;
              0
          };
 +        self.put_away(leaves);
-         self.branches.retain(|b| b.ids.len() <= reused && b.owner == own && b.cvec == cv);
          self.reply_kept = false;
-         if reused > 0 && self.saved_ids.len() == reused { self.keep_turn()?; }
-         // The stash stays valid while its KV entries do: this prompt rewrites them only past `reused`. A parked state
-         // brings its own KV, which may have been computed in other chunks.
--        if best.is_some() || stashed == 0 && self.sys.as_ref().is_some_and(|s| reused < s.3.len()) { self.sys = None; }
-+        if best.is_some() || away.is_some() || stashed == 0 && self.sys.as_ref().is_some_and(|s| reused < s.3.len()) { self.sys = None; }
-         crate::detail!("cache_begin: reused {reused} of keep {keep}");
-         Ok(reused)
+         // The checkpoints (the stash among them) stay valid while their K/V entries do: this prompt rewrites them
+         // only past `reused`. A parked state brings its own K/V, which may have been computed in other chunks
+@@ -2644,7 +2654,7 @@ mod tests {
+         gm.ck_max = 0;
+         // Slot 1: a checkpoint after 40 of these tokens. Slot 2: a saved state after 60 that `ids` extend.
+         gm.use_slot(1);
+-        gm.checkpoints.push(super::super::Checkpoint { ids: ids[..40].to_vec(), owner: 7, sys: false, cvec: false, parts: vec![], file: None, turn: false });
++        gm.checkpoints.push(super::super::Checkpoint { ids: ids[..40].to_vec(), owner: 7, sys: false, cvec: false, parts: vec![], file: None, turn: false, query: false });
+         gm.use_slot(2);
+         (gm.saved_ids, gm.saved_owner) = (ids[..60].to_vec(), 7);
+         gm.use_slot(0);
+@@ -2665,7 +2675,7 @@ mod tests {
+     fn fake_checkpoint(ids: &[u32], n: usize, data: usize) -> super::super::Checkpoint {
+         super::super::Checkpoint {
+             ids: ids[..n].to_vec(), owner: 0, sys: false, cvec: false,
+-            parts: vec![super::super::CheckpointPart { data: vec![vec![0u8; data]], pos: n, ple_prev: [-1, -1] }], file: None, turn: false,
++            parts: vec![super::super::CheckpointPart { data: vec![vec![0u8; data]], pos: n, ple_prev: [-1, -1] }], file: None, turn: false, query: false,
+         }
      }
+ 
 diff --git a/src/lib.rs b/src/lib.rs
-index 11eadc9..94e94a3 100644
+index d5dac52..7e1b2c6 100644
 --- a/src/lib.rs
 +++ b/src/lib.rs
-@@ -40,6 +40,7 @@ pub mod run_ahead;
+@@ -42,6 +42,7 @@ pub mod run_ahead;
  pub mod replies;
  pub mod shelf;
  pub mod gone;
@@ -517,7 +571,7 @@ index 11eadc9..94e94a3 100644
  pub mod chat;
  pub mod vision;
 diff --git a/src/main.rs b/src/main.rs
-index b43af4a..283ff81 100644
+index 6a2ebb7..93dd766 100644
 --- a/src/main.rs
 +++ b/src/main.rs
 @@ -1,7 +1,7 @@
@@ -529,7 +583,7 @@ index b43af4a..283ff81 100644
  use rusting_strata::calibrate::{self, KnobSpec, Knobs, Measurement, Objective, SearchConfig, Workload};
  use std::cell::RefCell;
  use std::process::{Command, Stdio};
-@@ -6210,7 +6210,8 @@ fn finish_openai_text(
+@@ -6606,7 +6606,8 @@ fn finish_openai_text(
  fn answer(s: &str) -> String { s.rsplit_once("</think>").map_or(s, |x| x.1).trim().to_string() }
  
  /// A model `serve` has loaded.
@@ -539,7 +593,7 @@ index b43af4a..283ff81 100644
  
  /// A model of `serve --router`, its file found (`resolve_model`).
  struct Routed { alias: String, path: PathBuf, engine: Engine, ctx_given: bool, device_given: bool, forced: Vec<String> }
-@@ -6241,6 +6242,32 @@ impl ModelTarget {
+@@ -6637,6 +6638,36 @@ impl ModelTarget {
      }
  }
  
@@ -553,7 +607,11 @@ index b43af4a..283ff81 100644
 +        let left = |a: &ahead::Ahead| a.keep - g.known_prefix(&a.ids[..a.keep], a.owner);
 +        let Some(i) = (0..plans.0.len()).filter(|&i| left(&plans.0[i]) >= ahead::least() && plans.0[i].ids.len() < g.ctx()).max_by_key(|&i| left(&plans.0[i])) else { plans.0.clear(); return };
 +        let a = plans.0.swap_remove(i);
-+        if let Some(sl) = (0..used.len()).max_by_key(|&s| (g.slot_prefix(s, &a.ids[..a.keep], a.owner), std::cmp::Reverse(used[s]))) { g.use_slot(sl); }
++        #[cfg(feature = "cvec")]
++        let cv = a.cvec;
++        #[cfg(not(feature = "cvec"))]
++        let cv = false;
++        if let Some(sl) = (0..used.len()).max_by_key(|&s| (g.slot_match(s, &a.ids, a.keep, a.owner, cv), std::cmp::Reverse(used[s]))) { g.use_slot(sl); }
 +        let t = Instant::now();
 +        (g.owner, g.query) = (a.owner, false);
 +        #[cfg(feature = "cvec")]
@@ -572,7 +630,7 @@ index b43af4a..283ff81 100644
  /// What `serve` keeps across model loads.
  struct Serving {
      /// Complete requests, with their key's place when `--max-per-key` counts it (freed once answered).
-@@ -6330,6 +6357,12 @@ impl Serving {
+@@ -6726,6 +6757,12 @@ impl Serving {
              let (c, q, i, hold) = match parked.map_or_else(|| rx.recv_timeout(Duration::from_millis(200)), Ok) {
                  Ok(x) => x,
                  Err(std::sync::mpsc::RecvTimeoutError::Timeout) if self.stopped() => { say!("stopped"); return Next::Stop }
@@ -585,7 +643,7 @@ index b43af4a..283ff81 100644
                  Err(std::sync::mpsc::RecvTimeoutError::Timeout) if l.is_some() && self.idle.lock().unwrap().is_some_and(|d| last.elapsed() >= d) => return Next::Idle,
                  Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
                  Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return Next::Stop,
-@@ -6346,6 +6379,7 @@ impl Serving {
+@@ -6742,6 +6779,7 @@ impl Serving {
              let res = handle(c, q, l.as_deref_mut(), e, self, i, &mut next);
              self.waiting.fetch_sub(1, Relaxed);
              if chat { last = Instant::now(); }
@@ -593,7 +651,7 @@ index b43af4a..283ff81 100644
              if let Err(e) = res { say!("request {i}: {e:#}"); serve::exit_if_gpu_dead(&e); }
              if let Some(action) = next { return match action { Action::Load(p, w) => Next::Load(p, w), Action::Unload(w) => Next::Unload(w) }; }
          }
-@@ -6430,7 +6464,7 @@ fn gguf_file(p: &Path) -> anyhow::Result<()> {
+@@ -6826,7 +6864,7 @@ fn gguf_file(p: &Path) -> anyhow::Result<()> {
  enum Job {
      /// `prefill_cached` in a free slot; answers the logits, the tokens reused, the slot and when the prefill began.
      /// `gone` is set when the client leaves while the chat waits for a slot; the chat is then dropped.
@@ -602,7 +660,7 @@ index b43af4a..283ff81 100644
      /// `prefill_image_with` in a free slot, answered as `Chat`.
      Image { p: vision::Prompt, embs: Vec<Vec<Vec<f32>>>, hashes: Vec<u64>, sys: usize, keep: usize, owner: u64, #[cfg(feature = "cvec")] cvec: bool, came: Instant, gone: std::sync::Arc<std::sync::atomic::AtomicBool>, back: std::sync::mpsc::Sender<anyhow::Result<(Vec<f32>, usize, usize, Instant)>> },
      /// One decode step in a slot the request holds; answers the greedy next token and the logits if `logits`.
-@@ -6439,6 +6473,8 @@ enum Job {
+@@ -6835,6 +6873,8 @@ enum Job {
      Step { slot: usize, token: u32, logits: bool, draft: Option<(Box<Sampler>, usize)>, back: std::sync::mpsc::Sender<anyhow::Result<Stepped>> },
      /// bun-engine, `STRATA_KEEP_TURNS`: the reply that a slot has just written, for its next turn (`GpuModel::keep_slot_reply`).
      Keep { slot: usize, fed: Vec<u32>, drop: usize },
@@ -611,7 +669,7 @@ index b43af4a..283ff81 100644
      /// The request is done with its slot.
      Done(usize),
      /// `POST /slots/{id}` (`slot_action`), refused while a request holds the slot.
-@@ -6475,13 +6511,14 @@ fn slot_action(g: &mut GpuModel, id: usize, action: &str, file: Option<(String,
+@@ -6871,13 +6911,14 @@ fn slot_action(g: &mut GpuModel, id: usize, action: &str, file: Option<(String,
  /// A request's handle on the model under `--parallel`; dropping it frees the slot.
  /// `conn` is the request's connection, watched while the chat waits for a slot; `started` is when the model took
  /// the chat, after that wait.
@@ -628,7 +686,7 @@ index b43af4a..283ff81 100644
      }
      fn chat_image(&mut self, p: &vision::Prompt, embs: &[Vec<Vec<f32>>], hashes: &[u64], sys: usize, keep: usize) -> anyhow::Result<(Vec<f32>, usize)> {
          let (p, embs, hashes) = (p.clone(), embs.to_vec(), hashes.to_vec());
-@@ -6572,6 +6609,8 @@ struct Sched {
+@@ -6968,6 +7009,8 @@ struct Sched {
      landed: Option<Instant>,
      half: Duration,
      hold: Duration,
@@ -637,7 +695,7 @@ index b43af4a..283ff81 100644
  }
  
  impl Sched {
-@@ -6617,6 +6656,7 @@ impl Sched {
+@@ -7013,6 +7056,7 @@ impl Sched {
                  Job::Step { slot, token, logits, draft, back } => { self.since.get_or_insert_with(Instant::now); self.steps.push((slot, token, logits, draft, back)); }
                  j @ (Job::Slot { .. } | Job::Vram { .. }) => self.slot_jobs.push(j),
                  Job::Keep { slot, fed, drop } => self.keeps.push((slot, fed, drop)),
@@ -645,7 +703,7 @@ index b43af4a..283ff81 100644
                  c => self.chats.push_back(c),
              }
          }
-@@ -6825,7 +6865,7 @@ impl Serving {
+@@ -7225,7 +7269,7 @@ impl Serving {
      /// up to `TMAX` slots share a forward.
      fn serve_slots(&self, l: &mut Loaded, e: &Engine) -> Next {
          use std::sync::mpsc::{TryRecvError, channel};
@@ -654,7 +712,7 @@ index b43af4a..283ff81 100644
          let Runner::Gpu(g) = r else { unreachable!() };
          let (tx, jobs) = channel::<Job>();
          let (next, live) = (std::sync::Mutex::new(None), std::sync::atomic::AtomicUsize::new(0));
-@@ -6856,12 +6896,14 @@ impl Serving {
+@@ -7256,12 +7300,14 @@ impl Serving {
                              let (tx, tok, tpl, jinja, name, target, next, live, last) = (tx.clone(), &**tok, *tpl, *jinja, name.clone(), target.clone(), &next, &live, &last);
                              sc.spawn(move || {
                                  let chat = self.wants_model(&q);
@@ -671,7 +729,7 @@ index b43af4a..283ff81 100644
                                  self.waiting.fetch_sub(1, Relaxed);
                                  if let Err(e) = res { say!("request {i}: {e:#}"); serve::exit_if_gpu_dead(&e); }
                                  if let Some(action) = nx { queue_action(next, action); }
-@@ -6935,6 +6977,13 @@ impl Serving {
+@@ -7337,6 +7383,13 @@ impl Serving {
                      adm.push((sl, s.chats.remove(j).unwrap()));
                  }
                  for (sl, _) in &adm { s.held[*sl] = false; }
@@ -685,7 +743,7 @@ index b43af4a..283ff81 100644
                  if !adm.is_empty() {
                      s.land(g, usize::MAX);
                      {
-@@ -6996,9 +7045,9 @@ impl Serving {
+@@ -7398,9 +7451,9 @@ impl Serving {
                              }
                          } else {
                              match &adm[0] {
@@ -697,7 +755,7 @@ index b43af4a..283ff81 100644
                                      #[cfg(feature = "cvec")]
                                      let r = g.set_slot_cvec(*sl, *cvec).and_then(|()| g.prefill_cached_with(ids, *sys, *keep, &mut between));
                                      #[cfg(not(feature = "cvec"))]
-@@ -7303,7 +7352,7 @@ fn serve_model(target: &ModelTarget, mut engine: Engine, s: &Serving, w: &mut Op
+@@ -7726,7 +7779,7 @@ fn serve_model(target: &ModelTarget, mut engine: Engine, s: &Serving, w: &mut Op
          st.own = matches!(r, Runner::Own(_));
          gpu_stats(&r, &mut st);
      }
@@ -706,7 +764,7 @@ index b43af4a..283ff81 100644
      // The Raon GGUF's steering levels, with the default RaonConfig uses when it names none (src/raon/mod.rs:115).
      let raon_names: Option<Vec<String>> = (arch == rusting_strata::raon::ARCH && g.meta.contains_key("raon1.reasoning_effort.alpha")).then(|| {
          g.meta.get("raon1.reasoning_effort.names")
-@@ -8205,6 +8254,10 @@ fn handle(mut w: TcpStream, q: anyhow::Result<serve::Request>, l: Option<&mut Lo
+@@ -8639,6 +8692,10 @@ fn handle(mut w: TcpStream, q: anyhow::Result<serve::Request>, l: Option<&mut Lo
              let mut streamed = Vec::new();  // the tool-call arguments a stream has sent
              // A prompt that ends in an open think block makes the reply start with reasoning, up to `</think>`.
              let think_open = prompt.trim_end().ends_with("<think>");
@@ -717,7 +775,7 @@ index b43af4a..283ff81 100644
              let call_start = |text: &str| {
                  if tpl == Template::MiniCpm5 && (think_open || text.trim_start().starts_with("<think>")) {
                      text.find("</think>").map(|end| end + "</think>".len())
-@@ -8219,6 +8272,7 @@ fn handle(mut w: TcpStream, q: anyhow::Result<serve::Request>, l: Option<&mut Lo
+@@ -8653,6 +8710,7 @@ fn handle(mut w: TcpStream, q: anyhow::Result<serve::Request>, l: Option<&mut Lo
              if think_open && let (Some(c), Some(close)) = (smp.limit.as_mut(), tok.token_id("</think>")) { c.after_think(close); }
              // bun-engine: this chat with the reply `m` at its end, as the next prompt has it.
              let with_reply = |m: Msg| tpl.prompt(jinja, &[&req.messages[..], &[m]].concat(), &req.tools, think, preserve, false).ok();
@@ -725,7 +783,7 @@ index b43af4a..283ff81 100644
              let mut think = Think::new(think_open);
              let mut blocks = AnthStream::new(think_open);  // a Messages API stream's content blocks
              let sys_ids = tok.encode(&system)?;
-@@ -8430,6 +8484,25 @@ fn handle(mut w: TcpStream, q: anyhow::Result<serve::Request>, l: Option<&mut Lo
+@@ -8864,6 +8922,25 @@ fn handle(mut w: TcpStream, q: anyhow::Result<serve::Request>, l: Option<&mut Lo
                      }
                  }
              }
@@ -751,7 +809,7 @@ index b43af4a..283ff81 100644
              let wrote = out.len() + guard.as_ref().map_or(0, |g| g.lost);
              last.completion_tokens = wrote;
              last.finish = if called { "tool_calls" } else if stop { "stop" } else { "length" }.into();
-@@ -10834,7 +10907,7 @@ mod loop_guard_tests {
+@@ -11557,7 +11634,7 @@ mod loop_guard_tests {
                  let _ = back.send(Ok(Stepped { next, logits: logits(next), drafts: None, smp: None }));
              } }
          });

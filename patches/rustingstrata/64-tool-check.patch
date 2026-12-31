@@ -5,13 +5,14 @@ from the request's tools (the XML calls of Qwen3.6 and Qwen4) up to `</function>
 and no parameter is forced. A request with its own grammar or response_format keeps that one. Such requests are written without drafting,
 because every token is picked from the logits. Off without the switch; set by "rusting run --tool-check".
 Checked: unit test in src/grammar.rs on made-up tokens, and the engine compiles. Not run with a model, neither a tiny nor a real one, on no card.
-For RustingStrata 1.9.1 by Vasyl Trefilov (RustingStrata License 1.0: LICENSE-RustingStrata, next to this patch; the patch is under the same
+Ported to 1.9.3: what is said above about checks was done with 1.9.1; on 1.9.3 it was only compiled (cargo check), not tested.
+For RustingStrata 1.9.3 by Vasyl Trefilov (RustingStrata License 1.0: LICENSE-RustingStrata, next to this patch; the patch is under the same
 licence).
 
 bun-engine: edits made in third_party/rustingstrata, saved by scripts/engines.py.
 
 diff --git a/src/grammar.rs b/src/grammar.rs
-index 77f933ef711f579dea5dbf8cbf44326a09c2bc7c..fdbb8e2f70612576bc0bf47d33ecff1f6632832d 100644
+index 77f933e..fdbb8e2 100644
 --- a/src/grammar.rs
 +++ b/src/grammar.rs
 @@ -761,6 +761,10 @@ pub struct Constraint {
@@ -136,7 +137,7 @@ index 77f933ef711f579dea5dbf8cbf44326a09c2bc7c..fdbb8e2f70612576bc0bf47d33ecff1f
          assert!(c.allows(1) && !c.allows(5));
          c.accept(1);
 diff --git a/src/lib.rs b/src/lib.rs
-index d6e33a0a5fc5fae6b85f704f73d61d5aff3d2d9e..96a30e803cd785c0d210fc84456c76b5065ff8cb 100644
+index 2b0fccb..32c95dd 100644
 --- a/src/lib.rs
 +++ b/src/lib.rs
 @@ -19,6 +19,7 @@ pub mod weights;
@@ -148,10 +149,10 @@ index d6e33a0a5fc5fae6b85f704f73d61d5aff3d2d9e..96a30e803cd785c0d210fc84456c76b5
  pub mod trim_loops;
  pub mod model;
 diff --git a/src/main.rs b/src/main.rs
-index cae4b437502aaab2456e5456687f50f6a9bb0a76..b58fcb7ca31d7aebae4b32062c8c11442dee8eec 100644
+index 38ce2c8..31f6113 100644
 --- a/src/main.rs
 +++ b/src/main.rs
-@@ -8286,6 +8286,15 @@ fn handle(mut w: TcpStream, q: anyhow::Result<serve::Request>, l: Option<&mut Lo
+@@ -8724,6 +8724,15 @@ fn handle(mut w: TcpStream, q: anyhow::Result<serve::Request>, l: Option<&mut Lo
                      }
                  }
              }
@@ -169,7 +170,7 @@ index cae4b437502aaab2456e5456687f50f6a9bb0a76..b58fcb7ca31d7aebae4b32062c8c1144
              let id = format!("chatcmpl-{i}");
 diff --git a/src/tool_check.rs b/src/tool_check.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..e0c7e50cad2a636bd649291b5f06e32cb9ab5a91
+index 0000000..e0c7e50
 --- /dev/null
 +++ b/src/tool_check.rs
 @@ -0,0 +1,35 @@

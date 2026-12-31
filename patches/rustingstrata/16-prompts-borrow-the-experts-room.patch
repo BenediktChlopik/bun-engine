@@ -1,18 +1,18 @@
 bun-engine: STRATA_PF_LEND=1 with --chunk dynamic: while a prompt is read, its buffer and the copy of one layer's window lie in the video
-memory of the experts, which come back afterwards. "--chunk dynamic" exists in 1.9.1, but keeps so much room beside it that 388 MB are left
-for the experts at 256K on 6 GB. Now that room is counted (2277 MB of experts, simulated), and --parallel may use it too. The copy of the
-window (272 MB for good before) is only as long as the chat. STRATA_PF_PARK_MB=0: experts that make room are read again from the model file
-instead of being copied to RAM first (up to a quarter of the RAM before). Pieces of 2048 instead of 512 tokens load the experts from RAM a
-quarter as often. "rusting run" sets both and STRATA_CHUNK_MAX=2048 for a long window on a card of 8 GB or less. Off unless asked. The other
-way is patches 03 and 10 with a fixed --chunk; with --chunk dynamic those two do nothing. After an idea of Strata (prompts borrow expert
-slots), code ours. Ours, for RustingStrata 1.9.1 by Vasyl Trefilov (RustingStrata License 1.0: LICENSE-RustingStrata, next to this patch;
-the patch is under the same licence). Never run on a card.
+memory of the experts, which come back afterwards. "--chunk dynamic" is upstream's, but it keeps so much room beside it that with 1.9.1 388 MB were
+left for the experts at 256K on 6 GB. Now that room is counted (2277 MB of experts with 1.9.1, simulated), and --parallel may use it too. The copy of
+the window (272 MB for good before) is only as long as the chat. STRATA_PF_PARK_MB=0: experts that make room are read again from the model file
+instead of being copied to RAM first (up to a quarter of the RAM before). Pieces of 2048 instead of 512 tokens load the experts from RAM a quarter as
+often. "rusting run" sets both and STRATA_CHUNK_MAX=2048 for a long window on a card of 8 GB or less. Off unless asked. The other way is patches 03
+and 10 with a fixed --chunk; with --chunk dynamic those two do nothing. After an idea of Strata (prompts borrow expert slots), code ours. Ours, for
+RustingStrata 1.9.3 by Vasyl Trefilov (RustingStrata License 1.0: LICENSE-RustingStrata, next to this patch; the patch is under the same licence).
+Never run on a card.
 
 diff --git a/src/expert_cache.rs b/src/expert_cache.rs
-index 5c2718e4..81c9bf79 100644
+index f32add3..e8fcbcd 100644
 --- a/src/expert_cache.rs
 +++ b/src/expert_cache.rs
-@@ -168,6 +168,8 @@ pub struct ExpertCache {
+@@ -324,6 +324,8 @@ pub struct ExpertCache {
      layers: Vec<Option<LayerExperts>>,
      n_expert: usize,
      evict: Option<Evicted>,
@@ -21,16 +21,16 @@ index 5c2718e4..81c9bf79 100644
      /// Decayed routing counts, [layer * n_expert + expert]: they forget in a few hundred tokens, for `adapt`.
      counts: Vec<f32>,
      /// The same counts with a memory of some ten thousand tokens: the saved profile and the initial placement. A
-@@ -377,7 +379,7 @@ impl ExpertCache {
-             });
-         }
+@@ -592,7 +594,7 @@ impl ExpertCache {
          let prompt = vec![0.0; counts.len()];
+         let mapped_ranges = std::mem::take(&mut mapped_guard.ranges);
+         drop(mapped_guard);
 -        let mut cache = ExpertCache { pools, specs: pool_specs, margin, full: (0, 0), layers: out, n_expert: n, evict: None, counts, long, prompt, steady, profile, recorded: false, swaps: 0, mapped,
 +        let mut cache = ExpertCache { pools, specs: pool_specs, margin, full: (0, 0), layers: out, n_expert: n, evict: None, drop_ok: false, counts, long, prompt, steady, profile, recorded: false, swaps: 0, mapped,
-             arena: arena.is_some() && !mapped, lend: None,
-             defer: std::env::var_os("STRATA_SWAP_DEFER").is_some_and(|v| v == "1"), pend: Vec::new(), up: Vec::new() };
+             mapped_ranges, arena: arena.is_some() && !mapped, addressing, poisoned: false, weight_htod_bytes: 0, metadata_htod_bytes, dtod_bytes: 0, last_resize: ResizeTelemetry::default(), in_place: false, lend: None, defer: std::env::var_os("STRATA_SWAP_DEFER").is_some_and(|v| v == "1"), pend: Vec::new(), up: Vec::new() };
          if mapped { return Ok(cache); }
-@@ -506,6 +508,10 @@ impl ExpertCache {
+         cache.fill(m, gpu, true)?;
+@@ -817,6 +819,10 @@ impl ExpertCache {
          }
      }
  
@@ -41,10 +41,10 @@ index 5c2718e4..81c9bf79 100644
      /// Reserve the host RAM buffer for evicted experts without registering it with the GPU yet.
      /// Loaders that have later fallible steps call this first and `pin_evicted` only after all
      /// fallible load steps succeed, so error exits cannot drop a pinned buffer before unpinning.
-@@ -679,9 +685,9 @@ impl ExpertCache {
-     }
- 
+@@ -1025,9 +1031,9 @@ impl ExpertCache {
+     /// need no copy: `restore_slot` reads them from there.
      fn evict_put(&mut self, gpu: &dyn Backend, p: usize, il: usize, e: usize, slot: usize) -> anyhow::Result<bool> {
+         if self.in_place && self.evict.is_none() { return Ok(true); }
 -        let Some(ev) = self.evict.as_mut() else { return Ok(false) };
 +        let Some(ev) = self.evict.as_mut() else { return Ok(self.drop_ok) };
          let stride = self.pools[p].slot_bytes;
@@ -53,35 +53,35 @@ index 5c2718e4..81c9bf79 100644
          if let Err(e) = gpu.dtoh_async(&self.pools[p].buf, slot * stride, &mut ev.buf[off..off + stride]) {
              ev.give(off, stride);
              return Err(e);
-@@ -1491,7 +1497,7 @@ pub(crate) mod tests {
+@@ -2264,7 +2270,7 @@ pub(crate) mod tests {
              at += (k * stride) as u64;
          }
          let nl = m.cfg.n_layer;
 -        ExpertCache { pools, specs: vec![], margin: 0, full: (0, 0), layers: ls, n_expert: n, evict: None,
 +        ExpertCache { pools, specs: vec![], margin: 0, full: (0, 0), layers: ls, n_expert: n, evict: None, drop_ok: false,
              counts: vec![0.0; nl * n], long: vec![0.0; nl * n], prompt: vec![0.0; nl * n], steady: 1.0, profile: None,
-             recorded: false, swaps: 0, mapped: false, arena: true, lend: None, defer: false, pend: vec![], up: vec![] }
-     }
-@@ -1631,7 +1637,7 @@ pub(crate) mod tests {
+             recorded: false, swaps: 0, mapped: false, mapped_ranges: vec![], arena: true, addressing: ExpertAddressing::Contiguous, poisoned: false,
+             weight_htod_bytes: 0, metadata_htod_bytes: 0, dtod_bytes: 0, last_resize: ResizeTelemetry::default(), in_place: false, lend: None, defer: false, pend: vec![], up: vec![] }
+@@ -2480,7 +2486,7 @@ pub(crate) mod tests {
              table_dev: Buf::new(0, 4 * n, ()),
              host: None,
          })).collect();
 -        let mut c = ExpertCache { pools: vec![pool], specs: vec![(128, layers * n)], margin: 0, full: (layers * n * 128, layers * n), layers: ls, n_expert: n, evict: None, counts: vec![0.0; layers * n],
 +        let mut c = ExpertCache { pools: vec![pool], specs: vec![(128, layers * n)], margin: 0, full: (layers * n * 128, layers * n), layers: ls, n_expert: n, evict: None, drop_ok: false, counts: vec![0.0; layers * n],
-             long: vec![0.0; layers * n], prompt: vec![0.0; layers * n], steady: 1.0, profile, recorded: false, swaps: 0, mapped: false, arena: false, lend: None, defer: false, pend: vec![], up: vec![] };
+             long: vec![0.0; layers * n], prompt: vec![0.0; layers * n], steady: 1.0, profile, recorded: false, swaps: 0, mapped: false, mapped_ranges: vec![], arena: false,
+             addressing: ExpertAddressing::Contiguous, poisoned: false, weight_htod_bytes: 0, metadata_htod_bytes: 0, dtod_bytes: 0, last_resize: ResizeTelemetry::default(), in_place: false, lend: None, defer: false, pend: vec![], up: vec![] };
          for il in 0..layers {
-             for e in 0..resident {
-@@ -1666,7 +1672,7 @@ pub(crate) mod tests {
+@@ -2516,7 +2522,7 @@ pub(crate) mod tests {
          })).collect();
          let mut c = ExpertCache {
              pools: vec![], specs: vec![], margin: 0, full: (0, 0), layers, n_expert: 4, counts: vec![0.0; 8], long: vec![0.0; 8],
--            prompt: vec![0.0; 8], steady: 1.0, profile: None, recorded: false, swaps: 0, mapped: true, evict: None, arena: false, lend: None, defer: false, pend: vec![], up: vec![],
-+            prompt: vec![0.0; 8], steady: 1.0, profile: None, recorded: false, swaps: 0, mapped: true, evict: None, drop_ok: false, arena: false, lend: None, defer: false, pend: vec![], up: vec![],
+-            prompt: vec![0.0; 8], steady: 1.0, profile: None, recorded: false, swaps: 0, mapped: true, mapped_ranges: vec![], evict: None, arena: false, lend: None, defer: false, pend: vec![], up: vec![],
++            prompt: vec![0.0; 8], steady: 1.0, profile: None, recorded: false, swaps: 0, mapped: true, mapped_ranges: vec![], evict: None, drop_ok: false, arena: false, lend: None, defer: false, pend: vec![], up: vec![],
+             addressing: ExpertAddressing::Contiguous, poisoned: false, weight_htod_bytes: 0, metadata_htod_bytes: 0, dtod_bytes: 0, last_resize: ResizeTelemetry::default(), in_place: false,
          };
          assert!(c.mapped());
-         assert!(c.fully_resident());
 diff --git a/src/gpu_model.rs b/src/gpu_model.rs
-index 961f234c..7cdd4f21 100644
+index 678c9fd..e8b8959 100644
 --- a/src/gpu_model.rs
 +++ b/src/gpu_model.rs
 @@ -74,6 +74,16 @@ const KV_LADDER: usize = 4;
@@ -101,8 +101,8 @@ index 961f234c..7cdd4f21 100644
  /// `STRATA_MTP_WINDOW=N`: the draft head keeps K and V of the last N positions only (at least), instead of the whole
  /// window in VRAM (272 MB at 256K and `--kv q8`). Its drafts are checked by the model, so the text stays the same; past
  /// N tokens of chat it may draft a little worse and reads less memory for each draft. Strata does the same
-@@ -1012,6 +1022,10 @@ pub struct GpuModel<'a> {
-     _expert_reg: Option<ExpertRegistration>,
+@@ -1102,6 +1112,10 @@ pub struct GpuModel<'a> {
+     _held: Option<crate::weights::HeldPages>,
      /// `STRATA_KV_HOST` prefill: VRAM copies of one host layer's K and V cache (see `load_part`).
      kv_stage: Option<(Buf, Buf)>,
 +    /// `STRATA_PF_LEND`: positions the K/V staging at the end of the arena should hold (`stage_buf`), and the length of the
@@ -112,20 +112,29 @@ index 961f234c..7cdd4f21 100644
      pub gpu: Box<dyn Backend>,
      layers: Vec<Layer>,
      output_norm: Option<GpuTensor>,
-@@ -1539,7 +1553,11 @@ impl<'a> GpuModel<'a> {
-             // K/V in host memory (`STRATA_KV_HOST`) takes none of it.
-             let per = |kv0: usize| lay.iter().zip(range.clone()).map(|(&k, il)| if k != LayerKind::Delta && kv_off_card(c.n_layer, il) { 0 } else if k == LayerKind::Delta { 4 * ((c.ssm_conv - 1) * channels + nv * c.ssm_dv() * dk) } else { 2 * (gpu.kv_words(kv0 * kv, c.head_dim) + gpu.kv_words_v(kv0 * kv, c.head_dim)) }).sum::<usize>();
-             let w = part_weight_bytes(m, range.clone(), last);
--            let room = free0.saturating_sub(w + vram_margin + (1 << 29)) / if c.is_moe() { 2 } else { 1 };
+@@ -1880,16 +1894,19 @@ impl<'a> GpuModel<'a> {
+                 // Host KV disables growth, so the single shared staging pair covers ctx rows.
+                 attn_bytes(ctx, c.n_head_kv, c.head_dim)
+             } else { 0 };
 +            // The search index of sparse attention (`Qsa::pool`) is a slot's own too; it grows with the window.
 +            let index = if pf_lend() { gpu.qsa_key_bytes() * (ctx * QSA_D / QSA_POOL) * range.clone().filter(|&il| c.idx_top_k > 0 && m.w.layer(il, "indexer.k_proj.weight").is_ok()).count() } else { 0 };
-+            let per = |kv0: usize| per(kv0) + index;
-+            let scratch = if pf_lend() { (1 << 29).min(free0 / 8) } else { 1 << 29 };
-+            let room = free0.saturating_sub(w + vram_margin + scratch) / if c.is_moe() { 2 } else { 1 };
-             // Short of VRAM for every slot (a BF16 4B on 12 GB): start at KV_MIN positions, which holds a short chat.
-             if grow && room / per(kv0).max(1) < ns { kv0 = KV_MIN; }
-             let fit = (room / per(kv0).max(1)).clamp(1, ns);
-@@ -1990,14 +2008,15 @@ impl<'a> GpuModel<'a> {
++            let scratch: usize = if pf_lend() { (1 << 29).min(free0 / 8) } else { 1 << 29 };
+             let per = |rows| {
+                 let attn = attn_bytes(rows, c.n_head_kv, c.head_dim);
+                 let draft = if mtp {
+                     c.eagle3.as_ref().map_or(attn, |ec| attn_bytes(ctx, ec.n_head_kv, ec.head_dim))
+                 } else { 0 };
+-                slot_state_bytes(range.clone(), &c.layers, delta_bytes, attn, uma, on_host) + draft
++                slot_state_bytes(range.clone(), &c.layers, delta_bytes, attn, uma, on_host) + draft + index
+             };
+             let max_lora_rows = TMAX.max(if chunk > 0 && ns > STEP_ROWS { ns.min(128) } else { 0 });
+             let w = part_weight_bytes(m, range.clone(), last, gpu.has_lora_rows(), max_lora_rows);
+-            let room = free0.saturating_sub(w.saturating_add(vram_margin).saturating_add(1 << 29))
++            let room = free0.saturating_sub(w.saturating_add(vram_margin).saturating_add(scratch))
+                 / if c.is_moe() { 2 } else { 1 };
+             let room = room.saturating_sub(stage_bytes);
+             let fit = |rows| room.checked_div(per(rows)).unwrap_or(ns);
+@@ -2470,14 +2487,15 @@ impl<'a> GpuModel<'a> {
          // buffers outside the slab (`pf_extras`, up to six). Each rounds up to a 2 MiB granule on HIP; on the other
          // backends that over-reserves a few MB.
          let saved_host = saved_host_asked() && gpu.host_buf(4)?.is_some();
@@ -143,33 +152,29 @@ index 961f234c..7cdd4f21 100644
          let draft_reserve = m.draft_model.as_deref().map_or(0, |dm| {
              let d = &dm.cfg;
              let nattn = d.layers.iter().filter(|&&k| k == LayerKind::Attn).count();
-@@ -2049,11 +2068,12 @@ impl<'a> GpuModel<'a> {
-         let want = prefill::Scratch::slab_bytes(m, pf_max).saturating_sub(pf_slab_rest);
+@@ -2538,8 +2556,9 @@ impl<'a> GpuModel<'a> {
+         };
          let ram = crate::memory::available_ram().unwrap_or(0) as usize;
          let share = (crate::memory::total_ram().unwrap_or(0) / 4) as usize;
 -        let evict = want.min(ram.saturating_sub(2 << 30)).min(share);
--        if want > 0 && evict == 0 && arena_bytes > pf_slab_rest + (64 << 20) {
+-        let no_ram = want > 0 && evict == 0 && !in_place;
 +        let evict = want.min(ram.saturating_sub(2 << 30)).min(share).min(pf_park().unwrap_or(usize::MAX));
 +        let drop_ok = pf_park().is_some();
-+        if want > 0 && evict == 0 && !drop_ok && arena_bytes > pf_slab_rest + (64 << 20) {
++        let no_ram = want > 0 && evict == 0 && !in_place && !drop_ok;
+         if no_ram && arena_fits {
              crate::say!("--chunk dynamic: no RAM to park the experts a prompt's buffer pushes out, so this load runs a fixed chunk");
          }
--        if arena_bytes > pf_slab_rest + (64 << 20) && !(want > 0 && evict == 0) {
-+        if arena_bytes > pf_slab_rest + (64 << 20) && (want == 0 || evict > 0 || drop_ok) {
-             match { let _strict = crate::backend::strict_margin(); gpu.zeros::<u8>(arena_bytes) } {
-                 Ok(a) => match ExpertCache::new_in(m, &*gpu, 0, vram_margin, range.start..range.end + (mtp && c.eagle3.is_none()) as usize, Some((&a, ((a.addr() + a.len() as u64 - pf_slab_rest as u64) & !15).saturating_sub(a.addr()) as usize))) {
-                     Ok(mut c) => {
-@@ -2061,7 +2081,8 @@ impl<'a> GpuModel<'a> {
-                         if evict > 0 && evict < want {
+@@ -2552,7 +2571,8 @@ impl<'a> GpuModel<'a> {
                              crate::say!("--chunk dynamic: {} MB of RAM for the experts the prefill buffer pushes out ({} needed; past it a long prompt reads them from the model)", evict >> 20, want >> 20);
                          }
--                        let kept = want > 0 && evict > 0 && c.reserve_evicted(evict);
+                         if in_place { c.set_in_place(); }
+-                        let kept = in_place || want > 0 && evict > 0 && c.reserve_evicted(evict);
 +                        if drop_ok { c.allow_drop(); }
-+                        let kept = want > 0 && (evict > 0 && c.reserve_evicted(evict) || drop_ok);
++                        let kept = in_place || want > 0 && (evict > 0 && c.reserve_evicted(evict) || drop_ok);
                          if want > 0 && !kept {
+                             c.unpin_mapped(&*gpu);
                              crate::say!("--chunk dynamic: no RAM to park the experts a prompt's buffer pushes out, so this load runs a fixed chunk");
-                         } else {
-@@ -2209,6 +2230,8 @@ impl<'a> GpuModel<'a> {
+@@ -2712,6 +2732,8 @@ impl<'a> GpuModel<'a> {
              .filter_map(|(_, l)| match &l.mixer { Mixer::Attn { kc, vc, .. } => Some((kc.first()?.len(), vc.first()?.len())), _ => None })
              .reduce(|a, b| (a.0.max(b.0), a.1.max(b.1)))
              .map(|(bk, bv)| if card_cap > 0 { (bk / ctx * card_cap, bv / ctx * card_cap) } else { (bk, bv) }) {
@@ -178,16 +183,16 @@ index 961f234c..7cdd4f21 100644
              Some((bk, bv)) if std::env::var_os("STRATA_HA_NO_STAGE").is_none() => match (gpu.alloc(bk), gpu.alloc(bv)) {
                  (Ok(k), Ok(v)) => Some((k, v)),
                  _ => { crate::say!("host KV: no VRAM for the {} MB prefill staging, prefill reads the cache over PCIe", (bk + bv) >> 20); None }
-@@ -2454,7 +2477,7 @@ impl<'a> GpuModel<'a> {
-         Ok(GpuModel { m, _expert_reg: expert_reg, gpu, layers, output_norm, output_hc, output, ple_ring, qsa, ple_prev: [-1, -1], saved_ple_prev: [-1, -1], ple_undo: ([-1, -1], vec![]), bufs, x, worker, logits, amax, ids, slots, step_buf, ple_step, rope_buf, rope_offset: 0, hada, mrope: false, mrope_buf: gpu_mrope, pf_mrope: None, pf_mrope_buf: None, ctx, pos: 0, last_head: None, saved, saved_pos: 0, saved_ids: vec![], reply_base: vec![], reply_mark: 0, reply_kept: false, sys: None, parked: vec![], branches: vec![], owner: 0, saved_owner: 0, sys_owner: 0, saved_cvec: false, sys_cvec: false, #[cfg(feature = "cvec")] slot_cvec: false, #[cfg(feature = "cvec")] cvec: None, cache_ram: 0, cache, adapt_every, adapt_swaps, keep_decode_set, hits: 0, misses: 0, tokens: 0, mailbox_writes: Default::default(), mailbox_reads: Default::default(), pids, dense_pf, host_exp, hc_defer: Default::default(), hc_pend: Default::default(), hc_cnt, cpu_time: Duration::ZERO, handoff_route_scratch: Default::default(), handoff_cpu_y: Default::default(), resumed: Default::default(), lora_applied: Default::default(), lora_down, lora_tmp, lora_host, lora_host_deltas: lora_host || std::env::var_os("STRATA_LORA_HOST").is_some(), drafts: (0, 0), split_time: Default::default(), k, nsnap, short: 32, pf, pf_auto, pf_arena, prompt_cache_path: None, bt, mtp, dflash, ext_draft, ext_draft_pend: Vec::new(), drafts_off: None, mhc_ones, graph_tag: 0, ngram: None, own: Default::default(), blocks, first: range.start, next: None, rpc: Vec::new(), vram_margin,
-                       cur: 0, seqs, kv_cap: if grow { vec![kv0; ns] } else { vec![] }, kv0, card_cap, kv_ready: steps.map_or(vec![], |n| vec![n; ns]), kv_first: steps.unwrap_or(0),
+@@ -3031,7 +3053,7 @@ impl<'a> GpuModel<'a> {
+         Ok(GpuModel { m, own: Default::default(), blocks, card_cap, _expert_reg: expert_reg, _held: held, gpu, layers, output_norm, output_hc, output, ple_ring, qsa, ple_prev: [-1, -1], saved_ple_prev: [-1, -1], ple_undo: ([-1, -1], vec![]), bufs, x, worker, logits, amax, ids, slots, step_buf, ple_step, rope_buf, rope_offset: 0, hada, mrope: false, mrope_buf: gpu_mrope, pf_mrope: None, pf_mrope_buf: None, ctx, pos: 0, last_head: None, saved, saved_pos: 0, saved_ids: vec![], reply_base: vec![], reply_mark: 0, reply_kept: false, checkpoints: vec![], parked: vec![], owner: 0, saved_owner: 0, saved_cvec: false, #[cfg(feature = "cvec")] slot_cvec: false, #[cfg(feature = "cvec")] cvec: None, cache_ram: 0, ck_max: CK_DEFAULT, ck_step: CK_STEP, ck_next: 0, slot_used: vec![0; ns], use_tick: 1, cache, adapt_every, adapt_swaps, keep_decode_set, hits: 0, misses: 0, tokens: 0, mailbox_writes: Default::default(), mailbox_reads: Default::default(), pids, dense_pf, host_exp, hc_defer: Default::default(), hc_pend: Default::default(), hc_cnt, cpu_time: Duration::ZERO, handoff_route_scratch: Default::default(), handoff_cpu_y: Default::default(), resumed: Default::default(), lora_applied: Default::default(), lora_down, lora_tmp, output_lora, output_lora_zero, output_lora_tmp, lora_host, lora_host_deltas: lora_host || std::env::var_os("STRATA_LORA_HOST").is_some(), drafts: (0, 0), split_time: Default::default(), k, nsnap, short, pf, pf_auto, pf_arena, prompt_cache_path: None, bt, mtp, dflash, ext_draft, ext_draft_pend: Vec::new(), drafts_off: None, mhc_ones, graph_tag: 0, ngram: None, first: range.start, next: None, rpc: Vec::new(), vram_margin,
+                       cur: 0, seqs, kv_cap: if grow { vec![kv0; ns] } else { vec![] }, kv0, kv_ready: steps.map_or(vec![], |n| vec![n; ns]), kv_first: steps.unwrap_or(0),
                        kv_win: if grow { vec![0; ns] } else { vec![] }, kv_drop: if grow { vec![0; ns] } else { vec![] },
--                      kv_window_on: std::env::var_os("STRATA_KV_WINDOW").is_some_and(|v| v != "0"), rows: vec![], row_keys: HashMap::new(), row_tokens: 0, cpu_frac: 0.5, cpu_unsampled: 0, kv_stage, hand: Vec::new(), ledger,
-+                      kv_window_on: std::env::var_os("STRATA_KV_WINDOW").is_some_and(|v| v != "0"), rows: vec![], row_keys: HashMap::new(), row_tokens: 0, cpu_frac: 0.5, cpu_unsampled: 0, kv_stage, stage_rows: 0, pf_total: 0, hand: Vec::new(), ledger,
-                       kv_replacements: Vec::new(), #[cfg(test)] kv_resize_fault: None })
+-                      kv_window_on: std::env::var_os("STRATA_KV_WINDOW").is_some_and(|v| v != "0"), rows: vec![], row_keys: HashMap::new(), row_tokens: 0, cpu_frac: 0.5, cpu_unsampled: 0, kv_stage, pinned_host, hand: Vec::new(), stream: dense_stream, ledger, host_kv_bytes: kv_mapped_host, paged_kv_pinned_bytes, kvrt, ptables, kv_pl,
++                      kv_window_on: std::env::var_os("STRATA_KV_WINDOW").is_some_and(|v| v != "0"), rows: vec![], row_keys: HashMap::new(), row_tokens: 0, cpu_frac: 0.5, cpu_unsampled: 0, kv_stage, stage_rows: 0, pf_total: 0, pinned_host, hand: Vec::new(), stream: dense_stream, ledger, host_kv_bytes: kv_mapped_host, paged_kv_pinned_bytes, kvrt, ptables, kv_pl,
+                       kv_replacements: Vec::new(), #[cfg(test)] kv_resize_fault: None,
+                       kv_kind: kv_kind(), prompt_cache_dirty: false, adapter_identity: Default::default() })
      }
- 
-@@ -3433,21 +3456,49 @@ impl<'a> GpuModel<'a> {
+@@ -4136,21 +4158,49 @@ impl<'a> GpuModel<'a> {
      fn fixed_chunk_reason(m: &Model, ns: usize) -> Option<&'static str> {
          if !m.cfg.is_moe() { return Some("a dense model"); }
          if m.cfg.mhc_streams != 0 { return Some("a multi-stream model"); }
@@ -238,9 +243,9 @@ index 961f234c..7cdd4f21 100644
 +                    end = (end - (sk + sv) as u64) & !255;
 +                }
                  let limit = end.saturating_sub(prefill::Scratch::slab_bytes(q.m, chunk) as u64) & !15;
-                 let (pools_end, moved) = match cache.reclaim(q.m, &*q.gpu, crate::gpu_arena::ReclamationTarget::BelowAddress(limit)) {
+                 let (pools_end, moved) = match cache.reclaim(q.m, &*q.gpu, crate::gpu_arena::ReclamationTarget::BelowAddress(limit), &mut q.ledger) {
                      Ok(v) => v,
-@@ -3508,6 +3559,10 @@ impl<'a> GpuModel<'a> {
+@@ -4211,6 +4261,10 @@ impl<'a> GpuModel<'a> {
                  q.ledger.commit_expert_cache(res.target_bytes, res.metadata_bytes, res.segment_slack_bytes, res.strategy);
                  crate::detail!("{}", q.ledger.detail_summary());
                  q.pf = Some(scratch);
@@ -251,7 +256,7 @@ index 961f234c..7cdd4f21 100644
                  q.gpu.graph_clear()?;
                  if built {
                      crate::say!("prefill buffer: {chunk} tokens, {} MB at {:#x}; expert slots {}; VRAM {} MB free ({:.0} ms)",
-@@ -3564,7 +3619,14 @@ impl<'a> GpuModel<'a> {
+@@ -4267,7 +4321,14 @@ impl<'a> GpuModel<'a> {
  
      pub(super) fn pf_grow(&mut self, tokens: usize) -> anyhow::Result<()> {
          let Some((min, max)) = self.pf_chunk_bounds() else { return Ok(()) };
@@ -268,33 +273,34 @@ index 961f234c..7cdd4f21 100644
          let passes = tokens.div_ceil(max).max(1);
          let want = tokens.div_ceil(passes).next_multiple_of(256).min(max);
 diff --git a/src/gpu_model/prefill.rs b/src/gpu_model/prefill.rs
-index 83f6d79b..9365cd81 100644
+index 4ea7802..9ce2841 100644
 --- a/src/gpu_model/prefill.rs
 +++ b/src/gpu_model/prefill.rs
-@@ -622,6 +622,7 @@ impl GpuModel<'_> {
-     pub fn prefill_cached_with(&mut self, tokens: &[u32], sys: usize, keep: usize, between: &mut dyn FnMut(&mut Self) -> anyhow::Result<()>)
+@@ -682,6 +682,7 @@ impl GpuModel<'_> {
+     fn prefill_cached_with_inner(&mut self, tokens: &[u32], sys: usize, keep: usize, between: &mut dyn FnMut(&mut Self) -> anyhow::Result<()>)
          -> anyhow::Result<(Vec<f32>, usize)> {
          let r = self.prefill_cached_body(tokens, sys, keep, between);
 +        self.pf_total = 0;
          if r.is_err() { let _ = self.pf_end(); }
          r
      }
-@@ -634,6 +635,7 @@ impl GpuModel<'_> {
+@@ -695,7 +696,7 @@ impl GpuModel<'_> {
          self.note_short_tokens(tokens);
          let reused = self.cache_begin(tokens, keep)?;
          crate::term::reused(reused);
-+        self.pf_total = tokens.len();
+-        // A context checkpoint from the first multiple of the step past the position the prompt resumed from; the
++        self.pf_total = tokens.len();        // A context checkpoint from the first multiple of the step past the position the prompt resumed from; the
+         // ones before it are the slot's already (`cache_begin` keeps those it does not go past).
+         self.ck_next = (reused / self.ck_step + 1) * self.ck_step;
          if sys > reused {
-             self.prefill_with(&tokens[reused..sys], between)?;
-             self.stash(&tokens[..sys])?;
-@@ -1241,7 +1243,9 @@ impl GpuModel<'_> {
-                     };
-                     let sink_addr = sink.as_ref().map_or(0, |s| s.ptr);
-                     let (kca, vca) = match &self.kv_stage {
--                        Some((sk, sv)) if crate::host_attn::on_host(il) => {
-+                        // A staging too short for this chunk (no room for it) is not used: the kernel reads the cache itself.
-+                        Some((sk, sv)) if crate::host_attn::on_host(il)
-+                            && (!super::pf_lend() || g.kv_words((self.pos + t) * kv, hd) * 2 <= sk.len() && g.kv_words_v((self.pos + t) * kv, hd) * 2 <= sv.len()) => {
-                             // K and V may have types of their own (`--k`, `--v`), so rows of different sizes.
-                             let rows = (self.pos + t) * kv;
-                             g.dtod(&kc[self.cur], 0, sk, 0, (g.kv_words(rows, hd) * 2).min(sk.len()))?;
+@@ -1415,7 +1416,9 @@ impl GpuModel<'_> {
+                             at(l.d), step, t, nh, nkv, hd, 1.0 / (hd as f32).sqrt(), page_size, qm, mw, sink_addr, win)?;
+                     } else {
+                         let (kca, vca) = match &self.kv_stage {
+-                            Some((sk, sv)) if crate::host_attn::on_host(il) => {
++                            // A staging too short for this chunk (no room for it) is not used: the kernel reads the cache itself.
++                            Some((sk, sv)) if crate::host_attn::on_host(il)
++                                && (!super::pf_lend() || g.kv_words((self.pos + t) * kv, hd) * 2 <= sk.len() && g.kv_words_v((self.pos + t) * kv, hd) * 2 <= sv.len()) => {
+                                 // K and V may have types of their own (`--k`, `--v`), so rows of different sizes.
+                                 let rows = (self.pos + t) * kv;
+                                 g.dtod(&kc[self.cur], 0, sk, 0, (g.kv_words(rows, hd) * 2).min(sk.len()))?;

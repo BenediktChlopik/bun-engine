@@ -4,7 +4,7 @@ the next (DS_ON), with that worker's n-gram rows, so no worker needs the Engram 
 model is cut only where patch 28 cuts it, so a model with the 5 places of V4.1 Flash takes 5 workers at most. Each token goes through every machine in
 turn: more machines hold more of the model and do not make it faster. With several workers all machines need this build; one worker works as before.
 Off unless --rpc lists more than one. Refused with it, as with one: images, control vectors.
-Ours, for RustingStrata 1.9.1 by Vasyl Trefilov (RustingStrata License 1.0: LICENSE-RustingStrata, next to this patch; the patch is under the
+Ours, for RustingStrata 1.9.3 by Vasyl Trefilov (RustingStrata License 1.0: LICENSE-RustingStrata, next to this patch; the patch is under the
 same licence). A synthetic model on three processes gives the logits of one process bit for bit, on the CPU and on the CPU stand-in for a GTX 1660
 (tests/standin_cuda). Never run on a card, with the real model or between real PCs.
 
@@ -31,7 +31,7 @@ index 02d66b1..d401c45 100644
    network file system takes only what its RAM and card hold, because every expert it misses crosses the network.
  - When the worker is lost, the main machine stops.
 diff --git a/src/deepseek/forward.rs b/src/deepseek/forward.rs
-index 12a0346..adb7159 100644
+index f228fd2..37570b2 100644
 --- a/src/deepseek/forward.rs
 +++ b/src/deepseek/forward.rs
 @@ -109,13 +109,15 @@ pub struct DsModel<'a> {
@@ -84,7 +84,7 @@ index 12a0346..adb7159 100644
              #[cfg(feature = "cvec")]
              cvec: crate::cvec::load_for_own(n, cfg.n_embd, "deepseek41")?,
              #[cfg(feature = "cvec")]
-@@ -280,32 +283,38 @@ impl<'a> DsModel<'a> {
+@@ -288,32 +291,38 @@ impl<'a> DsModel<'a> {
          self.cache.iter_mut().for_each(|c| *c = Cache::default());
          self.gkv_build();
          self.toks.clear();
@@ -132,7 +132,7 @@ index 12a0346..adb7159 100644
          if toks.len() == 1 { self.host.finish(); }
          Ok(self.forward(toks, chunk, false, &mut std::iter::empty(), &mut []))
      }
-@@ -868,7 +877,7 @@ impl<'a> DsModel<'a> {
+@@ -885,7 +894,7 @@ impl<'a> DsModel<'a> {
      /// Feed one projection row per IMAGE position, in prompt order, including delimiters and newlines.
      pub fn prefill_images(&mut self, toks: &[u32], images: &[Vec<f32>]) -> Result<Vec<f32>> {
          anyhow::ensure!(toks.iter().filter(|&&id| id == IMAGE).count() == images.len(), "image token count mismatch");
@@ -140,8 +140,8 @@ index 12a0346..adb7159 100644
 +        anyhow::ensure!(images.is_empty() || self.workers.is_empty(), "images do not work with --rpc");
          anyhow::ensure!(images.is_empty() || self.supports_images(), "missing DeepSeek vision routing bias");
          anyhow::ensure!(images.iter().all(|row| row.len() == self.cfg.n_embd), "wrong DeepSeek image embedding width");
-         Ok(self.prefill_rows(toks, images))
-@@ -936,14 +945,19 @@ impl<'a> DsModel<'a> {
+         let logits = self.prefill_rows(toks, images);
+@@ -1095,14 +1104,19 @@ impl<'a> DsModel<'a> {
          let mut xs = Vec::with_capacity(nt);
          // Each token's collapse weights of the previous sublayer.
          let mut pre = vec![[1.0f32, 0.0, 0.0, 0.0]; nt];
@@ -167,7 +167,7 @@ index 12a0346..adb7159 100644
              xs.extend(x.chunks_exact(4 * n).map(<[f32]>::to_vec));
              for (a, b) in pre.iter_mut().zip(p.chunks_exact(4)) { a.copy_from_slice(b); }
          } else { for (i, block) in toks.chunks(chunk).enumerate() {
-@@ -978,11 +992,12 @@ impl<'a> DsModel<'a> {
+@@ -1156,11 +1170,12 @@ impl<'a> DsModel<'a> {
                  use rayon::prelude::*;
                  let kvw = self.layers[il].engram.as_ref().unwrap().0;
                  let (en, tokens, table, sent) = (self.cfg.engram.as_ref().unwrap(), &self.toks, self.engram_tab, &self.sent_rows);
@@ -442,10 +442,10 @@ index db3c20d..c3df2b0 100644
      }
  }
 diff --git a/src/main.rs b/src/main.rs
-index c2f02d4..cae4b43 100644
+index 6ae2ba4..38ce2c8 100644
 --- a/src/main.rs
 +++ b/src/main.rs
-@@ -842,12 +842,9 @@ impl Engine {
+@@ -962,12 +962,9 @@ impl Engine {
          }
          if !self.rpc.is_empty() && g.get("general.architecture").ok().and_then(|v| v.as_str()).is_some_and(|a| rusting_strata::config::OWN_ARCHS.contains(&a)) {
              anyhow::ensure!(Gguf::arch(path).as_deref() == Some("deepseek41"), "--rpc needs a Qwen-family model or DeepSeek V4.1");
@@ -457,14 +457,14 @@ index c2f02d4..cae4b43 100644
 -        });
 +        rusting_strata::deepseek::rpc::use_workers(if self.rpc.is_empty() || Gguf::arch(path).as_deref() != Some("deepseek41") { None }
 +            else { Some((self.rpc.clone(), split_arg(self.split.as_deref(), self.rpc.len() + 1)?)) });
-         // A model without an MTP head takes the head file next to it, unless a draft file is given or `--mtp 0`.
-         if self.gpu && self.aux_model_path().is_none() && self.mtp != Some(0) && !model_has_mtp(&g, false)
-             && g.get("general.architecture").ok().and_then(|v| v.as_str()).is_some_and(|a| !rusting_strata::config::OWN_ARCHS.contains(&a))
+         // A model without an MTP head takes the head file next to it, unless a draft file is given, `--mtp 0`, or `--resident-layers`.
+         // NemoChonk drafts only when `--mtp` asks for it, on the CPU too.
+         let arch = g.get("general.architecture").ok().and_then(|v| v.as_str()).unwrap_or("");
 diff --git a/tests/deepseek_synthetic.rs b/tests/deepseek_synthetic.rs
-index 31470f4..e1fbb45 100644
+index 4dd561d..7e2a5ea 100644
 --- a/tests/deepseek_synthetic.rs
 +++ b/tests/deepseek_synthetic.rs
-@@ -513,13 +513,42 @@ fn cuda_full_chunks() {
+@@ -761,13 +761,41 @@ fn cuda_grouped_chunks() {
      std::fs::remove_file(path).unwrap();
  }
  
@@ -496,7 +496,6 @@ index 31470f4..e1fbb45 100644
 +        let _ = self.log.take().map(|l| l.join());
 +    }
 +}
-+
  /// `rpc-worker` in a process of its own computes the first layers, without the Engram table; this process the rest.
 -/// Every logit is bit for bit that of one machine, for prompts in chunks, single tokens and a second conversation.
 +/// Then two of them, one after the other. Every logit is bit for bit that of one machine, for prompts in chunks, single
@@ -510,7 +509,7 @@ index 31470f4..e1fbb45 100644
      let lock = common::gpu_lock();
      // STRATA_TEST_RPC_GPU=1: on the card (or a stand-in for one), where the sums may differ in the last bits.
      let gpu = std::env::var("STRATA_TEST_RPC_GPU").as_deref() == Ok("1");
-@@ -548,33 +577,26 @@ fn a_worker_with_the_first_layers_gives_the_logits_of_one_machine() {
+@@ -796,33 +824,26 @@ fn a_worker_with_the_first_layers_gives_the_logits_of_one_machine() {
      let (all, one) = talk();
      assert_eq!(all, 0..5);
      assert!(one.iter().flatten().all(|v| v.is_finite()));

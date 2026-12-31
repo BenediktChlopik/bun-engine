@@ -1,15 +1,15 @@
 bun-engine: STRATA_KV_BLOCK_CACHE (patch 09) together with STRATA_PF_LEND and --chunk dynamic (patch 16), the way "rusting run" starts on a
 6 GB card: the room of the cache is now taken off before the experts get theirs. Without this the engine ended at the start with a cache of
-85 MB (as much as 8192 tokens of the window at --kv q8, issue #39) or more: "under the 512 MB margin". Simulated for 6 GB at 256K
+85 MB (as much as 8192 tokens of the window at --kv q8, issue #39) or more: "under the 512 MB margin". Simulated with 1.9.1 for 6 GB at 256K
 (tests/standin_cuda/run.py plan): 85 MB cost 69 of 1817 experts, and it starts. No switch of its own: without STRATA_KV_BLOCK_CACHE nothing
-changes. Ours, for RustingStrata 1.9.1 by Vasyl Trefilov (RustingStrata License 1.0: LICENSE-RustingStrata, next to this patch; the patch is
+changes. Ours, for RustingStrata 1.9.3 by Vasyl Trefilov (RustingStrata License 1.0: LICENSE-RustingStrata, next to this patch; the patch is
 under the same licence). Never run on a card.
 
 diff --git a/src/gpu_model.rs b/src/gpu_model.rs
-index c7d75df3..0d109a41 100644
+index 2e30756..ca0014b 100644
 --- a/src/gpu_model.rs
 +++ b/src/gpu_model.rs
-@@ -2014,7 +2014,10 @@ impl<'a> GpuModel<'a> {
+@@ -2493,7 +2493,10 @@ impl<'a> GpuModel<'a> {
                  (qsa_reserve + 4 * QSA_ROWS.max(TMAX) * (ctx / QSA_POOL) + 2 * ns * 4 * c.n_layer * QSA_RING, 3 + 2 * ns)
              } else { (0, 0) };
              let saved_bytes: usize = if ns == 1 && !saved_host { saved_lens(&layers).map(|(c, s)| c + s).sum() } else { 0 };

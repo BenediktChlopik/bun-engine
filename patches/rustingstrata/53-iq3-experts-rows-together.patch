@@ -1,7 +1,7 @@
 bun-engine: STRATA_ROWS_IQ3=1, NVIDIA: a warp reads the weights of 2 to 4 rows of an IQ3 expert before it decodes the first one.
 
 The integer GEMV takes one row per warp at a time: its loads of a super-block go out, the warp waits, decodes, and only
-then asks for the next row. An expert's rows are short (2 to 8 super-blocks), so few reads are in flight. 1.9.1 already
+then asks for the next row. An expert's rows are short (2 to 8 super-blocks), so few reads are in flight. 1.9.3 already
 reads several rows together (gemv_rows_q), on AMD for the types whose loads split from the decode, and on NVIDIA only
 for PTQ1_0 (Ternary Bonsai decode 23.9 -> 25.0 tok/s on an RTX 3060, its source says). This patch splits the loads of
 IQ3_XXS (QR<18>) and IQ3_S (QR<21>) from their decode and lets moe_gemv take that path for these two types. The idea
@@ -9,14 +9,14 @@ is also that of Strata's RTX 30 kernels, which hoist the loads of several rows. 
 before, so the result is the same bit for bit. Off without the switch, and on AMD either way.
 Speed: not measured, on no card. It can also be slower (more registers in use); `rusting tune` tries it.
 Checked on the stand-in for the card only (tests/standin_cuda, sm_75): the same logits and replies with and without.
-For RustingStrata 1.9.1 by Vasyl Trefilov (RustingStrata License 1.0: LICENSE-RustingStrata, next to this patch; the
+For RustingStrata 1.9.3 by Vasyl Trefilov (RustingStrata License 1.0: LICENSE-RustingStrata, next to this patch; the
 patch is under the same licence).
 
 diff --git a/src/cuda/kernels.cu b/src/cuda/kernels.cu
-index 15a3116..ac47ac3 100644
+index fd0ad5e..df38276 100644
 --- a/src/cuda/kernels.cu
 +++ b/src/cuda/kernels.cu
-@@ -1167,6 +1167,39 @@ template <> struct QR<23> {  // IQ4_XS: QI<23>::get's two 8-byte loads, the head
+@@ -1189,6 +1189,39 @@ template <> struct QR<23> {  // IQ4_XS: QI<23>::get's two 8-byte loads, the head
  };
  // MXFP4: the scale byte and the lane's 8 code bytes as three aligned words, as Q6_K's ld8a2 (17-byte blocks start at
  // any byte). QI<39>::get reads the 8 bytewise. The decode is its, bit for bit.
@@ -56,7 +56,7 @@ index 15a3116..ac47ac3 100644
  template <> struct QR<39> {
      static constexpr bool SPLIT = true;
      u32 l0, l1, l2, sh, e;
-@@ -1471,7 +1504,7 @@ FTYPES(DEF_FGEMV)
+@@ -1515,7 +1548,7 @@ DEF_FGEMV(141, mxfp8, 264)
          auto run = [&](const signed char* xs, const float* xd) {  /* as gemv_: xq and sx stay apart */         \
              /* CUDA keeps one row at a time: the multi-row read is measured on gfx1151 only. Q6_K and IQ4_XS */ \
              /* too: their split reads came later and no expert matrix of either has been timed with one. */     \
@@ -66,10 +66,10 @@ index 15a3116..ac47ac3 100644
                  for (; row + nw < r1; row += 2 * nw) gemv_rows_q<T, SBB, P, QS<T>, 2>(we + row * rb, rb, nw, xs, xd, yk, row, cols); \
              }                                                                                                   \
 diff --git a/src/cuda/mod.rs b/src/cuda/mod.rs
-index bf8301c..b34046d 100644
+index c90fa2e..caf269d 100644
 --- a/src/cuda/mod.rs
 +++ b/src/cuda/mod.rs
-@@ -1076,6 +1076,9 @@ impl Gpu {
+@@ -1244,6 +1244,9 @@ impl Gpu {
          let src = if qsa_tc { format!("{src}\n{}", include_str!("qsa_turing.cu")) } else { src };
          let (hc_fuse, qsa_chain) = (hc_fuse_asked(), *QSA_PAR != usize::MAX);
          let src = if hc_fuse { format!("#define STRATA_HC_FUSE 1\n{src}") } else { src };
@@ -78,4 +78,4 @@ index bf8301c..b34046d 100644
 +        let src = if rows_iq3 { format!("#define STRATA_ROWS_IQ3 1\n{src}") } else { src };
          let src = if qsa_chain { format!("#define STRATA_QSA_CHAIN 1\n{src}") } else { src };
          let chain = chain_requested(std::env::var("STRATA_DS_PREFILL_CHAIN").ok().as_deref());
-         let src = if chain { format!("#define STRATA_DS_PREFILL_CHAIN 1\n{src}") } else { src };
+         let hc = chain && std::env::var("STRATA_DS_PREFILL_RESIDENT").as_deref() == Ok("1");

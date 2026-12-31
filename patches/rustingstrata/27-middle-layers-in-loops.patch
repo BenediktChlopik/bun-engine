@@ -7,13 +7,13 @@ arithmetic and its kernel come from there. How it is built in is ours, after the
 longer model of it, 56 or 72 layers of which some share weights and experts, through the map that the engine has for SenseNova-Loop. So the code of
 a layer stays as it is, each pass has a window, a state and a mailbox of its own, and drafts, --parallel, stored chats, a window in RAM, two cards
 (the looped layers stay on one) and FPGA boards work with it. Which layers, how wide and how often come from the adapter's manifest. With two passes
-a prompt keeps one row more per token instead of two. Patches 20 (layer by layer) and 24 (chats run ahead) pause with it. Not with --rpc, LoRA, control
-vectors, EAGLE3 or DFlash.
-For RustingStrata 1.9.1 by Vasyl Trefilov (RustingStrata License 1.0: LICENSE-RustingStrata, next to this patch; the patch is under the same
+a prompt keeps one row more per token instead of two. Patches 20 (layer by layer) and 24 (chats run ahead) pause with it. Not with --rpc, LoRA,
+control vectors, EAGLE3 or DFlash.
+For RustingStrata 1.9.3 by Vasyl Trefilov (RustingStrata License 1.0: LICENSE-RustingStrata, next to this patch; the patch is under the same
 licence). Tried on a simulated card with drawn adapters, never with the real one and never on a real card.
 
 diff --git a/examples/session_check.rs b/examples/session_check.rs
-index 1915dc4f..724ec22c 100644
+index 1915dc4..724ec22 100644
 --- a/examples/session_check.rs
 +++ b/examples/session_check.rs
 @@ -11,11 +11,15 @@ fn main() -> anyhow::Result<()> {
@@ -35,10 +35,10 @@ index 1915dc4f..724ec22c 100644
      let mut seed = 0x9E3779B97F4A7C15u64;
      let mut text = |n: usize| -> Vec<u32> { (0..n).map(|_| { seed ^= seed << 13; seed ^= seed >> 7; seed ^= seed << 17; 33 + (seed % 3000) as u32 }).collect() };
 diff --git a/src/backend.rs b/src/backend.rs
-index 2eb542f5..12eb837b 100644
+index 973981e..524d7fc 100644
 --- a/src/backend.rs
 +++ b/src/backend.rs
-@@ -1067,6 +1067,12 @@ pub trait Backend: Send {
+@@ -1466,6 +1466,12 @@ pub trait Backend: Send {
          anyhow::bail!("{}: sigmoid-gated norm not implemented", self.name())
      }
      // qwen4exp hyper-connections (see `Model::hc_read`); the residual of a token is hc rows of n.
@@ -52,7 +52,7 @@ index 2eb542f5..12eb837b 100644
      fn hc_silu(&self, _x: u64, _sc: f32, _n: usize) -> anyhow::Result<()> { anyhow::bail!("{}: hyper-connections not implemented", self.name()) }
      /// out[t] = sum over streams c of xn[t][c] * sigmoid(g[t][c]) / hc, for t < nt.
 diff --git a/src/boards.rs b/src/boards.rs
-index b333966c..9a92c412 100644
+index b333966..9a92c41 100644
 --- a/src/boards.rs
 +++ b/src/boards.rs
 @@ -26,6 +26,8 @@ type Stats = unsafe extern "C" fn(*mut c_void, *mut u64, *mut u64, *mut f64, *mu
@@ -126,10 +126,10 @@ index b333966c..9a92c412 100644
          self.x.clear();
          for h in hs { self.x.extend_from_slice(h); }
 diff --git a/src/config.rs b/src/config.rs
-index 14d0f232..2794937c 100644
+index 1bd3e0c..f6c94e8 100644
 --- a/src/config.rs
 +++ b/src/config.rs
-@@ -554,6 +554,9 @@ impl ModelConfig {
+@@ -577,6 +577,9 @@ impl ModelConfig {
          Ok(c)
      }
  
@@ -137,13 +137,13 @@ index 14d0f232..2794937c 100644
 +    pub fn file_layer(&self, il: usize) -> usize { self.phys_layer.get(il).copied().unwrap_or(il) }
 +
      pub fn is_moe(&self) -> bool { self.n_expert > 0 }
-     /// Layer `il` uses the MoE FFN (dense-lead architectures start with `n_dense` dense layers).
-     pub fn is_moe_layer(&self, il: usize) -> bool { self.n_expert > 0 && il >= self.n_dense }
+     /// Whether this model architecture can be executed on a GPU backend.
+     pub fn supports_gpu(&self) -> bool { self.mellum_rope.is_none() && supports_gpu_arch(&self.arch) }
 diff --git a/src/cuda/kernels.cu b/src/cuda/kernels.cu
-index 7d973f17..e97e0fdc 100644
+index 657753a..7a606ae 100644
 --- a/src/cuda/kernels.cu
 +++ b/src/cuda/kernels.cu
-@@ -5187,6 +5187,39 @@ extern "C" __global__ void hc_silu(float* x, float sc, int n) {
+@@ -5815,6 +5815,39 @@ extern "C" __global__ void hc_silu(float* x, float sc, int n) {
      if (i < n) x[i] = silu(x[i] * sc);
  }
  
@@ -184,24 +184,24 @@ index 7d973f17..e97e0fdc 100644
  extern "C" __global__ void dflash_capture(const float* x, float* dst, const float* gate, int n, int hc, int nt, int layers) {
      size_t j = (size_t)blockIdx.x * blockDim.x + threadIdx.x;
 diff --git a/src/cuda/mod.rs b/src/cuda/mod.rs
-index 4cd739f4..e8546e18 100644
+index 46a0df7..4f44f12 100644
 --- a/src/cuda/mod.rs
 +++ b/src/cuda/mod.rs
 @@ -20,11 +20,11 @@ pub(crate) const QTYPES: [GgmlType; 32] = {
      use GgmlType::*;
      [F32, BF16, F8E4M3, Q8_0, Q2K, Q3K, Q4K, Q5K, Q6K, IQ1S, IQ1M, IQ2XXS, IQ2XS, IQ2S, IQ3XXS, IQ3S, IQ4XS, IQ4NL, Q2_0, TQ1_0, PTQ1_0, TQ2_0, TQ2T, TQK6, TQK7, Q4_1, Q5_1, Q4_0, Q5_0, NVFP4, MXFP4, Q1_0]
  };
--pub(crate) const KERNELS: [&str; 105] = [
-+pub(crate) const KERNELS: [&str; 106] = [
+-pub(crate) const KERNELS: [&str; 127] = [
++pub(crate) const KERNELS: [&str; 128] = [
      "lora_a", "lora_b", "ds_rope", "rope_freq", "rope_cs", "qsa_pool", "qsa_score", "qsa_score_s", "qsa_select", "rms_norm", "quant_xq", "argmax_part", "argmax_rows", "topk_part", "topk_rows", "l2_norm", "rope_neox", "rms_norm_rope", "add", "swiglu", "geglu", "gather_mul", "wsum", "add_scale", "hy4_attn", "swiglu_clamp", "situ", "situ_q", "softcap", "swiglu_q", "ssm_gates", "conv_silu", "deltanet_seq", "norm_gate",
      "hc_mix_q", "hc_write_norm", "kv_store", "kv_store_turbo", "attn_merge", "ha_post", "ha_wait", "router_topk", "moe_combine", "moe_route", "conv_seq", "conv_state",
      "moe_combine_seq", "moe_prefetch", "attn_prefill_64", "attn_prefill_128", "attn_prefill_256", "attn_prefill_gather", "quant_q8", "gemm_splitk_sum", "x_to_f16",
 -    "hc_silu", "hc_mix", "hc_write", "ple_gate", "ple_conv", "dflash_capture", "dflash2_conv", "hadamard",
 +    "hc_silu", "hc_mix", "hc_write", "ple_gate", "ple_conv", "dflash_capture", "dflash2_conv", "hadamard", "loop_update",
      "ink_mix", "ink_ctrl_gate", "ink_ctrl_out", "ink_ctrl_gate_b", "ink_ctrl_out_b", "ink_conv", "ink_conv_batch", "ink_clip", "ink_attn", "ink_attn_128", "ink_attn_128_g3", "ink_attn_128_q4", "ink_attn_128_q5", "ink_attn_merge", "ink_attn_merge_ws",
-     "ink_attn_prefill_32", "ink_attn_prefill_64", "ink_attn_prefill_128", "ink_attn_prefill_128_old", "ink_attn_prefill_128_kp", "ink_attn_prefill_128_kp16", "ink_attn_prefill_128_tc", "ink_attn_prefill_128_wm", "ink_attn_prefill_sh_32", "ink_attn_prefill_sh_64", "ink_attn_prefill_sh_128", "ink_ffn_sum", "ink_ffn_sum_mb", "ink_slots", "ink_route", "attn_sel", "mla_attn", "mla_attn_tc", "mla_combine", "idx_score", "idx_score_dec", "vit_attn", "vit_norm", "vit_bias", "vit_rope", "vit_attn_tc_80", "vit_attn_tc_128",
- ];
-@@ -3000,6 +3000,11 @@ impl Backend for Gpu {
+     "ink_attn_prefill_32", "ink_attn_prefill_64", "ink_attn_prefill_128", "ink_attn_prefill_128_old", "ink_attn_prefill_128_kp", "ink_attn_prefill_128_kp16", "ink_attn_prefill_128_tc", "ink_attn_prefill_128_wm", "ink_attn_prefill_sh_32", "ink_attn_prefill_sh_64", "ink_attn_prefill_sh_128", "ink_ffn_sum", "ink_ffn_sum_mb", "ink_slots", "ink_route", "attn_sel", "mla_attn", "mla_attn_tc", "mla_combine", "idx_score", "idx_score_dec", "vit_attn", "vit_norm", "vit_bias", "vit_rope", "vit_rope_tab", "to_f16", "swiglu_f16", "add_norm_f16", "vit_v_tiles", "vit_attn_tc_80", "vit_attn_tc_128",
+     // The paged KV streaming entries (kernels.cu's PAGED instantiations): the pool store, the two attention kernels
+@@ -3442,6 +3442,11 @@ impl Backend for Gpu {
          Ok(())
      }
  
@@ -213,38 +213,38 @@ index 4cd739f4..e8546e18 100644
      #[cfg(feature = "cvec")]
      fn cvec_apply(&self, r: u64, dir: u64, s: u64, on: u64, mode: i32, layer: i32, n: usize, hc: usize, nt: usize, on_stride: i32) -> anyhow::Result<()> {
          launch!(self, "cvec_apply", cfg((hc as u32, nt as u32), 256, 0), r, dir, s, on, mode, layer, n as i32, hc as i32, on_stride);
-@@ -3840,8 +3845,8 @@ mod tests {
+@@ -4680,8 +4685,8 @@ mod tests {
      fn kernel_names() {
          let extra = usize::from(cfg!(feature = "cvec"));
          let (sm70, sm80) = (super::kernel_names_with(false, false), super::kernel_names_with(true, false));
--        assert_eq!(sm80.len(), 637 + extra);
--        assert_eq!(sm70.len(), 559 + extra);
-+        assert_eq!(sm80.len(), 638 + extra);
-+        assert_eq!(sm70.len(), 560 + extra);
+-        assert_eq!(sm80.len(), 661 + extra);
+-        assert_eq!(sm70.len(), 581 + extra);
++        assert_eq!(sm80.len(), 662 + extra);
++        assert_eq!(sm70.len(), 582 + extra);
          assert!(sm70.contains(&"moe_gemv_mxfp4".to_string()));
          assert!(sm80.contains(&"gemmd_mxfp4".to_string()));
          assert!(sm70.iter().any(|n| n == "ink_attn_128_q5"));
-@@ -3859,7 +3864,7 @@ mod tests {
+@@ -4699,7 +4704,7 @@ mod tests {
      fn kernel_names_tu11x_dp4a() {
          let extra = usize::from(cfg!(feature = "cvec"));
          let tu11x = super::kernel_names_with(false, true);
--        assert_eq!(tu11x.len(), 611 + extra);
-+        assert_eq!(tu11x.len(), 612 + extra);
+-        assert_eq!(tu11x.len(), 633 + extra);
++        assert_eq!(tu11x.len(), 634 + extra);
          assert!(tu11x.contains(&"gemmi_q4_k".to_string()));
          assert!(tu11x.contains(&"gemmis_q8_0".to_string()));
          assert!(tu11x.iter().all(|n| !n.starts_with("gemmd")),
 diff --git a/src/expert_cache.rs b/src/expert_cache.rs
-index 81c9bf79..86c96d92 100644
+index e8fcbcd..cdb4232 100644
 --- a/src/expert_cache.rs
 +++ b/src/expert_cache.rs
-@@ -24,20 +24,24 @@ pub trait ExpertSource {
+@@ -70,20 +70,24 @@ pub trait ExpertSource {
      /// Expert `e` of layer `il`: its gate, up and down matrices.
      fn expert(&self, il: usize, e: usize) -> anyhow::Result<[Tensor<'_>; 3]>;
      fn profile_path(&self) -> PathBuf;
 +    /// bun-engine: with layers that run several times (`Model::set_loops`) the layer above of each layer the engine runs.
 +    fn repeats(&self) -> &[usize] { &[] }
-     /// `STRATA_MAP_EXPERTS` (see `map_experts`): the device address of each layer's three tensors, or None for pools.
-     fn map(&self, _gpu: &dyn Backend, _layers: &[Option<(usize, [Mat; 3])>]) -> anyhow::Result<Option<Vec<[u64; 3]>>> { Ok(None) }
+     /// `STRATA_MAP_EXPERTS` (see `map_experts`): the device address of each layer's three tensors and pinned host ranges, or None for pools.
+     fn map(&self, _gpu: &dyn Backend, _layers: &[Option<(usize, [Mat; 3])>]) -> anyhow::Result<Option<(Vec<[u64; 3]>, Vec<(usize, usize)>)>> { Ok(None) }
  }
  
 +/// The layers here are the model file's: with `Model::set_loops` the engine runs more, which share these experts.
@@ -261,10 +261,10 @@ index 81c9bf79..86c96d92 100644
      }
      fn profile_path(&self) -> PathBuf { profile_path(self) }
 +    fn repeats(&self) -> &[usize] { if self.loops.is_some() { &self.cfg.phys_layer } else { &[] } }
-     fn map(&self, gpu: &dyn Backend, layers: &[Option<(usize, [Mat; 3])>]) -> anyhow::Result<Option<Vec<[u64; 3]>>> {
+     fn map(&self, gpu: &dyn Backend, layers: &[Option<(usize, [Mat; 3])>]) -> anyhow::Result<Option<(Vec<[u64; 3]>, Vec<(usize, usize)>)>> {
          if map_wanted(self) { map_experts(self, gpu, layers, crate::weights::fits_ram()) } else { Ok(None) }
      }
-@@ -165,7 +169,12 @@ pub struct ExpertCache {
+@@ -321,7 +325,12 @@ pub struct ExpertCache {
      margin: usize,
      /// Bytes and slots of the pools at the load: `resize` never grows past them.
      full: (usize, usize),
@@ -277,7 +277,7 @@ index 81c9bf79..86c96d92 100644
      n_expert: usize,
      evict: Option<Evicted>,
      /// See `allow_drop`.
-@@ -258,7 +267,7 @@ fn map_experts(m: &Model, gpu: &dyn Backend, layers: &[Option<(usize, [Mat; 3])>
+@@ -437,7 +446,7 @@ fn map_experts(m: &Model, gpu: &dyn Backend, layers: &[Option<(usize, [Mat; 3])>
      for (il, l) in layers.iter().enumerate() {
          let Some((_, mats)) = l else { continue };
          for (i, name) in MATS.iter().enumerate() {
@@ -286,7 +286,7 @@ index 81c9bf79..86c96d92 100644
                  give_back();
                  crate::say!("expert pages: layer {il} has no {name} tensor to read in place, the experts go to device memory (STRATA_MAP_EXPERTS)");
                  return Ok(None);
-@@ -342,7 +351,12 @@ impl ExpertCache {
+@@ -537,7 +546,12 @@ impl ExpertCache {
          // `counts` start from the profile at the size routing gives them in steady state (k experts per token, an
          // adapt every 8 tokens), so the first tokens of a run do not move the placement more than later ones.
          let steady = (m.n_used() * 8) as f32 / (1.0 - KEEP);
@@ -298,18 +298,18 @@ index 81c9bf79..86c96d92 100644
 +            l.iter().map(move |x| if s > 0.0 { x * steady / s } else { 0.0 })
 +        }).collect();
  
-         let host = m.map(gpu, &layers)?;
-         let mapped = host.is_some();
-@@ -379,7 +393,7 @@ impl ExpertCache {
-             });
-         }
+         let (host, mut mapped_guard) = match m.map(gpu, &layers)? {
+             Some((h, r)) => (Some(h), MappedRangesGuard { gpu, ranges: r }),
+@@ -594,7 +608,7 @@ impl ExpertCache {
          let prompt = vec![0.0; counts.len()];
+         let mapped_ranges = std::mem::take(&mut mapped_guard.ranges);
+         drop(mapped_guard);
 -        let mut cache = ExpertCache { pools, specs: pool_specs, margin, full: (0, 0), layers: out, n_expert: n, evict: None, drop_ok: false, counts, long, prompt, steady, profile, recorded: false, swaps: 0, mapped,
 +        let mut cache = ExpertCache { pools, specs: pool_specs, margin, full: (0, 0), layers: out, repeats, runs, n_expert: n, evict: None, drop_ok: false, counts, long, prompt, steady, profile, recorded: false, swaps: 0, mapped,
-             arena: arena.is_some() && !mapped, lend: None,
-             defer: std::env::var_os("STRATA_SWAP_DEFER").is_some_and(|v| v == "1"), pend: Vec::new(), up: Vec::new() };
+             mapped_ranges, arena: arena.is_some() && !mapped, addressing, poisoned: false, weight_htod_bytes: 0, metadata_htod_bytes, dtod_bytes: 0, last_resize: ResizeTelemetry::default(), in_place: false, lend: None, defer: std::env::var_os("STRATA_SWAP_DEFER").is_some_and(|v| v == "1"), pend: Vec::new(), up: Vec::new() };
          if mapped { return Ok(cache); }
-@@ -792,8 +806,11 @@ impl ExpertCache {
+         cache.fill(m, gpu, true)?;
+@@ -1129,8 +1143,11 @@ impl ExpertCache {
          Ok(())
      }
  
@@ -319,26 +319,55 @@ index 81c9bf79..86c96d92 100644
      // A part of a --device split holds layers up to the end of its range only; later layers have no experts here.
 -    pub fn layer(&self, il: usize) -> Option<&LayerExperts> { self.layers.get(il)?.as_ref() }
 +    pub fn layer(&self, il: usize) -> Option<&LayerExperts> { self.layers.get(self.at(il))?.as_ref() }
-     /// (address of slot 0, bytes from one slot to the next) of the gate, up and down matrices of a layer. In a pool
-     /// the three share the slot stride. Mapped, each is its tensor in the model file with that tensor's own stride.
+     pub fn addressing(&self) -> ExpertAddressing { self.addressing }
+     pub fn indirect(&self) -> bool { self.addressing == ExpertAddressing::Indirect }
+     pub fn segment_count(&self) -> usize {
+@@ -1160,7 +1177,6 @@ impl ExpertCache {
+             }
+         }
+     }
+-
      pub fn mat_addrs(&self, lx: &LayerExperts) -> [(u64, usize); 3] {
-@@ -930,8 +947,8 @@ impl ExpertCache {
+         match lx.host {
+             Some(h) => [0, 1, 2].map(|i| (h[i], lx.mats[i].bytes)),
+@@ -1316,8 +1332,8 @@ impl ExpertCache {
+ 
      /// Extra slots the lent slab gives the pools (0 without lending).
-     pub fn lent_slots(&self) -> usize { if self.lend.is_some() { self.pools.iter().map(|p| p.extra.len()).sum() } else { 0 } }
-     /// Cache slot of expert `e` in layer `il`, or -1.
+     pub fn lent_slots(&self) -> usize { self.pools.iter().filter_map(|p| p.lent.as_ref()).map(|x| x.1.len()).sum() }
 -    pub fn slot(&self, il: usize, e: usize) -> i32 { self.layers[il].as_ref().map_or(-1, |l| l.table[e]) }
 -    pub fn resident(&self, il: usize, e: usize) -> bool { self.layers[il].as_ref().is_some_and(|l| l.table[e] >= 0) }
 +    pub fn slot(&self, il: usize, e: usize) -> i32 { self.layers[self.at(il)].as_ref().map_or(-1, |l| l.table[e]) }
 +    pub fn resident(&self, il: usize, e: usize) -> bool { self.layers[self.at(il)].as_ref().is_some_and(|l| l.table[e] >= 0) }
+     pub fn poisoned(&self) -> bool { self.poisoned }
      pub fn resident_count(&self) -> usize {
-         if self.mapped { self.total_experts() } else { self.pools.iter().map(|p| p.owner.len()).sum() }
+         if self.mapped { self.total_experts() } else { self.pools.iter().map(|p| p.resident_count()).sum() }
+@@ -1351,29 +1367,34 @@ impl ExpertCache {
+     /// Whether every routed expert of MoE layer `il` is resident on the GPU.
+     pub fn layer_fully_resident(&self, il: usize) -> bool {
+         !self.poisoned
+-            && (self.mapped || self.layers.get(il).and_then(|l| l.as_ref()).is_some_and(|lx| lx.table.iter().all(|&s| s >= 0)))
++            && (self.mapped || self.layer(il).is_some_and(|lx| lx.table.iter().all(|&s| s >= 0)))
      }
-@@ -943,16 +960,16 @@ impl ExpertCache {
-     pub fn fully_resident(&self) -> bool { self.total_experts() > 0 && self.resident_count() == self.total_experts() }
  
      /// Layers this cache holds (the model's, up to the MTP layer with a draft head).
 -    pub fn layers_len(&self) -> usize { self.layers.len() }
 +    pub fn layers_len(&self) -> usize { self.layers.len().max(self.repeats.len()) }
+ 
+     fn residency_snapshot(&self) -> Vec<bool> {
+-        (0..self.layers.len()).map(|il| self.layer_fully_resident(il)).collect()
++        (0..self.layers.len()).map(|il| self.entry_fully_resident(il)).collect()
++    }
++
++    /// bun-engine: `layer_fully_resident` by the entry of the model file's layer, whatever runs it (`at`).
++    fn entry_fully_resident(&self, il: usize) -> bool {
++        !self.poisoned && (self.mapped || self.layers[il].as_ref().is_some_and(|lx| lx.table.iter().all(|&s| s >= 0)))
+     }
+ 
+     fn residency_changed(&self, prev: &[bool]) -> bool {
+         prev.len() != self.layers.len()
+-            || (0..self.layers.len()).any(|il| self.layer_fully_resident(il) != prev[il])
++            || (0..self.layers.len()).any(|il| self.entry_fully_resident(il) != prev[il])
+     }
  
      /// Bytes the active experts of layer `il` read per token (`k` slots of the layer's pool): the layer's working
      /// set, logged at load and against `L2` in the prefetch decision.
@@ -353,7 +382,7 @@ index 81c9bf79..86c96d92 100644
  
      /// (expert table, slot base, slot stride, slot bytes) of layer `il`, for the prefetch kernel.
      pub fn prefetch_geom(&self, il: usize) -> Option<(u64, u64, usize, usize)> {
-@@ -963,6 +980,7 @@ impl ExpertCache {
+@@ -1384,6 +1405,7 @@ impl ExpertCache {
      }
  
      pub fn record(&mut self, il: usize, ids: &[i32]) {
@@ -361,7 +390,7 @@ index 81c9bf79..86c96d92 100644
          self.recorded = true;
          for &e in ids {
              self.counts[il * self.n_expert + e as usize] += 1.0;
-@@ -972,6 +990,7 @@ impl ExpertCache {
+@@ -1393,6 +1415,7 @@ impl ExpertCache {
  
      /// Routing of a prefill chunk, for `settle`.
      pub fn record_prompt(&mut self, il: usize, ids: &[i32]) {
@@ -369,7 +398,7 @@ index 81c9bf79..86c96d92 100644
          for &e in ids { self.prompt[il * self.n_expert + e as usize] += 1.0; }
      }
  
-@@ -1007,20 +1026,21 @@ impl ExpertCache {
+@@ -1435,20 +1458,21 @@ impl ExpertCache {
      /// `counts` and scale the layer back to steady-state size.
      fn blend_prompt(&mut self, protect: bool) {
          let n = self.n_expert;
@@ -394,7 +423,7 @@ index 81c9bf79..86c96d92 100644
          let score = |e: usize| self.counts[base + e] + 0.01 * self.long[base + e];
          let mut ids: Vec<_> = (0..self.n_expert).filter(|&e| lx.table[e] < 0).collect();
          ids.sort_unstable_by(|&a, &b| score(b).total_cmp(&score(a)).then(a.cmp(&b)));
-@@ -1031,6 +1051,7 @@ impl ExpertCache {
+@@ -1459,6 +1483,7 @@ impl ExpertCache {
      /// returned as `(ptr, len)` mmap byte ranges for asynchronous NVMe read-ahead (`Prefetch::send`) while layer
      /// `il` computes on the GPU.
      pub fn cold_ranges_for_next(&self, m: &dyn ExpertSource, next_il: usize, top_k: usize) -> Vec<(usize, usize)> {
@@ -402,38 +431,38 @@ index 81c9bf79..86c96d92 100644
          let Some(lx) = self.layers.get(next_il).and_then(|l| l.as_ref()) else { return Vec::new() };
          let n = self.n_expert;
          let base = next_il * n;
-@@ -1497,7 +1518,7 @@ pub(crate) mod tests {
+@@ -2270,7 +2295,7 @@ pub(crate) mod tests {
              at += (k * stride) as u64;
          }
          let nl = m.cfg.n_layer;
 -        ExpertCache { pools, specs: vec![], margin: 0, full: (0, 0), layers: ls, n_expert: n, evict: None, drop_ok: false,
 +        ExpertCache { pools, specs: vec![], margin: 0, full: (0, 0), layers: ls, repeats: vec![], runs: vec![], n_expert: n, evict: None, drop_ok: false,
              counts: vec![0.0; nl * n], long: vec![0.0; nl * n], prompt: vec![0.0; nl * n], steady: 1.0, profile: None,
-             recorded: false, swaps: 0, mapped: false, arena: true, lend: None, defer: false, pend: vec![], up: vec![] }
-     }
-@@ -1637,7 +1658,7 @@ pub(crate) mod tests {
+             recorded: false, swaps: 0, mapped: false, mapped_ranges: vec![], arena: true, addressing: ExpertAddressing::Contiguous, poisoned: false,
+             weight_htod_bytes: 0, metadata_htod_bytes: 0, dtod_bytes: 0, last_resize: ResizeTelemetry::default(), in_place: false, lend: None, defer: false, pend: vec![], up: vec![] }
+@@ -2486,7 +2511,7 @@ pub(crate) mod tests {
              table_dev: Buf::new(0, 4 * n, ()),
              host: None,
          })).collect();
 -        let mut c = ExpertCache { pools: vec![pool], specs: vec![(128, layers * n)], margin: 0, full: (layers * n * 128, layers * n), layers: ls, n_expert: n, evict: None, drop_ok: false, counts: vec![0.0; layers * n],
 +        let mut c = ExpertCache { pools: vec![pool], specs: vec![(128, layers * n)], margin: 0, full: (layers * n * 128, layers * n), layers: ls, repeats: vec![], runs: vec![], n_expert: n, evict: None, drop_ok: false, counts: vec![0.0; layers * n],
-             long: vec![0.0; layers * n], prompt: vec![0.0; layers * n], steady: 1.0, profile, recorded: false, swaps: 0, mapped: false, arena: false, lend: None, defer: false, pend: vec![], up: vec![] };
+             long: vec![0.0; layers * n], prompt: vec![0.0; layers * n], steady: 1.0, profile, recorded: false, swaps: 0, mapped: false, mapped_ranges: vec![], arena: false,
+             addressing: ExpertAddressing::Contiguous, poisoned: false, weight_htod_bytes: 0, metadata_htod_bytes: 0, dtod_bytes: 0, last_resize: ResizeTelemetry::default(), in_place: false, lend: None, defer: false, pend: vec![], up: vec![] };
          for il in 0..layers {
-             for e in 0..resident {
-@@ -1671,7 +1692,7 @@ pub(crate) mod tests {
+@@ -2521,7 +2546,7 @@ pub(crate) mod tests {
              host: Some(*h),
          })).collect();
          let mut c = ExpertCache {
 -            pools: vec![], specs: vec![], margin: 0, full: (0, 0), layers, n_expert: 4, counts: vec![0.0; 8], long: vec![0.0; 8],
 +            pools: vec![], specs: vec![], margin: 0, full: (0, 0), layers, repeats: vec![], runs: vec![], n_expert: 4, counts: vec![0.0; 8], long: vec![0.0; 8],
-             prompt: vec![0.0; 8], steady: 1.0, profile: None, recorded: false, swaps: 0, mapped: true, evict: None, drop_ok: false, arena: false, lend: None, defer: false, pend: vec![], up: vec![],
+             prompt: vec![0.0; 8], steady: 1.0, profile: None, recorded: false, swaps: 0, mapped: true, mapped_ranges: vec![], evict: None, drop_ok: false, arena: false, lend: None, defer: false, pend: vec![], up: vec![],
+             addressing: ExpertAddressing::Contiguous, poisoned: false, weight_htod_bytes: 0, metadata_htod_bytes: 0, dtod_bytes: 0, last_resize: ResizeTelemetry::default(), in_place: false,
          };
-         assert!(c.mapped());
 diff --git a/src/gpu_model.rs b/src/gpu_model.rs
-index 0a32791a..7db3c225 100644
+index ebabe3a..bb6bc11 100644
 --- a/src/gpu_model.rs
 +++ b/src/gpu_model.rs
-@@ -154,6 +154,7 @@ use crate::gpu_arena::weights as arena;
+@@ -156,6 +156,7 @@ mod dense_stream_runtime;
  mod host_share;
  mod prefill;
  mod ahead;
@@ -441,7 +470,7 @@ index 0a32791a..7db3c225 100644
  pub mod pf_prof;
  pub mod rpc;
  
-@@ -1187,6 +1188,8 @@ pub struct GpuModel<'a> {
+@@ -1283,6 +1284,8 @@ pub struct GpuModel<'a> {
      pub mailbox_reads: std::cell::Cell<usize>,
      /// Last token's routing ids of each layer, the next token's prefetch prediction (`STRATA_MOE_PREFETCH=1`).
      pids: Option<Buf>,
@@ -450,7 +479,7 @@ index 0a32791a..7db3c225 100644
      /// `STRATA_DENSE_PREFETCH`: the dense weights of each layer to read while the combine waits for the CPU worker.
      dense_pf: Option<DensePf>,
      /// The GPU's share of the missed experts, read from pinned host memory (see `HostShare`).
-@@ -1479,7 +1482,8 @@ impl<'a> GpuModel<'a> {
+@@ -1766,7 +1769,8 @@ impl<'a> GpuModel<'a> {
          let k = if gpus.len() > 1 && m.cfg.eagle3.is_some() { crate::say!("EAGLE3 draft head: not available with a multi-GPU layer split, decoding without drafts"); 0 }
              else if gpus.len() > 1 && m.cfg.dflash.is_some() { crate::say!("DFlash draft model: not available with a multi-GPU layer split, decoding without drafts"); 0 }
              else { k };
@@ -460,10 +489,10 @@ index 0a32791a..7db3c225 100644
          // The PLE layers share one history ring, which lives on one device.
          let ple: Vec<usize> = (0..n).filter(|&il| m.w.layer(il, "ple_key.weight").is_ok()).collect();
          let mut parts = vec![];
-@@ -1560,8 +1564,8 @@ impl<'a> GpuModel<'a> {
-         };
-         let lt_cache = std::cell::RefCell::new(HashMap::<(usize, String), GpuTensor>::new());
-         let lt = |il: usize, s: &str| -> anyhow::Result<GpuTensor> {
+@@ -1878,8 +1882,8 @@ impl<'a> GpuModel<'a> {
+                     anyhow::bail!("dense layer streaming: unexpected tensor blk.{il}.{s} not in stream layout");
+                 }
+             }
 -            let p = c.phys_layer.get(il).copied().unwrap_or(il);
 -            if p != il && !m.w.g.tensors.contains_key(&format!("blk.{il}.{s}")) {
 +            let p = c.file_layer(il);
@@ -471,7 +500,7 @@ index 0a32791a..7db3c225 100644
                  if let Some(cached) = lt_cache.borrow().get(&(p, s.to_string())) {
                      return Ok(cached.clone());
                  }
-@@ -1573,8 +1577,8 @@ impl<'a> GpuModel<'a> {
+@@ -1893,8 +1897,8 @@ impl<'a> GpuModel<'a> {
          let mhc_rows = chunk.min(ctx).max(TMAX);
          let mhc_cache = std::cell::RefCell::new(HashMap::<(usize, String), MhcRouter>::new());
          let mhc_load = |il: usize, prefix: &str| -> anyhow::Result<MhcRouter> {
@@ -482,33 +511,41 @@ index 0a32791a..7db3c225 100644
                  if let Some(cached) = mhc_cache.borrow().get(&(p, prefix.to_string())) {
                      return Ok(cached.clone());
                  }
-@@ -1589,7 +1593,15 @@ impl<'a> GpuModel<'a> {
+@@ -1909,10 +1913,20 @@ impl<'a> GpuModel<'a> {
              Ok(router)
          };
          let hc_read = |p: &str| -> anyhow::Result<HcRead> {
--            let t = |s: &str| up(&format!("{p}{s}.weight"));
-+            let t = |s: &str| -> anyhow::Result<GpuTensor> {
-+                let name = format!("{p}{s}.weight");
-+                if m.loops.is_none() { return up(&name); }
-+                // Layers that run several times ask for the same tensor once per pass.
-+                if let Some(t) = lt_cache.borrow().get(&(usize::MAX, name.clone())) { return Ok(t.clone()); }
-+                let t = up(&name)?;
-+                lt_cache.borrow_mut().insert((usize::MAX, name), t.clone());
+-            let norm = up(&format!("{p}norm.weight"))?;
+-            let mat = |s: &str| up_mat(&format!("{p}{s}.weight"));
+-            let inject = optional_hc_inject(m, &format!("{p}inject.weight"))?
+-                .map(|w| arena.upload_with_use(&*gpu, &w, crate::backend::WeightUse::Matrix)).transpose()?;
++            // bun-engine: layers that run several times ask for the same tensor once per pass.
++            let once = |name: &str, load: &dyn Fn() -> anyhow::Result<GpuTensor>| -> anyhow::Result<GpuTensor> {
++                if m.loops.is_none() { return load(); }
++                if let Some(t) = lt_cache.borrow().get(&(usize::MAX, name.to_string())) { return Ok(t.clone()); }
++                let t = load()?;
++                lt_cache.borrow_mut().insert((usize::MAX, name.to_string()), t.clone());
 +                Ok(t)
 +            };
-             Ok(HcRead { norm: t("norm")?, down: t("down")?, up: t("up")?, inject: t("inject").ok() })
++            let name = format!("{p}norm.weight");
++            let norm = once(&name, &|| up(&name))?;
++            let mat = |s: &str| { let name = format!("{p}{s}.weight"); once(&name, &|| up_mat(&name)) };
++            let name = format!("{p}inject.weight");
++            let inject = optional_hc_inject(m, &name)?
++                .map(|w| once(&name, &|| arena.upload_with_use(&*gpu, &w, crate::backend::WeightUse::Matrix))).transpose()?;
+             Ok(HcRead { norm, down: mat("down")?, up: mat("up")?, inject })
          };
          let hcn = c.hc_n.max(1);
-@@ -1710,7 +1722,7 @@ impl<'a> GpuModel<'a> {
+@@ -2134,7 +2148,7 @@ impl<'a> GpuModel<'a> {
              } else {
-                 Ffn::Dense { gate: lt(il, "ffn_gate.weight")?, up: lt(il, "ffn_up.weight")?, down: lt(il, "ffn_down.weight")? }
+                 Ffn::Dense { gate: lt_mat(il, "ffn_gate.weight")?, up: lt_mat(il, "ffn_up.weight")?, down: lt_mat(il, "ffn_down.weight")? }
              };
 -            let hc = if c.hc_n > 0 { Some([hc_read(&format!("blk.{il}.hc_attn_"))?, hc_read(&format!("blk.{il}.hc_ffn_"))?]) } else { None };
 +            let hc = if c.hc_n > 0 { Some([hc_read(&format!("blk.{}.hc_attn_", c.file_layer(il)))?, hc_read(&format!("blk.{}.hc_ffn_", c.file_layer(il)))?]) } else { None };
              let mk = c.mhc_layer_kinds.get(il).copied().unwrap_or(0);
              let mhc = if c.mhc_streams > 0 && mk != 0 {
                  Some((mk, mhc_load(il, "mhc_attn")?, mhc_load(il, "mhc_ffn")?))
-@@ -1730,6 +1742,7 @@ impl<'a> GpuModel<'a> {
+@@ -2159,6 +2173,7 @@ impl<'a> GpuModel<'a> {
              let (attn_norm, post_norm) = if hc.is_some() { (None, None) } else { (Some(lt(il, "attn_norm.weight")?), Some(lt(il, "post_attention_norm.weight")?)) };
              Ok(Layer { attn_norm, post_norm, hc, mhc, ple, mixer, ffn })
          };
@@ -516,61 +553,71 @@ index 0a32791a..7db3c225 100644
          let layers = range.clone().map(|il| load_layer(il, c.layers[il])).collect::<anyhow::Result<Vec<_>>>()?;
          let (output_norm, output_hc) = if !last { (None, None) } else if c.hc_n > 0 { (None, Some(hc_read("output_hc_")?)) } else { (Some(up("output_norm.weight")?), None) };
          let ple_ring = if c.n_embd_ple > 0 {
-@@ -1963,7 +1976,7 @@ impl<'a> GpuModel<'a> {
+@@ -2452,7 +2467,7 @@ impl<'a> GpuModel<'a> {
                      enorm: lt(il, "nextn.enorm.weight")?,
                      hnorm: lt(il, "nextn.hnorm.weight")?,
                      head_norm: if c.hc_n > 0 { None } else { Some(lt(il, "nextn.shared_head_norm.weight")?) },
 -                    hc_head: if c.hc_n > 0 { Some(hc_read(&format!("blk.{il}.nextn.hc_head_"))?) } else { None },
 +                    hc_head: if c.hc_n > 0 { Some(hc_read(&format!("blk.{}.nextn.hc_head_", c.file_layer(il)))?) } else { None },
                      // A dense head never raises the worker's mailbox: a worker there would wait on it forever (#141).
-                     worker: if c.is_moe_layer(c.n_layer) { Some(CpuWorker::new(m, &*gpu, vec![c.n_layer])?) } else { None },
-                     step_buf: gpu.zeros::<i32>(2 * TMAX)?,
-@@ -2143,7 +2156,7 @@ impl<'a> GpuModel<'a> {
+                     // SAFETY: `m: &'a Model<'a>` is borrowed for `'a`, keeping `*m` alive and at a stable
+                     // address while `GpuModel<'a>` (and `MtpHead`) lives; `GpuModel::drop` (and `MtpHead`'s
+@@ -2602,14 +2617,16 @@ impl<'a> GpuModel<'a> {
+             crate::say!("--chunk dynamic: the {} MB left after the margin and the attention buffers hold no arena with a prefill buffer; this load runs a fixed chunk", arena_bytes >> 20);
          }
-         if arena_bytes > pf_slab_rest + (64 << 20) && (want == 0 || evict > 0 || drop_ok) {
-             match { let _strict = crate::backend::strict_margin(); gpu.zeros::<u8>(arena_bytes) } {
--                Ok(a) => match ExpertCache::new_in(m, &*gpu, 0, vram_margin, range.start..range.end + (mtp && c.eagle3.is_none()) as usize, Some((&a, ((a.addr() + a.len() as u64 - pf_slab_rest as u64) & !15).saturating_sub(a.addr()) as usize))) {
-+                Ok(a) => match ExpertCache::new_in(m, &*gpu, 0, vram_margin, m.file_range(range.start..range.end + (mtp && c.eagle3.is_none()) as usize), Some((&a, ((a.addr() + a.len() as u64 - pf_slab_rest as u64) & !15).saturating_sub(a.addr()) as usize))) {
-                     Ok(mut c) => {
-                         c.uncap();
-                         if evict > 0 && evict < want {
-@@ -2413,7 +2426,7 @@ impl<'a> GpuModel<'a> {
+         let want = prefill::Scratch::slab_bytes(m, pf_max).saturating_sub(pf_slab_rest);
+-        let cache_range = range.start..range.end + (mtp && c.eagle3.is_none()) as usize;
++        // bun-engine: the layers the engine runs, and the file's layers behind them, which the expert cache counts.
++        let cache_layers = range.start..range.end + (mtp && c.eagle3.is_none()) as usize;
++        let cache_range = m.file_range(cache_layers.clone());
+         let arena_fits = arena_bytes > pf_slab_rest + (64 << 20);
+         // `--arena`: with all experts in host memory the GPU copies from, those a prompt's buffer pushes out come back
+         // from there, and no RAM is set aside for them (the host K/V caches have their memory already). Not where the
+         // arena holds every expert at rest, and not under `--fixed-experts`: then the very same experts must come back.
+         let in_place = want > 0 && arena_fits && std::env::var_os("STRATA_FIXED_EXPERTS").is_none()
+             && crate::expert_cache::full_cache_bytes(m)? > arena_bytes - pf_slab_rest && {
+-            home_experts(m, &*gpu, cache_range.clone());
++            home_experts(m, &*gpu, cache_layers.clone());
+             crate::expert_cache::experts_in_place(m, &*gpu, cache_range.clone())
+         };
+         let ram = crate::memory::available_ram().unwrap_or(0) as usize;
+@@ -2920,7 +2937,7 @@ impl<'a> GpuModel<'a> {
                  }
              }
              let _strict = crate::backend::strict_margin();
--            Some(ExpertCache::new(m, &*gpu, budget, vram_margin, range.start..range.end + (mtp && c.eagle3.is_none()) as usize)?)
-+            Some(ExpertCache::new(m, &*gpu, budget, vram_margin, m.file_range(range.start..range.end + (mtp && c.eagle3.is_none()) as usize))?)
-         } else { None };
-         if let Some(ca) = &cache {
+-            pin_guard.cache = Some(ExpertCache::new_with_addressing(m, &*gpu, budget, vram_margin, range.start..range.end + (mtp && c.eagle3.is_none()) as usize, None, addressing)?);
++            pin_guard.cache = Some(ExpertCache::new_with_addressing(m, &*gpu, budget, vram_margin, m.file_range(range.start..range.end + (mtp && c.eagle3.is_none()) as usize), None, addressing)?);
+         }
+         if let Some(ca) = &pin_guard.cache {
              let res = ca.budget_reservation(0)?;
-@@ -2446,7 +2459,7 @@ impl<'a> GpuModel<'a> {
+@@ -2957,7 +2974,7 @@ impl<'a> GpuModel<'a> {
          if !skip.is_empty() { crate::say!("expert pages: not registered with the device ({skip}); staging copies go through the ring"); }
-         if let Some(cache) = cache.as_ref().filter(|_| asked && skip.is_empty()) {
+         if let Some(cache) = pin_guard.cache.as_ref().filter(|_| asked && skip.is_empty()) {
              let cold = |il: usize| cache.layer(il).is_some() && !(0..c.n_expert).all(|e| cache.resident(il, e));
--            let pages: Vec<(usize, &[u8])> = range.clone().filter(|&il| c.is_moe_layer(il) && (!gpu.pin_cold_only() || cold(il)))
-+            let pages: Vec<(usize, &[u8])> = range.clone().filter(|&il| c.is_moe_layer(il) && (m.loops.is_none() || m.first_layer(c.file_layer(il)) == il) && (!gpu.pin_cold_only() || cold(il)))
+-            let mut pages: Vec<(usize, &[u8])> = range.clone().filter(|&il| c.is_moe_layer(il) && (!gpu.pin_cold_only() || cold(il)))
++            let mut pages: Vec<(usize, &[u8])> = range.clone().filter(|&il| c.is_moe_layer(il) && (m.loops.is_none() || m.first_layer(c.file_layer(il)) == il) && (!gpu.pin_cold_only() || cold(il)))
                  .flat_map(|il| crate::expert_cache::MATS.iter().filter_map(move |name| m.w.layer(il, name).ok().map(|w| (il, w.data))))
                  .collect();
-             match std::env::var("STRATA_REGISTER_EXPERTS").ok().as_deref() {
-@@ -2542,7 +2555,7 @@ impl<'a> GpuModel<'a> {
-         crate::weights::trim_working_set();
-         let mut cache = cache;
-         if let Some(c) = &mut cache { let _ = c.pin_evicted(&*gpu); }
--        Ok(GpuModel { m, _expert_reg: expert_reg, gpu, layers, output_norm, output_hc, output, ple_ring, qsa, ple_prev: [-1, -1], saved_ple_prev: [-1, -1], ple_undo: ([-1, -1], vec![]), bufs, x, worker, logits, amax, ids, slots, step_buf, ple_step, rope_buf, rope_offset: 0, hada, mrope: false, mrope_buf: gpu_mrope, pf_mrope: None, pf_mrope_buf: None, ctx, pos: 0, last_head: None, saved, saved_pos: 0, saved_ids: vec![], reply_base: vec![], reply_mark: 0, reply_kept: false, sys: None, parked: vec![], branches: vec![], owner: 0, saved_owner: 0, sys_owner: 0, saved_cvec: false, sys_cvec: false, #[cfg(feature = "cvec")] slot_cvec: false, #[cfg(feature = "cvec")] cvec: None, cache_ram: 0, cache, adapt_every, adapt_swaps, keep_decode_set, hits: 0, misses: 0, tokens: 0, mailbox_writes: Default::default(), mailbox_reads: Default::default(), pids, dense_pf, host_exp, hc_defer: Default::default(), hc_pend: Default::default(), hc_cnt, cpu_time: Duration::ZERO, handoff_route_scratch: Default::default(), handoff_cpu_y: Default::default(), resumed: Default::default(), lora_applied: Default::default(), lora_down, lora_tmp, lora_host, lora_host_deltas: lora_host || std::env::var_os("STRATA_LORA_HOST").is_some(), drafts: (0, 0), split_time: Default::default(), k, nsnap, short: 32, pf, pf_auto, pf_arena, prompt_cache_path: None, bt, mtp, dflash, ext_draft, ext_draft_pend: Vec::new(), drafts_off: None, mhc_ones, graph_tag: 0, ngram: None, own: Default::default(), blocks, first: range.start, next: None, rpc: Vec::new(), vram_margin,
-+        Ok(GpuModel { m, _expert_reg: expert_reg, gpu, layers, output_norm, output_hc, output, ple_ring, qsa, ple_prev: [-1, -1], saved_ple_prev: [-1, -1], ple_undo: ([-1, -1], vec![]), bufs, x, worker, logits, amax, ids, slots, step_buf, ple_step, rope_buf, rope_offset: 0, hada, mrope: false, mrope_buf: gpu_mrope, pf_mrope: None, pf_mrope_buf: None, ctx, pos: 0, last_head: None, saved, saved_pos: 0, saved_ids: vec![], reply_base: vec![], reply_mark: 0, reply_kept: false, sys: None, parked: vec![], branches: vec![], owner: 0, saved_owner: 0, sys_owner: 0, saved_cvec: false, sys_cvec: false, #[cfg(feature = "cvec")] slot_cvec: false, #[cfg(feature = "cvec")] cvec: None, cache_ram: 0, cache, adapt_every, adapt_swaps, keep_decode_set, hits: 0, misses: 0, tokens: 0, mailbox_writes: Default::default(), mailbox_reads: Default::default(), pids, loops, dense_pf, host_exp, hc_defer: Default::default(), hc_pend: Default::default(), hc_cnt, cpu_time: Duration::ZERO, handoff_route_scratch: Default::default(), handoff_cpu_y: Default::default(), resumed: Default::default(), lora_applied: Default::default(), lora_down, lora_tmp, lora_host, lora_host_deltas: lora_host || std::env::var_os("STRATA_LORA_HOST").is_some(), drafts: (0, 0), split_time: Default::default(), k, nsnap, short: 32, pf, pf_auto, pf_arena, prompt_cache_path: None, bt, mtp, dflash, ext_draft, ext_draft_pend: Vec::new(), drafts_off: None, mhc_ones, graph_tag: 0, ngram: None, own: Default::default(), blocks, first: range.start, next: None, rpc: Vec::new(), vram_margin,
-                       cur: 0, seqs, kv_cap: if grow { vec![kv0; ns] } else { vec![] }, kv0, card_cap, kv_ready: steps.map_or(vec![], |n| vec![n; ns]), kv_first: steps.unwrap_or(0),
+             let mut how = String::new();
+@@ -3108,7 +3125,7 @@ impl<'a> GpuModel<'a> {
+             }
+         }
+         let short = if dense_stream.is_some() && chunk > 0 { 2 } else { 32 };
+-        Ok(GpuModel { m, own: Default::default(), blocks, card_cap, _expert_reg: expert_reg, _held: held, gpu, layers, output_norm, output_hc, output, ple_ring, qsa, ple_prev: [-1, -1], saved_ple_prev: [-1, -1], ple_undo: ([-1, -1], vec![]), bufs, x, worker, logits, amax, ids, slots, step_buf, ple_step, rope_buf, rope_offset: 0, hada, mrope: false, mrope_buf: gpu_mrope, pf_mrope: None, pf_mrope_buf: None, ctx, pos: 0, last_head: None, saved, saved_pos: 0, saved_ids: vec![], reply_base: vec![], reply_mark: 0, reply_kept: false, checkpoints: vec![], parked: vec![], owner: 0, saved_owner: 0, saved_cvec: false, #[cfg(feature = "cvec")] slot_cvec: false, #[cfg(feature = "cvec")] cvec: None, cache_ram: 0, ck_max: CK_DEFAULT, ck_step: CK_STEP, ck_next: 0, slot_used: vec![0; ns], use_tick: 1, cache, adapt_every, adapt_swaps, keep_decode_set, hits: 0, misses: 0, tokens: 0, mailbox_writes: Default::default(), mailbox_reads: Default::default(), pids, dense_pf, host_exp, hc_defer: Default::default(), hc_pend: Default::default(), hc_cnt, cpu_time: Duration::ZERO, handoff_route_scratch: Default::default(), handoff_cpu_y: Default::default(), resumed: Default::default(), lora_applied: Default::default(), lora_down, lora_tmp, output_lora, output_lora_zero, output_lora_tmp, lora_host, lora_host_deltas: lora_host || std::env::var_os("STRATA_LORA_HOST").is_some(), drafts: (0, 0), split_time: Default::default(), k, nsnap, short, pf, pf_auto, pf_arena, prompt_cache_path: None, bt, mtp, dflash, ext_draft, ext_draft_pend: Vec::new(), drafts_off: None, mhc_ones, graph_tag: 0, ngram: None, first: range.start, next: None, rpc: Vec::new(), vram_margin,
++        Ok(GpuModel { m, own: Default::default(), blocks, card_cap, _expert_reg: expert_reg, _held: held, gpu, layers, output_norm, output_hc, output, ple_ring, qsa, ple_prev: [-1, -1], saved_ple_prev: [-1, -1], ple_undo: ([-1, -1], vec![]), bufs, x, worker, logits, amax, ids, slots, step_buf, ple_step, rope_buf, rope_offset: 0, hada, mrope: false, mrope_buf: gpu_mrope, pf_mrope: None, pf_mrope_buf: None, ctx, pos: 0, last_head: None, saved, saved_pos: 0, saved_ids: vec![], reply_base: vec![], reply_mark: 0, reply_kept: false, checkpoints: vec![], parked: vec![], owner: 0, saved_owner: 0, saved_cvec: false, #[cfg(feature = "cvec")] slot_cvec: false, #[cfg(feature = "cvec")] cvec: None, cache_ram: 0, ck_max: CK_DEFAULT, ck_step: CK_STEP, ck_next: 0, slot_used: vec![0; ns], use_tick: 1, cache, adapt_every, adapt_swaps, keep_decode_set, hits: 0, misses: 0, tokens: 0, mailbox_writes: Default::default(), mailbox_reads: Default::default(), pids, loops, dense_pf, host_exp, hc_defer: Default::default(), hc_pend: Default::default(), hc_cnt, cpu_time: Duration::ZERO, handoff_route_scratch: Default::default(), handoff_cpu_y: Default::default(), resumed: Default::default(), lora_applied: Default::default(), lora_down, lora_tmp, output_lora, output_lora_zero, output_lora_tmp, lora_host, lora_host_deltas: lora_host || std::env::var_os("STRATA_LORA_HOST").is_some(), drafts: (0, 0), split_time: Default::default(), k, nsnap, short, pf, pf_auto, pf_arena, prompt_cache_path: None, bt, mtp, dflash, ext_draft, ext_draft_pend: Vec::new(), drafts_off: None, mhc_ones, graph_tag: 0, ngram: None, first: range.start, next: None, rpc: Vec::new(), vram_margin,
+                       cur: 0, seqs, kv_cap: if grow { vec![kv0; ns] } else { vec![] }, kv0, kv_ready: steps.map_or(vec![], |n| vec![n; ns]), kv_first: steps.unwrap_or(0),
                        kv_win: if grow { vec![0; ns] } else { vec![] }, kv_drop: if grow { vec![0; ns] } else { vec![] },
-                       kv_window_on: std::env::var_os("STRATA_KV_WINDOW").is_some_and(|v| v != "0"), rows: vec![], row_keys: HashMap::new(), row_tokens: 0, cpu_frac: 0.5, cpu_unsampled: 0, kv_stage, stage_rows: 0, pf_total: 0, pf_nested: false, ahead: None, ahead_at: std::cell::Cell::new(None), ahead_log: None, pf_new: 0, pf_all_cpu: false, mid_wave: false, hand: Vec::new(), ledger,
-@@ -4520,6 +4533,7 @@ impl<'a> GpuModel<'a> {
-         self.m.cfg.ssm_d_inner.hash(&mut h);
-         self.m.cfg.ssm_d_state.hash(&mut h);
-         if let Some(q) = &self.qsa { q.ring[0].len().hash(&mut h); }
-+        if let Some(l) = &self.m.loops { l.id.hash(&mut h); }
+                       kv_window_on: std::env::var_os("STRATA_KV_WINDOW").is_some_and(|v| v != "0"), rows: vec![], row_keys: HashMap::new(), row_tokens: 0, cpu_frac: 0.5, cpu_unsampled: 0, kv_stage, stage_rows: 0, pf_total: 0, pf_nested: false, ahead: None, ahead_at: Default::default(), ahead_log: None, pf_new: 0, pf_all_cpu: false, pinned_host, hand: Vec::new(), stream: dense_stream, ledger, host_kv_bytes: kv_mapped_host, paged_kv_pinned_bytes, kvrt, ptables, kv_pl,
+@@ -5396,6 +5413,7 @@ impl<'a> GpuModel<'a> {
+         b.extend_from_slice(&(self.kv_kind.1.len() as u32).to_le_bytes());
+         b.extend_from_slice(self.kv_kind.1.as_bytes());
+         b.extend_from_slice(&(self.ctx as u32).to_le_bytes());
++        if let Some(l) = &self.m.loops { b.extend_from_slice(&l.id.to_le_bytes()); }
          #[cfg(feature = "cvec")]
-         if let Some(cv) = &self.cvec { cv.digest.hash(&mut h); }
-         let mut p = Some(self);
-@@ -5047,6 +5061,11 @@ impl<'a> GpuModel<'a> {
-         };
+         if let Some(cv) = &self.cvec { b.extend_from_slice(&cv.digest.to_le_bytes()); }
+         // A replacement adapter can have exactly the same shapes. Read its weights only on first cache use.
+@@ -6014,6 +6032,11 @@ impl<'a> GpuModel<'a> {
+         self.prefetch_first_stream_layer(start_layer)?;
          for (i, l) in self.layers.iter().enumerate().skip(from.map_or(0, |il| il - self.first)) {
              let il = self.first + i;
 +            if let Some(lp) = self.loops.as_ref().filter(|lp| from != Some(il) && lp.at(il)) {
@@ -581,22 +628,33 @@ index 0a32791a..7db3c225 100644
              if from != Some(il) {
                  if let Some(eg) = self.mtp.as_ref().and_then(|h| h.eagle.as_ref()) {
                      if let Some(idx) = eg.cfg.extract_layers.iter().position(|&el| el == il) {
+@@ -10357,7 +10380,9 @@ mod tests {
+ fn home_experts(m: &Model, gpu: &dyn Backend, layers: impl Iterator<Item = usize>) -> (usize, usize) {
+     let layers: Vec<usize> = layers.collect();
+     if !m.w.g.moe.arena || !matches!(gpu.alloc_host_mapped(1 << 20), Ok(Some(_))) { return (0, 0); }
+-    if crate::expert_cache::experts_in_place(m, gpu, layers.iter().copied()) { return (0, 0); }
++    // bun-engine: `experts_in_place` counts the file's layers, `home_experts` the ones the engine runs.
++    let file = |il: usize| if m.loops.is_some() { m.cfg.file_layer(il) } else { il };
++    if crate::expert_cache::experts_in_place(m, gpu, layers.iter().map(|&il| file(il))) { return (0, 0); }
+     m.w.home_experts(gpu, layers.into_iter(), usize::MAX)
+ }
+ 
 diff --git a/src/gpu_model/ahead.rs b/src/gpu_model/ahead.rs
-index a50ac982..88c5b669 100644
+index d884fbd..cae6170 100644
 --- a/src/gpu_model/ahead.rs
 +++ b/src/gpu_model/ahead.rs
 @@ -86,7 +86,7 @@ impl GpuModel<'_> {
          let c = &self.m.cfg;
          *ASKED && (2..=ROWS).contains(&nt) && self.next.is_none() && self.rpc.is_empty() && self.worker.is_some() && !self.expert_fast_path()
              && !self.gpu.moe_explicit_handoff() && self.m.loras.is_empty() && self.dflash.is_none() && self.mtp.is_none() && c.hadamard.is_none()
--            && c.mhc_streams == 0 && self.host_exp.is_none() && self.dense_pf.is_none() && !self.own.on.get() && !crate::cpu_worker::leaves_out()
-+            && c.mhc_streams == 0 && self.host_exp.is_none() && self.loops.is_none() && self.dense_pf.is_none() && !self.own.on.get() && !crate::cpu_worker::leaves_out()
+-            && c.mhc_streams == 0 && self.host_exp.is_none() && self.dense_pf.is_none() && self.stream.is_none() && self.kvrt.is_none() && self.forward_graph_allowed() && !self.own.on.get() && !crate::cpu_worker::leaves_out()
++            && c.mhc_streams == 0 && self.host_exp.is_none() && self.loops.is_none() && self.dense_pf.is_none() && self.stream.is_none() && self.kvrt.is_none() && self.forward_graph_allowed() && !self.own.on.get() && !crate::cpu_worker::leaves_out()
              && self.layers.iter().any(|l| matches!(l.ffn, Ffn::Moe { .. }))
      }
  
 diff --git a/src/gpu_model/loops.rs b/src/gpu_model/loops.rs
 new file mode 100644
-index 00000000..9e478543
+index 0000000..9e47854
 --- /dev/null
 +++ b/src/gpu_model/loops.rs
 @@ -0,0 +1,145 @@
@@ -746,7 +804,7 @@ index 00000000..9e478543
 +    }
 +}
 diff --git a/src/gpu_model/prefill.rs b/src/gpu_model/prefill.rs
-index c8bb35b1..5748955b 100644
+index a747aea..0e80827 100644
 --- a/src/gpu_model/prefill.rs
 +++ b/src/gpu_model/prefill.rs
 @@ -181,7 +181,9 @@ fn adjust_cpu_frac(frac: f64, cpu: std::time::Duration, gpu: std::time::Duration
@@ -760,7 +818,7 @@ index c8bb35b1..5748955b 100644
  
  pub(super) struct Scratch {
      pub chunk: usize,
-@@ -275,6 +277,11 @@ fn plan_with(m: &Model, chunk: usize, ple_rows: usize) -> Plan {
+@@ -281,6 +283,11 @@ fn plan_with(m: &Model, chunk: usize, ple_rows: usize) -> Plan {
          (hg, mix, mo) = (take(md), take(ne), take(ne));
          total = at;
      }
@@ -772,7 +830,7 @@ index c8bb35b1..5748955b 100644
      let n_tiles = 3 * (chunk * k / GEMM_BM + 2 * c.n_expert);
      let sec = STAGE * stage_bytes;
      let groups = if c.is_moe() { stage_groups(chunk) } else { STAGE_GROUPS };
-@@ -289,7 +296,7 @@ fn plan_with(m: &Model, chunk: usize, ple_rows: usize) -> Plan {
+@@ -295,7 +302,7 @@ fn plan_with(m: &Model, chunk: usize, ple_rows: usize) -> Plan {
          total = (keep_off + keep * sec).div_ceil(4);
      }
      Plan {
@@ -781,17 +839,17 @@ index c8bb35b1..5748955b 100644
          total, ple_rows,
          feat: if c.eagle3.is_some() { 3 * ne * chunk } else { 0 },
          dflash_feat: c.dflash.as_ref().map_or(0, |dc| dc.target_layer_ids.len() * ne * chunk),
-@@ -498,7 +505,7 @@ impl GpuModel<'_> {
+@@ -543,7 +550,7 @@ impl GpuModel<'_> {
          let c = &self.m.cfg;
          (*WAVE_ASKED).filter(|_| self.pf_auto.is_some() && self.cache.is_some() && self.next.is_none() && self.rpc.is_empty() && self.first == 0
-             && self.pf_mrope.is_none() && self.dflash.is_none() && !self.mtp.as_ref().is_some_and(|h| h.eagle.is_some())
+             && self.pf_mrope.is_none() && self.dflash.is_none() && self.stream.is_none() && self.kvrt.is_none() && !self.pf_nested && !self.mtp.as_ref().is_some_and(|h| h.eagle.is_some())
 -            && c.mhc_streams == 0 && c.hadamard.is_none() && !*ZERO_COPY && !self.windowed(self.cur)
 +            && c.mhc_streams == 0 && c.hadamard.is_none() && self.loops.is_none() && !*ZERO_COPY && !self.windowed(self.cur)
              && !std::env::var("STRATA_MTP_FILL_STEP").is_ok_and(|v| v == "1"))
      }
  
-@@ -1156,6 +1163,7 @@ impl GpuModel<'_> {
-         };
+@@ -1261,6 +1268,7 @@ impl GpuModel<'_> {
+         self.prefetch_first_stream_layer(self.first)?;
          for (il, ly) in self.layers.iter().enumerate().map(|(i, ly)| (self.first + i, ly)).chain(mtp.map(|mh| (c.n_layer, &mh.layer)))
              .filter(|(il, _)| only.is_none_or(|o| o == *il)) {
 +            if let Some(lp) = self.loops.as_ref().filter(|lp| il < c.n_layer && lp.at(il)) { lp.before(&**g, il, x, l.kept.map(at), t)?; }
@@ -799,7 +857,7 @@ index c8bb35b1..5748955b 100644
              let hm = if dense.is_some() { at(l.hr) } else { h };
              let rot = |src: u64, n: usize, perm: u64, t: usize| -> anyhow::Result<u64> {
 diff --git a/src/gpu_model/rpc.rs b/src/gpu_model/rpc.rs
-index f7577a61..a0c3eaed 100644
+index 7bd5976..656d64a 100644
 --- a/src/gpu_model/rpc.rs
 +++ b/src/gpu_model/rpc.rs
 @@ -456,6 +456,7 @@ fn handle<'a>(m: &'a Model<'a>, open: &dyn Fn() -> anyhow::Result<Box<dyn Backen
@@ -811,11 +869,11 @@ index f7577a61..a0c3eaed 100644
      ensure!(m.cfg.dflash.is_none() && m.draft_model.is_none(), "draft models do not work with --rpc");
      ensure!((0..m.cfg.n_layer).all(|il| m.w.layer(il, "ple_key.weight").is_err()), "models with PLE layers do not work with --rpc");
 diff --git a/src/lib.rs b/src/lib.rs
-index 8958a2d7..6fe70f12 100644
+index b7a4d5b..6e4821f 100644
 --- a/src/lib.rs
 +++ b/src/lib.rs
-@@ -29,6 +29,7 @@ pub mod vulkan;
- pub mod hip;
+@@ -31,6 +31,7 @@ pub mod hip;
+ pub mod metal;
  pub mod gpu_model;
  pub mod boards;
 +pub mod loops;
@@ -824,7 +882,7 @@ index 8958a2d7..6fe70f12 100644
  pub mod cpu_worker;
 diff --git a/src/loops.rs b/src/loops.rs
 new file mode 100644
-index 00000000..4d2f689f
+index 0000000..4d2f689
 --- /dev/null
 +++ b/src/loops.rs
 @@ -0,0 +1,429 @@
@@ -1258,10 +1316,10 @@ index 00000000..4d2f689f
 +    }
 +}
 diff --git a/src/main.rs b/src/main.rs
-index 1868c069..6dc69eea 100644
+index 3ac986d..4e9f500 100644
 --- a/src/main.rs
 +++ b/src/main.rs
-@@ -256,6 +256,10 @@ struct Engine {
+@@ -275,6 +275,10 @@ struct Engine {
      /// GGUF LoRA adapter(s) to apply at runtime as "path:scale" (repeatable; CPU and GPU).
      #[arg(long, value_name = "PATH:SCALE", action = clap::ArgAction::Append)]
      lora: Vec<String>,
@@ -1272,7 +1330,7 @@ index 1868c069..6dc69eea 100644
      /// GGUF control vector(s) to apply on the residual stream at runtime (scale 1.0; repeatable).
      #[cfg(feature = "cvec")]
      #[arg(long = "control-vector", value_name = "FILE", action = clap::ArgAction::Append)]
-@@ -816,6 +820,10 @@ impl Engine {
+@@ -935,6 +939,10 @@ impl Engine {
              cpu_frac: self.cpu_frac, host_share: self.host_share, no_fused: self.no_fused,
              defer_preload, ple_rows: self.ple_rows(),
          })?;
@@ -1280,10 +1338,10 @@ index 1868c069..6dc69eea 100644
 +            anyhow::ensure!(g.get("general.architecture")?.as_str() == Some("qwen4exp"), "--loop-adapter is for Qwen4 models such as Qwen4-35B-A3B");
 +            anyhow::ensure!(self.rpc.is_empty(), "--loop-adapter does not work with --rpc");
 +        }
+         self.validate_streaming_model(&g)?;
          self.spark_think_prefix = if spark::arch(&g) == spark::ARCH11 {
              Some(g.get("spark11.think_prefix")?.as_str().filter(|s| !s.is_empty())
-                 .context("invalid spark11.think_prefix")?.to_owned())
-@@ -2210,13 +2218,13 @@ impl Engine {
+@@ -2449,13 +2457,13 @@ impl Engine {
      }
  
      fn load_inference_model<'a>(&self, g: &'a Gguf, aux: Option<&'a Gguf>) -> anyhow::Result<Model<'a>> {
@@ -1299,10 +1357,10 @@ index 1868c069..6dc69eea 100644
      }
  
 diff --git a/src/model.rs b/src/model.rs
-index aa04043e..1aa35482 100644
+index 8623b13..1e14ec1 100644
 --- a/src/model.rs
 +++ b/src/model.rs
-@@ -36,6 +36,8 @@ pub struct Model<'a> {
+@@ -37,6 +37,8 @@ pub struct Model<'a> {
      pub w: Weights<'a>,
      pub loras: Vec<Lora>,
      pub draft_model: Option<Box<Model<'a>>>,
@@ -1311,7 +1369,7 @@ index aa04043e..1aa35482 100644
      ple: Option<Ple>,
      /// Precomputed F64 NeoX RoPE frequency profile for 1-D (non-M-RoPE) models.
      rope_default: Option<ops::RopeFreq>,
-@@ -416,17 +418,19 @@ impl<'a> Model<'a> {
+@@ -565,17 +567,19 @@ impl<'a> Model<'a> {
              let rope: Vec<[i32; 4]> = (0..ts.len() as i32).map(|i| if i == 0 { st.rope_pos } else { [st.rope_pos[0] + i; 4] }).collect();
              let mut rs: Vec<Vec<f32>> = ts.iter().map(|&t| self.embed(t).repeat(c.hc_n)).collect();
              let embs: Vec<Vec<f32>> = ts.iter().map(|&t| self.ple_embed(&mut st.ple_prev, t)).collect();
@@ -1333,15 +1391,15 @@ index aa04043e..1aa35482 100644
                  let ffn = self.ffn_layer_batch(il, &h);
                  for ((r, f), j) in rs.iter_mut().zip(&ffn).zip(&inj) { Self::hc_write(r, f, j); }
                  for r in &mut rs { self.apply_cvec(r, il, c.hc_n); }
-@@ -680,6 +684,7 @@ impl<'a> Model<'a> {
+@@ -830,6 +834,7 @@ impl<'a> Model<'a> {
              w,
              loras: Vec::new(),
              draft_model,
 +            loops: None,
              ple,
              rope_default,
-             fast_matvec,
-@@ -942,15 +947,17 @@ impl<'a> Model<'a> {
+             mellum_rope,
+@@ -1129,15 +1134,17 @@ impl<'a> Model<'a> {
          let c = &self.cfg;
          let mut r = x.repeat(c.hc_n);
          let emb = self.ple_embed(&mut st.ple_prev, token);
@@ -1353,7 +1411,7 @@ index aa04043e..1aa35482 100644
 +            let (h, inj) = self.hc_read(&r, &format!("blk.{}.hc_attn_", c.file_layer(il)));
              let mix = match &mut st.layers[il] {
                  LayerState::Recurrent { conv, s } => self.deltanet(il, &h, conv, s),
-                 LayerState::Attn { k, v, ik } => self.attention(il, &h, k, v, ik, st.pos, rope_pos),
+                 LayerState::Attn { k, v, ik, window } => self.attention(il, &h, k, v, *window, ik, st.pos, rope_pos),
              };
              Self::hc_write(&mut r, &mix, &inj);
 -            let (h, inj) = self.hc_read(&r, &format!("blk.{il}.hc_ffn_"));
@@ -1361,14 +1419,14 @@ index aa04043e..1aa35482 100644
              let ffn = if c.is_moe_layer(il) { self.moe(il, &h) } else { self.dense_ffn(il, &h) };
              Self::hc_write(&mut r, &ffn, &inj);
              self.apply_cvec(&mut r, il, c.hc_n);
-@@ -1263,13 +1270,13 @@ impl<'a> Model<'a> {
+@@ -1468,13 +1475,13 @@ impl<'a> Model<'a> {
          self.gnorm(hid, &self.f(il, "nextn.hnorm.weight"), &mut hn);
          let proj = self.t(il, "nextn.eh_proj.weight");
          let mut r = self.project_streams(&proj, &e, &hn);
 -        let (h, inj) = self.hc_read(&r, &format!("blk.{il}.hc_attn_"));
 +        let (h, inj) = self.hc_read(&r, &format!("blk.{}.hc_attn_", c.file_layer(il)));
-         let LayerState::Attn { k, v, ik } = &mut ms.kv else { unreachable!("the nextn block is an attention layer") };
-         Self::hc_write(&mut r, &self.attention(il, &h, k, v, ik, ms.pos, [ms.pos as i32; 4]), &inj);
+         let LayerState::Attn { k, v, ik, window } = &mut ms.kv else { unreachable!("the nextn block is an attention layer") };
+         Self::hc_write(&mut r, &self.attention(il, &h, k, v, *window, ik, ms.pos, [ms.pos as i32; 4]), &inj);
 -        let (h, inj) = self.hc_read(&r, &format!("blk.{il}.hc_ffn_"));
 +        let (h, inj) = self.hc_read(&r, &format!("blk.{}.hc_ffn_", c.file_layer(il)));
          Self::hc_write(&mut r, &self.moe(il, &h), &inj);
@@ -1379,7 +1437,7 @@ index aa04043e..1aa35482 100644
      }
  
 diff --git a/src/weights.rs b/src/weights.rs
-index cc7138a2..13fec50c 100644
+index d5597ac..e0c09ee 100644
 --- a/src/weights.rs
 +++ b/src/weights.rs
 @@ -147,6 +147,8 @@ pub struct Weights<'a> {
@@ -1391,7 +1449,7 @@ index cc7138a2..13fec50c 100644
      /// Loader-owned overrides: synthesized `ssm_beta`/`ssm_alpha` and LoRA-baked tensors.
      pub built: HashMap<String, Tensor<'a>>,
      /// Heap storage the baked tensors in `built` point into. Kept beside `built` so a reload frees it instead of
-@@ -170,6 +172,7 @@ impl<'a> Weights<'a> {
+@@ -173,6 +175,7 @@ impl<'a> Weights<'a> {
              aux_g,
              aliases: c.aliases,
              phys_layer: c.phys_layer.clone(),
@@ -1399,8 +1457,20 @@ index cc7138a2..13fec50c 100644
              built: HashMap::new(),
              baked: HashMap::new(),
              lora_baked: std::collections::HashSet::new(),
-@@ -336,9 +339,18 @@ impl<'a> Weights<'a> {
-         })
+@@ -352,8 +355,10 @@ impl<'a> Weights<'a> {
+         let (mut bytes, mut all, mut full) = (0usize, 0usize, false);
+         for il in layers {
+             let p = self.phys_layer.get(il).copied().unwrap_or(il);
++            // bun-engine: with layers that run several times `blk.{il}` is another layer of the file.
++            let own = if self.unrolled { p } else { il };
+             for name in crate::expert_cache::MATS {
+-                let names = [format!("blk.{il}.{name}"), format!("blk.{p}.{name}")];
++                let names = [format!("blk.{own}.{name}"), format!("blk.{p}.{name}")];
+                 // A tensor the loader built has no bytes in the file to give back.
+                 if names.iter().any(|n| self.built.contains_key(n)) { continue; }
+                 let Some((t, g)) = names.iter().find_map(|n| self.find(n)).filter(|(t, g)| g.can_move_out(t)) else { continue };
+@@ -386,9 +391,17 @@ impl<'a> Weights<'a> {
+         (bytes, all)
      }
  
 +    /// bun-engine: count the layers as `phys` does from now on (`Model::set_loops`).
@@ -1410,7 +1480,6 @@ index cc7138a2..13fec50c 100644
 +    pub(crate) fn shared(&self, il: usize, suffix: &str) -> bool {
 +        self.phys_layer.get(il).is_some_and(|&p| p != il) && (self.unrolled || !self.g.tensors.contains_key(&format!("blk.{il}.{suffix}")))
 +    }
-+
      pub fn layer(&self, il: usize, suffix: &str) -> anyhow::Result<Tensor<'a>> {
          let p = self.phys_layer.get(il).copied().unwrap_or(il);
          if p != il
@@ -1420,7 +1489,7 @@ index cc7138a2..13fec50c 100644
              return Ok(t);
 diff --git a/tests/common/loop_files.rs b/tests/common/loop_files.rs
 new file mode 100644
-index 00000000..fb077ba1
+index 0000000..fb077ba
 --- /dev/null
 +++ b/tests/common/loop_files.rs
 @@ -0,0 +1,43 @@
@@ -1468,7 +1537,7 @@ index 00000000..fb077ba1
 +    (serde_json::to_vec(&manifest).unwrap(), [&(head.len() as u64).to_le_bytes()[..], &head, &data].concat())
 +}
 diff --git a/tests/dense_hc_gpu.rs b/tests/dense_hc_gpu.rs
-index 07ef4f2e..75bb68f1 100644
+index 07ef4f2..75bb68f 100644
 --- a/tests/dense_hc_gpu.rs
 +++ b/tests/dense_hc_gpu.rs
 @@ -1,4 +1,6 @@

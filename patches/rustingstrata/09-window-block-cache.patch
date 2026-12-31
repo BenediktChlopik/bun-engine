@@ -3,14 +3,14 @@ video memory, so that neighbouring tokens do not fetch the same ones again. Same
 (32 ways, CLOCK) are from helton-godoy/RustingStrata, commit 4cfd12d8; PSA (arXiv 2612.40067) goes the same way. Written anew: any --kv
 format instead of f16 only, room for every block of a forward (there a full bypass gives wrong cells), rejected drafts do not empty it, and
 lane 0 no longer moves the clock hand while others read it. CUDA only. Tested on a CPU stand-in (tests/bantam/rusting_kernels_check.py).
-Never run on a card. RustingStrata 1.9.1 is by Vasyl Trefilov (RustingStrata License 1.0: LICENSE-RustingStrata, next to this patch; the
+Never run on a card. RustingStrata 1.9.3 is by Vasyl Trefilov (RustingStrata License 1.0: LICENSE-RustingStrata, next to this patch; the
 patch is under the same licence).
 
 diff --git a/src/backend.rs b/src/backend.rs
-index 9c53f63c..633091fd 100644
+index be4e872..0ee5528 100644
 --- a/src/backend.rs
 +++ b/src/backend.rs
-@@ -1144,6 +1144,11 @@ pub trait Backend: Send {
+@@ -1576,6 +1576,11 @@ pub trait Backend: Send {
      /// (`host_share`); the others leave every missed expert to the CPU.
      fn moe_route(&self, p: u64, n: usize, k: usize, extra_scale: f32, table: u64, ids: u64, wts: u64, slots: u64, wh: u64, h: u64, mb: u64, nh: usize, h_off: usize, step: u64, t: usize, pid: u64, sigmoid: bool, hid: u64, hmin: i32) -> anyhow::Result<()>;
      /// `mb` = 0: no CPU part. Otherwise adds the CPU result at word `y_off` of the mailbox once its done flag is `seq`.
@@ -23,13 +23,13 @@ index 9c53f63c..633091fd 100644
      fn combine_scales(&self) -> bool { false }
      /// bun-engine: `moe_route` that prefers experts on the card. `near` > 0: such an expert counts `near` times its
 diff --git a/src/cuda/kernels.cu b/src/cuda/kernels.cu
-index 28f13e95..8045cf70 100644
+index 925a3d1..c37cf4f 100644
 --- a/src/cuda/kernels.cu
 +++ b/src/cuda/kernels.cu
-@@ -10218,3 +10218,119 @@ extern "C" __global__ void hy4_attn(const float* qn, const float* q, const float
-     out[i * 512 + tid] = x / z;
-     out[i * 512 + tid + 256] = y / z;
+@@ -11717,3 +11717,119 @@ extern "C" __global__ void cascade_scan(const float *p, const float *params, con
+     for (int j=0; j<4; ++j) state[ch*128 + lane + 32*j] = s[j];
  }
+ #endif
 +
 +#if STRATA_KV_BLOCK_CACHE
 +// bun-engine: a cache on the card for the blocks of 4 positions that the window search picks, when the window itself is
@@ -147,29 +147,28 @@ index 28f13e95..8045cf70 100644
 +}
 +#endif
 diff --git a/src/cuda/mod.rs b/src/cuda/mod.rs
-index 29894a22..27366516 100644
+index 11835c0..f78d8e0 100644
 --- a/src/cuda/mod.rs
 +++ b/src/cuda/mod.rs
-@@ -1044,6 +1044,8 @@ impl Gpu {
+@@ -1212,6 +1212,8 @@ impl Gpu {
          let src = if combine_scales { format!("#define STRATA_COMBINE_SCALE 1\n{src}") } else { src };
          let route_near = crate::gpu_model::route_near() != 0.0 || crate::gpu_model::cache_draft() > 0;
          let src = if route_near { format!("#define STRATA_ROUTE_NEAR 1\n{src}") } else { src };
 +        let block_cache = crate::gpu_model::kv_block_cache() > 0;
 +        let src = if block_cache { format!("#define STRATA_KV_BLOCK_CACHE 1\n{src}") } else { src };
          let chain = chain_requested(std::env::var("STRATA_DS_PREFILL_CHAIN").ok().as_deref());
-         let src = if chain { format!("#define STRATA_DS_PREFILL_CHAIN 1\n{src}") } else { src };
-         let module = ctx.load_module(ptx(&src, arch, (maj, min))?).context("load cubin")?;
-@@ -1063,7 +1065,8 @@ impl Gpu {
-         let mut smem: BTreeMap<&'static str, (usize, Option<usize>, Option<i32>)> = BTreeMap::new();
+         let hc = chain && std::env::var("STRATA_DS_PREFILL_RESIDENT").as_deref() == Ok("1");
+         let src = if hc { format!("{src}\n{}", include_str!("ds_hc.cu")) } else { src };
+@@ -1234,7 +1236,7 @@ impl Gpu {
          let carveout_mode = carveout_mode();
-         for n in kernel_names_with(i8_gemm, dp4a_gemm || turing_i8).into_iter().chain(["nemo_scores".to_string(), "nemo_select".to_string(), "nemo_attend".to_string(),
--            "nemo_l2".to_string(), "nemo_scan".to_string(), "nemo_norm".to_string(), "nemo_q8k".to_string(), "nemo_iq".to_string(), "nemo_relu_sqr".to_string(), "minicpm5_moe_route".to_string(), "minicpm5_router_topk".to_string(), "minicpm5_sigmoid_mul".to_string()]).chain(route_near.then(|| "moe_route_near".to_string())) {
-+            "nemo_l2".to_string(), "nemo_scan".to_string(), "nemo_norm".to_string(), "nemo_q8k".to_string(), "nemo_iq".to_string(), "nemo_relu_sqr".to_string(), "minicpm5_moe_route".to_string(), "minicpm5_router_topk".to_string(), "minicpm5_sigmoid_mul".to_string()]).chain(route_near.then(|| "moe_route_near".to_string()))
-+            .chain(["hk_reset", "hk_probe", "hk_fill"].into_iter().filter(|_| block_cache).map(String::from)) {
+         for n in kernel_names_with(i8_gemm, dp4a_gemm || turing_i8).into_iter().chain(["nemo_kv_rows".to_string(), "nemo_attn_tc".to_string(), "nemo_read".to_string(), "nemo_write".to_string(), "nemo_kv".to_string(), "nemo_attn".to_string(), "nemo_attn_chunk".to_string(),
+             "nemo_scores".to_string(), "nemo_select".to_string(), "nemo_attend".to_string(),
+-            "nemo_l2".to_string(), "nemo_scan".to_string(), "nemo_norm".to_string(), "nemo_q8k".to_string(), "nemo_iq".to_string(), "nemo_relu_sqr".to_string(), "cascade_conv".to_string(), "cascade_scan".to_string(), "minicpm5_moe_route".to_string(), "minicpm5_router_topk".to_string(), "minicpm5_sigmoid_mul".to_string()]).chain(route_near.then(|| "moe_route_near".to_string())) {
++            "nemo_l2".to_string(), "nemo_scan".to_string(), "nemo_norm".to_string(), "nemo_q8k".to_string(), "nemo_iq".to_string(), "nemo_relu_sqr".to_string(), "cascade_conv".to_string(), "cascade_scan".to_string(), "minicpm5_moe_route".to_string(), "minicpm5_router_topk".to_string(), "minicpm5_sigmoid_mul".to_string()]).chain(["hk_reset", "hk_probe", "hk_fill"].into_iter().filter(|_| block_cache).map(String::from)).chain(route_near.then(|| "moe_route_near".to_string())) {
              let f = module.load_function(&n).with_context(|| format!("kernel {n}"))?;
              let stat = f.shared_size_bytes().with_context(|| format!("static shared memory of {n}"))?.max(0) as usize;
              let need = dyn_shmem_need(&n);
-@@ -3048,6 +3051,21 @@ impl Backend for Gpu {
+@@ -3597,6 +3599,21 @@ impl Backend for Gpu {
      }
      fn combine_scales(&self) -> bool { self.combine_scales }
  
@@ -189,10 +188,10 @@ index 29894a22..27366516 100644
 +    }
 +
      fn moe_mailbox_optional(&self) -> bool { true }
+     fn moe_stream_partial_cache_supported(&self) -> bool { true }
  
-     fn has_lora_rows(&self) -> bool { true }
-@@ -3525,7 +3543,7 @@ mod tests {
-         assert!(l.stride >= l.scale + 17);
+@@ -4345,7 +4362,7 @@ mod tests {
+         assert!(l.stride() >= l.scale() + 17);
          if !super::nvrtc::present() { return; }
          for fma in [false, true] {
 -            let src = format!("#define STRATA_COMBINE_SCALE 1\n#define STRATA_ROUTE_NEAR 1\n{}", super::device_source(2, 2, false, fma));
@@ -201,10 +200,10 @@ index 29894a22..27366516 100644
          }
      }
 diff --git a/src/gpu_model.rs b/src/gpu_model.rs
-index c003bafb..2ab0c1fc 100644
+index 740dd38..4eaba14 100644
 --- a/src/gpu_model.rs
 +++ b/src/gpu_model.rs
-@@ -794,6 +794,44 @@ pub fn cache_draft() -> usize {
+@@ -840,6 +840,44 @@ pub fn cache_draft() -> usize {
      *V
  }
  
@@ -249,7 +248,7 @@ index c003bafb..2ab0c1fc 100644
  /// bun-engine: state of the drafts that come without probabilities (`cache_spec_step`, context drafts under SpecFit).
  #[derive(Default)]
  struct OwnDrafts {
-@@ -1101,6 +1139,8 @@ pub struct GpuModel<'a> {
+@@ -1211,6 +1249,8 @@ pub struct GpuModel<'a> {
      graph_tag: u64,
      /// bun-engine
      own: OwnDrafts,
@@ -258,7 +257,7 @@ index c003bafb..2ab0c1fc 100644
      /// Speculative N-gram / lookup cache drafter (standalone or combined with `mtp`/`dflash` via `hybrid_spec_step`).
      pub ngram: Option<crate::ngram::NgramDrafter>,
      /// The layers of this part are `first..first + layers.len()`.
-@@ -2038,6 +2078,38 @@ impl<'a> GpuModel<'a> {
+@@ -2533,6 +2573,38 @@ impl<'a> GpuModel<'a> {
                  ring: (0..ns).map(per).collect::<anyhow::Result<_>>()?, saved: (0..ns).map(per).collect::<anyhow::Result<_>>()?, score: gpu.zeros::<f32>(QSA_ROWS.max(TMAX) * nbs)?,
                             sel: gpu.zeros::<i32>(sel_rows * sst)?, mask: gpu.zeros::<u32>((rows * mw).max(1))?, top, nbs, sst, mw })
          } else { None };
@@ -297,40 +296,40 @@ index c003bafb..2ab0c1fc 100644
          // Each slot's `save_state` copy, before the expert plan so that it leaves room for them (one slot allocates it
          // at its first `save_state`).
          let mut seqs: Vec<Seq> = (0..ns).map(|_| Seq { ple_prev: [-1, -1], saved_ple_prev: [-1, -1], ple_undo: ([-1, -1], vec![]), ..Default::default() }).collect();
-@@ -2326,7 +2398,7 @@ impl<'a> GpuModel<'a> {
-         crate::weights::trim_working_set();
-         let mut cache = cache;
-         if let Some(c) = &mut cache { let _ = c.pin_evicted(&*gpu); }
--        Ok(GpuModel { m, _expert_reg: expert_reg, gpu, layers, output_norm, output_hc, output, ple_ring, qsa, ple_prev: [-1, -1], saved_ple_prev: [-1, -1], ple_undo: ([-1, -1], vec![]), bufs, x, worker, logits, amax, ids, slots, step_buf, ple_step, rope_buf, rope_offset: 0, hada, mrope: false, mrope_buf: gpu_mrope, pf_mrope: None, pf_mrope_buf: None, ctx, pos: 0, last_head: None, saved, saved_pos: 0, saved_ids: vec![], reply_base: vec![], reply_mark: 0, reply_kept: false, sys: None, parked: vec![], branches: vec![], owner: 0, saved_owner: 0, sys_owner: 0, saved_cvec: false, sys_cvec: false, #[cfg(feature = "cvec")] slot_cvec: false, #[cfg(feature = "cvec")] cvec: None, cache_ram: 0, cache, adapt_every, adapt_swaps, keep_decode_set, hits: 0, misses: 0, tokens: 0, mailbox_writes: Default::default(), mailbox_reads: Default::default(), pids, dense_pf, host_exp, hc_defer: Default::default(), hc_pend: Default::default(), hc_cnt, cpu_time: Duration::ZERO, handoff_route_scratch: Default::default(), handoff_cpu_y: Default::default(), resumed: Default::default(), lora_applied: Default::default(), lora_down, lora_tmp, lora_host, lora_host_deltas: lora_host || std::env::var_os("STRATA_LORA_HOST").is_some(), drafts: (0, 0), split_time: Default::default(), k, nsnap, short: 32, pf, pf_auto, pf_arena, prompt_cache_path: None, bt, mtp, dflash, ext_draft, ext_draft_pend: Vec::new(), drafts_off: None, mhc_ones, graph_tag: 0, ngram: None, own: Default::default(), first: range.start, next: None, rpc: Vec::new(), vram_margin,
-+        Ok(GpuModel { m, _expert_reg: expert_reg, gpu, layers, output_norm, output_hc, output, ple_ring, qsa, ple_prev: [-1, -1], saved_ple_prev: [-1, -1], ple_undo: ([-1, -1], vec![]), bufs, x, worker, logits, amax, ids, slots, step_buf, ple_step, rope_buf, rope_offset: 0, hada, mrope: false, mrope_buf: gpu_mrope, pf_mrope: None, pf_mrope_buf: None, ctx, pos: 0, last_head: None, saved, saved_pos: 0, saved_ids: vec![], reply_base: vec![], reply_mark: 0, reply_kept: false, sys: None, parked: vec![], branches: vec![], owner: 0, saved_owner: 0, sys_owner: 0, saved_cvec: false, sys_cvec: false, #[cfg(feature = "cvec")] slot_cvec: false, #[cfg(feature = "cvec")] cvec: None, cache_ram: 0, cache, adapt_every, adapt_swaps, keep_decode_set, hits: 0, misses: 0, tokens: 0, mailbox_writes: Default::default(), mailbox_reads: Default::default(), pids, dense_pf, host_exp, hc_defer: Default::default(), hc_pend: Default::default(), hc_cnt, cpu_time: Duration::ZERO, handoff_route_scratch: Default::default(), handoff_cpu_y: Default::default(), resumed: Default::default(), lora_applied: Default::default(), lora_down, lora_tmp, lora_host, lora_host_deltas: lora_host || std::env::var_os("STRATA_LORA_HOST").is_some(), drafts: (0, 0), split_time: Default::default(), k, nsnap, short: 32, pf, pf_auto, pf_arena, prompt_cache_path: None, bt, mtp, dflash, ext_draft, ext_draft_pend: Vec::new(), drafts_off: None, mhc_ones, graph_tag: 0, ngram: None, own: Default::default(), blocks, first: range.start, next: None, rpc: Vec::new(), vram_margin,
-                       cur: 0, seqs, kv_cap: if grow { vec![kv0; ns] } else { vec![] }, kv0,
-                       kv_win: if grow { vec![0; ns] } else { vec![] }, kv_drop: if grow { vec![0; ns] } else { vec![] },
-                       kv_window_on: std::env::var_os("STRATA_KV_WINDOW").is_some_and(|v| v != "0"), rows: vec![], row_keys: HashMap::new(), row_tokens: 0, cpu_frac: 0.5, cpu_unsampled: 0, kv_stage, hand: Vec::new(), ledger,
-@@ -2381,6 +2453,7 @@ impl<'a> GpuModel<'a> {
+@@ -2907,7 +2979,7 @@ impl<'a> GpuModel<'a> {
              }
          }
+         let short = if dense_stream.is_some() && chunk > 0 { 2 } else { 32 };
+-        Ok(GpuModel { m, own: Default::default(), _expert_reg: expert_reg, _held: held, gpu, layers, output_norm, output_hc, output, ple_ring, qsa, ple_prev: [-1, -1], saved_ple_prev: [-1, -1], ple_undo: ([-1, -1], vec![]), bufs, x, worker, logits, amax, ids, slots, step_buf, ple_step, rope_buf, rope_offset: 0, hada, mrope: false, mrope_buf: gpu_mrope, pf_mrope: None, pf_mrope_buf: None, ctx, pos: 0, last_head: None, saved, saved_pos: 0, saved_ids: vec![], reply_base: vec![], reply_mark: 0, reply_kept: false, checkpoints: vec![], parked: vec![], owner: 0, saved_owner: 0, saved_cvec: false, #[cfg(feature = "cvec")] slot_cvec: false, #[cfg(feature = "cvec")] cvec: None, cache_ram: 0, ck_max: CK_DEFAULT, ck_step: CK_STEP, ck_next: 0, slot_used: vec![0; ns], use_tick: 1, cache, adapt_every, adapt_swaps, keep_decode_set, hits: 0, misses: 0, tokens: 0, mailbox_writes: Default::default(), mailbox_reads: Default::default(), pids, dense_pf, host_exp, hc_defer: Default::default(), hc_pend: Default::default(), hc_cnt, cpu_time: Duration::ZERO, handoff_route_scratch: Default::default(), handoff_cpu_y: Default::default(), resumed: Default::default(), lora_applied: Default::default(), lora_down, lora_tmp, output_lora, output_lora_zero, output_lora_tmp, lora_host, lora_host_deltas: lora_host || std::env::var_os("STRATA_LORA_HOST").is_some(), drafts: (0, 0), split_time: Default::default(), k, nsnap, short, pf, pf_auto, pf_arena, prompt_cache_path: None, bt, mtp, dflash, ext_draft, ext_draft_pend: Vec::new(), drafts_off: None, mhc_ones, graph_tag: 0, ngram: None, first: range.start, next: None, rpc: Vec::new(), vram_margin,
++        Ok(GpuModel { m, own: Default::default(), blocks, _expert_reg: expert_reg, _held: held, gpu, layers, output_norm, output_hc, output, ple_ring, qsa, ple_prev: [-1, -1], saved_ple_prev: [-1, -1], ple_undo: ([-1, -1], vec![]), bufs, x, worker, logits, amax, ids, slots, step_buf, ple_step, rope_buf, rope_offset: 0, hada, mrope: false, mrope_buf: gpu_mrope, pf_mrope: None, pf_mrope_buf: None, ctx, pos: 0, last_head: None, saved, saved_pos: 0, saved_ids: vec![], reply_base: vec![], reply_mark: 0, reply_kept: false, checkpoints: vec![], parked: vec![], owner: 0, saved_owner: 0, saved_cvec: false, #[cfg(feature = "cvec")] slot_cvec: false, #[cfg(feature = "cvec")] cvec: None, cache_ram: 0, ck_max: CK_DEFAULT, ck_step: CK_STEP, ck_next: 0, slot_used: vec![0; ns], use_tick: 1, cache, adapt_every, adapt_swaps, keep_decode_set, hits: 0, misses: 0, tokens: 0, mailbox_writes: Default::default(), mailbox_reads: Default::default(), pids, dense_pf, host_exp, hc_defer: Default::default(), hc_pend: Default::default(), hc_cnt, cpu_time: Duration::ZERO, handoff_route_scratch: Default::default(), handoff_cpu_y: Default::default(), resumed: Default::default(), lora_applied: Default::default(), lora_down, lora_tmp, output_lora, output_lora_zero, output_lora_tmp, lora_host, lora_host_deltas: lora_host || std::env::var_os("STRATA_LORA_HOST").is_some(), drafts: (0, 0), split_time: Default::default(), k, nsnap, short, pf, pf_auto, pf_arena, prompt_cache_path: None, bt, mtp, dflash, ext_draft, ext_draft_pend: Vec::new(), drafts_off: None, mhc_ones, graph_tag: 0, ngram: None, first: range.start, next: None, rpc: Vec::new(), vram_margin,
+                       cur: 0, seqs, kv_cap: if grow { vec![kv0; ns] } else { vec![] }, kv0,
+                       kv_win: if grow { vec![0; ns] } else { vec![] }, kv_drop: if grow { vec![0; ns] } else { vec![] },
+                       kv_window_on: std::env::var_os("STRATA_KV_WINDOW").is_some_and(|v| v != "0"), rows: vec![], row_keys: HashMap::new(), row_tokens: 0, cpu_frac: 0.5, cpu_unsampled: 0, kv_stage, pinned_host, hand: Vec::new(), stream: dense_stream, ledger, host_kv_bytes: kv_mapped_host, paged_kv_pinned_bytes, kvrt, ptables, kv_pl,
+@@ -2977,6 +3049,7 @@ impl<'a> GpuModel<'a> {
+         // stale with them (the next ubatch re-uploads each layer's before its attention reads it).
+         if let Some(rt) = self.kvrt.as_mut() { rt.clear(); }
          self.pos = 0;
 +        self.blocks_stale();
          self.rope_offset = 0;
          self.ple_prev = [-1, -1];
          for r in &mut self.rpc { r.send(rpc::RESET, &[])?; }
-@@ -3472,6 +3545,7 @@ impl<'a> GpuModel<'a> {
-     /// parts after it. The last part's forward is left running, as `run` leaves it.
-     fn pass(&mut self, nt: usize) -> anyhow::Result<()> {
-         let t0 = std::time::Instant::now();
+@@ -4189,6 +4262,7 @@ impl<'a> GpuModel<'a> {
+         // Paged KV: this ubatch's placement (the written cells' pages resident for every layer, victims written back,
+         // saved pages reloaded); each paged layer streams its own attended pages + uploads its own table in `run`.
+         if self.kvrt.is_some() { self.kv_stream_ubatch(self.pos, nt)?; }
 +        self.blocks_ready(nt)?;
          self.run(nt)?;
          if self.next.is_none() { return Ok(()); }
          self.gpu.sync()?;
-@@ -4462,6 +4536,7 @@ impl<'a> GpuModel<'a> {
+@@ -5427,6 +5501,7 @@ impl<'a> GpuModel<'a> {
  
      /// Return to the state of the last `save_state`.
      pub fn restore_state(&mut self) -> anyhow::Result<()> {
 +        self.blocks_stale();
-         let g = &self.gpu;
-         let mut it = self.saved.iter();
-         for l in &self.layers {
-@@ -4509,6 +4584,31 @@ impl<'a> GpuModel<'a> {
+         self.check_stream_ready()?;
+         ensure!(
+             !self.stream.as_ref().is_some_and(|stream| !stream.saved_valid),
+@@ -5483,6 +5558,31 @@ impl<'a> GpuModel<'a> {
          self.qsa.as_ref().is_some_and(|b| n >= self.gpu.qsa_par_min().max(4 * (b.top + 1)))
      }
  
@@ -361,9 +360,9 @@ index c003bafb..2ab0c1fc 100644
 +
      // Explicit handoff submits a route and waits on the host during the forward.
      fn forward_graph_allowed(&self) -> bool {
-         !self.lora_host && !(self.worker.is_some() && !self.expert_fast_path() && self.gpu.moe_explicit_handoff())
-@@ -4520,7 +4620,7 @@ impl<'a> GpuModel<'a> {
-         if self.forward_graph_allowed() {
+         self.graph_allowed() && !(self.worker.is_some() && !self.expert_fast_path() && self.gpu.moe_explicit_handoff())
+@@ -5500,7 +5600,7 @@ impl<'a> GpuModel<'a> {
+         if self.forward_graph_allowed() && self.kvrt.is_none() {
              // The RoPE path (fused, offset positions, M-RoPE) is part of the recorded ops.
              let rope = if self.mrope { 2 } else { (self.rope_offset != 0) as u64 } | (self.windowed(self.cur) as u64) << 2;
 -            self.gpu.graph(self.graph_tag | nt as u64 | (gq as u32 as u64) << 8 | (self.cur as u64) << 40 | rope << 48 | (self.qsa_par(nt) as u64) << 52 | (self.own.on.get() as u64) << 53, &mut || self.forward(nt, gq, None))
@@ -371,14 +370,14 @@ index c003bafb..2ab0c1fc 100644
          } else { self.forward(nt, gq, None) }
      }
  
-@@ -6254,10 +6354,19 @@ impl<'a> GpuModel<'a> {
-                         }
-                         _ => (0, 0),
-                     };
+@@ -7425,13 +7525,22 @@ impl<'a> GpuModel<'a> {
+                         self.paged_table_for(pl, &attended, n_kv)?;
+                         g.kv_store_paged(p("k"), p("v"), pool_k, pool_v, table, kv, nt, step, hd, page_size)?;
+                     }
 +                    // bun-engine: the picked blocks of a window in host memory, through their cache on the card.
 +                    let mut from = (kc[self.cur].addr(), vc[self.cur].addr());
 +                    let mut sel = sel;
-+                    if sel != 0 && il < c.n_layer && self.blocks_on(nt) && let Some(b) = &self.blocks && let Some(Some((slot0, [tag, pin, used, hand, meta]))) = b.layers.get(il - self.first) {
++                    if !paged && sel != 0 && il < c.n_layer && self.blocks_on(nt) && let Some(b) = &self.blocks && let Some(Some((slot0, [tag, pin, used, hand, meta]))) = b.layers.get(il - self.first) {
 +                        let miss = [b.miss[0].addr(), b.miss[1].addr()];
 +                        g.hk_probe(sel, b.sel.addr(), [tag, pin, used, hand, meta].map(|x| x.addr()), miss, step, nt, sst, b.slots, *slot0, b.bypass)?;
 +                        g.hk_fill([from.0, from.1], [b.k.addr(), b.v.addr()], miss, meta.addr(), step, nt, b.words.0, b.words.1)?;
@@ -387,12 +386,15 @@ index c003bafb..2ab0c1fc 100644
                      let out_gemm = vg && (nh * hd) % 64 == 0;
                      let host = sel == 0 && sink_addr == 0 && win == 0 && il < c.n_layer && crate::host_attn::on_host(il)
                          && g.attn_host(p("q"), &kc[self.cur], &vc[self.cur], if c.q_gate { p("qg") } else { 0 }, p("att"), step, nh, nkv, hd, 1.0 / (hd as f32).sqrt(), nt)?;
--                    let aq = if host { 0 } else { g.attn_decode_q(p("q"), kc[self.cur].addr(), vc[self.cur].addr(), if c.q_gate { p("qg") } else { 0 }, p("att"), p("attp"), step, nh, nkv, hd,
-+                    let aq = if host { 0 } else { g.attn_decode_q(p("q"), from.0, from.1, if c.q_gate { p("qg") } else { 0 }, p("att"), p("attp"), step, nh, nkv, hd,
+                     let aq = if host { 0 } else if paged {
+                         g.attn_decode_q_paged(p("q"), pool_k, pool_v, ring_k, ring_v, table, if c.q_gate { p("qg") } else { 0 }, p("att"), p("attp"), step, nh, nkv, hd,
+                             1.0 / (hd as f32).sqrt(), gq, nt, page_size, if out_gemm || dense.is_some() { 0 } else { p("attq") }, sel, sst, sink_addr, win)?
+-                    } else { g.attn_decode_q(p("q"), kc[self.cur].addr(), vc[self.cur].addr(), if c.q_gate { p("qg") } else { 0 }, p("att"), p("attp"), step, nh, nkv, hd,
++                    } else { g.attn_decode_q(p("q"), from.0, from.1, if c.q_gate { p("qg") } else { 0 }, p("att"), p("attp"), step, nh, nkv, hd,
                                               1.0 / (hd as f32).sqrt(), gq, nt, if out_gemm || dense.is_some() { 0 } else { p("attq") }, sel, sst, sink_addr, win)? };
                      if out_gemm {
                          g.gemm_dense(o, nt, p("att"), nh * hd, p("mix"), ne, 0)?;
-@@ -6710,7 +6819,17 @@ mod tests {
+@@ -7928,7 +8037,17 @@ mod tests {
      #[test]
      fn the_card_first_switches_are_off_unless_asked() {
          assert_eq!([None, Some("1.5"), Some("1"), Some("0.5"), Some("101"), Some("x")].map(super::near_asked), [0.0, 1.5, 0.0, 0.0, 0.0, 0.0]);
@@ -412,14 +414,14 @@ index c003bafb..2ab0c1fc 100644
  
      #[test]
 diff --git a/src/gpu_model/prefill.rs b/src/gpu_model/prefill.rs
-index 81eb640d..56781bfd 100644
+index 108c7f5..93af488 100644
 --- a/src/gpu_model/prefill.rs
 +++ b/src/gpu_model/prefill.rs
-@@ -835,6 +835,7 @@ impl GpuModel<'_> {
+@@ -928,6 +928,7 @@ impl GpuModel<'_> {
          // The slab may hold lent experts (image rows and batched decode come here without `prefill_with`): take it
          // back first. The extra slots fill again after the next `prefill_with`.
          self.lend_experts(true)?;
 +        self.blocks_stale();
          let tl0 = std::time::Instant::now();
          self.dflash_commit_ctx()?;
-         if let Some((_, first)) = &self.pf_mrope {
+         // Paged KV: this chunk's placement (the written cells' pages resident for every layer, victims written back,

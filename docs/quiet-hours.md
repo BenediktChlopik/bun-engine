@@ -49,7 +49,7 @@ bin/bun-engine later show 1
 ```
 
 - **Several at once:** as many tasks as the server answers chats: with the [cluster](pools.md#one-model-over-all-pcs-rpc) its places (up to 8), a RustingStrata with several slots its slots, else one. `--at-once N` sets a limit. A task that ended although nobody asked runs alone the next time.
-- **A real request comes first.** It ends the running tasks at once, and each begins from the start in the next quiet time. RustingStrata 1.9.1 cannot go on with a half answer of a chat. What was written stays readable with `later show`.
+- **A real request comes first.** It ends the running tasks at once, and each begins from the start in the next quiet time. `later` does not go on with a half answer. What was written stays readable with `later show`.
 - **It only writes text.** No command is run, no file of yours is changed, and the model gets no tools.
 - `later run` needs the front door, with your programs behind it (with the cluster: the door leads to the cluster, as `start door` does by itself). It ends when the list is done; `--stay` waits for new tasks.
 - The list is in `runs/later/`, for your eyes only. A task with `--file` holds a copy of that text.

@@ -4,6 +4,7 @@ One line per change; every single commit is in the [history](https://github.com/
 
 ## 2026-12-31
 
+- **RustingStrata 1.9.3 instead of 1.9.1, with our patches carried over.** It has context checkpoints of its own, which patches 21, 31, 37 and 44 now build on. Tested only with a simulated card (patches 64 and 65 only compiled with `cargo check`, not tested), speed not measured; every PC needs `rusting build` again
 - **More chats on the SSD** (patch 65, [#114](https://github.com/BenediktChlopik/bun-engine/issues/114)): with `STRATA_SHELF_APART=32768` the states kept inside a chat are twice as far apart; the same bits, off without the switch. Tested by itself only, never run on a real card
 - **[The web page "Voice" manages the whole voice stack](docs/extras.md#voice-settings):** each part with ready or missing, Install as a job, all settings saved (also `voice save`), Start, Stop and Log; NeuTTS Mini 1 is the voice it starts with, Thorsten the way back without a login. New: `--speaker`, `--pause`, `--sensitivity`. Run with stand-ins only, NeuTTS Mini 1 not installed
 - **Models with terms on Hugging Face** (the voice NeuTTS Mini 1) can be set up with your own token: `hf login | check | logout`, or on the web page under Models. It is kept where Hugging Face keeps it (0600) and sent only there, only where needed; public files are fetched without it, and a refusal says in plain words what is missing. `get LINK` now fetches such a model too. Run with stand-ins only

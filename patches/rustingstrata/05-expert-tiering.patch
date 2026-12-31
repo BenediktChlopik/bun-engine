@@ -1,13 +1,13 @@
 bun-engine: STRATA_EXPERT_TIERING=1: experts that are in the file cache are computed first, while the SSD reads the others (the idea of
 Expert Tiering, arXiv 2612.15161). The sums keep their order, so the results have the same bits (tested). Costs a look at the file cache
-(mincore) for every missing expert. Ours. Never run on a card. RustingStrata 1.9.1 is by Vasyl Trefilov (RustingStrata License 1.0: LICENSE-
+(mincore) for every missing expert. Ours. Never run on a card. RustingStrata 1.9.3 is by Vasyl Trefilov (RustingStrata License 1.0: LICENSE-
 RustingStrata, next to this patch; the patch is under the same licence).
 
 diff --git a/src/cpu_moe.rs b/src/cpu_moe.rs
-index 52c2ed1f..f760b451 100644
+index 156cf24..947e35a 100644
 --- a/src/cpu_moe.rs
 +++ b/src/cpu_moe.rs
-@@ -5098,6 +5098,10 @@ pub fn experts_fused(m: &Model, il: usize, h: &[f32], sel: &[(usize, f32)]) -> V
+@@ -5492,6 +5492,10 @@ pub fn experts_fused(m: &Model, il: usize, h: &[f32], sel: &[(usize, f32)]) -> V
  /// `avx_vnni::select_span_dot` so the whole chunk stays inside one
  /// `#[target_feature]` frame.
  pub struct DecodeExpertScratch {
@@ -18,7 +18,7 @@ index 52c2ed1f..f760b451 100644
      gate_up: Vec<f32>,
      output: Vec<f32>,
      combined: Vec<f32>,
-@@ -5114,6 +5118,7 @@ pub struct DecodeExpertScratch {
+@@ -5508,6 +5512,7 @@ pub struct DecodeExpertScratch {
  impl DecodeExpertScratch {
      pub fn new() -> Self {
          Self {
@@ -26,7 +26,7 @@ index 52c2ed1f..f760b451 100644
              gate_up: Vec::new(), output: Vec::new(), combined: Vec::new(),
              input: Vec::new(), input_q8o: Vec::new(),
              #[cfg(target_feature = "avx2")]
-@@ -5177,6 +5182,11 @@ impl DecodeExpertScratch {
+@@ -5573,6 +5578,11 @@ impl DecodeExpertScratch {
          self.left.resize_with(self.left.len().max(k), || AtomicUsize::new(0));
          self.down_chunks.resize_with(self.down_chunks.len().max(k), || AtomicUsize::new(0));
          let (left, down_chunks) = (&self.left[..k], &self.down_chunks[..k]);
@@ -38,7 +38,7 @@ index 52c2ed1f..f760b451 100644
          for counter in left { counter.store(ga, Relaxed); }
          for counter in down_chunks { counter.store(usize::MAX, Relaxed); }
          let (ap, op, aq, aq8o) = (
-@@ -5185,7 +5195,7 @@ impl DecodeExpertScratch {
+@@ -5581,7 +5591,7 @@ impl DecodeExpertScratch {
              SendPtr(self.activation.as_mut_ptr()),
              SendPtr(self.act_q8o.as_mut_ptr()),
          );
@@ -47,7 +47,7 @@ index 52c2ed1f..f760b451 100644
          let (rbg, rbd) = (gate.row_bytes(), down.row_bytes());
          #[cfg(target_feature = "avx2")]
          let use_iq4xs = !gate_q8o && !gate_partial && gate.ty == GgmlType::IQ4XS && uses_avx2_dot(dg, avx2::dot_iq4xs);
-@@ -5204,10 +5214,12 @@ impl DecodeExpertScratch {
+@@ -5609,10 +5619,12 @@ impl DecodeExpertScratch {
          let vnni_dn_span = avx_vnni::select_span_dot(down.ty, dd);
          on_pool(|| {
              let (ap, op, aq, aq8o) = (ap, op, aq, aq8o);
@@ -62,7 +62,7 @@ index 52c2ed1f..f760b451 100644
                  let e = sel[j].0;
                  let (ge, ue) = (gate.expert(e, n), up.expert(e, n));
                  let r_start = ch * gu_rows;
-@@ -5260,7 +5272,7 @@ impl DecodeExpertScratch {
+@@ -5665,7 +5677,7 @@ impl DecodeExpertScratch {
                          unsafe { *ap.0.add(2 * j * ff + r) = dg(&t.data[rr * rbg..(rr + 1) * rbg], xq) * t.scale; }
                      }
                  }
@@ -71,7 +71,7 @@ index 52c2ed1f..f760b451 100644
                      let g = unsafe { std::slice::from_raw_parts(ap.0.add(2 * j * ff), 2 * ff) };
                      let (gate, up) = g.split_at(ff);
                      if down_q8o {
-@@ -5278,11 +5290,12 @@ impl DecodeExpertScratch {
+@@ -5683,11 +5695,12 @@ impl DecodeExpertScratch {
                              *dst = quantize_q8k_block(&values[..gate.len()]);
                          }
                      }
@@ -86,7 +86,7 @@ index 52c2ed1f..f760b451 100644
                  let de = down.expert(sel[j].0, n);
                  let r_start = ch * down_rows;
                  let r_end = ((ch + 1) * down_rows).min(ne);
-@@ -5320,6 +5333,7 @@ impl DecodeExpertScratch {
+@@ -5725,6 +5738,7 @@ impl DecodeExpertScratch {
                      for r in r_start..r_end { unsafe { *op.0.add(j * ne + r) = dd(&de.data[r * rbd..(r + 1) * rbd], x) * de.scale; } }
                  }
              }
@@ -94,7 +94,7 @@ index 52c2ed1f..f760b451 100644
          });
          if !m.loras.is_empty() {
              let name = format!("blk.{il}.ffn_down_exps.weight");
-@@ -5440,6 +5454,10 @@ pub fn expert_rows_fused(m: &Model, il: usize, hs: &[Vec<f32>], pairs: &[(usize,
+@@ -5845,6 +5859,10 @@ pub fn expert_rows_fused(m: &Model, il: usize, hs: &[Vec<f32>], pairs: &[(usize,
  /// [`MultiExpertScratch::run_fused_pairs`] scores the row chunk with the VNNI
  /// span kernel. Groups with `gl > 1` keep `int_dot4` / `int_dot8`.
  pub struct MultiExpertScratch {
@@ -105,7 +105,7 @@ index 52c2ed1f..f760b451 100644
      pairs: Vec<(usize, usize, f32)>,
      order: Vec<usize>,
      g_exp: Vec<usize>,
-@@ -5464,6 +5482,7 @@ pub struct MultiExpertScratch {
+@@ -5869,6 +5887,7 @@ pub struct MultiExpertScratch {
  impl MultiExpertScratch {
      pub fn new() -> Self {
          Self {
@@ -113,7 +113,7 @@ index 52c2ed1f..f760b451 100644
              pairs: Vec::new(), order: Vec::new(), g_exp: Vec::new(), g_start: Vec::new(), g_len: Vec::new(),
              toks_flat: Vec::new(), loc: Vec::new(), gate_up: Vec::new(), down_out: Vec::new(), ys: Vec::new(),
              xq: Vec::new(), xqf: Vec::new(), inputs_q8o: Vec::new(),
-@@ -5507,7 +5526,7 @@ impl MultiExpertScratch {
+@@ -5912,7 +5931,7 @@ impl MultiExpertScratch {
  
          self.order.clear();
          self.order.extend(0..k);
@@ -122,15 +122,15 @@ index 52c2ed1f..f760b451 100644
  
          self.g_exp.clear();
          self.g_start.clear();
-@@ -5533,6 +5552,7 @@ impl MultiExpertScratch {
+@@ -5938,6 +5957,7 @@ impl MultiExpertScratch {
              idx = end;
          }
          let ng = self.g_exp.len();
 +        let split = self.g_exp.iter().filter(|e| !self.late.contains(e)).count(); // the groups that are there come first
  
-         let gate_q8o = q8o_on && gate.ty == up.ty && q8o::ggml_uses_q8o(&gate);
-         let down_q8o = q8o_on && q8o::ggml_uses_q8o(&down);
-@@ -5630,7 +5650,7 @@ impl MultiExpertScratch {
+         let gate_layout = projection(m, &gate, q8o_on, true);
+         let down_layout = projection(m, &down, q8o_on, true);
+@@ -6067,7 +6087,7 @@ impl MultiExpertScratch {
              SendPtr(self.activation.as_mut_ptr()),
              SendPtr(self.act_q8o.as_mut_ptr()),
          );
@@ -139,7 +139,7 @@ index 52c2ed1f..f760b451 100644
          let (rbg, rbd) = (gate.row_bytes(), down.row_bytes());
          let (g_exp, g_start, g_len, toks_flat) = (&self.g_exp, &self.g_start, &self.g_len, &self.toks_flat);
          let xq = if gate_q8o { &[] } else { &self.xq[..hs.len()] };
-@@ -5641,9 +5661,10 @@ impl MultiExpertScratch {
+@@ -6078,9 +6098,10 @@ impl MultiExpertScratch {
  
          on_pool(|| {
              let (tp, dp, aq, aq8o) = (tp, dp, aq, aq8o);
@@ -151,7 +151,7 @@ index 52c2ed1f..f760b451 100644
                  let (gi, ch) = (i / ga, i % ga);
                  let (e, at, gl) = (g_exp[gi], g_start[gi], g_len[gi]);
                  let gtoks = &toks_flat[at..at + gl];
-@@ -5776,7 +5797,8 @@ impl MultiExpertScratch {
+@@ -6213,7 +6234,8 @@ impl MultiExpertScratch {
                  }
              }
              let mut cursor = 0;
@@ -161,7 +161,7 @@ index 52c2ed1f..f760b451 100644
                  let (e, at, gl) = (g_exp[gi], g_start[gi], g_len[gi]);
                  let de = down.expert(e, n);
                  let r_start = ch * ch_dn;
-@@ -5865,6 +5887,7 @@ impl MultiExpertScratch {
+@@ -6302,6 +6324,7 @@ impl MultiExpertScratch {
                  }
                  }
              }
@@ -169,7 +169,7 @@ index 52c2ed1f..f760b451 100644
          });
      }
  
-@@ -7299,7 +7322,14 @@ mod tests {
+@@ -7778,7 +7801,14 @@ mod tests {
                  vec![vec![(1, 0.3), (2, 0.7)], vec![(1, 0.4), (0, 0.6)], vec![(1, 0.5), (2, 0.5)], vec![(1, 0.8), (3, 0.2)]],
                  vec![vec![(2, 0.5), (0, 0.5)], vec![(2, 0.4), (1, 0.6)], vec![(2, 0.3), (3, 0.7)], vec![(2, 0.2), (0, 0.8)], vec![(2, 0.9), (1, 0.1)]],
              ];
@@ -186,10 +186,10 @@ index 52c2ed1f..f760b451 100644
                  let want = experts_multi(&m, 0, hs, sels);
                  let got_flat = multi_scratch.run(&m, 0, hs, sels).expect("fused path supported");
 diff --git a/src/cpu_worker.rs b/src/cpu_worker.rs
-index 098902ed..e6b78f2a 100644
+index bb36dce..24dc75d 100644
 --- a/src/cpu_worker.rs
 +++ b/src/cpu_worker.rs
-@@ -110,6 +110,9 @@ pub trait HostExperts {
+@@ -164,6 +164,9 @@ pub trait HostExperts {
      /// `one` for each token of a request at once (flat, a row of `n` each), reading each expert's weights once for
      /// all of them; None: the worker runs `one` per token.
      fn many(&mut self, _il: usize, _hs: &[Vec<f32>], _sels: &[Vec<(usize, f32)>]) -> Option<&[f32]> { None }
@@ -199,7 +199,7 @@ index 098902ed..e6b78f2a 100644
  }
  
  /// Qwen's experts through `cpu_moe`. `'static`: the worker is joined before the model drops (see `CpuWorker::new`).
-@@ -131,6 +134,11 @@ impl HostExperts for ModelExperts {
+@@ -185,6 +188,11 @@ impl HostExperts for ModelExperts {
              .collect()
      }
  
@@ -211,7 +211,7 @@ index 098902ed..e6b78f2a 100644
      fn one(&mut self, il: usize, h: &[f32], sel: &[(usize, f32)]) -> &[f32] {
          if self.fused[il] { return self.one.run(self.m, il, h, sel); }
          self.owned = crate::cpu_moe::experts(self.m, il, h, sel);
-@@ -231,6 +239,8 @@ impl CpuWorker {
+@@ -347,6 +355,8 @@ impl CpuWorker {
              // Not when the model fits in RAM (the preload keeps it in the page cache): the thread's madvise calls then
              // only take CPU time from the expert threads, a core of the pinned pool (it inherits a pool thread's pin).
              let pre = reader.or_else(|| (asked.is_none() && !crate::weights::fits_ram()).then(crate::weights::Prefetch::start));
@@ -220,7 +220,7 @@ index 098902ed..e6b78f2a 100644
              let mut route_words = Vec::new();
              let mut selected = Vec::new();
              let mut hidden_words = vec![0; n.next_multiple_of(4)];
-@@ -284,17 +294,25 @@ impl CpuWorker {
+@@ -419,17 +429,25 @@ impl CpuWorker {
                      let v = &route_words;
                      let keep = tail_select(v, kt, k);
                      // Slot -1: the CPU's (-2: the GPU reads it from host memory, the host share; >= 0: in VRAM).
@@ -249,10 +249,10 @@ index 098902ed..e6b78f2a 100644
                      let zero = |t: usize| unsafe { std::ptr::write_bytes(at(lay.y + t * n) as *mut f32, 0, n) };
                      if nt > 1 {
 diff --git a/src/weights.rs b/src/weights.rs
-index 8f18e49d..cc7138a2 100644
+index 63732e7..d5597ac 100644
 --- a/src/weights.rs
 +++ b/src/weights.rs
-@@ -533,6 +533,26 @@ pub fn trim_working_set() {
+@@ -625,6 +625,26 @@ pub fn trim_working_set() {
      }
  }
  

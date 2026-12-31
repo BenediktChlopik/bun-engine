@@ -1,26 +1,28 @@
-bun-engine: STRATA_SHELF=DIR, what was read of a chat stays on the SSD (src/shelf.rs). 1.9.1 reads a chat again from its first token after a
-restart, after another model, and when --cache-ram had no room for it; its own --prompt-cache keeps the last five states and writes each of them
-whole after every prompt. Here the K/V is cut into blocks of 1024 tokens, a file each, named by a hash of all tokens up to its end: chats with
+bun-engine: STRATA_SHELF=DIR, what was read of a chat stays on the SSD (src/shelf.rs). RustingStrata 1.9.3 reads a chat again from its first token
+after a restart, after another model, and when --cache-ram had no room for it; its own --prompt-cache keeps the last five states and writes each of
+them whole after every prompt. Here the K/V is cut into blocks of 1024 tokens, a file each, named by a hash of all tokens up to its end: chats with
 the same start share them, and a turn that goes on writes only the new ones. The recurrent state can only be taken up where a copy of it was
-kept, so it is a file of its own, written once 4096 tokens are new (STRATA_SHELF_EVERY), at the end of a system prompt, inside a long prompt,
-when a chat has to leave the RAM and when the server ends (STRATA_SHELF_END=0: not then). A prompt starts from the longest state that fits,
-also behind what the slot or --cache-ram has. STRATA_SHELF_GB (8) is the limit for all models; what was not used for longest goes first. Files
-are written by a thread under another name first, carry their tokens and a checksum for every piece, and one that does not fit is deleted and
-the prompt is read. With STRATA_KEEP_THINKING (patch 34) the replies' own tokens are kept there, too, because the text of a reply alone need not
-give them again. Text prompts on one or more local cards; not for chats with pictures, not with --rpc. Off unless asked.
-The files hold the chats, unencrypted, for the user that runs the server only.
-The idea is Marconi's (arXiv 2411.19379), prefix caching for models with recurrent layers; the code is ours, for RustingStrata 1.9.1 by Vasyl
+kept, so it is a file of its own, written once 4096 tokens are new (STRATA_SHELF_EVERY), at the end of a system prompt, inside a long prompt (at
+upstream's context checkpoints, so only with --ctx-checkpoints above 0, 8 unless set), when a chat has to leave the RAM and when the server ends
+(STRATA_SHELF_END=0: not then). A prompt starts from the longest state that fits, also behind what the slot or --cache-ram has. STRATA_SHELF_GB (8)
+is the limit for all models; what was not used for longest goes first. Files are written by a thread under another name first, carry their tokens and
+a checksum for every piece, and one that does not fit is deleted and the prompt is read. With STRATA_KEEP_THINKING (patch 34) the replies' own tokens
+are kept there, too, because the text of a reply alone need not give them again. Text prompts on one or more local cards; not for chats with
+pictures, not with --rpc. Off unless asked. The files hold the chats, unencrypted, for the user that runs the server only.
+The idea is Marconi's (arXiv 2411.19379), prefix caching for models with recurrent layers; the code is ours, for RustingStrata 1.9.3 by Vasyl
 Trefilov (RustingStrata License 1.0: LICENSE-RustingStrata, next to this patch; the patch is under the same licence).
-Checked: shelf.rs and replies.rs by themselves (17 tests). The rest compiles; its test in src/gpu_model/prefill.rs and "run.py restart"
-have not been run, and nothing has run on a card.
+With 1.9.1: shelf.rs and replies.rs were checked by themselves (17 tests). The rest compiled; its test in src/gpu_model/prefill.rs and "run.py
+restart" had not been run, and nothing has run on a card.
+Not with --kv-stream (a file holds no paged K/V). Inside a long prompt the files are written at context checkpoints, which only models
+with recurrent layers have (Qwen4 does).
 
 diff --git a/docs/USAGE.md b/docs/USAGE.md
-index db46c4af16c4e9fde0607f9d331643a7c83a6a41..ee5cf41c81e4a8e757775d1aa7cd2648c0d92ab9 100644
+index 85f8a93..ff7f6c4 100644
 --- a/docs/USAGE.md
 +++ b/docs/USAGE.md
-@@ -666,6 +666,12 @@ reports it as `usage.prompt_tokens_details.cached_tokens`.
-   `<model>-<hash>.stratapc` file per model path so switching models keeps each model's cache. Each file is only read
-   by the same model layout, `--kv` and device split; an incompatible or unreadable existing file is left untouched.
+@@ -700,6 +700,12 @@ reports it as `usage.prompt_tokens_details.cached_tokens`.
+   Snapshot version 3 checks the GGUF headers and sizes, adapter weights and KV layout. Use a new path
+   for older snapshots, or if you replace weights without changing the model headers or sizes.
    With `--cache-ram 0` it parks up to 2048 MB per model.
 +- `STRATA_SHELF=DIR` (bun-engine) keeps every conversation on the SSD, up to `STRATA_SHELF_GB` (8) for all models. A
 +  prompt goes on from there after a restart, a model switch, or when `--cache-ram` had no room for it. Only new rows are
@@ -30,12 +32,12 @@ index db46c4af16c4e9fde0607f9d331643a7c83a6a41..ee5cf41c81e4a8e757775d1aa7cd2648
 +  prompts of models with an expert cache or on one or more local cards; not with `--rpc`.
  - With customer keys, each key reuses only its own cached conversations. See [HOSTING.md](HOSTING.md).
  
- ### Slot save and restore
+ ### Context checkpoints
 diff --git a/src/gguf.rs b/src/gguf.rs
-index c043c1faf1ceed271515a30488dbba796ab818af..041466f295ca2c4f05726cc13e868726480b9688 100644
+index 70079fa..05959fa 100644
 --- a/src/gguf.rs
 +++ b/src/gguf.rs
-@@ -1149,6 +1149,20 @@ fn preload_ple_should_start(enabled: bool, on_net_fs: bool, mapped: u64, len: u6
+@@ -1202,6 +1202,20 @@ fn preload_ple_should_start(enabled: bool, on_net_fs: bool, mapped: u64, len: u6
      enabled && !on_net_fs && preload_ple_fits(mapped, len, budget)
  }
  
@@ -55,30 +57,30 @@ index c043c1faf1ceed271515a30488dbba796ab818af..041466f295ca2c4f05726cc13e868726
 +
  /// FNV-1a, 64-bit: a stable hash (the std hasher is not stable across versions).
  pub fn fnv1a64(bytes: &[u8]) -> u64 {
-     let mut h: u64 = 0xcbf29ce484222325;
+     fnv1a64_iter(bytes.iter().copied())
 diff --git a/src/gpu_model.rs b/src/gpu_model.rs
-index bc2a1d52e9cdd7edde72dd19fd08ae939e30bd35..1e63119ab918df0fb3e319007ed350a9f775907d 100644
+index 1428ba7..aac4bda 100644
 --- a/src/gpu_model.rs
 +++ b/src/gpu_model.rs
-@@ -1255,6 +1255,8 @@ pub struct GpuModel<'a> {
-     pub cache_ram: usize,
-     /// Optional disk path for persisting `parked` / `saved` conversation states across restarts (Warm Start).
-     pub prompt_cache_path: Option<std::path::PathBuf>,
+@@ -1349,6 +1349,8 @@ pub struct GpuModel<'a> {
+     /// no-op rewrite when this is false.
+     pub prompt_cache_dirty: bool,
+     adapter_identity: std::sync::OnceLock<Vec<u8>>,
 +    /// bun-engine: what was read, on the SSD (`open_shelf`).
 +    shelf: Option<crate::shelf::Shelf>,
      ctx: usize,
      pub pos: usize,
      /// Scratch name and final row of the latest plain forward. No extra copy during inference.
-@@ -2655,7 +2657,7 @@ impl<'a> GpuModel<'a> {
-         crate::weights::trim_working_set();
-         let mut cache = cache;
-         if let Some(c) = &mut cache { let _ = c.pin_evicted(&*gpu); }
--        Ok(GpuModel { m, _expert_reg: expert_reg, gpu, layers, output_norm, output_hc, output, ple_ring, qsa, ple_prev: [-1, -1], saved_ple_prev: [-1, -1], ple_undo: ([-1, -1], vec![]), bufs, x, worker, logits, amax, ids, slots, step_buf, ple_step, rope_buf, rope_offset: 0, hada, mrope: false, mrope_buf: gpu_mrope, pf_mrope: None, pf_mrope_buf: None, ctx, pos: 0, last_head: None, saved, saved_pos: 0, saved_ids: vec![], reply_base: vec![], reply_mark: 0, x_of: None, reply_kept: false, sys: None, parked: vec![], branches: vec![], owner: 0, saved_owner: 0, sys_owner: 0, saved_cvec: false, sys_cvec: false, #[cfg(feature = "cvec")] slot_cvec: false, #[cfg(feature = "cvec")] cvec: None, cache_ram: 0, cache, adapt_every, adapt_swaps, keep_decode_set, hits: 0, misses: 0, tokens: 0, mailbox_writes: Default::default(), mailbox_reads: Default::default(), pids, loops, dense_pf, host_exp, hc_defer: Default::default(), hc_pend: Default::default(), hc_cnt, cpu_time: Duration::ZERO, handoff_route_scratch: Default::default(), handoff_cpu_y: Default::default(), resumed: Default::default(), lora_applied: Default::default(), lora_down, lora_tmp, lora_host, lora_host_deltas: lora_host || std::env::var_os("STRATA_LORA_HOST").is_some(), drafts: (0, 0), split_time: Default::default(), k, nsnap, short: 32, pf, pf_auto, pf_arena, prompt_cache_path: None, bt, mtp, dflash, ext_draft, ext_draft_pend: Vec::new(), drafts_off: None, mhc_ones, graph_tag: 0, ngram: None, own: Default::default(), blocks, first: range.start, next: None, rpc: Vec::new(), rpc_ahead: Default::default(), look_ahead: *RPC_AHEAD, keep_history: *RPC_HISTORY, vram_margin,
-+        Ok(GpuModel { m, _expert_reg: expert_reg, gpu, layers, output_norm, output_hc, output, ple_ring, qsa, ple_prev: [-1, -1], saved_ple_prev: [-1, -1], ple_undo: ([-1, -1], vec![]), bufs, x, worker, logits, amax, ids, slots, step_buf, ple_step, rope_buf, rope_offset: 0, hada, mrope: false, mrope_buf: gpu_mrope, pf_mrope: None, pf_mrope_buf: None, ctx, pos: 0, last_head: None, saved, saved_pos: 0, saved_ids: vec![], reply_base: vec![], reply_mark: 0, x_of: None, reply_kept: false, sys: None, parked: vec![], branches: vec![], owner: 0, saved_owner: 0, sys_owner: 0, saved_cvec: false, sys_cvec: false, #[cfg(feature = "cvec")] slot_cvec: false, #[cfg(feature = "cvec")] cvec: None, cache_ram: 0, cache, adapt_every, adapt_swaps, keep_decode_set, hits: 0, misses: 0, tokens: 0, mailbox_writes: Default::default(), mailbox_reads: Default::default(), pids, loops, dense_pf, host_exp, hc_defer: Default::default(), hc_pend: Default::default(), hc_cnt, cpu_time: Duration::ZERO, handoff_route_scratch: Default::default(), handoff_cpu_y: Default::default(), resumed: Default::default(), lora_applied: Default::default(), lora_down, lora_tmp, lora_host, lora_host_deltas: lora_host || std::env::var_os("STRATA_LORA_HOST").is_some(), drafts: (0, 0), split_time: Default::default(), k, nsnap, short: 32, pf, pf_auto, pf_arena, prompt_cache_path: None, shelf: None, bt, mtp, dflash, ext_draft, ext_draft_pend: Vec::new(), drafts_off: None, mhc_ones, graph_tag: 0, ngram: None, own: Default::default(), blocks, first: range.start, next: None, rpc: Vec::new(), rpc_ahead: Default::default(), look_ahead: *RPC_AHEAD, keep_history: *RPC_HISTORY, vram_margin,
-                       cur: 0, seqs, kv_cap: if grow { vec![kv0; ns] } else { vec![] }, kv0, card_cap, kv_ready: steps.map_or(vec![], |n| vec![n; ns]), kv_first: steps.unwrap_or(0),
+@@ -3223,7 +3225,7 @@ impl<'a> GpuModel<'a> {
+             }
+         }
+         let short = if dense_stream.is_some() && chunk > 0 { 2 } else { 32 };
+-        Ok(GpuModel { m, x_of: None, rpc_ahead: Default::default(), look_ahead: *RPC_AHEAD, keep_history: *RPC_HISTORY, own: Default::default(), blocks, card_cap, _expert_reg: expert_reg, _held: held, gpu, layers, output_norm, output_hc, output, ple_ring, qsa, ple_prev: [-1, -1], saved_ple_prev: [-1, -1], ple_undo: ([-1, -1], vec![]), bufs, x, worker, logits, amax, ids, slots, step_buf, ple_step, rope_buf, rope_offset: 0, hada, mrope: false, mrope_buf: gpu_mrope, pf_mrope: None, pf_mrope_buf: None, ctx, pos: 0, last_head: None, saved, saved_pos: 0, saved_ids: vec![], reply_base: vec![], reply_mark: 0, reply_kept: false, checkpoints: vec![], parked: vec![], owner: 0, saved_owner: 0, saved_cvec: false, #[cfg(feature = "cvec")] slot_cvec: false, #[cfg(feature = "cvec")] cvec: None, cache_ram: 0, ck_max: CK_DEFAULT, ck_step: CK_STEP, ck_next: 0, slot_used: vec![0; ns], use_tick: 1, cache, adapt_every, adapt_swaps, keep_decode_set, hits: 0, misses: 0, tokens: 0, mailbox_writes: Default::default(), mailbox_reads: Default::default(), pids, loops, dense_pf, host_exp, hc_defer: Default::default(), hc_pend: Default::default(), hc_cnt, cpu_time: Duration::ZERO, handoff_route_scratch: Default::default(), handoff_cpu_y: Default::default(), resumed: Default::default(), lora_applied: Default::default(), lora_down, lora_tmp, output_lora, output_lora_zero, output_lora_tmp, lora_host, lora_host_deltas: lora_host || std::env::var_os("STRATA_LORA_HOST").is_some(), drafts: (0, 0), split_time: Default::default(), k, nsnap, short, pf, pf_auto, pf_arena, prompt_cache_path: None, bt, mtp, dflash, ext_draft, ext_draft_pend: Vec::new(), drafts_off: None, mhc_ones, graph_tag: 0, ngram: None, first: range.start, next: None, rpc: Vec::new(), vram_margin,
++        Ok(GpuModel { m, x_of: None, shelf: None, rpc_ahead: Default::default(), look_ahead: *RPC_AHEAD, keep_history: *RPC_HISTORY, own: Default::default(), blocks, card_cap, _expert_reg: expert_reg, _held: held, gpu, layers, output_norm, output_hc, output, ple_ring, qsa, ple_prev: [-1, -1], saved_ple_prev: [-1, -1], ple_undo: ([-1, -1], vec![]), bufs, x, worker, logits, amax, ids, slots, step_buf, ple_step, rope_buf, rope_offset: 0, hada, mrope: false, mrope_buf: gpu_mrope, pf_mrope: None, pf_mrope_buf: None, ctx, pos: 0, last_head: None, saved, saved_pos: 0, saved_ids: vec![], reply_base: vec![], reply_mark: 0, reply_kept: false, checkpoints: vec![], parked: vec![], owner: 0, saved_owner: 0, saved_cvec: false, #[cfg(feature = "cvec")] slot_cvec: false, #[cfg(feature = "cvec")] cvec: None, cache_ram: 0, ck_max: CK_DEFAULT, ck_step: CK_STEP, ck_next: 0, slot_used: vec![0; ns], use_tick: 1, cache, adapt_every, adapt_swaps, keep_decode_set, hits: 0, misses: 0, tokens: 0, mailbox_writes: Default::default(), mailbox_reads: Default::default(), pids, loops, dense_pf, host_exp, hc_defer: Default::default(), hc_pend: Default::default(), hc_cnt, cpu_time: Duration::ZERO, handoff_route_scratch: Default::default(), handoff_cpu_y: Default::default(), resumed: Default::default(), lora_applied: Default::default(), lora_down, lora_tmp, output_lora, output_lora_zero, output_lora_tmp, lora_host, lora_host_deltas: lora_host || std::env::var_os("STRATA_LORA_HOST").is_some(), drafts: (0, 0), split_time: Default::default(), k, nsnap, short, pf, pf_auto, pf_arena, prompt_cache_path: None, bt, mtp, dflash, ext_draft, ext_draft_pend: Vec::new(), drafts_off: None, mhc_ones, graph_tag: 0, ngram: None, first: range.start, next: None, rpc: Vec::new(), vram_margin,
+                       cur: 0, seqs, kv_cap: if grow { vec![kv0; ns] } else { vec![] }, kv0, kv_ready: steps.map_or(vec![], |n| vec![n; ns]), kv_first: steps.unwrap_or(0),
                        kv_win: if grow { vec![0; ns] } else { vec![] }, kv_drop: if grow { vec![0; ns] } else { vec![] },
-                       kv_window_on: std::env::var_os("STRATA_KV_WINDOW").is_some_and(|v| v != "0"), rows: vec![], row_keys: HashMap::new(), row_tokens: 0, cpu_frac: 0.5, cpu_unsampled: 0, kv_stage, stage_rows: 0, pf_total: 0, pf_nested: false, ahead: None, ahead_at: std::cell::Cell::new(None), ahead_log: None, pf_new: 0, pf_all_cpu: false, mid_wave: false, hand: Vec::new(), ledger,
-@@ -4409,6 +4411,7 @@ impl<'a> GpuModel<'a> {
+                       kv_window_on: std::env::var_os("STRATA_KV_WINDOW").is_some_and(|v| v != "0"), rows: vec![], row_keys: HashMap::new(), row_tokens: 0, cpu_frac: 0.5, cpu_unsampled: 0, kv_stage, stage_rows: 0, pf_total: 0, pf_nested: false, ahead: None, ahead_at: Default::default(), ahead_log: None, pf_new: 0, pf_all_cpu: false, pinned_host, hand: Vec::new(), stream: dense_stream, ledger, host_kv_bytes: kv_mapped_host, paged_kv_pinned_bytes, kvrt, ptables, kv_pl,
+@@ -5163,6 +5165,7 @@ impl<'a> GpuModel<'a> {
              crate::detail!("reply cache: kept {} tokens ({} of reply, {drop} trailing dropped)", ids.len(), fed.len() - drop);
              (self.saved_ids, self.saved_owner, self.saved_cvec) = (ids, self.owner, self.cvec_enabled());
              self.reply_kept = true;
@@ -86,7 +88,7 @@ index bc2a1d52e9cdd7edde72dd19fd08ae939e30bd35..1e63119ab918df0fb3e319007ed350a9
              return Ok(());
          } else { (fed, row) };
          // The draft head: the entries of the drafts accepted last (made from draft hidden states) are redone from
-@@ -4430,6 +4433,7 @@ impl<'a> GpuModel<'a> {
+@@ -5184,6 +5187,7 @@ impl<'a> GpuModel<'a> {
          crate::detail!("reply cache: kept {} tokens ({} of reply)", ids.len(), fed.len());
          (self.saved_ids, self.saved_owner, self.saved_cvec) = (ids, self.owner, self.cvec_enabled());
          self.reply_kept = true;
@@ -94,8 +96,20 @@ index bc2a1d52e9cdd7edde72dd19fd08ae939e30bd35..1e63119ab918df0fb3e319007ed350a9
          Ok(())
      }
  
-@@ -4736,6 +4740,193 @@ impl<'a> GpuModel<'a> {
-         Ok(Some(Parked { ids: b.ids.clone(), owner: b.owner, parts, sys: false, cvec: b.cvec }))
+@@ -5325,7 +5329,10 @@ impl<'a> GpuModel<'a> {
+     fn checkpoint_due(&mut self, prompt: &[u32]) -> anyhow::Result<()> {
+         if self.ck_max == 0 || self.pos < self.ck_next || self.pos > prompt.len() { return Ok(()) }
+         self.ck_next = (self.pos / self.ck_step + 1) * self.ck_step;
+-        self.checkpoint(&prompt[..self.pos])
++        self.checkpoint(&prompt[..self.pos])?;
++        // bun-engine: a long prompt that is cut off is not lost.
++        if self.saved_pos == self.pos { self.shelf_saved(false, 4 * crate::shelf::every()); }
++        Ok(())
+     }
+ 
+     /// Take a context checkpoint: the state after `ids` (the prompt up to the current position), as `stash` keeps the
+@@ -5590,6 +5597,195 @@ impl<'a> GpuModel<'a> {
+         Ok(Some(Parked { ids: c.ids.clone(), owner: c.owner, parts, sys: false, cvec: c.cvec }))
      }
  
 +    /// bun-engine, `STRATA_SHELF=DIR` (`shelf.rs`): what is read of a chat also goes to the SSD, and a prompt that goes on from there is not
@@ -106,6 +120,8 @@ index bc2a1d52e9cdd7edde72dd19fd08ae939e30bd35..1e63119ab918df0fb3e319007ed350a9
 +
 +    pub(super) fn open_shelf_in(&mut self, dir: &std::path::Path, most: u64) -> anyhow::Result<()> {
 +        ensure!(self.rpc.is_empty(), "not with --rpc");
++        // The files hold no paged K/V, so a state read from them would go on with rows that are not its own.
++        ensure!(!self.paged_kv(), "not with --kv-stream");
 +        let lora = self.m.loras.iter().map(|l| {
 +            let mut v: Vec<_> = l.entries.iter().map(|(n, e)| (n, e.rank, e.a.iter().chain(&e.b).flatten().map(|x| x.to_bits()).fold(0u32, |h, x| h.rotate_left(5) ^ x))).collect();
 +            v.sort_unstable();
@@ -252,7 +268,7 @@ index bc2a1d52e9cdd7edde72dd19fd08ae939e30bd35..1e63119ab918df0fb3e319007ed350a9
 +                let ok = lay.state(&pieces).and_then(|(_, rest)| lay.rows(rest, n - last * BLOCK, true)).is_some();
 +                ensure!(ok, "a state of another layout");
 +                *touched = true;
-+                self.branches.retain(|b| b.ids.len() <= known);
++                self.checkpoints.retain(|c| c.n() <= known);
 +                self.kv_need(self.cur, n)?;
 +                // A slot that never saved has no buffers to take the state yet.
 +                if self.saved.is_empty() { self.save_state()?; }
@@ -288,18 +304,16 @@ index bc2a1d52e9cdd7edde72dd19fd08ae939e30bd35..1e63119ab918df0fb3e319007ed350a9
      fn insert_parked(&mut self, mut pk: Parked) {
          // A system-prompt state stays when a longer conversation that starts with it is parked. Only a state of the
          // same shape is replaced or shadowed: a state parked with the draft head aside must not drop the one parked
-@@ -4749,7 +4940,9 @@ impl<'a> GpuModel<'a> {
+@@ -5610,7 +5806,7 @@ impl<'a> GpuModel<'a> {
+             match self.take_oldest_checkpoint_anywhere() { Some(b) => { total -= b; dropped += 1; } None => break }
          }
-         self.trim_branches();
-         let (mut dropped, mut total) = (0, self.parked_bytes());
--        while total > self.cache_ram && self.parked.pop().is_some() {
-+        while total > self.cache_ram && let Some(p) = self.parked.pop() {
-+            self.shelf_parked(&p);
-+            drop(p);
-             (dropped, total) = (dropped + 1, self.parked_bytes());
+         while total > self.cache_ram {
+-            match self.parked.pop() { Some(_) => { total = self.host_states_bytes(); dropped += 1; } None => break }
++            match self.parked.pop() { Some(p) => { self.shelf_parked(&p); drop(p); total = self.host_states_bytes(); dropped += 1; } None => break }
          }
          crate::detail!("park: {} states, {total} of {} B, {dropped} evicted", self.parked.len(), self.cache_ram);
-@@ -4778,6 +4971,8 @@ impl<'a> GpuModel<'a> {
+     }
+@@ -5637,6 +5833,8 @@ impl<'a> GpuModel<'a> {
                  self.persist_parked();
                  return Ok(());
              }
@@ -308,7 +322,7 @@ index bc2a1d52e9cdd7edde72dd19fd08ae939e30bd35..1e63119ab918df0fb3e319007ed350a9
              self.unstash()?;
          }
          self.park()
-@@ -4789,6 +4984,8 @@ impl<'a> GpuModel<'a> {
+@@ -5648,6 +5846,8 @@ impl<'a> GpuModel<'a> {
          if let Some(pk) = self.snapshot_saved(self.cache_ram)? {
              self.insert_parked(pk);
              self.persist_parked();
@@ -318,44 +332,37 @@ index bc2a1d52e9cdd7edde72dd19fd08ae939e30bd35..1e63119ab918df0fb3e319007ed350a9
          Ok(())
      }
 diff --git a/src/gpu_model/prefill.rs b/src/gpu_model/prefill.rs
-index 425f8e044e2a6fa2a3eb9a94f09582398baf8742..707c7aada88fd853c5e90a3c4bb3366367f8af14 100644
+index 5943988..981dcd9 100644
 --- a/src/gpu_model/prefill.rs
 +++ b/src/gpu_model/prefill.rs
-@@ -827,12 +827,14 @@ impl GpuModel<'_> {
+@@ -885,6 +885,7 @@ impl GpuModel<'_> {
          self.reset_shortlist();
          self.note_short_tokens(tokens);
          let reused = self.cache_begin(tokens, keep)?;
 +        let reused = self.shelf_begin(tokens, keep, reused)?;
          crate::term::reused(reused);
          if !self.pf_nested { self.pf_total = tokens.len(); }
-         self.pf_new = tokens.len() - reused;
+         // A context checkpoint from the first multiple of the step past the position the prompt resumed from; the
+@@ -893,12 +894,14 @@ impl GpuModel<'_> {
          if sys > reused {
-             self.prefill_with(&tokens[reused..sys], between)?;
+             self.prefill_with_ckpt(&tokens[reused..sys], Some(tokens), between)?;
              self.stash(&tokens[..sys])?;
 +            self.shelf_saved(true, crate::shelf::LEAST);
          }
          let from = reused.max(sys);
          if keep > from {
-@@ -841,12 +843,15 @@ impl GpuModel<'_> {
-             self.prefill_with(&tokens[from..keep], &mut |g| {
-                 if g.pos >= last + *super::CKPT_EVERY && g.pos < keep && !g.mid_wave {
-                     g.save_branch(&tokens[..g.pos])?;
-+                    // A long prompt that is cut off is not lost.
-+                    if g.saved_pos == g.pos { g.shelf_saved(false, 4 * crate::shelf::every()); }
-                     last = g.pos;
-                 }
-                 between(g)
-             })?;
+             self.prefill_with_ckpt(&tokens[from..keep], Some(tokens), between)?;
              self.save_state()?;
              (self.saved_ids, self.saved_owner, self.saved_cvec) = (tokens[..keep].to_vec(), self.owner, self.cvec_enabled());
 +            self.shelf_saved(false, crate::shelf::every());
              if let Err(e) = self.sync_saved_to_prompt_cache() {
                  crate::say!("warning: could not save prompt cache: {e:#}");
              }
-@@ -2757,6 +2762,73 @@ mod tests {
+@@ -3149,6 +3152,73 @@ mod tests {
+         let p = gm.parked.iter().find(|p| p.ids == [6, 2, 3]).unwrap();
          assert!(p.parts.iter().flat_map(|p| p.rows()).all(|r| r.len() == r.all.len()));
      }
- 
++
 +    /// bun-engine, `shelf`: another process goes on from a chat that this one has read, with every byte of its state and rows.
 +    #[test]
 +    fn the_shelf_gives_a_chat_back_after_a_restart() {
@@ -422,15 +429,14 @@ index 425f8e044e2a6fa2a3eb9a94f09582398baf8742..707c7aada88fd853c5e90a3c4bb33663
 +            let _ = std::fs::remove_dir_all(&dir);
 +        }
 +    }
-+
      #[test]
      fn prompt_cache_keeps_the_reply_when_cache_ram_holds_one_state() {
          // `--cache-ram` room for the kept reply's state but not for it and the history before it as well: the reply
 diff --git a/src/lib.rs b/src/lib.rs
-index a2a09d70d00fbd2e6b57d3688d6191559f6a1a46..00c85147a4bf7cd6ff1befcee08551b81f089669 100644
+index dbd7c5c..8d75042 100644
 --- a/src/lib.rs
 +++ b/src/lib.rs
-@@ -37,6 +37,7 @@ pub mod serve;
+@@ -39,6 +39,7 @@ pub mod serve;
  pub mod serve_rules;
  pub mod run_ahead;
  pub mod replies;
@@ -439,10 +445,10 @@ index a2a09d70d00fbd2e6b57d3688d6191559f6a1a46..00c85147a4bf7cd6ff1befcee08551b8
  pub mod vision;
  pub mod hf;
 diff --git a/src/main.rs b/src/main.rs
-index 938ce5b2aa6eec5cf737531d4d0472c88a796f53..4dcec435ae278b9b1ec8c8257c2e602a5d53a243 100644
+index 2ffe055..fd2dc82 100644
 --- a/src/main.rs
 +++ b/src/main.rs
-@@ -736,6 +736,7 @@ impl Runner<'_> {
+@@ -845,6 +845,7 @@ impl Runner<'_> {
              if let Err(e) = g.sync_saved_to_prompt_cache() {
                  say!("warning: could not save prompt cache: {e:#}");
              }
@@ -450,7 +456,7 @@ index 938ce5b2aa6eec5cf737531d4d0472c88a796f53..4dcec435ae278b9b1ec8c8257c2e602a
              for p in g.parts() { if let Some(c) = &p.cache { c.save_profile()?; } }
          }
          Ok(())
-@@ -1345,6 +1346,7 @@ impl Engine {
+@@ -1555,6 +1556,7 @@ impl Engine {
                  say!("warning: could not load prompt cache {}: {e:#}", path.display());
              }
          }
@@ -458,7 +464,7 @@ index 938ce5b2aa6eec5cf737531d4d0472c88a796f53..4dcec435ae278b9b1ec8c8257c2e602a
          Ok(Runner::Gpu(Box::new(g)))
      }
      /// Connect to the `--rpc` workers and load the first layers on them, split with the local devices `bk` by
-@@ -4127,7 +4129,11 @@ fn run(cmd: Cmd) -> anyhow::Result<()> {
+@@ -4416,7 +4418,11 @@ fn run(cmd: Cmd) -> anyhow::Result<()> {
                  std::thread::sleep(Duration::from_millis(200));
                  if !stop.load(Relaxed) { continue; }
                  let n = oc.load(Relaxed);
@@ -472,7 +478,7 @@ index 938ce5b2aa6eec5cf737531d4d0472c88a796f53..4dcec435ae278b9b1ec8c8257c2e602a
              });
              std::thread::spawn(move || for (i, conn) in listener.incoming().enumerate() {
 diff --git a/src/replies.rs b/src/replies.rs
-index e8e2d6d79b1da5bf4286345842938dabc4a7c688..1020a73f53b8ef5d126d3074ceb211e5911785b8 100644
+index e8e2d6d..1020a73 100644
 --- a/src/replies.rs
 +++ b/src/replies.rs
 @@ -22,7 +22,7 @@ pub fn asked() -> u8 {
@@ -572,7 +578,7 @@ index e8e2d6d79b1da5bf4286345842938dabc4a7c688..1020a73f53b8ef5d126d3074ceb211e5
      fn the_oldest_go_first() {
 diff --git a/src/shelf.rs b/src/shelf.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..48c27e7d9d921db9021bea0bfd2fb63f12167d7b
+index 0000000..48c27e7
 --- /dev/null
 +++ b/src/shelf.rs
 @@ -0,0 +1,809 @@

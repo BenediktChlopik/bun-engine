@@ -1,11 +1,11 @@
-bun-engine: DeepSeek V4.1 over the network. 1.9.1 refuses `--rpc` for every model outside its main engine. With this patch `rpc-worker` serves the
-first layers of a deepseek41 model and `--rpc HOST:PORT` (chat, generate, serve, bench) computes the rest. The worker needs no Engram table: the
-main machine sends the rows. One round trip a token (about 80 KB) or prompt piece. The model is cut only where no layer reads the compressed keys
-of a layer on the other side: before layer 1, 2, 8, 14 or 20 of the 40 of V4.1 Flash. A worker whose file is on a network file system gets only
-the layers that its RAM and card hold. Frames, version check and STRATA_RPC_KEY are the engine's. Off unless `--rpc` is given; the network mode of
-the Qwen models is unchanged. Refused with it: images, control vectors, a second worker.
-Ours, for RustingStrata 1.9.1 by Vasyl Trefilov (RustingStrata License 1.0: LICENSE-RustingStrata, next to this patch; the patch is under the
-same licence). A synthetic model on two processes gives the logits of one process bit for bit, on the CPU and on the CPU stand-in for a
+bun-engine: DeepSeek V4.1 over the network. RustingStrata 1.9.3 refuses `--rpc` for every model outside its main engine. With this patch `rpc-worker`
+serves the first layers of a deepseek41 model and `--rpc HOST:PORT` (chat, generate, serve, bench) computes the rest. The worker needs no Engram
+table: the main machine sends the rows. One round trip a token (about 80 KB) or prompt piece. The model is cut only where no layer reads the
+compressed keys of a layer on the other side: before layer 1, 2, 8, 14 or 20 of the 40 of V4.1 Flash. A worker whose file is on a network file system
+gets only the layers that its RAM and card hold. Frames, version check and STRATA_RPC_KEY are the engine's. Off unless `--rpc` is given; the network
+mode of the Qwen models is unchanged. Refused with it: images, control vectors, a second worker.
+Ours, for RustingStrata 1.9.3 by Vasyl Trefilov (RustingStrata License 1.0: LICENSE-RustingStrata, next to this patch; the patch is under the
+same licence). With 1.9.1: a synthetic model on two processes gave the logits of one process bit for bit, on the CPU and on the CPU stand-in for a
 GTX 1660 (tests/standin_cuda). Never run on a card, with the real model or between two PCs.
 
 diff --git a/docs/RPC.md b/docs/RPC.md
@@ -36,7 +36,7 @@ index 06cabbc..dd414bc 100644
  ## Why the worker does not hold experts for the main machine
  
 diff --git a/src/deepseek/forward.rs b/src/deepseek/forward.rs
-index dfe237a..12a0346 100644
+index 7dfacf7..f228fd2 100644
 --- a/src/deepseek/forward.rs
 +++ b/src/deepseek/forward.rs
 @@ -109,6 +109,13 @@ pub struct DsModel<'a> {
@@ -140,7 +140,7 @@ index dfe237a..12a0346 100644
              let local = l.gsh.gpu.filter(|&id| id != super::mat::dev::STAGED).map(super::mat::dev::gpu_of);
              (l.gexps.data.as_ptr() as usize, l.gexps.data.len() + l.uexps.data.len() + l.dexps.data.len(), local)
          }).collect();
-@@ -253,6 +280,34 @@ impl<'a> DsModel<'a> {
+@@ -261,6 +288,34 @@ impl<'a> DsModel<'a> {
          self.cache.iter_mut().for_each(|c| *c = Cache::default());
          self.gkv_build();
          self.toks.clear();
@@ -175,15 +175,15 @@ index dfe237a..12a0346 100644
      }
  
      fn tr(&self, name: &str, il: i32, v: &[f32]) {
-@@ -813,6 +868,7 @@ impl<'a> DsModel<'a> {
+@@ -830,6 +885,7 @@ impl<'a> DsModel<'a> {
      /// Feed one projection row per IMAGE position, in prompt order, including delimiters and newlines.
      pub fn prefill_images(&mut self, toks: &[u32], images: &[Vec<f32>]) -> Result<Vec<f32>> {
          anyhow::ensure!(toks.iter().filter(|&&id| id == IMAGE).count() == images.len(), "image token count mismatch");
 +        anyhow::ensure!(images.is_empty() || self.worker.is_none(), "images do not work with --rpc");
          anyhow::ensure!(images.is_empty() || self.supports_images(), "missing DeepSeek vision routing bias");
          anyhow::ensure!(images.iter().all(|row| row.len() == self.cfg.n_embd), "wrong DeepSeek image embedding width");
-         Ok(self.prefill_rows(toks, images))
-@@ -878,7 +934,19 @@ impl<'a> DsModel<'a> {
+         let logits = self.prefill_rows(toks, images);
+@@ -1037,7 +1093,19 @@ impl<'a> DsModel<'a> {
          let live = self.cfg.n_layer * (1 + self.cfg.window) + self.cache.iter().map(|c| c.comp.len()).sum::<usize>();
          if self.gkv.iter().any(|g| g.rows.len() / g.w > 2 * live + 4096) { self.gkv_build(); }
          let mut xs = Vec::with_capacity(nt);
@@ -204,7 +204,7 @@ index dfe237a..12a0346 100644
              shape(p0 + i * chunk, self.cfg.n_layer, "embed", block.len(), 4 * n);
              xs.extend(block.iter().map(|&t| {
                  let mut x = vec![0f32; 4 * n];
-@@ -888,17 +956,16 @@ impl<'a> DsModel<'a> {
+@@ -1047,10 +1115,8 @@ impl<'a> DsModel<'a> {
                  x.copy_within(..2*n, 2*n);
                  x
              }));
@@ -216,16 +216,17 @@ index dfe237a..12a0346 100644
          let norm = |x: &[f32], w: &[f32], eps: f32| { let mut o = vec![0f32; x.len()]; rms_norm_w(x, w, eps, &mut o); o };
          let collapse = |x: &[f32], w: &[f32; 4]| { let mut o = vec![0f32; n]; hc_collapse(x, w, &mut o); o };
          // Revisit a layer's weights while they are still hot. Each chunk keeps its own
-         // matrix shapes and sees only the keys up to each token's absolute position.
-         let text: Vec<usize> = (0..nt).filter(|&i| toks[i] != IMAGE).collect();
+@@ -1065,7 +1131,8 @@ impl<'a> DsModel<'a> {
+         // One warning per forward each: the attention on the host, and the residuals leaving the GPUs.
+         let mut warned = (false, false);
          let starts = (0..nt).step_by(chunk);
 -        for (il, start) in (0..self.cfg.n_layer).flat_map(|il| starts.clone().map(move |i| (il, i))) {
 +        let all = nt;
 +        for (il, start) in self.layers_here.clone().flat_map(|il| starts.clone().map(move |i| (il, i))) {
              let end = start.saturating_add(chunk).min(nt);
-             let (p0, nt) = (p0 + start, end - start);
-             let (toks, xs, pre) = (&toks[start..end], &mut xs[start..end], &mut pre[start..end]);
-@@ -910,9 +977,13 @@ impl<'a> DsModel<'a> {
+             let (p0, nt, k) = (p0 + start, end - start, start / chunk);
+             let (toks, pre) = (&toks[start..end], &mut pre[start..end]);
+@@ -1088,9 +1155,13 @@ impl<'a> DsModel<'a> {
                  let t = std::time::Instant::now();
                  use rayon::prelude::*;
                  let kvw = self.layers[il].engram.as_ref().unwrap().0;
@@ -241,8 +242,8 @@ index dfe237a..12a0346 100644
                  if text.len() == 1 { fill((0, &mut rs[..])); }
                  else { rs.par_chunks_mut(kvw.cols).enumerate().for_each(fill); }
                  shape(p0, il, "engram", rs.len() / kvw.cols, kvw.cols);
-@@ -978,7 +1049,9 @@ impl<'a> DsModel<'a> {
-             if nt == 1 { self.tr("l_out", il as i32, &xs[0]); }
+@@ -1176,7 +1247,9 @@ impl<'a> DsModel<'a> {
+             eprintln!("DS_PREFILL_MOVED {p0} settled {settled} us made {made} copied {copied} waited {waited} key rows grown {grown}");
          }
          let th = std::time::Instant::now();
 -        let logits = if want {
@@ -503,7 +504,7 @@ index 0000000..db3c20d
 +    }
 +}
 diff --git a/src/gguf.rs b/src/gguf.rs
-index 3633c7c..c043c1f 100644
+index d28ec7a..70079fa 100644
 --- a/src/gguf.rs
 +++ b/src/gguf.rs
 @@ -9,6 +9,9 @@ use crate::quant::GgmlType;
@@ -516,7 +517,7 @@ index 3633c7c..c043c1f 100644
  
  #[derive(Clone, Debug)]
  pub enum Value {
-@@ -364,6 +367,7 @@ impl Gguf {
+@@ -370,6 +373,7 @@ impl Gguf {
                      .collect();
                  found.sort();
                  match found.len() {
@@ -524,7 +525,7 @@ index 3633c7c..c043c1f 100644
                      0 => bail!("{}: this file has no n-gram table ({PLE_TENSOR}); put its GGUF (a name with PLE in it) next to the model or pass it with --ple", path.display()),
                      1 => found.pop().unwrap(),
                      _ => bail!("{}: several n-gram table files next to the model ({}); choose one with --ple", path.display(),
-@@ -576,9 +580,19 @@ impl Gguf {
+@@ -602,9 +606,19 @@ impl Gguf {
  
      /// Total size of the model's files and a hash of their headers and sizes: two machines that compare these run
      /// the same file without hashing gigabytes of weights.
@@ -547,7 +548,7 @@ index 3633c7c..c043c1f 100644
              bytes.extend_from_slice(&m.0[..*off]);
              bytes.extend_from_slice(&(m.0.len() as u64).to_le_bytes());
 diff --git a/src/gpu_model/rpc.rs b/src/gpu_model/rpc.rs
-index a0c3eae..c477699 100644
+index 656d64a..faf47ae 100644
 --- a/src/gpu_model/rpc.rs
 +++ b/src/gpu_model/rpc.rs
 @@ -17,7 +17,7 @@ use std::time::Duration;
@@ -646,10 +647,10 @@ index a0c3eae..c477699 100644
          self.send(HELLO, &Body::new().bytes(MAGIC).u32(VERSION).bytes(&key()).0)?;
          let b = self.startup_reply(HELLO_OK)?;
 diff --git a/src/main.rs b/src/main.rs
-index 6dc69ee..f64d2c1 100644
+index 4e9f500..2ee2499 100644
 --- a/src/main.rs
 +++ b/src/main.rs
-@@ -839,8 +839,13 @@ impl Engine {
+@@ -959,8 +959,13 @@ impl Engine {
              return Ok(g);
          }
          if !self.rpc.is_empty() && g.get("general.architecture").ok().and_then(|v| v.as_str()).is_some_and(|a| rusting_strata::config::OWN_ARCHS.contains(&a)) {
@@ -661,10 +662,10 @@ index 6dc69ee..f64d2c1 100644
 +            [a] => Some((a.clone(), split_arg(self.split.as_deref(), 2)?)),
 +            _ => None,
 +        });
-         // A model without an MTP head takes the head file next to it, unless a draft file is given or `--mtp 0`.
-         if self.gpu && self.aux_model_path().is_none() && self.mtp != Some(0) && !model_has_mtp(&g, false)
-             && g.get("general.architecture").ok().and_then(|v| v.as_str()).is_some_and(|a| !rusting_strata::config::OWN_ARCHS.contains(&a))
-@@ -3117,7 +3122,26 @@ fn run(cmd: Cmd) -> anyhow::Result<()> {
+         // A model without an MTP head takes the head file next to it, unless a draft file is given, `--mtp 0`, or `--resident-layers`.
+         // NemoChonk drafts only when `--mtp` asks for it, on the CPU too.
+         let arch = g.get("general.architecture").ok().and_then(|v| v.as_str()).unwrap_or("");
+@@ -3386,7 +3391,26 @@ fn run(cmd: Cmd) -> anyhow::Result<()> {
              anyhow::ensure!(engine.device.len() == 1, "rpc-worker uses one GPU");
              anyhow::ensure!(engine.rpc.is_empty(), "rpc-worker does not take --rpc");
              engine.gpu = true;
@@ -691,7 +692,7 @@ index 6dc69ee..f64d2c1 100644
              anyhow::ensure!(g.get("general.architecture").ok().and_then(|v| v.as_str()).is_none_or(|a| !rusting_strata::config::OWN_ARCHS.contains(&a)),
                  "--rpc needs a Qwen-family model");
              #[cfg(feature = "cvec")]
-@@ -3142,11 +3166,7 @@ fn run(cmd: Cmd) -> anyhow::Result<()> {
+@@ -3412,11 +3436,7 @@ fn run(cmd: Cmd) -> anyhow::Result<()> {
                  b.preflight(&types, false)?;
                  Ok(b)
              };
@@ -705,19 +706,19 @@ index 6dc69ee..f64d2c1 100644
                  fixed_experts: engine.fixed_experts, vram_margin: margin };
              rusting_strata::gpu_model::rpc::serve_worker(&m, &open, &opts, l)?;
 diff --git a/tests/deepseek_synthetic.rs b/tests/deepseek_synthetic.rs
-index bcd9c61..31470f4 100644
+index fc8a84e..4dd561d 100644
 --- a/tests/deepseek_synthetic.rs
 +++ b/tests/deepseek_synthetic.rs
-@@ -47,17 +47,22 @@ const N_FF: usize = 256;
- const N_VOCAB: usize = 64;
- pub const N_EXPERT: usize = 8;
+@@ -52,17 +52,22 @@ pub const N_EXPERT: usize = 8;
+ /// and nothing is evicted.
+ const N_EXPERT_GROUP: usize = 64;
  
-+/// Build five layers instead of two, as the real model has them: windows, two groups of compressed layers and Engram
-+/// in two layers. Read under the tests' lock.
-+static DEEP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
++// Build five layers instead of two, as the real model has them: windows, two groups of compressed layers and Engram
++// in two layers. Of the thread that builds them: not every test that builds a model holds the tests' lock.
++thread_local! { static DEEP: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
 +
- fn metadata(wide: bool) -> (Vec<u8>, u64) {
-+    let deep = DEEP.load(std::sync::atomic::Ordering::Relaxed);
+ fn metadata(wide: bool, experts: usize) -> (Vec<u8>, u64) {
++    let deep = DEEP.get();
      let mut kv = Vec::new();
      let mut n = 0u64;
      macro_rules! add { ($f:ident, $k:expr, $v:expr) => { $f(&mut kv, &format!("deepseek41.{}", $k), $v); n += 1; }; }
@@ -732,10 +733,10 @@ index bcd9c61..31470f4 100644
 +    add!(kv_u32_arr, "attention.compress_ratios", if deep { &[0, 2, 2, 1, 1] } else { &[0, 2] });
 +    add!(kv_u32_arr, "attention.kv_source_layers", if deep { &[1, 3] } else { &[1] });
 +    add!(kv_u32_arr, "attention.indexer.source_layers", if deep { &[1, 3] } else { &[1] });
-     add!(kv_u32, "embedding_length", N_EMBD as u32);
+     add!(kv_u32, "embedding_length", (if wide { N_EMBD_WIDE } else { N_EMBD }) as u32);
      add!(kv_u32, "attention.head_count", if wide { 64 } else { 4 });
      add!(kv_u32, "attention.key_length", if wide { 512 } else { 32 });
-@@ -77,8 +82,8 @@ fn metadata(wide: bool) -> (Vec<u8>, u64) {
+@@ -82,8 +87,8 @@ fn metadata(wide: bool, experts: usize) -> (Vec<u8>, u64) {
      add!(kv_u32, "expert_gating_func", 3);
      add!(kv_u32, "expert_weights_norm", 1);
      add!(kv_f32, "expert_weights_scale", 1.5);
@@ -746,7 +747,7 @@ index bcd9c61..31470f4 100644
      add!(kv_f32, "rope.freq_base", 10000.0);
      add!(kv_f32, "attention.compress_rope_freq_base", 160000.0);
      add!(kv_f32, "rope.scaling.factor", 4.0);
-@@ -89,12 +94,12 @@ fn metadata(wide: bool) -> (Vec<u8>, u64) {
+@@ -94,12 +99,12 @@ fn metadata(wide: bool, experts: usize) -> (Vec<u8>, u64) {
      add!(kv_u32, "attention.indexer.key_length", 16);
      add!(kv_u32, "attention.indexer.top_k", 8);
      // Engram on layer 0: 3-grams, 2 heads per n-gram, 4 hashed columns of 8 floats.
@@ -763,8 +764,8 @@ index bcd9c61..31470f4 100644
      add!(kv_u32_arr, "engram.token_map", &(0..N_VOCAB as u32).map(|t| t % 40).collect::<Vec<_>>());
      add!(kv_u32, "engram.pad_token_id", 0);
      add!(kv_u32, "embedding_length_per_layer_input", 8);
-@@ -507,3 +512,70 @@ fn cuda_full_chunks() {
-     drop(g);
+@@ -755,3 +760,70 @@ fn cuda_grouped_chunks() {
+     }
      std::fs::remove_file(path).unwrap();
  }
 +
@@ -783,14 +784,14 @@ index bcd9c61..31470f4 100644
 +    let dir = std::env::temp_dir().join(format!("strata_ds_rpc_{}", std::process::id()));
 +    std::fs::create_dir_all(&dir).unwrap();
 +    let (whole, model, table) = (dir.join("whole.gguf"), dir.join("model.gguf"), dir.join("engram.gguf"));
-+    DEEP.store(true, std::sync::atomic::Ordering::Relaxed);
-+    build_model(&whole, 8, false);
++    DEEP.set(true);
++    build_model(&whole, 8, false, N_EXPERT);
 +    let cfg = DsConfig::from_gguf(&Gguf::open(&whole).unwrap()).unwrap();
 +    let mut tensors = cfg.expected_tensors();
 +    let at = tensors.iter().position(|(n, _)| n == "per_layer_token_embd.weight").unwrap();
-+    write(&table, &[tensors.remove(at)], 0, false);
-+    write(&model, &tensors, 8, false);
-+    DEEP.store(false, std::sync::atomic::Ordering::Relaxed);
++    write(&table, &[tensors.remove(at)], 0, false, N_EXPERT);
++    write(&model, &tensors, 8, false, N_EXPERT);
++    DEEP.set(false);
 +    let g = Gguf::open_with_ple(&model, MoeOptions::default(), Some(table)).unwrap();
 +    let talk = || {
 +        mat::dev_free();

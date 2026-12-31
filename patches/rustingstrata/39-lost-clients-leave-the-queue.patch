@@ -1,5 +1,5 @@
-bun-engine: STRATA_DROP_GONE=1, a chat request whose client has left goes. 1.9.1 looks at the connection only when the request's turn comes,
-and then once more behind the whole prompt: a program that gives up, or a chat window that is closed, keeps its place in the queue (and in
+bun-engine: STRATA_DROP_GONE=1, a chat request whose client has left goes. RustingStrata 1.9.3 looks at the connection only when the request's turn
+comes, and then once more behind the whole prompt: a program that gives up, or a chat window that is closed, keeps its place in the queue (and in
 `--max-waiting` and `--max-per-key`), and a long prompt is read to its end for nobody while the others wait.
 In the queue (src/gone.rs): the connection's own thread stays beside its request and looks twice a second whether the client is still there.
 If not, the request leaves the queue at once. Chats only: a model load goes on when the page that asked for it is closed.
@@ -10,13 +10,14 @@ in one pass, `--rpc`, one model on several cards, and the models outside the mai
 A client that went away without closing (power, cable, WLAN) is noticed after two minutes: TCP keep-alive and TCP_USER_TIMEOUT.
 `serve::gone` looks without switching the connection to non-blocking, which on Linux also did so for the thread that writes to it.
 The answers do not change. Off unless asked; `rusting run` asks for it.
-Ours, for RustingStrata 1.9.1 by Vasyl Trefilov (RustingStrata License 1.0: LICENSE-RustingStrata, next to this patch; the patch is under the
-same licence). On the CPU stand-in for a GTX 1660 (tests/standin_cuda/run.py gone) a server whose clients hang up gives the same answers as
-one where nobody does. Never run on a card.
+Not with layers streamed from the SSD: an error inside a prompt would put the stream out of use.
+Ours, for RustingStrata 1.9.3 by Vasyl Trefilov (RustingStrata License 1.0: LICENSE-RustingStrata, next to this patch; the patch is under the
+same licence). With 1.9.1: on the CPU stand-in for a GTX 1660 (tests/standin_cuda/run.py gone) a server whose clients hang up gave the same answers as
+one where nobody did. Never run on a card.
 
 diff --git a/src/gone.rs b/src/gone.rs
 new file mode 100644
-index 00000000..9e79e6a0
+index 0000000..9e79e6a
 --- /dev/null
 +++ b/src/gone.rs
 @@ -0,0 +1,187 @@
@@ -207,11 +208,34 @@ index 00000000..9e79e6a0
 +        within("the end is not seen", || gone(&s));
 +    }
 +}
+diff --git a/src/gpu_model.rs b/src/gpu_model.rs
+index 52cabd4..806dcd6 100644
+--- a/src/gpu_model.rs
++++ b/src/gpu_model.rs
+@@ -1248,6 +1248,9 @@ pub struct GpuModel<'a> {
+     pf_total: usize,
+     /// bun-engine: `prefill_nested` is running.
+     pf_nested: bool,
++    /// Whether `between` is being called from inside a wave of prompt pieces, where no layer past the current one has
++    /// read them.
++    mid_wave: bool,
+     /// bun-engine: `STRATA_RUN_AHEAD` (`ahead.rs`): what it keeps, made at its first step; where the rows of the piece being
+     /// enqueued lie; and the routing of the last step, for `after_experts`.
+     ahead: Option<ahead::Ahead>,
+@@ -3233,7 +3236,7 @@ impl<'a> GpuModel<'a> {
+         Ok(GpuModel { m, x_of: None, rpc_early: Default::default(), guess: guess::Pace::from_env(), shelf: None, rpc_ahead: Default::default(), look_ahead: *RPC_AHEAD, keep_history: *RPC_HISTORY, own: Default::default(), blocks, card_cap, _expert_reg: expert_reg, _held: held, gpu, layers, output_norm, output_hc, output, ple_ring, qsa, ple_prev: [-1, -1], saved_ple_prev: [-1, -1], ple_undo: ([-1, -1], vec![]), bufs, x, worker, logits, amax, ids, slots, step_buf, ple_step, rope_buf, rope_offset: 0, hada, mrope: false, mrope_buf: gpu_mrope, pf_mrope: None, pf_mrope_buf: None, ctx, pos: 0, last_head: None, saved, saved_pos: 0, saved_ids: vec![], reply_base: vec![], reply_mark: 0, reply_kept: false, checkpoints: vec![], parked: vec![], owner: 0, saved_owner: 0, saved_cvec: false, #[cfg(feature = "cvec")] slot_cvec: false, #[cfg(feature = "cvec")] cvec: None, cache_ram: 0, ck_max: CK_DEFAULT, ck_step: CK_STEP, ck_next: 0, slot_used: vec![0; ns], use_tick: 1, cache, adapt_every, adapt_swaps, keep_decode_set, hits: 0, misses: 0, tokens: 0, mailbox_writes: Default::default(), mailbox_reads: Default::default(), pids, loops, dense_pf, host_exp, hc_defer: Default::default(), hc_pend: Default::default(), hc_cnt, cpu_time: Duration::ZERO, handoff_route_scratch: Default::default(), handoff_cpu_y: Default::default(), resumed: Default::default(), lora_applied: Default::default(), lora_down, lora_tmp, output_lora, output_lora_zero, output_lora_tmp, lora_host, lora_host_deltas: lora_host || std::env::var_os("STRATA_LORA_HOST").is_some(), drafts: (0, 0), split_time: Default::default(), k, nsnap, short, pf, pf_auto, pf_arena, prompt_cache_path: None, bt, mtp, dflash, ext_draft, ext_draft_pend: Vec::new(), drafts_off: None, mhc_ones, graph_tag: 0, ngram: None, first: range.start, next: None, rpc: Vec::new(), vram_margin,
+                       cur: 0, seqs, kv_cap: if grow { vec![kv0; ns] } else { vec![] }, kv0, kv_ready: steps.map_or(vec![], |n| vec![n; ns]), kv_first: steps.unwrap_or(0),
+                       kv_win: if grow { vec![0; ns] } else { vec![] }, kv_drop: if grow { vec![0; ns] } else { vec![] },
+-                      kv_window_on: std::env::var_os("STRATA_KV_WINDOW").is_some_and(|v| v != "0"), rows: vec![], row_keys: HashMap::new(), row_tokens: 0, cpu_frac: 0.5, cpu_unsampled: 0, kv_stage, stage_rows: 0, pf_total: 0, pf_nested: false, ahead: None, ahead_at: Default::default(), ahead_log: None, pf_new: 0, pf_all_cpu: false, pinned_host, hand: Vec::new(), stream: dense_stream, ledger, host_kv_bytes: kv_mapped_host, paged_kv_pinned_bytes, kvrt, ptables, kv_pl,
++                      kv_window_on: std::env::var_os("STRATA_KV_WINDOW").is_some_and(|v| v != "0"), rows: vec![], row_keys: HashMap::new(), row_tokens: 0, cpu_frac: 0.5, cpu_unsampled: 0, kv_stage, stage_rows: 0, pf_total: 0, pf_nested: false, mid_wave: false, ahead: None, ahead_at: Default::default(), ahead_log: None, pf_new: 0, pf_all_cpu: false, pinned_host, hand: Vec::new(), stream: dense_stream, ledger, host_kv_bytes: kv_mapped_host, paged_kv_pinned_bytes, kvrt, ptables, kv_pl,
+                       kv_replacements: Vec::new(), #[cfg(test)] kv_resize_fault: None,
+                       kv_kind: kv_kind(), prompt_cache_dirty: false, adapter_identity: Default::default() })
+     }
 diff --git a/src/gpu_model/prefill.rs b/src/gpu_model/prefill.rs
-index 707c7aad..4b959d76 100644
+index 981dcd9..a97c324 100644
 --- a/src/gpu_model/prefill.rs
 +++ b/src/gpu_model/prefill.rs
-@@ -498,7 +498,8 @@ impl GpuModel<'_> {
+@@ -542,7 +542,8 @@ impl GpuModel<'_> {
          };
          // bun-engine: a prompt that ends early leaves nothing with the workers.
          if read.is_err() && !self.rpc.is_empty() { self.rpc_forget(); }
@@ -221,7 +245,7 @@ index 707c7aad..4b959d76 100644
          drop(ple_pre);
          // The prompt's routing predicts the reply's: place its hot experts now instead of 64 per adapt during decode.
          if !self.pf_nested {
-@@ -507,6 +508,7 @@ impl GpuModel<'_> {
+@@ -551,6 +552,7 @@ impl GpuModel<'_> {
              for r in &mut self.rpc { r.tell(super::rpc::SETTLE, self.cur)?; }
              self.lend_experts(false)?;
          }
@@ -229,7 +253,26 @@ index 707c7aad..4b959d76 100644
          let s = self.tail();
          let (g, ne) = (&s.gpu, s.m.cfg.n_embd);
          let h = s.bufs["h"].addr();
-@@ -781,10 +783,29 @@ impl GpuModel<'_> {
+@@ -597,7 +599,9 @@ impl GpuModel<'_> {
+             }
+             if il < nl {
+                 self.pos = p0;
++                self.mid_wave = true;
+                 let r = self.between_kept(between);
++                self.mid_wave = false;
+                 r?;
+             }
+         }
+@@ -828,7 +832,7 @@ impl GpuModel<'_> {
+     pub fn prefill_cached_with(&mut self, tokens: &[u32], sys: usize, keep: usize, between: &mut dyn FnMut(&mut Self) -> anyhow::Result<()>)
+         -> anyhow::Result<(Vec<f32>, usize)> {
+         self.check_stream_ready()?;
+-        let r = self.stream_operation(|model| model.prefill_cached_body(tokens, sys, keep, between));
++        let r = self.stream_operation(|model| model.prefill_cached_with_inner(tokens, sys, keep, between));
+         if r.is_err() { let _ = self.pf_end(); }
+         r
+     }
+@@ -837,10 +841,30 @@ impl GpuModel<'_> {
          -> anyhow::Result<(Vec<f32>, usize)> {
          let r = self.prefill_cached_body(tokens, sys, keep, between);
          (self.pf_total, self.pf_new) = (0, 0);
@@ -242,8 +285,9 @@ index 707c7aad..4b959d76 100644
      }
  
 +    /// bun-engine, `STRATA_DROP_GONE`: whether `between` may end the prompt being read (with the error `gone::ClientGone`): behind a whole
-+    /// piece, and not with a worker, which is ahead of this machine.
-+    pub fn may_stop(&self) -> bool { !self.mid_wave && self.rpc.is_empty() }
++    /// piece, not with a worker, which is ahead of this machine, and not with layers streamed
++    /// from the SSD, where an error inside a prompt puts the whole stream out of use.
++    pub fn may_stop(&self) -> bool { !self.mid_wave && self.rpc.is_empty() && self.stream.is_none() }
 +
 +    /// bun-engine, `STRATA_DROP_GONE`: what was read of `tokens` before the client left becomes the saved state, from which the next try goes on.
 +    /// Without that a program that gives up after a few minutes and asks again would never get past them.
@@ -261,10 +305,10 @@ index 707c7aad..4b959d76 100644
      /// from its `between`: with the buffer that one has, which stays as it is, as do the experts' places.
      pub fn prefill_nested(&mut self, slot: usize, owner: u64, tokens: &[u32], sys: usize, keep: usize) -> anyhow::Result<(Vec<f32>, usize)> {
 diff --git a/src/lib.rs b/src/lib.rs
-index 00c85147..137cc468 100644
+index 8d75042..9e71638 100644
 --- a/src/lib.rs
 +++ b/src/lib.rs
-@@ -38,6 +38,7 @@ pub mod serve_rules;
+@@ -40,6 +40,7 @@ pub mod serve_rules;
  pub mod run_ahead;
  pub mod replies;
  pub mod shelf;
@@ -273,7 +317,7 @@ index 00c85147..137cc468 100644
  pub mod vision;
  pub mod hf;
 diff --git a/src/main.rs b/src/main.rs
-index 4dcec435..8fd1fe39 100644
+index fd2dc82..decc616 100644
 --- a/src/main.rs
 +++ b/src/main.rs
 @@ -1,7 +1,7 @@
@@ -285,7 +329,7 @@ index 4dcec435..8fd1fe39 100644
  use rusting_strata::calibrate::{self, KnobSpec, Knobs, Measurement, Objective, SearchConfig, Workload};
  use std::cell::RefCell;
  use std::process::{Command, Stdio};
-@@ -600,7 +600,8 @@ impl Runner<'_> {
+@@ -708,7 +708,8 @@ impl Runner<'_> {
      /// (GPU; `h` is the prompt without the assistant header, `system` its system and tools block, kept for
      /// later requests that rewrite the history). Returns the logits and the number of tokens reused.
      /// `ids`, `h`, `s`: the prompt, the history and the system block, tokenized.
@@ -295,7 +339,7 @@ index 4dcec435..8fd1fe39 100644
          let keep = if ids.starts_with(h) { h.len() } else {
              let at = ids.iter().zip(h).position(|(a, b)| a != b).unwrap_or(ids.len().min(h.len()));
              crate::detail!("chat: no history prefix ({} prompt ids, {} history ids, first difference at {at}): nothing is reused or saved", ids.len(), h.len());
-@@ -618,7 +619,7 @@ impl Runner<'_> {
+@@ -726,7 +727,7 @@ impl Runner<'_> {
                  term::reused(reused);
                  (m.prefill_with(&ids[reused..], term::prefilled)?, reused)
              }
@@ -304,7 +348,7 @@ index 4dcec435..8fd1fe39 100644
              Runner::Slot(c) => c.chat(&ids, sys, keep)?,
              _ => { self.reset()?; term::reused(0); (self.prefill(&ids)?, 0) }
          };
-@@ -4008,7 +4009,7 @@ fn run(cmd: Cmd) -> anyhow::Result<()> {
+@@ -4296,7 +4297,7 @@ fn run(cmd: Cmd) -> anyhow::Result<()> {
                              (ids, logits)
                          }
                          None => {
@@ -313,7 +357,7 @@ index 4dcec435..8fd1fe39 100644
                              (ids, logits)
                          }
                      },
-@@ -4111,8 +4112,8 @@ fn run(cmd: Cmd) -> anyhow::Result<()> {
+@@ -4400,8 +4401,8 @@ fn run(cmd: Cmd) -> anyhow::Result<()> {
              };
              // Connections are read on their own threads, so a client that is slow to send its request does not hold
              // up the others; complete requests run one at a time, in arrival order.
@@ -323,7 +367,7 @@ index 4dcec435..8fd1fe39 100644
              let waiting = open_conns.clone();
              let stats = std::sync::Arc::new(std::sync::Mutex::new(serve::Stats::default()));
              let (st, a, k, allowed, t0) = (stats.clone(), addr.clone(), keys.clone(), allowed_hosts.clone(), Instant::now());
-@@ -4138,6 +4139,7 @@ fn run(cmd: Cmd) -> anyhow::Result<()> {
+@@ -4427,6 +4428,7 @@ fn run(cmd: Cmd) -> anyhow::Result<()> {
              });
              std::thread::spawn(move || for (i, conn) in listener.incoming().enumerate() {
                  let mut c = match conn { Ok(c) => c, Err(e) => { say!("request {i}: {e:#}"); continue } };
@@ -331,7 +375,7 @@ index 4dcec435..8fd1fe39 100644
                  // The peer of a connection that fails before its request is read: a probe or a scanner, not the
                  // client, and `netstat -ano` maps the port to the process that opened it.
                  let peer = c.peer_addr().map(|p| p.to_string()).unwrap_or_else(|_| "?".into());
-@@ -4395,7 +4397,7 @@ fn run(cmd: Cmd) -> anyhow::Result<()> {
+@@ -4684,7 +4686,7 @@ fn run(cmd: Cmd) -> anyhow::Result<()> {
                          && serde_json::from_slice::<serde_json::Value>(&r.body).is_ok_and(|v| v["stream"] == true) {
                          r.queued = serve::Queued::start(&c).ok();
                      }
@@ -340,7 +384,7 @@ index 4dcec435..8fd1fe39 100644
                  });
              });
              let s = Serving { rx: rx.into(), waiting, stop, addr, allowed_hosts, keys, usage, max_tokens: host.max_tokens.unwrap_or(usize::MAX), dir, model: model.clone(), extra,
-@@ -6220,7 +6222,7 @@ impl ModelTarget {
+@@ -6616,7 +6618,7 @@ impl ModelTarget {
  /// What `serve` keeps across model loads.
  struct Serving {
      /// Complete requests, with their key's place when `--max-per-key` counts it (freed once answered).
@@ -349,7 +393,7 @@ index 4dcec435..8fd1fe39 100644
      waiting: std::sync::Arc<std::sync::atomic::AtomicUsize>,
      /// Set by SIGTERM.
      stop: &'static std::sync::atomic::AtomicBool,
-@@ -6262,7 +6264,7 @@ struct Serving {
+@@ -6658,7 +6660,7 @@ struct Serving {
  }
  
  /// A complete request from the queue, with its key's place when `--max-per-key` counts it (freed once answered).
@@ -358,7 +402,7 @@ index 4dcec435..8fd1fe39 100644
  
  /// Why `Serving::serve` returned.
  enum Next {
-@@ -6478,6 +6480,8 @@ impl Client {
+@@ -6874,6 +6876,8 @@ impl Client {
                  // (the channel closes), or sends its slot if the prefill already started, which `handle` then frees.
                  Err(std::sync::mpsc::RecvTimeoutError::Timeout) => if !gone.load(Relaxed) && self.conn.as_ref().is_some_and(serve::gone) {
                      gone.store(true, Relaxed);
@@ -367,7 +411,7 @@ index 4dcec435..8fd1fe39 100644
                  },
                  Err(_) if gone.load(Relaxed) => anyhow::bail!("client closed the connection"),
                  Err(_) => anyhow::bail!("model gone"),
-@@ -6631,8 +6635,10 @@ impl Sched {
+@@ -7031,8 +7035,10 @@ impl Sched {
      /// Send a prompt's result to its request, which then holds slot `sl` (not if it failed or the client has left).
      fn answer(&mut self, g: &GpuModel, sl: usize, owner: u64, r: anyhow::Result<(Vec<f32>, usize)>, started: Instant,
                back: &std::sync::mpsc::Sender<anyhow::Result<(Vec<f32>, usize, usize, Instant)>>, stats: &std::sync::Mutex<serve::Stats>) {
@@ -379,7 +423,7 @@ index 4dcec435..8fd1fe39 100644
              self.held[sl] = false;
              self.tick += 1;
              self.freed[sl] = self.tick;
-@@ -6926,6 +6932,8 @@ impl Serving {
+@@ -7328,6 +7334,8 @@ impl Serving {
                      let (started, mut t0) = (Instant::now(), Instant::now());
                      let res: Vec<anyhow::Result<(Vec<f32>, usize)>> = {
                          let mut between = |g: &mut GpuModel| {
@@ -388,7 +432,7 @@ index 4dcec435..8fd1fe39 100644
                              {
                                  let mut st = self.stats.lock().unwrap();
                                  for (sl, _) in &adm { st.slot_list[*sl].advance(g.slot_position(*sl)); }
-@@ -8162,7 +8170,7 @@ fn handle(mut w: TcpStream, q: anyhow::Result<serve::Request>, l: Option<&mut Lo
+@@ -8596,7 +8604,7 @@ fn handle(mut w: TcpStream, q: anyhow::Result<serve::Request>, l: Option<&mut Lo
                          (p.ids.clone(), logits, reused)
                      }
                      None => r.chat(ids.clone(), &hist_ids,
@@ -398,7 +442,7 @@ index 4dcec435..8fd1fe39 100644
                  let (chat_ids, chat_logits, chat_cached) = if progress {
                      let first = chunk(json!({"role": "assistant", "content": null}), None);
 diff --git a/src/serve.rs b/src/serve.rs
-index 5ebfeb50..69406d37 100644
+index bb81513..61adc12 100644
 --- a/src/serve.rs
 +++ b/src/serve.rs
 @@ -232,9 +232,16 @@ pub fn host_ok(host: &str, bound: &str, allowed: &[String]) -> bool {

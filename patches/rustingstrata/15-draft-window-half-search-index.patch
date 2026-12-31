@@ -1,15 +1,16 @@
 bun-engine: two things of a 256K window that need not lie on the card in full. Both off unless asked. STRATA_MTP_WINDOW=32768 ("rusting run"
 sets it for a long window on a card of 8 GB or less): the draft head remembers at least the last 32768 tokens instead of all, 40 instead of
-272 MB; STRATA_CARD_KV_GROW (patch 10) then only grows the prompt's copy. The model checks every draft, so the text stays the same. Strata
-does this too (--mtp-window). STRATA_QSA_F16=1: the search index of sparse attention in half floats, 168 instead of 335 MB per slot. Answers
-can change a little, so nothing sets it. STRATA_MTP_TRACE=1 prints every draft (for tests). Ours, for RustingStrata 1.9.1 by Vasyl Trefilov
-(RustingStrata License 1.0: LICENSE-RustingStrata, next to this patch; the patch is under the same licence). Never run on a card.
+272 MB; STRATA_CARD_KV_GROW (patch 10) then only grows the prompt's copy. The model checks every draft, so the text stays the same. Not for a draft
+head whose K and V lie in upstream's paged pool (--kv-stream-mtp). Strata does this too (--mtp-window). STRATA_QSA_F16=1: the search index of sparse
+attention in half floats, 168 instead of 335 MB per slot. Answers can change a little, so nothing sets it. STRATA_MTP_TRACE=1 prints every draft (for
+tests). Ours, for RustingStrata 1.9.3 by Vasyl Trefilov (RustingStrata License 1.0: LICENSE-RustingStrata, next to this patch; the patch is under the
+same licence). Never run on a card.
 
 diff --git a/src/backend.rs b/src/backend.rs
-index 1974181e..70dab1fc 100644
+index ce3c357..d04c6b2 100644
 --- a/src/backend.rs
 +++ b/src/backend.rs
-@@ -1030,6 +1030,8 @@ pub trait Backend: Send {
+@@ -1430,6 +1430,8 @@ pub trait Backend: Send {
          self.has_qsa_gather().then(|| std::env::var("STRATA_QSA_GATHER").ok()
              .and_then(|v| v.trim().parse::<usize>().ok()).unwrap_or(8 * 1024)).filter(|&n| n > 0)
      }
@@ -19,10 +20,10 @@ index 1974181e..70dab1fc 100644
      /// positions step[0] .. complete into `pool` (rows of 128 per block: mean, rms norm with `w`, NEOX rope at the
      /// block's first position). `ring`: 4 rows of 128, the raw keys of the incomplete block (row = position % 4).
 diff --git a/src/cuda/kernels.cu b/src/cuda/kernels.cu
-index 8045cf70..c8f39285 100644
+index c37cf4f..e10047e 100644
 --- a/src/cuda/kernels.cu
 +++ b/src/cuda/kernels.cu
-@@ -9607,6 +9607,20 @@ extern "C" __global__ void __launch_bounds__(128) attn_prefill_gather_wmma(const
+@@ -10680,6 +10680,20 @@ extern "C" __global__ void __launch_bounds__(128) attn_prefill_gather_wmma(const
  // the top `top` blocks plus the tail of its incomplete block; rows with at most `top` complete blocks stay dense.
  #define QSA_D 128
  #define QSA_H 4
@@ -43,7 +44,7 @@ index 8045cf70..c8f39285 100644
  
  // grid = t / 4 + 1, block = 128 (thread d owns dim d). t raw keys at positions p0 = step[0] ..; CTA i pools block
  // p0 / 4 + i if this call completes it. Members before p0 come from `ring` (the raw keys of the last 32 positions,
-@@ -9634,7 +9648,11 @@ extern "C" __global__ void qsa_pool(const float* ik, float* ring, float* pool, c
+@@ -10707,7 +10721,11 @@ extern "C" __global__ void qsa_pool(const float* ik, float* ring, float* pool, c
              float s = (float)sin(theta), c = (float)cos(theta);
              y = d < half ? sx[d] * c - sx[d + half] * s : sx[d - half] * s + sx[d] * c;
          }
@@ -55,7 +56,7 @@ index 8045cf70..c8f39285 100644
      }
      if (blockIdx.x == 0)
          for (int p = max(p0, p0 + t - 32); p < p0 + t; p++) ring[(p & 31) * QSA_D + d] = ik[(size_t)(p - p0) * QSA_D + d];
-@@ -9656,7 +9674,7 @@ extern "C" __global__ void qsa_score(const float* q, const float* pool, float* s
+@@ -10729,7 +10747,7 @@ extern "C" __global__ void qsa_score(const float* q, const float* pool, float* s
      for (int i = threadIdx.x; i < n * QSA_H * QSA_D / 4; i += blockDim.x) sq[i] = ((const float4*)(q + (size_t)r1 * QSA_H * QSA_D))[i];
      __syncthreads();
      for (int b = blockIdx.x * 8 + w; b < nbm; b += gridDim.x * 8) {
@@ -64,7 +65,7 @@ index 8045cf70..c8f39285 100644
          for (int j = 0; j < n; j++) {
              int nb = (p0 + j + 1) / 4;
              if (nb <= top || b >= nb) continue;
-@@ -9689,7 +9707,7 @@ extern "C" __global__ void __launch_bounds__(256) qsa_score_s(const float* q, co
+@@ -10762,7 +10780,7 @@ extern "C" __global__ void __launch_bounds__(256) qsa_score_s(const float* q, co
      __syncthreads();
      int jo = lane / QSA_H, h0 = lane & ~(QSA_H - 1);  // the sum lane `lane` ends with: row g + jo, head lane - h0
      for (int b = blockIdx.x * 8 + w; b < nbm; b += gridDim.x * 8) {
@@ -74,10 +75,10 @@ index 8045cf70..c8f39285 100644
              // Row j scores blocks below nb_j = (p0 + j + 1) / 4 once nb_j > top (qsa_score's skips). nb_j grows with j,
              // so when the group's last row skips block b, every row does; the test is the same for the whole warp.
 diff --git a/src/cuda/mod.rs b/src/cuda/mod.rs
-index 91dcf47f..9cf30a90 100644
+index f5c1279..b942edb 100644
 --- a/src/cuda/mod.rs
 +++ b/src/cuda/mod.rs
-@@ -657,9 +657,13 @@ fn turing_i8(name: &str, cc: (i32, i32), mma_fma: bool, asked: Option<&str>) ->
+@@ -810,9 +810,13 @@ fn turing_i8(name: &str, cc: (i32, i32), mma_fma: bool, asked: Option<&str>) ->
  /// CUDA-core branch. The define is part of the text the cubin cache key hashes, so the two variants never share a file.
  fn device_source(k_mode: u32, v_mode: u32, gemm_tc: bool, mma_fma: bool) -> String {
      let src = source(k_mode, v_mode, gemm_tc);
@@ -91,16 +92,17 @@ index 91dcf47f..9cf30a90 100644
  /// Whether the device has int8 tensor cores, i.e. whether the `gemmi_*`/`gemmis_*` prefill GEMM exists in its cubin
  /// and may be launched. Volta (sm_70) does not: the s8 `mma` shapes need sm_80, so the kernels are compiled out of
  /// the sm_70 build (see the `#if __CUDA_ARCH__ >= 800` guards in kernels.cu) and dropped from the loaded name list.
-@@ -2922,6 +2926,7 @@ impl Backend for Gpu {
+@@ -3360,7 +3364,7 @@ impl Backend for Gpu {
+         launch!(self, "vit_rope_tab", cfg((n as u32, 1), 256, 0), x, xs as i32, tab, out, nh as i32, hd as i32);
          Ok(())
      }
- 
+-
 +    fn qsa_key_bytes(&self) -> usize { if qsa_f16() { 2 } else { 4 } }
      fn qsa_pool(&self, ik: u64, ring: u64, pool: u64, w: u64, step: u64, t: usize, n_rot: usize, base: f32, eps: f32, off: usize) -> anyhow::Result<()> {
          launch!(self, "qsa_pool", cfg(((t / 4 + 1) as u32, 1), 128, 0), ik, ring, pool, w, step, t as i32, n_rot as i32, base, eps, off as i32);
          Ok(())
 diff --git a/src/gpu_model.rs b/src/gpu_model.rs
-index 3c375a9c..961f234c 100644
+index a40eebd..678c9fd 100644
 --- a/src/gpu_model.rs
 +++ b/src/gpu_model.rs
 @@ -74,10 +74,18 @@ const KV_LADDER: usize = 4;
@@ -122,7 +124,7 @@ index 3c375a9c..961f234c 100644
  fn kv_steps() -> Option<usize> {
      match std::env::var("STRATA_KV_STEPS").ok()?.trim().parse().ok()? { 0 => None, 1 => Some(KV_HOST_FIRST), n => Some(n) }
  }
-@@ -360,10 +368,14 @@ struct Parked { ids: Vec<u32>, owner: u64, parts: Vec<PartCopy>, sys: bool, cvec
+@@ -370,10 +378,14 @@ struct Parked { ids: Vec<u32>, owner: u64, parts: Vec<PartCopy>, sys: bool, cvec
  
  /// One part's share of a parked state: its history ring position, saved slot buffers and KV rows.
  #[derive(Clone)]
@@ -139,7 +141,7 @@ index 3c375a9c..961f234c 100644
  
      /// Whether two states hold the same buffers. A draft head present or set aside changes which the model has, so a
      /// state parked with one must not replace or shadow a state parked without it. Slot buffers are whole copies and
-@@ -767,6 +779,9 @@ struct MtpHead {
+@@ -813,6 +825,9 @@ struct MtpHead {
      eagle: Option<Eagle3Gpu>,
      /// Row 0 of the main model's `x` (or `eagle.cur_g`) at `save_state`.
      saved_x: Buf,
@@ -149,19 +151,19 @@ index 3c375a9c..961f234c 100644
      /// Accepted drafts of the last `spec_step` whose draft head entries (from the main model's hidden rows 0..) are
      /// still to be written; the next `spec_step` writes them in its first draft pass.
      pend: Vec<u32>,
-@@ -1550,6 +1565,11 @@ impl<'a> GpuModel<'a> {
+@@ -1982,6 +1997,11 @@ impl<'a> GpuModel<'a> {
          } else {
              0
          };
 +        // The draft head's rows: its window, the longest pass over it and some more, so that it moves its rows down only
 +        // now and then (`head_room`). A cache that grows (`grow`) keeps the head's at the slot's size.
-+        let head_win = if grow { 0 } else { mtp_window() };
++        let head_win = if grow || (paged_kv && head_paged) { 0 } else { mtp_window() };
 +        let head_rows = (head_win + auto.map_or(chunk, |(_, cap)| if cap == 0 { HEAD_PASS } else { cap.min(HEAD_PASS).max(chunk) }).max(TMAX) + (head_win / 8).max(16)).next_multiple_of(16);
 +        let (head_win, head_rows) = if head_win == 0 || head_rows >= ctx { (0, if card_cap > 0 { card_cap } else { kv0 }) } else { (head_win, head_rows) };
          let load_layer = |il: usize, kind: LayerKind| -> anyhow::Result<Layer> {
              let mixer = if kind == LayerKind::Delta {
                  Mixer::Delta {
-@@ -1573,7 +1593,6 @@ impl<'a> GpuModel<'a> {
+@@ -2005,7 +2025,6 @@ impl<'a> GpuModel<'a> {
                  let qsa_layer = qsa_on && il < c.n_layer && m.w.layer(il, "indexer.k_proj.weight").is_ok();
                  // The MTP head's layer keeps its cache in VRAM (see `mtp_forward`): its verify rows decode on the GPU.
                  let head = il >= c.n_layer;
@@ -169,17 +171,17 @@ index 3c375a9c..961f234c 100644
                  // The CPU attention runs only for a dense layer on the host: not a sparse one, no sinks and no window
                  // (the decode path tests the same conditions), and not with the KV window dropping positions.
                  let cpu_reads = !head && !qsa_layer && !c.attn_sinks && !c.swa.get(il).copied().unwrap_or(false)
-@@ -1585,14 +1604,14 @@ impl<'a> GpuModel<'a> {
-                     gate: if c.arch == "minicpm5_moe" { Some(lt(il, "attn_gate.weight")?) } else { None },
-                     o: lt(il, "attn_output.weight")?,
-                     sink: if c.attn_sinks { Some(lt(il, "attn_sinks.weight")?) } else { None },
--                    kc: (0..ns).map(|_| if head { gpu.alloc(gpu.kv_words(head0 * kv, c.head_dim) * 2) } else { kv_alloc(gpu.as_ref(), il, gpu.kv_words(kv0 * kv, c.head_dim) * 2, cpu_reads, steps.map(|n| gpu.kv_words(n * kv, c.head_dim) * 2)) }).collect::<anyhow::Result<_>>()?,
--                    vc: (0..ns).map(|_| if head { gpu.alloc(gpu.kv_words_v(head0 * kv, c.head_dim) * 2) } else { kv_alloc(gpu.as_ref(), il, gpu.kv_words_v(kv0 * kv, c.head_dim) * 2, cpu_reads, steps.map(|n| gpu.kv_words_v(n * kv, c.head_dim) * 2)) }).collect::<anyhow::Result<_>>()?,
-+                    kc: (0..ns).map(|_| if head { gpu.alloc(gpu.kv_words(head_rows * kv, c.head_dim) * 2) } else { kv_alloc(gpu.as_ref(), il, gpu.kv_words(kv0 * kv, c.head_dim) * 2, cpu_reads, steps.map(|n| gpu.kv_words(n * kv, c.head_dim) * 2)) }).collect::<anyhow::Result<_>>()?,
-+                    vc: (0..ns).map(|_| if head { gpu.alloc(gpu.kv_words_v(head_rows * kv, c.head_dim) * 2) } else { kv_alloc(gpu.as_ref(), il, gpu.kv_words_v(kv0 * kv, c.head_dim) * 2, cpu_reads, steps.map(|n| gpu.kv_words_v(n * kv, c.head_dim) * 2)) }).collect::<anyhow::Result<_>>()?,
+@@ -2020,14 +2039,14 @@ impl<'a> GpuModel<'a> {
+                     // The paged pool holds these layers' KV instead (kvrt Some): the contiguous caches stay empty.
+                     // The paged MTP head (head_paged: layer n_layer rides the pool as the last logical layer) empties
+                     // too; an unpaged head (no --kv-stream, EAGLE3, host-KV, turbo) keeps its contiguous cache.
+-                    kc: if paged_kv && (il < c.n_layer || head_paged) { vec![] } else { (0..ns).map(|_| if head { gpu.alloc(gpu.kv_words(head0 * kv, c.head_dim) * 2) } else { kv_alloc(gpu.as_ref(), il, gpu.kv_words(kv0 * kv, c.head_dim) * 2, cpu_reads, steps.map(|n| gpu.kv_words(n * kv, c.head_dim) * 2)) }).collect::<anyhow::Result<_>>()? },
+-                    vc: if paged_kv && (il < c.n_layer || head_paged) { vec![] } else { (0..ns).map(|_| if head { gpu.alloc(gpu.kv_words_v(head0 * kv, c.head_dim) * 2) } else { kv_alloc(gpu.as_ref(), il, gpu.kv_words_v(kv0 * kv, c.head_dim) * 2, cpu_reads, steps.map(|n| gpu.kv_words_v(n * kv, c.head_dim) * 2)) }).collect::<anyhow::Result<_>>()? },
++                    kc: if paged_kv && (il < c.n_layer || head_paged) { vec![] } else { (0..ns).map(|_| if head { gpu.alloc(gpu.kv_words(head_rows * kv, c.head_dim) * 2) } else { kv_alloc(gpu.as_ref(), il, gpu.kv_words(kv0 * kv, c.head_dim) * 2, cpu_reads, steps.map(|n| gpu.kv_words(n * kv, c.head_dim) * 2)) }).collect::<anyhow::Result<_>>()? },
++                    vc: if paged_kv && (il < c.n_layer || head_paged) { vec![] } else { (0..ns).map(|_| if head { gpu.alloc(gpu.kv_words_v(head_rows * kv, c.head_dim) * 2) } else { kv_alloc(gpu.as_ref(), il, gpu.kv_words_v(kv0 * kv, c.head_dim) * 2, cpu_reads, steps.map(|n| gpu.kv_words_v(n * kv, c.head_dim) * 2)) }).collect::<anyhow::Result<_>>()? },
                      qsa: if qsa_layer {
                          Some(Qsa {
-                             kp: lt(il, "indexer.k_proj.weight")?, qp: lt(il, "indexer.q_proj.weight")?,
+                             kp: lt_mat(il, "indexer.k_proj.weight")?, qp: lt_mat(il, "indexer.q_proj.weight")?,
                              kn: lt(il, "indexer.k_norm.weight")?, qn: lt(il, "indexer.q_norm.weight")?,
                              // Rows of 128 floats per position, as the KV rows (`kv_bufs`): ctx / 4 blocks of 512.
 -                            pool: (0..ns).map(|_| gpu.zeros::<f32>(ctx * QSA_D / QSA_POOL)).collect::<anyhow::Result<_>>()?, ring: (4 * il * QSA_RING) as u64,
@@ -187,7 +189,7 @@ index 3c375a9c..961f234c 100644
                          })
                      } else { None },
                  }
-@@ -1842,6 +1861,7 @@ impl<'a> GpuModel<'a> {
+@@ -2342,6 +2361,7 @@ impl<'a> GpuModel<'a> {
                      pos: 0,
                      eagle: Some(eg),
                      saved_x: gpu.zeros::<f32>(c.n_embd)?,
@@ -195,7 +197,7 @@ index 3c375a9c..961f234c 100644
                      pend: vec![],
                      adapt_window: 0x0FFF,
                      adapt_skip: 0,
-@@ -1870,6 +1890,7 @@ impl<'a> GpuModel<'a> {
+@@ -2374,6 +2394,7 @@ impl<'a> GpuModel<'a> {
                      pos: 0,
                      eagle: None,
                      saved_x: gpu.zeros::<f32>(hcn * c.n_embd)?,
@@ -203,7 +205,7 @@ index 3c375a9c..961f234c 100644
                      pend: vec![],
                      adapt_window: 0x0FFF,
                      adapt_skip: 0,
-@@ -1955,7 +1976,7 @@ impl<'a> GpuModel<'a> {
+@@ -2435,7 +2456,7 @@ impl<'a> GpuModel<'a> {
          let gpu_mrope = gpu.zeros::<i32>(8)?;
          let pf_min = chunk.min(ctx);
          let pf_slab_rest = prefill::Scratch::slab_bytes(m, pf_min);
@@ -212,16 +214,16 @@ index 3c375a9c..961f234c 100644
          let qsa_rows = auto_cap.max(pf_min).next_multiple_of(64);
          let qsa_reserve = if qsa_on {
              4 * qsa_rows * (c.idx_top_k + QSA_POOL + 1) + 4 * qsa_rows * (ctx / QSA_POOL + 1).div_ceil(32)
-@@ -2448,7 +2469,7 @@ impl<'a> GpuModel<'a> {
+@@ -3036,7 +3057,7 @@ impl<'a> GpuModel<'a> {
          self.reply_kept = false;
-         self.sys = None;
+         self.checkpoints.clear();
          if let Some(h) = self.mtp.as_mut() {
 -            h.pos = 0; h.pend.clear(); h.adapt_window = 0x0FFF; h.adapt_skip = 0;
 +            h.pos = 0; h.drop = 0; h.pend.clear(); h.adapt_window = 0x0FFF; h.adapt_skip = 0;
              h.short_oob.set(0); h.use_short.set(h.short.is_some());
          }
          if let Some(df) = self.dflash.as_mut() {
-@@ -2912,7 +2933,8 @@ impl<'a> GpuModel<'a> {
+@@ -3535,7 +3556,8 @@ impl<'a> GpuModel<'a> {
          if cap == 0 || upto <= cap || upto > self.ctx { return Ok(()); }
          let new = upto.max(2 * cap).next_power_of_two().min(self.ctx);
          let grown = |b: &Buf| kv_replacement_bytes(b.len(), cap, new);
@@ -231,7 +233,7 @@ index 3c375a9c..961f234c 100644
          let stage = self.kv_stage.as_ref().map_or(vec![], |(k, v)| vec![grown(k), grown(v)]);
          self.gpu.sync()?;
          self.gpu.graph_clear()?;
-@@ -3074,7 +3096,7 @@ impl<'a> GpuModel<'a> {
+@@ -3699,7 +3721,7 @@ impl<'a> GpuModel<'a> {
              for b in [&kc[s], &vc[s]] { mv(b, b.len() / cap, d, used)?; }
              // A pooled key per block of `QSA_POOL` rows; `d` is a multiple of it.
              // Main keeps one pooled-key buffer a slot: shift it with the slot's rows.
@@ -240,7 +242,7 @@ index 3c375a9c..961f234c 100644
          }
          Ok(())
      }
-@@ -4067,7 +4089,8 @@ impl<'a> GpuModel<'a> {
+@@ -4968,7 +4990,8 @@ impl<'a> GpuModel<'a> {
      /// positions, each with the positions it holds.
      fn kv_bufs(&self) -> Vec<(&Buf, usize)> {
          let (rows, ctx) = (self.kv_rows(), self.ctx);
@@ -248,9 +250,9 @@ index 3c375a9c..961f234c 100644
 +        // A windowed draft head's rows are not positions: `head_rows` copies them.
 +        self.layers.iter().map(|l| (l, rows)).chain(self.mtp.as_ref().filter(|h| h.win == 0).map(|h| (&h.layer, if self.card_cap > 0 { self.card_cap } else { rows })))
              .flat_map(|(l, n)| match &l.mixer {
-                 Mixer::Attn { kc, vc, qsa, .. } => [(&kc[self.cur], n), (&vc[self.cur], n)].into_iter().chain(qsa.as_ref().map(|a| (&a.pool[self.cur], ctx))).collect(),
-                 _ => vec![],
-@@ -4076,11 +4099,57 @@ impl<'a> GpuModel<'a> {
+                 Mixer::Attn { kc, vc, qsa, .. } => {
+                     // A paged layer's KV lives in the pool: its contiguous caches are empty (kvrt gates the park).
+@@ -4983,11 +5006,57 @@ impl<'a> GpuModel<'a> {
              .collect()
      }
  
@@ -309,7 +311,7 @@ index 3c375a9c..961f234c 100644
              p = q.next.as_deref();
          }
          size
-@@ -4105,7 +4174,7 @@ impl<'a> GpuModel<'a> {
+@@ -5017,7 +5086,7 @@ impl<'a> GpuModel<'a> {
              let g = &q.gpu;
              let slot = q.slot().iter().map(|b| g.get::<u8>(b, 0, b.len())).collect::<anyhow::Result<_>>()?;
              let kv = q.kv_bufs().iter().map(|(b, r)| g.get::<u8>(b, 0, b.len() / r * n)).collect::<anyhow::Result<_>>()?;
@@ -318,35 +320,25 @@ index 3c375a9c..961f234c 100644
              p = q.next.as_deref();
          }
          Ok(Some(Parked { ids: self.saved_ids.clone(), owner: self.saved_owner, parts, sys: false, cvec: self.saved_cvec }))
-@@ -4134,7 +4203,7 @@ impl<'a> GpuModel<'a> {
-         let mut parts = vec![];
-         for q in self.parts() {
-             let slot = q.slot().iter().map(|b| q.gpu.get::<u8>(b, 0, b.len())).collect::<anyhow::Result<_>>()?;
--            parts.push(PartCopy { ple_prev: q.saved_ple_prev, slot, kv: vec![] });
-+            parts.push(PartCopy { ple_prev: q.saved_ple_prev, slot, kv: vec![], head: None });
-         }
-         self.branches.push(Parked { ids: ids.to_vec(), owner: self.owner, parts, sys: false, cvec: self.saved_cvec });
-         self.trim_branches();
-@@ -4436,7 +4505,7 @@ impl<'a> GpuModel<'a> {
+@@ -5370,7 +5439,7 @@ impl<'a> GpuModel<'a> {
                      r.read_exact(&mut buf)?;
                      kv.push(buf);
                  }
 -                parts.push(PartCopy { ple_prev: [p0, p1], slot, kv });
 +                parts.push(PartCopy { ple_prev: [p0, p1], slot, kv, head: None });
              }
-             loaded.push(Parked { ids, owner, parts, sys: false, cvec });
-         }
-@@ -4454,7 +4523,8 @@ impl<'a> GpuModel<'a> {
-         while let Some(q) = p {
-             let s = q.sys.as_ref().context("stash missing in a part")?;
-             let kv = pk.parts[parts.len()].kv.iter().zip(q.kv_bufs()).map(|(d, (b, r))| d[..b.len() / r * n].to_vec()).collect();
--            parts.push(PartCopy { ple_prev: s.2, slot: s.0.clone(), kv });
-+            let head = pk.parts[parts.len()].head.clone();
-+            parts.push(PartCopy { ple_prev: s.2, slot: s.0.clone(), kv, head });
-             p = q.next.as_deref();
-         }
-         Ok(Some(Parked { ids: s.3.clone(), owner: pk.owner, parts, sys: false, cvec: pk.cvec }))
-@@ -4521,16 +4591,19 @@ impl<'a> GpuModel<'a> {
+             loaded.push(Parked { ids, owner, parts, sys, cvec });
+ 
+@@ -5388,7 +5457,7 @@ impl<'a> GpuModel<'a> {
+         ensure!(s.parts.len() == self.parts().count() && pk.parts.len() == s.parts.len(), "stash missing in a part");
+         let parts = s.parts.iter().zip(self.parts()).zip(&pk.parts).map(|((c, q), k)| {
+             let kv = k.kv.iter().zip(q.kv_bufs()).map(|(d, (b, r))| d[..b.len() / r * n].to_vec()).collect();
+-            PartCopy { ple_prev: c.ple_prev, slot: c.data.clone(), kv }
++            PartCopy { ple_prev: c.ple_prev, slot: c.data.clone(), kv, head: k.head.clone() }
+         }).collect();
+         Ok(Some(Parked { ids: s.ids.clone(), owner: pk.owner, parts, sys: false, cvec: s.cvec }))
+     }
+@@ -5452,16 +5521,19 @@ impl<'a> GpuModel<'a> {
          if self.saved.is_empty() { self.save_state()?; }
          // A state read from a file must fit the buffers it goes to.
          ensure!(self.parts_fit(&p.parts, p.ids.len()), "saved state does not fit this model's buffers");
@@ -367,7 +359,7 @@ index 3c375a9c..961f234c 100644
      }
  
      fn each_part(&mut self, mut f: impl FnMut(&mut Self) -> anyhow::Result<()>) -> anyhow::Result<()> {
-@@ -5572,6 +5645,8 @@ impl<'a> GpuModel<'a> {
+@@ -6597,6 +6669,8 @@ impl<'a> GpuModel<'a> {
                  }
              }
          }
@@ -376,7 +368,7 @@ index 3c375a9c..961f234c 100644
          let start = self.pos;
          let (n, next) = if smp.is_raw_greedy() {
              self.verify_greedy(&toks, |am| (0..k_eff).take_while(|&i| am[i] == toks[i + 1]).count())?
-@@ -5712,6 +5787,8 @@ impl<'a> GpuModel<'a> {
+@@ -6737,6 +6811,8 @@ impl<'a> GpuModel<'a> {
              toks.truncate(keep + 1);
          }
          let m = toks.len() - 1;
@@ -385,15 +377,16 @@ index 3c375a9c..961f234c 100644
          let start = self.pos;
          let t_verify = std::time::Instant::now();
          let (n, next) = if smp.is_raw_greedy() {
-@@ -6024,6 +6101,7 @@ impl<'a> GpuModel<'a> {
-         // The head's KV grows with the slot's (#150).
-         let upto = self.mtp.as_ref().map_or(0, |h| h.pos) + nt;
-         self.kv_need(self.cur, upto)?;
-+        self.head_room(nt)?;
+@@ -7057,7 +7133,7 @@ impl<'a> GpuModel<'a> {
+             self.kv_stream_ubatch(hpos, nt)?;
+         } else {
+             self.kv_need(self.cur, upto)?;
+-        }
++        }        self.head_room(nt)?;
          let c = &self.m.cfg;
          let Some(h) = self.mtp.as_mut() else { bail!("MTP head not loaded") };
          if h.pos + nt > self.ctx { bail!("context full ({} tokens; raise --ctx)", self.ctx); }
-@@ -6033,10 +6111,15 @@ impl<'a> GpuModel<'a> {
+@@ -7067,7 +7143,8 @@ impl<'a> GpuModel<'a> {
          let g = &self.gpu;
          let emb: Vec<f32> = tokens.iter().flat_map(|&t| self.m.embed(t)).collect();
          g.put(&emb, &h.emb, 0)?;
@@ -401,17 +394,23 @@ index 3c375a9c..961f234c 100644
 +        let row = h.pos - h.drop;
 +        let steps: Vec<i32> = (0..nt).flat_map(|t| [(row + t) as i32, seq as i32]).collect();
          g.put(&steps, &h.step_buf, 0)?;
-+        if h.win > 0 {
+         // The paged head's attention takes the non-fused rope path (the paged store splits it from the fused
+         // norm+rope+store kernel), which reads its positions from `rope_buf`: the head's own history positions,
+@@ -7075,9 +7152,12 @@ impl<'a> GpuModel<'a> {
+         if head_paged {
+             let rp: Vec<i32> = (0..nt).flat_map(|t| [(h.pos + t) as i32 + self.rope_offset, seq as i32]).collect();
+             g.put(&rp, &self.rope_buf, 0)?;
++        }        if h.win > 0 {
 +            let rope: Vec<i32> = (0..nt).flat_map(|t| [(h.pos + t) as i32, seq as i32]).collect();
 +            g.put(&rope, &h.rope_buf, 0)?;
-+        }
+         }
          // `run` keys are token counts (below 8); the top bit keeps these keys apart from them.
 -        let gq = gq_min(h.pos, nt);
 +        let gq = gq_min(row, nt);
          let key = { let mut s = std::hash::DefaultHasher::new(); (hid, nt, head, gq, self.cur, short_on).hash(&mut s); s.finish() | 1 << 63 };
          let handoff = h.worker.is_some() && !fast && g.moe_explicit_handoff();
-         if !self.lora_host && !handoff { g.graph(key, &mut || self.mtp_forward(hid, nt, head, gq, false, short_on))?; } else { self.mtp_forward(hid, nt, head, gq, false, short_on)?; }
-@@ -6212,7 +6295,9 @@ impl<'a> GpuModel<'a> {
+         // A paged head's run carries host copies (the ubatch's placement, the page-table upload) that a recorded
+@@ -7271,7 +7351,9 @@ impl<'a> GpuModel<'a> {
          let c = &self.m.cfg;
          let (g, eps, ne) = (&self.gpu, c.eps, c.n_embd);
          let p = |n: &str| self.bufs[n].addr();
@@ -422,16 +421,16 @@ index 3c375a9c..961f234c 100644
          // A dense rotated file (`config::Hadamard::dense`): the matrices that read "h" read its rotation "hr" (and "hq"
          // quantizes "hr"); ssm_beta and ssm_alpha read the plain "h". `rot` rotates n wide rows of `src` into "hr".
          // The MTP draft block (il = n_layer) is stored plain (`config::Hadamard::from_gguf`).
-@@ -6443,7 +6528,7 @@ impl<'a> GpuModel<'a> {
-                         mv(o, rot("att", nh * hd, 0)?, nh * hd, "mix", ne)?;
-                     } else {
+@@ -7551,7 +7633,7 @@ impl<'a> GpuModel<'a> {
                      // The fused kernel turns by `step`, a row under a window: there RoPE takes the positions in `rope`.
--                    if use_rope && self.rope_offset == 0 && !self.mrope && kw == 0 {
-+                    if use_rope && self.rope_offset == 0 && !self.mrope && kw == 0 && head.is_none() {
+                     // The fused norm+rope+store kernel writes the contiguous cache; paged layers take the separate
+                     // norm/rope/store path below (its store is the paged one).
+-                    if use_rope && self.rope_offset == 0 && !self.mrope && kw == 0 && !paged {
++                    if use_rope && self.rope_offset == 0 && !self.mrope && kw == 0 && !paged && head.is_none() {
                          g.batch(&mut || g.rms_norm_rope_qk(p("qg"), qs, qn.ptr, p("q"), nt * nh, nh, p("kraw"), kn.ptr, p("k"), nt * nkv, nkv,
                                                             hd, eps, c.n_rot, step, c.rope_base, p("v"), kc[self.cur].addr(), vc[self.cur].addr()))?;
                      } else {
-@@ -7075,7 +7160,7 @@ mod tests {
+@@ -8309,7 +8391,7 @@ mod tests {
      fn parked_shape_is_the_buffers_not_the_token_count() {
          // `kv` is each copy's length in bytes, as `snapshot_saved` writes it (`one row per token`).
          let parked = |ids: usize, slot: &[usize], kv: &[usize]| super::Parked { ids: vec![0; ids], owner: 0, sys: false, cvec: false,
@@ -441,18 +440,19 @@ index 3c375a9c..961f234c 100644
          let base = parked(10, &[4], &[80]);
          assert!(base.same_shape(&parked(20, &[4], &[160])), "the same row width at twice the tokens is one shape");
 diff --git a/src/gpu_model/prefill.rs b/src/gpu_model/prefill.rs
-index f8caf57a..83f6d79b 100644
+index 96f85dc..4ea7802 100644
 --- a/src/gpu_model/prefill.rs
 +++ b/src/gpu_model/prefill.rs
-@@ -839,6 +839,7 @@ impl GpuModel<'_> {
+@@ -932,7 +932,7 @@ impl GpuModel<'_> {
          self.card_room(self.pos + toks.len())?;
          let tl0 = std::time::Instant::now();
          self.dflash_commit_ctx()?;
-+        if self.mtp.is_some() && self.mtp_synced() { self.head_room(toks.len())?; }
-         if let Some((_, first)) = &self.pf_mrope {
-             if self.pf_mrope_buf.is_none() { self.pf_mrope_buf = Some(self.gpu.zeros::<i32>(8 * self.pf_rows_max())?); }
-             self.gpu.put(first, self.pf_mrope_buf.as_ref().unwrap(), 0)?;
-@@ -1029,7 +1030,7 @@ impl GpuModel<'_> {
+-        // Paged KV: this chunk's placement (the written cells' pages resident for every layer, victims written back,
++        if self.mtp.is_some() && self.mtp_synced() { self.head_room(toks.len())?; }        // Paged KV: this chunk's placement (the written cells' pages resident for every layer, victims written back,
+         // saved pages reloaded); each Attn layer's attended pages stream + its table uploads in its branch below
+         // (a QSA layer's selection is not known until its turn). Image/batch rows keep contiguous caches (the runtime
+         // is single-sequence). Before the self borrows below; its sync lands the previous chunk's attention (a ring
+@@ -1141,7 +1141,7 @@ impl GpuModel<'_> {
                      g.gemm_dense(mh.eh_proj.as_ref().unwrap(), tm, at(l.a), 2 * ne, x + so, d, 0)?;
                  }
                  t = tm;
@@ -461,7 +461,7 @@ index f8caf57a..83f6d79b 100644
                  g.put(&[mh.pos as i32 + self.rope_offset, 0], &self.rope_buf, 2)?;
                  step += 8;
                  rope += 8;
-@@ -1052,7 +1053,7 @@ impl GpuModel<'_> {
+@@ -1164,7 +1164,7 @@ impl GpuModel<'_> {
                  g.rms_norm(x, ne, mh.enorm.ptr, at(l.a), 2 * ne, ne, t, eps)?;
                  g.rms_norm(h, ne, mh.hnorm.ptr, at(l.a + ne), 2 * ne, ne, t, eps)?;
                  g.gemm_dense(mh.eh_proj.as_ref().unwrap(), t, at(l.a), 2 * ne, x, ne, 0)?;
@@ -470,3 +470,12 @@ index f8caf57a..83f6d79b 100644
                  g.put(&[mh.pos as i32 + self.rope_offset, 0], &self.rope_buf, 2)?;
                  step += 8;
                  rope += 8;
+@@ -2410,7 +2410,7 @@ mod tests {
+         // Distinct id ranges: a parked state that continues another one replaces it (`insert_parked`).
+         let parked = |base: u32, n: usize, bytes: usize| super::super::Parked {
+             ids: (base..base + n as u32).collect(), owner: 0, sys: false, cvec: false,
+-            parts: vec![super::super::PartCopy { ple_prev: [-1, -1], slot: vec![vec![0u8; bytes]], kv: vec![] }],
++            parts: vec![super::super::PartCopy { ple_prev: [-1, -1], slot: vec![vec![0u8; bytes]], kv: vec![], head: None }],
+         };
+         // 4096 B for everything: two checkpoints (1040 and 1120 B) and a parked state of 1400 B fit (3660);
+         // a second parked state needs room and drops the oldest checkpoint, not a parked state.

@@ -1,18 +1,17 @@
-bun-engine: several chats over the network (`--parallel N` with `--rpc`), and both machines busy while two or more of them write. 1.9.1
-refuses the two together. A decode step of several slots is one message (STEP_ROWS, answered with ROWS), GpuModel::step_rows comes in two
-halves (step_rows_ask, step_rows_take), and with `STRATA_RPC_AHEAD=1` the server hands the steps that wait to the first worker in two halves,
-at most two at a time, and takes up the one that has been there longest (Sched::turn, hand_over, land): while this machine computes the step
-of some chats, the worker computes the step of the others. While the worker still computes, the server listens for the next steps, so chats
-that answer slowly take turns as well. A step that fails after a worker took it leaves its slots empty on every machine, because the worker's
-layers cannot go back; the other chats go on. Prompts of several chats are read one at a time. A reply stays read for the next turn
-(`STRATA_KEEP_TURNS`, patch 31) on the workers too, unless `STRATA_RPC_HISTORY` (patch 35) is set; no chat drafts beside others
-(`STRATA_PARALLEL_DRAFTS`, patch 33, does nothing with `--rpc`). Protocol version 6: both machines need this build. One chat at a time works
-as before.
-Ours, for RustingStrata 1.9.1 by Vasyl Trefilov (RustingStrata License 1.0: LICENSE-RustingStrata, next to this patch; the patch is under the
-same licence). On the CPU stand-in for a GTX 1660 three chats give the same bits with the first layers on a worker as with the same layers on
-a second local card: prompts, steps that share a forward, a reply that is kept, a long prompt in one slot while the others write, a slot that
-starts over, with the steps one after the other and with the worker a step ahead (tests/rpc.rs, qwen4_rpc_several_chats), run with the
-settings of `rusting run --rpc` on 6 GB. The server with a second process as its worker gave seven chats the answers that it gives with two
+bun-engine: several chats over the network (`--parallel N` with `--rpc`), and both machines busy while two or more of them write. RustingStrata 1.9.3
+refuses the two together. A decode step of several slots is one message (STEP_ROWS, answered with ROWS), GpuModel::step_rows comes in two halves
+(step_rows_ask, step_rows_take), and with `STRATA_RPC_AHEAD=1` the server hands the steps that wait to the first worker in two halves, at most two at
+a time, and takes up the one that has been there longest (Sched::turn, hand_over, land): while this machine computes the step of some chats, the
+worker computes the step of the others. While the worker still computes, the server listens for the next steps, so chats that answer slowly take
+turns as well. A step that fails after a worker took it leaves its slots empty on every machine, because the worker's layers cannot go back; the
+other chats go on. Prompts of several chats are read one at a time. A reply stays read for the next turn (`STRATA_KEEP_TURNS`, patch 31) on the
+workers too, unless `STRATA_RPC_HISTORY` (patch 35) is set; no chat drafts beside others (`STRATA_PARALLEL_DRAFTS`, patch 33, does nothing with
+`--rpc`). Protocol version 6: both machines need this build. One chat at a time works as before.
+Ours, for RustingStrata 1.9.3 by Vasyl Trefilov (RustingStrata License 1.0: LICENSE-RustingStrata, next to this patch; the patch is under the
+same licence). With 1.9.1: on the CPU stand-in for a GTX 1660 three chats gave the same bits with the first layers on a worker as with the same
+layers on a second local card: prompts, steps that share a forward, a reply that is kept, a long prompt in one slot while the others write, a slot
+that starts over, with the steps one after the other and with the worker a step ahead (tests/rpc.rs, qwen4_rpc_several_chats), run with the
+settings of `rusting run --rpc` on 6 GB. The server with a second process as its worker gave seven chats the answers that it gave with two
 cards in one PC (tests/standin_cuda/run.py cluster). Never run on a card or between two PCs: how much faster two chats write is not measured.
 
 diff --git a/docs/RPC.md b/docs/RPC.md
@@ -47,13 +46,14 @@ index 37d07cb..427abf2 100644
  main engine (GLM, Hy4, Inkling 2, Gemma 4 and the others in MODELS.md). `--cache-ram` is set to 0.
  
 diff --git a/src/gpu_model.rs b/src/gpu_model.rs
-index cfe3242..bc2a1d5 100644
+index ad2673b..1428ba7 100644
 --- a/src/gpu_model.rs
 +++ b/src/gpu_model.rs
-@@ -455,6 +455,19 @@ impl Rows {
+@@ -412,6 +412,19 @@ impl Rows {
+         if self.len < self.all.len() && let Some(v) = std::sync::Arc::get_mut(&mut self.all) { v.truncate(self.len); v.shrink_to_fit(); }
      }
  }
- 
++
 +/// bun-engine: a decode step of several slots whose rows are with the first worker (`GpuModel::step_rows_ask`).
 +pub struct RowsAsked {
 +    rows: Vec<(usize, u32, bool)>,
@@ -66,11 +66,10 @@ index cfe3242..bc2a1d5 100644
 +    /// The slots of the step.
 +    pub fn slots(&self) -> impl Iterator<Item = usize> + '_ { self.rows.iter().map(|r| r.0) }
 +}
-+
  /// One part's share of a parked state: its history ring position, saved slot buffers and KV rows.
  #[derive(Clone)]
  struct PartCopy {
-@@ -3028,7 +3041,7 @@ impl<'a> GpuModel<'a> {
+@@ -3619,7 +3632,7 @@ impl<'a> GpuModel<'a> {
      /// Most tokens of one `verify` forward on this backend (4 on HIP, `TMAX` on CUDA and Vulkan).
      pub fn tmax(&self) -> usize { self.gpu.verify_rows() }
  
@@ -79,11 +78,10 @@ index cfe3242..bc2a1d5 100644
  
      pub fn is_moe(&self) -> bool { self.m.cfg.is_moe() }
  
-@@ -3450,24 +3463,43 @@ impl<'a> GpuModel<'a> {
+@@ -4118,27 +4131,46 @@ impl<'a> GpuModel<'a> {
      /// the logits if asked (else empty: greedy rows copy back only the token). Each forward is graphed by its slots
      /// and attention regimes, so keep the rows in slot order.
      pub fn step_rows(&mut self, rows: &[(usize, u32, bool)]) -> anyhow::Result<Vec<(u32, Vec<f32>)>> {
--        let (nt, nvoc) = (rows.len(), self.m.cfg.n_vocab);
 +        // bun-engine: with the first layers on workers, the two halves one after the other.
 +        if !self.rpc.is_empty() { let asked = self.step_rows_ask(rows)?; return self.step_rows_take(asked); }
 +        let pos = self.rows_begin(rows)?;
@@ -95,10 +93,14 @@ index cfe3242..bc2a1d5 100644
 +
 +    /// What `step_rows` checks before its forward, and the position of every row.
 +    fn rows_begin(&mut self, rows: &[(usize, u32, bool)]) -> anyhow::Result<Vec<usize>> {
+         self.ensure_expert_caches_available()?;
+         ensure!(self.stream.is_none(), "step_rows is not supported with dense layer streaming");
+-        let (nt, nvoc) = (rows.len(), self.m.cfg.n_vocab);
 +        let nt = rows.len();
          ensure!((1..=step_rows_max()).contains(&nt) && (self.mtp.is_none() || self.slots() > 1), "step_rows: {nt} rows");
 +        self.x_of = None;
          ensure!(rows.iter().all(|r| !self.windowed(r.0)), "step_rows: a slot with a sliding K/V window");
+         ensure!(self.kvrt.is_none(), "paged KV: step_rows (multi-slot decode) is not supported yet");
          let pos: Vec<usize> = rows.iter().map(|&(s, ..)| *self.slot_pos(s)).collect();
          if pos.iter().any(|&p| p >= self.ctx) { bail!("context full ({} tokens; raise --ctx)", self.ctx); }
          for (&(s, ..), &p) in rows.iter().zip(&pos) { self.kv_need(s, p + 1)?; }
@@ -135,7 +137,7 @@ index cfe3242..bc2a1d5 100644
              let t = self.tail();
              let g = &t.gpu;
              g.argmax_rows(t.logits.addr(), nvoc, nt, t.amax.addr())?;
-@@ -3501,6 +3533,46 @@ impl<'a> GpuModel<'a> {
+@@ -4172,6 +4204,46 @@ impl<'a> GpuModel<'a> {
          res
      }
  
@@ -183,10 +185,10 @@ index cfe3242..bc2a1d5 100644
      /// is graphed by its slots and attention regimes; the last part's is left running.
      fn rows_pass(&mut self, rows: &[(usize, u32, bool)], pos: &[usize]) -> anyhow::Result<()> {
 diff --git a/src/gpu_model/prefill.rs b/src/gpu_model/prefill.rs
-index 5a8fb35..425f8e0 100644
+index 32757cc..5943988 100644
 --- a/src/gpu_model/prefill.rs
 +++ b/src/gpu_model/prefill.rs
-@@ -803,7 +803,7 @@ impl GpuModel<'_> {
+@@ -862,7 +862,7 @@ impl GpuModel<'_> {
      /// Whether `prefill_nested` can take a prompt that ends at position `upto`: the buffer is there, and the room into which
      /// a layer's K/V is copied (as long as the prompt being read) holds it.
      pub fn nest_fits(&self, upto: usize) -> bool {
@@ -196,7 +198,7 @@ index 5a8fb35..425f8e0 100644
      }
  
 diff --git a/src/gpu_model/rpc.rs b/src/gpu_model/rpc.rs
-index aeb376a..115295d 100644
+index 3611a4d..0dca187 100644
 --- a/src/gpu_model/rpc.rs
 +++ b/src/gpu_model/rpc.rs
 @@ -8,7 +8,9 @@
@@ -350,11 +352,11 @@ index aeb376a..115295d 100644
      fn rpc_prefill(&mut self, pos: usize, toks: &[u32], rows: &[f32], pe: &[f32]) -> anyhow::Result<Vec<f32>> {
          self.rpc_check(pos, toks.len(), rows.len(), pe.len())?;
 diff --git a/src/main.rs b/src/main.rs
-index b21507c..938ce5b 100644
+index 66cf877..2ffe055 100644
 --- a/src/main.rs
 +++ b/src/main.rs
-@@ -1226,7 +1226,8 @@ impl Engine {
-             return Ok(Runner::Cpu(m, State::new(&m.cfg)));
+@@ -1425,7 +1425,8 @@ impl Engine {
+             return Ok(Runner::Cpu(m, State::new_with_kv(&m.cfg, cpu_kv)));
          };
          // bun-engine: STRATA_PARALLEL_DRAFTS: the draft head loads beside several slots (`GpuModel::draft_step`).
 -        let par_drafts = self.parallel > 1 && rusting_strata::gpu_model::parallel_drafts() && m.cfg.n_nextn > 0 && m.cfg.dflash.is_none() && m.draft_model.is_none();
@@ -363,7 +365,7 @@ index b21507c..938ce5b 100644
          let (notes, parallel, mtp) = if par_drafts {
              let (_, parallel, _) = resolve_flags(true, self.parallel, 0, aux_heads)?;
              let (notes, _, mtp) = resolve_flags(true, 1, self.mtp(), aux_heads)?;
-@@ -1270,7 +1271,6 @@ impl Engine {
+@@ -1469,7 +1470,6 @@ impl Engine {
              };
              (vec![], 0, split)
          } else {
@@ -371,7 +373,7 @@ index b21507c..938ce5b 100644
              anyhow::ensure!(!auto_given, "--chunk dynamic does not work with --rpc");
              anyhow::ensure!(self.prompt_cache.is_none(), "--prompt-cache does not work with --rpc");
              self.rpc_load(m, &bk, k, ns)?
-@@ -6532,6 +6532,14 @@ struct Sched {
+@@ -6928,6 +6928,14 @@ struct Sched {
      /// bun-engine: `STRATA_RIGHT_SIZE`, and the rows it wants in the next step (0: as many as wait).
      size: Option<rusting_strata::serve_rules::RightSize>,
      want: usize,
@@ -386,7 +388,7 @@ index b21507c..938ce5b 100644
  }
  
  impl Sched {
-@@ -6560,6 +6568,8 @@ impl Sched {
+@@ -6956,6 +6964,8 @@ impl Sched {
          match self.since {
              Some(t) if self.steps.len() < self.enough() => Self::GATHER.saturating_sub(t.elapsed()),
              Some(_) => Duration::ZERO,
@@ -395,7 +397,7 @@ index b21507c..938ce5b 100644
              None => Duration::from_millis(5),
          }
      }
-@@ -6582,6 +6592,8 @@ impl Sched {
+@@ -6978,6 +6988,8 @@ impl Sched {
  
      /// bun-engine, `STRATA_KEEP_TURNS`: the replies that ended since the last call become part of their slots' saved states.
      fn keep_replies(&mut self, g: &mut GpuModel) {
@@ -404,7 +406,7 @@ index b21507c..938ce5b 100644
          for (slot, fed, drop) in std::mem::take(&mut self.keeps) {
              if let Err(e) = g.keep_slot_reply(slot, self.who[slot], &fed, drop) { say!("slot {slot}: the reply is not kept: {e:#}"); }
          }
-@@ -6624,8 +6636,88 @@ impl Sched {
+@@ -7024,8 +7036,88 @@ impl Sched {
          else { *snapshot = idle_slot(g, sl); }
      }
  
@@ -495,7 +497,7 @@ index b21507c..938ce5b 100644
  
      fn ready(&self) -> bool { self.since.is_some_and(|t| self.steps.len() >= self.enough() || t.elapsed() >= Self::GATHER) }
  
-@@ -6713,7 +6805,8 @@ impl Serving {
+@@ -7113,7 +7205,8 @@ impl Serving {
              // scope then joins them and the panic goes on).
              let (jobs, mut s) = (jobs, Sched { held: vec![false; n], freed: vec![0; n], who: vec![0; n],
                  queue: rusting_strata::serve_rules::Queue::parse(std::env::var("STRATA_QUEUE").ok().as_deref()),
@@ -505,7 +507,7 @@ index b21507c..938ce5b 100644
                      let most = rusting_strata::gpu_model::step_rows_max();
                      rusting_strata::serve_rules::RightSize::new((1..=most).chain((3..7).map(|e| 1 << e).filter(|&k| k > most && k <= g.batch_cap())))
                  }), ..Default::default() });
-@@ -6754,6 +6847,7 @@ impl Serving {
+@@ -7154,6 +7247,7 @@ impl Serving {
                  if live.load(Relaxed) == 0 && self.idle.lock().unwrap().is_some_and(|d| last.lock().unwrap().elapsed() >= d) { idle = true; break; }
                  s.take(&jobs, s.wait(), g, &self.stats);
                  s.keep_replies(g);
@@ -513,7 +515,7 @@ index b21507c..938ce5b 100644
                  for j in std::mem::take(&mut s.slot_jobs) {
                      match j {
                          Job::Slot { slot, action, file, owner, back } => {
-@@ -6808,6 +6902,7 @@ impl Serving {
+@@ -7210,6 +7304,7 @@ impl Serving {
                  }
                  for (sl, _) in &adm { s.held[*sl] = false; }
                  if !adm.is_empty() {
@@ -521,7 +523,7 @@ index b21507c..938ce5b 100644
                      {
                          let mut st = self.stats.lock().unwrap();
                          for (sl, job) in &adm {
-@@ -6841,8 +6936,10 @@ impl Serving {
+@@ -7243,8 +7338,10 @@ impl Serving {
                              while s.decoding() > 0 && Instant::now() < end {
                                  s.take(&jobs, s.wait().min(end.saturating_duration_since(Instant::now())), g, &self.stats);
                                  s.keep_replies(g);
@@ -533,7 +535,7 @@ index b21507c..938ce5b 100644
                              t0 = Instant::now();
                              Ok(())
                          };
-@@ -6892,7 +6989,7 @@ impl Serving {
+@@ -7294,7 +7391,7 @@ impl Serving {
                      }
                      gpu_model_stats(g, &mut self.stats.lock().unwrap());
                  }

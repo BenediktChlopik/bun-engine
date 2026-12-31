@@ -1,6 +1,6 @@
 bun-engine: STRATA_KEEP_THINKING, for a chat with thinking: an earlier reply goes into the next prompt with the tokens the model wrote.
 The next prompt is text again, printed by the template and cut into tokens anew, and the cached state only counts if every token is the
-same. 1.9.1 then reads the whole last reply again, with all its thinking, when the arguments of a tool call come back in another order
+same. The engine then reads the whole last reply again, with all its thinking, when the arguments of a tool call come back in another order
 (over the Messages API it sends them sorted by name itself, so after nearly every edit or new file of a coding agent), when a number is
 printed shorter, or when the model cut a word its own way.
 1: a reply that comes back as it was sent keeps its tokens, and nothing of it is read again. The words are the same.
@@ -8,14 +8,14 @@ printed shorter, or when the model cut a word its own way.
 fills faster. Not when less than an eighth of the window would stay free, nor with --preserve-thinking false.
 Up to 64 MB of replies are kept in RAM, for each key and model on its own, and gone after a restart: do not use it with --prompt-cache.
 Text prompts with a ChatML template only (Qwen3.5 to Qwen4). Off unless asked.
-Ours, for RustingStrata 1.9.1 by Vasyl Trefilov (RustingStrata License 1.0: LICENSE-RustingStrata, next to this patch; the
+Ours, for RustingStrata 1.9.3 by Vasyl Trefilov (RustingStrata License 1.0: LICENSE-RustingStrata, next to this patch; the
 patch is under the same licence). Never run on a card.
 
 diff --git a/src/lib.rs b/src/lib.rs
-index 6fe70f1..a2a09d7 100644
+index 6e4821f..dbd7c5c 100644
 --- a/src/lib.rs
 +++ b/src/lib.rs
-@@ -36,6 +36,7 @@ pub mod cpu_worker;
+@@ -38,6 +38,7 @@ pub mod cpu_worker;
  pub mod serve;
  pub mod serve_rules;
  pub mod run_ahead;
@@ -24,7 +24,7 @@ index 6fe70f1..a2a09d7 100644
  pub mod vision;
  pub mod hf;
 diff --git a/src/main.rs b/src/main.rs
-index ded7df5..5a4b9df 100644
+index c01f2da..ef5ab7c 100644
 --- a/src/main.rs
 +++ b/src/main.rs
 @@ -1,7 +1,7 @@
@@ -36,7 +36,7 @@ index ded7df5..5a4b9df 100644
  use rusting_strata::calibrate::{self, KnobSpec, Knobs, Measurement, Objective, SearchConfig, Workload};
  use std::cell::RefCell;
  use std::process::{Command, Stdio};
-@@ -7296,6 +7296,20 @@ fn split_think(open: bool, text: &str) -> (String, String) {
+@@ -7723,6 +7723,20 @@ fn split_think(open: bool, text: &str) -> (String, String) {
      (r, a)
  }
  
@@ -57,7 +57,7 @@ index ded7df5..5a4b9df 100644
  /// The content of a whole Messages API reply: the reasoning as a `thinking` block (its signature empty: a local model
  /// has none to give), then the answer as a `text` block, then the tool calls.
  fn anthropic_content(reasoning: &str, text: &str, uses: Vec<serde_json::Value>) -> Vec<serde_json::Value> {
-@@ -7880,7 +7894,23 @@ fn handle(mut w: TcpStream, q: anyhow::Result<serve::Request>, l: Option<&mut Lo
+@@ -8314,7 +8328,23 @@ fn handle(mut w: TcpStream, q: anyhow::Result<serve::Request>, l: Option<&mut Lo
                  if images.is_empty() {
                      // The history (for the tokens `chat` reuses) beside the prompt: each is ~30 ms at 64K tokens.
                      let history = tpl.prompt(jinja, &req.messages[..n_hist], &req.tools, think, preserve, false).unwrap_or_default();
@@ -82,7 +82,7 @@ index ded7df5..5a4b9df 100644
                      hist_ids = h?;
                      return Ok((None, None, ids?));
                  }
-@@ -7986,6 +8016,8 @@ fn handle(mut w: TcpStream, q: anyhow::Result<serve::Request>, l: Option<&mut Lo
+@@ -8420,6 +8450,8 @@ fn handle(mut w: TcpStream, q: anyhow::Result<serve::Request>, l: Option<&mut Lo
                  smp.latent = Some(rusting_strata::latent::Trace::new(mix));
              }
              if think_open && let (Some(c), Some(close)) = (smp.limit.as_mut(), tok.token_id("</think>")) { c.after_think(close); }
@@ -91,7 +91,7 @@ index ded7df5..5a4b9df 100644
              let mut think = Think::new(think_open);
              let mut blocks = AnthStream::new(think_open);  // a Messages API stream's content blocks
              let sys_ids = tok.encode(&system)?;
-@@ -8155,6 +8187,18 @@ fn handle(mut w: TcpStream, q: anyhow::Result<serve::Request>, l: Option<&mut Lo
+@@ -8589,6 +8621,18 @@ fn handle(mut w: TcpStream, q: anyhow::Result<serve::Request>, l: Option<&mut Lo
                  None => hold.rest(),
              };
              let called = calls.is_some() && (whole || stop);
@@ -110,7 +110,7 @@ index ded7df5..5a4b9df 100644
              last.completion_tokens = out.len();
              last.finish = if called { "tool_calls" } else if stop { "stop" } else { "length" }.into();
              let timings = llama_timings(&last, draft_counts.map(|(_, proposed, accepted)| (proposed, accepted)));
-@@ -8268,6 +8312,76 @@ fn qwen4_tool_stream_flushes_pending_text() {
+@@ -8702,6 +8746,76 @@ fn qwen4_tool_stream_flushes_pending_text() {
      }
  }
  

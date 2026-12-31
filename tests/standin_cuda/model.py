@@ -1,10 +1,12 @@
 """A tiny random qwen4exp model (or, with --hole, the real shapes as an empty file) for the stand-in driver.
-model.py MAKER OUT.gguf [--hole | --echo]: MAKER is tests/checks/make_synthetic_model.py, whose functions are reused.
---echo: after word t mostly comes t + 1 (not where t is a multiple of 3), which the draft layer guesses: about two of three drafts are right."""
+model.py MAKER OUT.gguf [--hole | [--echo] [--q8hc]]: MAKER is tests/checks/make_synthetic_model.py, whose functions are reused.
+--echo: after word t mostly comes t + 1 (not where t is a multiple of 3), which the draft layer guesses: about two of three drafts are right.
+--q8hc: the hyper-connection matrices in Q8_0 with a rank of 256, as the kernels of STRATA_HC_FUSE want them."""
 import struct, sys, types
 import numpy as np
 
 maker, out, hole, echo = sys.argv[1], sys.argv[2], "--hole" in sys.argv, "--echo" in sys.argv
+rank = 256 if "--q8hc" in sys.argv else 64
 sys.argv = ["m", out, "7", "iq3mtp"]
 src = open(maker).read()
 
@@ -28,8 +30,8 @@ if not hole:
     rows = (sum(heads) + 31) // 32 * 32
     S = 4 * E
     for a, b in [("E, VOCAB, LAYERS = 2048, 248320, 40", f"E, VOCAB, LAYERS = {E}, {V}, {L}"),
-                 ("[128, 160003584]", f"[{E//16}, {rows}]"), ('("embedding_length_per_layer_input", 128)', f'("embedding_length_per_layer_input", {E//16})'), ("8192, 256]", f"{S}, 64]"), ("[256, 8192]", f"[64, {S}]"), ("[8192, 260]", f"[{S}, 68]"), ("[8192]", f"[{S}]"),
-                 ('("hyper_connection.low_rank", 256)', '("hyper_connection.low_rank", 64)'), ('("expert_count", 256)', f'("expert_count", {N})'),
+                 ("[128, 160003584]", f"[{E//16}, {rows}]"), ('("embedding_length_per_layer_input", 128)', f'("embedding_length_per_layer_input", {E//16})'), ("8192, 256]", f"{S}, {rank}]"), ("[256, 8192]", f"[{rank}, {S}]"), ("[8192, 260]", f"[{S}, {rank + 4}]"), ("[8192]", f"[{S}]"),
+                 ('("hyper_connection.low_rank", 256)', f'("hyper_connection.low_rank", {rank})'), ('("expert_count", 256)', f'("expert_count", {N})'),
                  ("F32, [E, 256])", f"F32, [E, {N}])"), ("[E, 512, 256]", f"[E, 512, {N}]"), ("[512, E, 256]", f"[512, E, {N}]"),
                  ('("attention.indexer.top_k", 2048)', '("attention.indexer.top_k", 64)'),
                  ('("ple.eos_token_id", 248044), ("ple.image_token_id", 248056)', f'("ple.eos_token_id", {V-4}), ("ple.image_token_id", {V-3})'),
@@ -82,4 +84,19 @@ if echo:
         return b
 
     m.fill = fill
+if "--q8hc" in sys.argv:
+    import re
+    Q8_0, listed, filled = 8, m.tensors, m.fill
+    m.BLK[Q8_0] = (32, 36)  # a float scale and 32 bytes
+
+    def q8fill(rng, name, ty, ne):
+        if ty != Q8_0:
+            return filled(rng, name, ty, ne)
+        b = np.zeros(ne[0] * ne[1] // 32, [("d", "<f4"), ("q", "i1", 32)])
+        b["d"] = rng.uniform(0.7, 1.3, len(b)) / np.sqrt(ne[0]) / 64
+        b["q"] = rng.integers(-127, 128, (len(b), 32))
+        return b.tobytes()
+
+    m.fill = q8fill
+    m.tensors = lambda: [(n, Q8_0 if re.search(r"hc_(attn_|ffn_|head_)?(up|down)", n) else ty, ne) for n, ty, ne in listed()]
 m.main()

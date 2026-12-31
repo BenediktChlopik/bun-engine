@@ -1,10 +1,10 @@
-bun-engine: pictures in a chat with the first layers on a worker (`--rpc`), which 1.9.1 refuses. The main machine alone has the image reader
+bun-engine: pictures in a chat with the first layers on a worker (`--rpc`), which 1.9.3 refuses. The main machine alone has the image reader
 (`--mmproj`). It turns a picture into rows and hands them with their M-RoPE positions to the worker (message IMAGE), whose layers take them as
 a second card in one PC does. The positions of the text after a picture are no longer its rows in the K/V cache; the worker gets the
 difference (ROPE) whenever it changes. The machines read the rows of a picture one after the other. As without a worker, a chat with a picture
 writes without drafts, so without the guesses of patch 38 too; with `--parallel` its steps run alone. No switch: without `--mmproj` nothing
 changes. Not for DeepSeek. Protocol version 9: both machines need this build. A chat with a picture does not outgrow its window (patch 47).
-Ours, for RustingStrata 1.9.1 by Vasyl Trefilov (RustingStrata License 1.0: LICENSE-RustingStrata, next to this patch; the patch is under the
+Ours, for RustingStrata 1.9.3 by Vasyl Trefilov (RustingStrata License 1.0: LICENSE-RustingStrata, next to this patch; the patch is under the
 same licence). Goes on top of patch 47. Checked on the simulated card with a tiny Qwen4: the same bits as two cards in one PC (tests/rpc.rs,
 qwen4_rpc_pictures, through tests/standin_cuda/run.py test). Never with the real image reader, on a card or between two PCs.
 
@@ -26,10 +26,10 @@ index c2ffaad..02d66b1 100644
  main engine (GLM, Hy4, Inkling 2, Gemma 4 and the others in MODELS.md). `--cache-ram` is set to 0.
  
 diff --git a/src/gpu_model.rs b/src/gpu_model.rs
-index 9c5871a..f232b04 100644
+index 1d58b64..1ee31d2 100644
 --- a/src/gpu_model.rs
 +++ b/src/gpu_model.rs
-@@ -1446,6 +1446,8 @@ pub struct GpuModel<'a> {
+@@ -1548,6 +1548,8 @@ pub struct GpuModel<'a> {
      rpc_ahead: std::collections::VecDeque<rpc::Front>,
      /// bun-engine: the token that the first worker computes ahead of this machine, and the one before it (`guess.rs`).
      rpc_early: std::collections::VecDeque<rpc::Early>,
@@ -38,16 +38,16 @@ index 9c5871a..f232b04 100644
      /// bun-engine: whether one chat guesses its next token for the worker (`STRATA_RPC_GUESS`).
      pub guess: guess::Pace,
      /// bun-engine: the first worker gets the next piece of a prompt while this machine computes the one before
-@@ -2760,7 +2762,7 @@ impl<'a> GpuModel<'a> {
-         crate::weights::trim_working_set();
-         let mut cache = cache;
-         if let Some(c) = &mut cache { let _ = c.pin_evicted(&*gpu); }
--        Ok(GpuModel { m, _expert_reg: expert_reg, gpu, layers, output_norm, output_hc, output, ple_ring, qsa, ple_prev: [-1, -1], saved_ple_prev: [-1, -1], ple_undo: ([-1, -1], vec![]), bufs, x, worker, logits, amax, ids, slots, step_buf, ple_step, rope_buf, rope_offset: 0, hada, mrope: false, mrope_buf: gpu_mrope, pf_mrope: None, pf_mrope_buf: None, ctx, pos: 0, last_head: None, saved, saved_pos: 0, saved_ids: vec![], reply_base: vec![], reply_mark: 0, x_of: None, reply_kept: false, sys: None, parked: vec![], branches: vec![], query: false, away: vec![], owner: 0, saved_owner: 0, sys_owner: 0, saved_cvec: false, sys_cvec: false, #[cfg(feature = "cvec")] slot_cvec: false, #[cfg(feature = "cvec")] cvec: None, cache_ram: 0, cache, adapt_every, adapt_swaps, keep_decode_set, hits: 0, misses: 0, tokens: 0, mailbox_writes: Default::default(), mailbox_reads: Default::default(), pids, loops, dense_pf, host_exp, hc_defer: Default::default(), hc_pend: Default::default(), hc_cnt, cpu_time: Duration::ZERO, pf_cpu_time: Duration::ZERO, handoff_route_scratch: Default::default(), handoff_cpu_y: Default::default(), resumed: Default::default(), lora_applied: Default::default(), lora_down, lora_tmp, lora_host, lora_host_deltas: lora_host || std::env::var_os("STRATA_LORA_HOST").is_some(), drafts: (0, 0), split_time: Default::default(), k, nsnap, short: 32, pf, pf_auto, pf_arena, prompt_cache_path: None, shelf: None, bt, mtp, dflash, ext_draft, ext_draft_pend: Vec::new(), drafts_off: None, mhc_ones, graph_tag: 0, ngram: None, own: Default::default(), blocks, first: range.start, next: None, rpc: Vec::new(), rpc_ahead: Default::default(), rpc_early: Default::default(), guess: guess::Pace::from_env(), look_ahead: *RPC_AHEAD, keep_history: *RPC_HISTORY, vram_margin,
-+        Ok(GpuModel { m, _expert_reg: expert_reg, gpu, layers, output_norm, output_hc, output, ple_ring, qsa, ple_prev: [-1, -1], saved_ple_prev: [-1, -1], ple_undo: ([-1, -1], vec![]), bufs, x, worker, logits, amax, ids, slots, step_buf, ple_step, rope_buf, rope_offset: 0, hada, mrope: false, mrope_buf: gpu_mrope, pf_mrope: None, pf_mrope_buf: None, ctx, pos: 0, last_head: None, saved, saved_pos: 0, saved_ids: vec![], reply_base: vec![], reply_mark: 0, x_of: None, reply_kept: false, sys: None, parked: vec![], branches: vec![], query: false, away: vec![], owner: 0, saved_owner: 0, sys_owner: 0, saved_cvec: false, sys_cvec: false, #[cfg(feature = "cvec")] slot_cvec: false, #[cfg(feature = "cvec")] cvec: None, cache_ram: 0, cache, adapt_every, adapt_swaps, keep_decode_set, hits: 0, misses: 0, tokens: 0, mailbox_writes: Default::default(), mailbox_reads: Default::default(), pids, loops, dense_pf, host_exp, hc_defer: Default::default(), hc_pend: Default::default(), hc_cnt, cpu_time: Duration::ZERO, pf_cpu_time: Duration::ZERO, handoff_route_scratch: Default::default(), handoff_cpu_y: Default::default(), resumed: Default::default(), lora_applied: Default::default(), lora_down, lora_tmp, lora_host, lora_host_deltas: lora_host || std::env::var_os("STRATA_LORA_HOST").is_some(), drafts: (0, 0), split_time: Default::default(), k, nsnap, short: 32, pf, pf_auto, pf_arena, prompt_cache_path: None, shelf: None, bt, mtp, dflash, ext_draft, ext_draft_pend: Vec::new(), drafts_off: None, mhc_ones, graph_tag: 0, ngram: None, own: Default::default(), blocks, first: range.start, next: None, rpc: Vec::new(), rpc_ahead: Default::default(), rpc_early: Default::default(), rpc_rope_at: Default::default(), guess: guess::Pace::from_env(), look_ahead: *RPC_AHEAD, keep_history: *RPC_HISTORY, vram_margin,
-                       cur: 0, seqs, kv_cap: if grow { vec![kv0; ns] } else { vec![] }, kv0, card_cap, kv_ready: steps.map_or(vec![], |n| vec![n; ns]), kv_first: steps.unwrap_or(0),
+@@ -3332,7 +3334,7 @@ impl<'a> GpuModel<'a> {
+             }
+         }
+         let short = if dense_stream.is_some() && chunk > 0 { 2 } else { 32 };
+-        Ok(GpuModel { m, endless: None, x_of: None, query: false, away: vec![], pf_cpu_time: Duration::ZERO, rpc_early: Default::default(), guess: guess::Pace::from_env(), shelf: None, rpc_ahead: Default::default(), look_ahead: *RPC_AHEAD, keep_history: *RPC_HISTORY, own: Default::default(), blocks, card_cap, _expert_reg: expert_reg, _held: held, gpu, layers, output_norm, output_hc, output, ple_ring, qsa, ple_prev: [-1, -1], saved_ple_prev: [-1, -1], ple_undo: ([-1, -1], vec![]), bufs, x, worker, logits, amax, ids, slots, step_buf, ple_step, rope_buf, rope_offset: 0, hada, mrope: false, mrope_buf: gpu_mrope, pf_mrope: None, pf_mrope_buf: None, ctx, pos: 0, last_head: None, saved, saved_pos: 0, saved_ids: vec![], reply_base: vec![], reply_mark: 0, reply_kept: false, checkpoints: vec![], parked: vec![], owner: 0, saved_owner: 0, saved_cvec: false, #[cfg(feature = "cvec")] slot_cvec: false, #[cfg(feature = "cvec")] cvec: None, cache_ram: 0, ck_max: CK_DEFAULT, ck_step: CK_STEP, ck_next: 0, slot_used: vec![0; ns], use_tick: 1, cache, adapt_every, adapt_swaps, keep_decode_set, hits: 0, misses: 0, tokens: 0, mailbox_writes: Default::default(), mailbox_reads: Default::default(), pids, loops, dense_pf, host_exp, hc_defer: Default::default(), hc_pend: Default::default(), hc_cnt, cpu_time: Duration::ZERO, handoff_route_scratch: Default::default(), handoff_cpu_y: Default::default(), resumed: Default::default(), lora_applied: Default::default(), lora_down, lora_tmp, output_lora, output_lora_zero, output_lora_tmp, lora_host, lora_host_deltas: lora_host || std::env::var_os("STRATA_LORA_HOST").is_some(), drafts: (0, 0), split_time: Default::default(), k, nsnap, short, pf, pf_auto, pf_arena, prompt_cache_path: None, bt, mtp, dflash, ext_draft, ext_draft_pend: Vec::new(), drafts_off: None, mhc_ones, graph_tag: 0, ngram: None, first: range.start, next: None, rpc: Vec::new(), vram_margin,
++        Ok(GpuModel { m, endless: None, x_of: None, query: false, away: vec![], pf_cpu_time: Duration::ZERO, rpc_early: Default::default(), rpc_rope_at: Default::default(), guess: guess::Pace::from_env(), shelf: None, rpc_ahead: Default::default(), look_ahead: *RPC_AHEAD, keep_history: *RPC_HISTORY, own: Default::default(), blocks, card_cap, _expert_reg: expert_reg, _held: held, gpu, layers, output_norm, output_hc, output, ple_ring, qsa, ple_prev: [-1, -1], saved_ple_prev: [-1, -1], ple_undo: ([-1, -1], vec![]), bufs, x, worker, logits, amax, ids, slots, step_buf, ple_step, rope_buf, rope_offset: 0, hada, mrope: false, mrope_buf: gpu_mrope, pf_mrope: None, pf_mrope_buf: None, ctx, pos: 0, last_head: None, saved, saved_pos: 0, saved_ids: vec![], reply_base: vec![], reply_mark: 0, reply_kept: false, checkpoints: vec![], parked: vec![], owner: 0, saved_owner: 0, saved_cvec: false, #[cfg(feature = "cvec")] slot_cvec: false, #[cfg(feature = "cvec")] cvec: None, cache_ram: 0, ck_max: CK_DEFAULT, ck_step: CK_STEP, ck_next: 0, slot_used: vec![0; ns], use_tick: 1, cache, adapt_every, adapt_swaps, keep_decode_set, hits: 0, misses: 0, tokens: 0, mailbox_writes: Default::default(), mailbox_reads: Default::default(), pids, loops, dense_pf, host_exp, hc_defer: Default::default(), hc_pend: Default::default(), hc_cnt, cpu_time: Duration::ZERO, handoff_route_scratch: Default::default(), handoff_cpu_y: Default::default(), resumed: Default::default(), lora_applied: Default::default(), lora_down, lora_tmp, output_lora, output_lora_zero, output_lora_tmp, lora_host, lora_host_deltas: lora_host || std::env::var_os("STRATA_LORA_HOST").is_some(), drafts: (0, 0), split_time: Default::default(), k, nsnap, short, pf, pf_auto, pf_arena, prompt_cache_path: None, bt, mtp, dflash, ext_draft, ext_draft_pend: Vec::new(), drafts_off: None, mhc_ones, graph_tag: 0, ngram: None, first: range.start, next: None, rpc: Vec::new(), vram_margin,
+                       cur: 0, seqs, kv_cap: if grow { vec![kv0; ns] } else { vec![] }, kv0, kv_ready: steps.map_or(vec![], |n| vec![n; ns]), kv_first: steps.unwrap_or(0),
                        kv_win: if grow { vec![0; ns] } else { vec![] }, kv_drop: vec![0; ns.max(1)],
-                       endless: None, kv_window_on: std::env::var_os("STRATA_KV_WINDOW").is_some_and(|v| v != "0"), rows: vec![], row_keys: HashMap::new(), row_tokens: 0, cpu_frac: 0.5, cpu_unsampled: 0, kv_stage, stage_rows: 0, pf_total: 0, pf_nested: false, ahead: None, ahead_at: std::cell::Cell::new(None), ahead_log: None, pf_new: 0, pf_all_cpu: false, mid_wave: false, hand: Vec::new(), ledger,
-@@ -2829,6 +2831,7 @@ impl<'a> GpuModel<'a> {
+                       kv_window_on: std::env::var_os("STRATA_KV_WINDOW").is_some_and(|v| v != "0"), rows: vec![], row_keys: HashMap::new(), row_tokens: 0, cpu_frac: 0.5, cpu_unsampled: 0, kv_stage, stage_rows: 0, pf_total: 0, pf_nested: false, mid_wave: false, ahead: None, ahead_at: Default::default(), ahead_log: None, pf_new: 0, pf_all_cpu: false, pinned_host, hand: Vec::new(), stream: dense_stream, ledger, host_kv_bytes: kv_mapped_host, paged_kv_pinned_bytes, kvrt, ptables, kv_pl,
+@@ -3416,6 +3418,7 @@ impl<'a> GpuModel<'a> {
          self.ple_prev = [-1, -1];
          self.rpc_unguess()?;
          for r in &mut self.rpc { r.tell(rpc::RESET, self.cur)?; }
@@ -55,7 +55,7 @@ index 9c5871a..f232b04 100644
          if let Some(n) = self.next.as_mut() { n.reset()?; }
          Ok(())
      }
-@@ -2904,7 +2907,6 @@ impl<'a> GpuModel<'a> {
+@@ -3491,7 +3494,6 @@ impl<'a> GpuModel<'a> {
      /// The system prefix must be within `keep` and end before the first image, otherwise it is ignored.
      pub fn prefill_image_cached_with(&mut self, p: &crate::vision::Prompt, embs: &[Vec<Vec<f32>>], hashes: &[u64], sys: usize, keep: usize,
          between: &mut dyn FnMut(&mut Self) -> anyhow::Result<()>) -> anyhow::Result<(Vec<f32>, usize)> {
@@ -63,7 +63,7 @@ index 9c5871a..f232b04 100644
          let r = self.prefill_image_body(p, embs, hashes, sys, keep, between);
          if r.is_err() { let _ = self.pf_end(); }
          r
-@@ -3051,12 +3053,14 @@ impl<'a> GpuModel<'a> {
+@@ -3636,12 +3638,14 @@ impl<'a> GpuModel<'a> {
          self.kv_need(self.cur, self.pos + 1)?;
          ensure!(!self.shuffled(self.cur), "an image token into a sliding K/V window");
          let seq = self.begin_seq();
@@ -83,7 +83,7 @@ index 9c5871a..f232b04 100644
          self.gpu.put(&[self.pos as i32, seq as i32], &self.step_buf, 0)?;
          self.gpu.put(&pos.map(|p| [p, seq as i32]).concat(), &self.mrope_buf, 0)?;
          self.mrope = true;
-@@ -3666,6 +3670,8 @@ impl<'a> GpuModel<'a> {
+@@ -4339,6 +4343,8 @@ impl<'a> GpuModel<'a> {
      pub fn step_rows_ask(&mut self, rows: &[(usize, u32, bool)]) -> anyhow::Result<RowsAsked> {
          ensure!(!self.rpc.is_empty(), "step_rows_ask without a worker");
          self.rpc_unguess()?;
@@ -92,7 +92,7 @@ index 9c5871a..f232b04 100644
          let pos = self.rows_begin(rows)?;
          let pe = self.rows_ple(rows);
          let ticket = self.rpc[0].ask_step_rows(rows, &pos, &[], &pe)?;
-@@ -4213,6 +4219,7 @@ impl<'a> GpuModel<'a> {
+@@ -4911,6 +4917,7 @@ impl<'a> GpuModel<'a> {
              return Ok(());
          }
          self.rpc_unguess()?;
@@ -100,7 +100,7 @@ index 9c5871a..f232b04 100644
          // bun-engine: the first worker embeds the tokens itself.
          let mut emb: Vec<f32> = if self.rpc.is_empty() { self.embed_rows(tokens, false) } else { vec![] };
          let len = tokens.len() * hc * self.m.cfg.n_embd;
-@@ -4250,6 +4257,7 @@ impl<'a> GpuModel<'a> {
+@@ -4948,6 +4955,7 @@ impl<'a> GpuModel<'a> {
      /// them while this machine does something else, and `rpc_rows` takes the result.
      pub(super) fn rpc_feed(&mut self, pos: usize, toks: &[u32]) -> anyhow::Result<()> {
          self.rpc_unguess()?;
@@ -121,10 +121,10 @@ index 05084b8..82eb933 100644
          let pe = if self.ple_ring.is_some() { self.m.ple_batch(&mut after, &[tok]) } else { vec![] };
          let ticket = self.rpc[0].ask_token(guess, self.cur, pos, tok, &pe)?;
 diff --git a/src/gpu_model/prefill.rs b/src/gpu_model/prefill.rs
-index b188eb7..3b7c998 100644
+index 787eb5d..687ef59 100644
 --- a/src/gpu_model/prefill.rs
 +++ b/src/gpu_model/prefill.rs
-@@ -715,13 +715,16 @@ impl GpuModel<'_> {
+@@ -761,13 +761,16 @@ impl GpuModel<'_> {
          let first = segs.iter().flat_map(|&(a, ..)| pos[a].map(|p| [p, 0]).concat()).collect();
          anyhow::ensure!(self.pos + n <= self.ctx, "context full ({} tokens; raise --ctx)", self.ctx);
          self.kv_need(self.cur, self.pos + n)?;
@@ -143,7 +143,7 @@ index b188eb7..3b7c998 100644
          self.pf_mrope = None;
          r?;
 diff --git a/src/gpu_model/rpc.rs b/src/gpu_model/rpc.rs
-index 68f913a..35c92cf 100644
+index 531a610..42e7dc0 100644
 --- a/src/gpu_model/rpc.rs
 +++ b/src/gpu_model/rpc.rs
 @@ -3,7 +3,8 @@
@@ -292,16 +292,16 @@ index 68f913a..35c92cf 100644
      fn rpc_prefill(&mut self, pos: usize, toks: &[u32], rows: &[f32], pe: &[f32]) -> anyhow::Result<Vec<f32>> {
          self.rpc_check(pos, toks.len(), rows.len(), pe.len())?;
 diff --git a/src/main.rs b/src/main.rs
-index 18cb141..3283d64 100644
+index f338048..69e58e7 100644
 --- a/src/main.rs
 +++ b/src/main.rs
-@@ -3248,7 +3248,6 @@ fn run(cmd: Cmd) -> anyhow::Result<()> {
+@@ -3519,7 +3519,6 @@ fn run(cmd: Cmd) -> anyhow::Result<()> {
              println!("{}", serde_json::json!({"argmax": argmax, "top5": top5}));
          }
          Cmd::Generate { model, prompt, n, image, video, mut engine } => {
 -            anyhow::ensure!(engine.rpc.is_empty() || (image.is_empty() && video.is_none()), "images do not work with --rpc");
              let (interval, pretty, graph) = engine.status_options()?;
-             term::live(false, interval, pretty, graph);
+             term::live(true, interval, pretty, graph);
              engine.own_calib(&model);
 diff --git a/tests/rpc.rs b/tests/rpc.rs
 index 7139e26..390e605 100644

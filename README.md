@@ -4,7 +4,7 @@
 
 **Qwen4-35B and Muse Glimmer 30B on one small graphics card, with a window of 256K tokens.** One command line for four engines, with an OpenAI-compatible API, a web page and a pool for several models, cards and PCs. Linux x86-64, NVIDIA from 6 GB on.
 
-> **State: 30 December 2026.** Engine: RustingStrata 1.9.1 with our 51 [patches](RUSTING_PATCHES.md). Model: Qwen4-35B-A3B in 3 bit (UD-IQ3_XXS). Made for two PCs with **16 GB of RAM** each: a server with a GTX 1660 and a laptop with an RTX 2060,
+> **State: 31 December 2026.** Engine: RustingStrata 1.9.3 with our 64 [patches](RUSTING_PATCHES.md), not run on a card yet. Model: Qwen4-35B-A3B in 3 bit (UD-IQ3_XXS). Made for two PCs with **16 GB of RAM** each: a server with a GTX 1660 and a laptop with an RTX 2060,
 > 6 GB of video memory each. **All speeds were measured by a user (gredo11dev) or by others; we have no graphics card.**
 
 [At a glance](#at-a-glance) · [Pick your setup](#-pick-your-setup) · [Start](#-start) · [Where things are](#where-things-are)
@@ -90,7 +90,7 @@ All run as `bin/bun-engine <command>`.
 
 | Engine | Start it with | Runs | Needs | Version |
 |---|---|---|---|---|
-| 1. [RustingStrata](docs/rustingstrata.md), **the standard** | `start qwen`, `start muse` | Qwen4, Muse, [DeepSeek V4.1 Flash](docs/rustingstrata.md#deepseek-v41-flash-with-rustingstrata) | `rusting build` (Rust 1.95, CUDA toolkit) | 1.9.1 + 51 patches |
+| 1. [RustingStrata](docs/rustingstrata.md), **the standard** | `start qwen`, `start muse` | Qwen4, Muse, [DeepSeek V4.1 Flash](docs/rustingstrata.md#deepseek-v41-flash-with-rustingstrata) | `rusting build` (Rust 1.95, CUDA toolkit) | 1.9.3 + 64 patches |
 | 2. llama.cpp | `start qwen --llama`, `start muse --llama`, `cluster`, `bantam`, `ternary` | Qwen4, Muse, any GGUF file | `llama build` (CUDA toolkit, clang) | `fb89eb95f8` + 16 patches |
 | 3. Strata | `start qwen --engine strata` | Qwen4, Muse | `strata setup`: ready-made, no toolkit | 0.2.44 + 10 patches in `strata build` |
 | 4. [`fpga`](docs/fpga.md#fpga-the-fourth-engine), our own in C++ | `start fpga` | ternary AitherZeal | `fpga build`, 32 GB of RAM | TritFabric + 6 patches |

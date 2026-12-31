@@ -1,6 +1,6 @@
 bun-engine: STRATA_ROWS_DENSE=1, 2 or 4, NVIDIA: a warp reads 2 to 4 rows of a matrix together outside the experts too.
 
-1.9.1 lets a warp send the reads of several rows before it decodes the first one, but only on AMD cards; patch 53 took that over for
+1.9.3 lets a warp send the reads of several rows before it decodes the first one, but only on AMD cards; patch 53 took that over for
 IQ3 experts. This is the rest: gemv_* (attention, stream matrices, output) and, in a step with drafts, gemvn_*. 1: up to 4 rows with
 one input, 2 with several; 2: never more than 2; 4: up to 4 with several inputs as well. More rows need more registers, and what is
 best depends on the card, so there are three values. Every sum keeps its order: the same bits. Not IQ3 weights in a step with drafts
@@ -8,14 +8,14 @@ best depends on the card, so there are three values. Every sum keeps its order: 
 The idea is Strata's where named; the code is ours, on RustingStrata's functions. Speed: not measured, on no card.
 Checked: six weight types, one to four inputs, thread by thread on the CPU against row by row (tests/checks/rusting_kernels);
 compiled by NVIDIA's own compiler for an RTX 3060 (sm_86) and a GTX 16 (sm_75), at most 99 registers with 4.
-For RustingStrata 1.9.1 by Vasyl Trefilov (RustingStrata License 1.0: LICENSE-RustingStrata, next to this patch; the patch is
+For RustingStrata 1.9.3 by Vasyl Trefilov (RustingStrata License 1.0: LICENSE-RustingStrata, next to this patch; the patch is
 under the same licence).
 
 diff --git a/src/cuda/kernels.cu b/src/cuda/kernels.cu
-index 6f5c02b..1585cb3 100644
+index 01972ee..37709ed 100644
 --- a/src/cuda/kernels.cu
 +++ b/src/cuda/kernels.cu
-@@ -1292,7 +1292,15 @@ __device__ __forceinline__ void gemv_row_qn(const u8* __restrict__ w, const sign
+@@ -1314,7 +1314,15 @@ __device__ __forceinline__ void gemv_row_qn(const u8* __restrict__ w, const sign
      }
  }
  
@@ -32,7 +32,7 @@ index 6f5c02b..1585cb3 100644
  // gemv_row_qn over NR rows of one warp at once, as gemv_rows_q is to gemv_row_q: the NR rows' loads of a super-block
  // go out together and each (row, input) sums in gemv_row_qn's order, so the result is the same bit for bit. Row by
  // row, a verify forward of 2 to 4 tokens left the card waiting on one row's reads at a time. HIP only: this block
-@@ -1312,7 +1320,9 @@ __device__ __forceinline__ void gemv_rows_qn(const u8* __restrict__ w, size_t ro
+@@ -1334,7 +1342,9 @@ __device__ __forceinline__ void gemv_rows_qn(const u8* __restrict__ w, size_t ro
              xq[t] = *(const int2*)(qs + t * cols + s * 256 + lane * 8);
              dx[t] = xd[t * (cols >> 5) + s * 8 + (lane >> 2)];
          }
@@ -42,7 +42,7 @@ index 6f5c02b..1585cb3 100644
  #pragma unroll
          for (int r = 0; r < NR; r++) {
              int lo, hi; float d, m = 0.0f;
-@@ -1339,11 +1349,12 @@ __device__ __forceinline__ void gemv_rows_qn(const u8* __restrict__ w, size_t ro
+@@ -1361,11 +1371,12 @@ __device__ __forceinline__ void gemv_rows_qn(const u8* __restrict__ w, size_t ro
  // after it takes what is left. Types whose loads do not split (QR<T>::SPLIT) keep the row-by-row loop, as in gemv_*,
  // and so does an nt outside 2 to 4, which that loop runs as one input.
  #define GEMVN_ROWS_(T, SBB, P, NT) {                                                                            \
@@ -57,7 +57,7 @@ index 6f5c02b..1585cb3 100644
              size_t rb = ROWB(cols, SBB);                                                                        \
              if (nt == 2) GEMVN_ROWS_(T, SBB, P, 2) else if (nt == 3) GEMVN_ROWS_(T, SBB, P, 3) else if (nt == 4) GEMVN_ROWS_(T, SBB, P, 4) \
          }
-@@ -1481,8 +1492,8 @@ FTYPES(DEF_FGEMV)
+@@ -1518,8 +1529,8 @@ DEF_FGEMV(141, mxfp8, 264)
          /* Called once with the global xq and once with the shared sx, never with a pointer chosen between them: */ \
          /* that would be a generic pointer, read with flat loads on HIP. */                                     \
          auto run = [&](const signed char* xs, const float* xd) {                                                \
@@ -69,10 +69,10 @@ index 6f5c02b..1585cb3 100644
              }                                                                                                   \
              for (; row < r1; row += nw) gemv_row_q<T, SBB, P, QS<T>>(w + row * rb, xs, xd, y, row, cols, sc, GEMV_ACT); \
 diff --git a/src/cuda/mod.rs b/src/cuda/mod.rs
-index d37b5de..66f434a 100644
+index 72a7b47..6a1039d 100644
 --- a/src/cuda/mod.rs
 +++ b/src/cuda/mod.rs
-@@ -944,6 +944,8 @@ const QSEL_ROWS: usize = 8;
+@@ -1110,6 +1110,8 @@ const QSEL_ROWS: usize = 8;
  /// bun-engine: `STRATA_HC_FUSE=1`: what HIP does in a hyper-connection read: the norm also quantizes its output (else every
  /// block of the first product does), the activation and the mixing run inside the products. Same bits.
  fn hc_fuse_asked() -> bool { std::env::var_os("STRATA_HC_FUSE").is_some_and(|v| v == "1") }
@@ -81,7 +81,7 @@ index d37b5de..66f434a 100644
  /// `STRATA_QSA_SCORE_CHECK=1` (prefill chunks): on the first 64 rows of each chunk, run `qsa_score` and `qsa_score_s`
  /// and print how many scores differ in any bit (expected 0) and how many rows pick a different top-k block set.
  static QSA_SCORE_CHECK: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| std::env::var("STRATA_QSA_SCORE_CHECK").is_ok_and(|v| v == "1"));
-@@ -1085,6 +1087,9 @@ impl Gpu {
+@@ -1253,6 +1255,9 @@ impl Gpu {
          // bun-engine: STRATA_MOE_SWIGLU=1: an expert's gate, up and SwiGLU in one launch (kernels.cu moe_guq_*).
          let moe_swiglu = std::env::var_os("STRATA_MOE_SWIGLU").is_some_and(|v| v == "1") && !llama_numerics();
          let src = if moe_swiglu { format!("#define STRATA_MOE_SWIGLU 1\n{src}") } else { src };
@@ -90,4 +90,4 @@ index d37b5de..66f434a 100644
 +        let src = if rows_dense > 0 { format!("#define STRATA_ROWS_DENSE {rows_dense}\n{src}") } else { src };
          let src = if qsa_chain { format!("#define STRATA_QSA_CHAIN 1\n{src}") } else { src };
          let chain = chain_requested(std::env::var("STRATA_DS_PREFILL_CHAIN").ok().as_deref());
-         let src = if chain { format!("#define STRATA_DS_PREFILL_CHAIN 1\n{src}") } else { src };
+         let hc = chain && std::env::var("STRATA_DS_PREFILL_RESIDENT").as_deref() == Ok("1");

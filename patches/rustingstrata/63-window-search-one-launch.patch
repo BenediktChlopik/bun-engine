@@ -1,20 +1,20 @@
 bun-engine: STRATA_QSA_INDEX_FUSE=1, NVIDIA: the window search prepares a sparse layer of a step in one launch instead of three.
 
-1.9.1 pools the new search keys, norms the queries and turns them in three launches one after the other, in every sparse layer of
+1.9.3 pools the new search keys, norms the queries and turns them in three launches one after the other, in every sparse layer of
 every token (the key and query products are one launch already). One kernel does the three: its parts do not read what each other
 writes. Not for pictures (M-RoPE), for a squeezed window or for prompts, and not on AMD: these go as before. The same bits.
 After Strata's STRATA_QSA_INDEX_FUSE (MIT), which makes one launch of five.
 An estimate: 0.1 to 0.3 % while writing. Off without the switch.
 The idea is Strata's; the code is ours, on RustingStrata's functions. Speed: not measured, on no card.
 Checked: the same bits as the three launches in tests/checks/rusting_kernels_check.py; compiles with NVCC for sm_86 and sm_75.
-For RustingStrata 1.9.1 by Vasyl Trefilov (RustingStrata License 1.0: LICENSE-RustingStrata, next to this patch; the patch is
+For RustingStrata 1.9.3 by Vasyl Trefilov (RustingStrata License 1.0: LICENSE-RustingStrata, next to this patch; the patch is
 under the same licence).
 
 diff --git a/src/backend.rs b/src/backend.rs
-index 0a7dff5..ee2c755 100644
+index 5425b26..2c5f7b2 100644
 --- a/src/backend.rs
 +++ b/src/backend.rs
-@@ -1059,6 +1059,10 @@ pub trait Backend: Send {
+@@ -1458,6 +1458,10 @@ pub trait Backend: Send {
      fn qsa_pool_at(&self, _ik: u64, _ring: u64, _pool: u64, _w: u64, _step: u64, _rope: u64, _t: usize, _n_rot: usize, _base: f32, _eps: f32) -> anyhow::Result<()> {
          anyhow::bail!("{}: no chats longer than the window", self.name())
      }
@@ -26,10 +26,10 @@ index 0a7dff5..ee2c755 100644
      /// count for each of `nbs` blocks, half as much for every `half` positions, and then the position (i32) of each one's last time.
      #[allow(clippy::too_many_arguments)]
 diff --git a/src/cuda/kernels.cu b/src/cuda/kernels.cu
-index 2476ed2..0600d34 100644
+index c8e6979..936ecbf 100644
 --- a/src/cuda/kernels.cu
 +++ b/src/cuda/kernels.cu
-@@ -9909,6 +9909,37 @@ extern "C" __global__ void qsa_pool_at(const float* ik, float* ring, float* pool
+@@ -10982,6 +10982,37 @@ extern "C" __global__ void qsa_pool_at(const float* ik, float* ring, float* pool
      qsa_pool_body(ik, ring, pool, w, step, t, n_rot, base, eps, rope[0] - step[0], sx);
  }
  
@@ -68,10 +68,10 @@ index 2476ed2..0600d34 100644
  // since, and the int behind it (hits + nbs) is the position of the last time. mw = 0: from the lists of qsa_select (one block of
  // 1024 threads); else from its masks (a word a thread). A row that attends densely picked nothing.
 diff --git a/src/cuda/mod.rs b/src/cuda/mod.rs
-index 97f21a8..a58eed8 100644
+index a943fca..712312d 100644
 --- a/src/cuda/mod.rs
 +++ b/src/cuda/mod.rs
-@@ -1103,6 +1103,9 @@ impl Gpu {
+@@ -1271,6 +1271,9 @@ impl Gpu {
          let rows_dense = rows_dense_asked(std::env::var("STRATA_ROWS_DENSE").ok().as_deref());
          let src = if rows_dense > 0 { format!("#define STRATA_ROWS_DENSE {rows_dense}\n{src}") } else { src };
          let src = if qsa_chain { format!("#define STRATA_QSA_CHAIN 1\n{src}") } else { src };
@@ -79,9 +79,9 @@ index 97f21a8..a58eed8 100644
 +        let qsa_prep = std::env::var_os("STRATA_QSA_INDEX_FUSE").is_some_and(|v| v == "1") && !llama_numerics();
 +        let src = if qsa_prep { format!("#define STRATA_QSA_INDEX_FUSE 1\n{src}") } else { src };
          let chain = chain_requested(std::env::var("STRATA_DS_PREFILL_CHAIN").ok().as_deref());
-         let src = if chain { format!("#define STRATA_DS_PREFILL_CHAIN 1\n{src}") } else { src };
-         let module = ctx.load_module(ptx(&src, arch, (maj, min))?).context("load cubin")?;
-@@ -1128,6 +1131,7 @@ impl Gpu {
+         let hc = chain && std::env::var("STRATA_DS_PREFILL_RESIDENT").as_deref() == Ok("1");
+         let src = if hc { format!("{src}\n{}", include_str!("ds_hc.cu")) } else { src };
+@@ -1298,6 +1301,7 @@ impl Gpu {
              .chain(hc_fuse.then(|| "hc_up_mix_q8_0".to_string()))
              .chain(hc_bf16.then(|| "hc_up_mix_bf16".to_string()))
              .chain(pf_hc.then(|| "hc_write_norm_q8".to_string()))
@@ -89,7 +89,7 @@ index 97f21a8..a58eed8 100644
              .chain(MOE_GUQ.iter().filter(|_| moe_swiglu).map(|&t| kname("moe_guq", t)))
              .chain(["qsa_score_tc", "qsa_select_list", "attn_gather_tc"].into_iter().filter(|_| qsa_tc).map(String::from))
              .chain(["qsa_sel_hist", "qsa_sel_count", "qsa_sel_write"].into_iter().filter(|_| qsa_chain).map(String::from)) {
-@@ -3040,6 +3044,13 @@ impl Backend for Gpu {
+@@ -3473,6 +3477,13 @@ impl Backend for Gpu {
  
      fn qsa_par_min(&self) -> usize { *QSA_PAR }
  
@@ -104,10 +104,10 @@ index 97f21a8..a58eed8 100644
          launch!(self, "qsa_pool_at", cfg(((t / 4 + 1) as u32, 1), 128, 0), ik, ring, pool, w, step, rope, t as i32, n_rot as i32, base, eps);
          Ok(())
 diff --git a/src/gpu_model.rs b/src/gpu_model.rs
-index 575a5aa..db3c902 100644
+index 2a60a0d..efdd4dc 100644
 --- a/src/gpu_model.rs
 +++ b/src/gpu_model.rs
-@@ -7683,13 +7683,19 @@ impl<'a> GpuModel<'a> {
+@@ -8811,13 +8811,19 @@ impl<'a> GpuModel<'a> {
                          (Some(a), Some(b)) => {
                              mv2(&a.qp, &a.kp, "iq", "ik")?;
                              // A squeezed slot (`endless`): the block's position is in `rope`, so that the recorded forward outlives the next squeeze.

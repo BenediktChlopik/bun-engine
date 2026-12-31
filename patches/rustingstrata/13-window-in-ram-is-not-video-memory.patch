@@ -1,40 +1,19 @@
-bun-engine: with "--kv-host all" 1.9.1 counts the window in RAM as video memory and then has no room for experts: at 256K on a 6 GB card it
-places none of 10,496 (32 without drafts), and about 2 GB stay empty (simulated: tests/standin_cuda). 1.9.0 has no such count. A fix, always
-on: 1746 MB of experts instead. "--parallel" counted the window too, so at 256K only one of its slots was made, and the saved states of its
-slots, about 66 MB each, which are in RAM as well. Ours, for RustingStrata 1.9.1 by Vasyl Trefilov (RustingStrata License 1.0: LICENSE-
-RustingStrata, next to this patch; the patch is under the same licence). Never run on a card.
+bun-engine: with --parallel the saved states of the slots, about 66 MB each with Qwen4-35B-A3B, lie in RAM, but the engine counts them as video
+memory. A fix, always on. With 1.9.1 this patch also took a window in RAM (--kv-host) out of the count of video memory: at 256K on a 6 GB card
+no experts were placed, and --parallel made only one slot. RustingStrata 1.9.3 does that by itself, so only the saved states are left here.
+Ours, for RustingStrata 1.9.3 by Vasyl Trefilov (RustingStrata License 1.0: LICENSE-RustingStrata, next to this patch; the patch is under the same
+licence). Never run on a card.
 
 diff --git a/src/gpu_model.rs b/src/gpu_model.rs
-index 0a05a983..acd5021d 100644
+index a770434..eac03d9 100644
 --- a/src/gpu_model.rs
 +++ b/src/gpu_model.rs
-@@ -2209,7 +2209,9 @@ impl<'a> GpuModel<'a> {
-             init_strategy,
-         );
-         let mut kv_tracker = arena::OwnedAllocTracker::default();
--        for l in layers.iter().chain(mtp_head.as_ref().map(|h| &h.layer)) {
-+        // Not the caches in host memory (`STRATA_KV_HOST`): counted as VRAM, a 256K window took the whole expert pool.
-+        for (_, l) in layers.iter().enumerate().map(|(i, l)| (range.start + i, l)).chain(mtp_head.as_ref().map(|h| (c.n_layer, &h.layer)))
-+            .filter(|&(il, _)| !kv_off_card(c.n_layer, il)) {
-             if let Mixer::Attn { kc, vc, .. } = &l.mixer {
-                 for b in kc.iter().chain(vc.iter()) {
-                     kv_tracker.record(b, b.len());
-@@ -2246,7 +2248,7 @@ impl<'a> GpuModel<'a> {
-         let dense_live_bytes = arena.allocated_bytes();
+@@ -2761,7 +2761,7 @@ impl<'a> GpuModel<'a> {
          ledger.set_category(crate::gpu_arena::BudgetCategory::ResidentDense, dense_live_bytes);
-         ledger.set_category(crate::gpu_arena::BudgetCategory::KvCache, kv_live_bytes);
+         ledger.set_category(crate::gpu_arena::BudgetCategory::Staging, staging_live_bytes);
+         ledger.set_category(crate::gpu_arena::BudgetCategory::KvCache, kv_usage.ledger_kv_bytes(uma));
 -        ledger.set_category(crate::gpu_arena::BudgetCategory::SavedState, saved_vram(saved_live_bytes, pending_saved, saved_host));
 +        ledger.set_category(crate::gpu_arena::BudgetCategory::SavedState, saved_vram(saved_live_bytes, pending_saved, saved_host || ns > 1 && gpu.host_buf(4)?.is_some()));
          ledger.set_category(crate::gpu_arena::BudgetCategory::PrefillScratch, pf_live_bytes.saturating_add(lazy));
          ledger.set_category(crate::gpu_arena::BudgetCategory::AfterPools, after);
-         ledger.reconcile(free1);
-@@ -7598,6 +7600,9 @@ mod tests {
-     }
- }
- 
-+/// Whether block `il` of a model of `n_layer` blocks keeps its KV cache in host RAM. The draft head after them does not.
-+fn kv_off_card(n_layer: usize, il: usize) -> bool { il < n_layer && crate::host_attn::on_host(il) }
-+
- /// `STRATA_KV_HOST=N`: the KV cache of the attention layers from block N on lives in host RAM (mapped pinned
- /// memory the GPU reads over PCIe), freeing VRAM for a longer context. `all` = every layer. `cpu_reads`: the CPU
- /// decodes this layer's attention, so the cache must stay coherent with it; otherwise only the GPU reads it.
+         let mut host_pinned = 0usize;

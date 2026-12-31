@@ -6,7 +6,8 @@ that is changed far back: it goes on from an older state and reads up to N token
 for 32,768). Off without the switch (16,384). Lossless packing of the states was measured first and gives little: 81 % of the size with the
 bytes sorted and lzma, on two states of a tiny random model, and nothing by the difference to the state before.
 Sizes are calculated, not measured. Checked: shelf.rs by itself (13 tests, among them one of this switch). Never run on a real card.
-For RustingStrata 1.9.1 by Vasyl Trefilov (RustingStrata License 1.0: LICENSE-RustingStrata, next to this patch; the patch is
+Ported to 1.9.3: what is said above about checks was done with 1.9.1; on 1.9.3 it was only compiled (cargo check), not tested.
+For RustingStrata 1.9.3 by Vasyl Trefilov (RustingStrata License 1.0: LICENSE-RustingStrata, next to this patch; the patch is
 under the same licence).
 
 diff --git a/src/shelf.rs b/src/shelf.rs

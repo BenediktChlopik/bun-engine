@@ -9,17 +9,17 @@ STRATA_ROUTE_NEAR=F,J (J from 1 to 4): where experts on the card count F times, 
 well, so they are chosen wherever they lie. That is the top-J of the cache prior of "Mixture of Cache-Conditional Experts" (arXiv 2412.00099,
 J = 2 for its Qwen model); F alone stays as it was. It still changes the answers, less than F alone should: not measured.
 Why: Qwen4 has no trained early exit and no router trained for the card, and nothing here trains one.
-Both off unless asked. For RustingStrata 1.9.1 by Vasyl Trefilov (RustingStrata License 1.0: LICENSE-RustingStrata, next to this patch; the
-patch is under the same licence). Compiled with patches 01 to 41 (cargo check --lib --tests); the routing kernel is checked on the CPU against
-a second computation (tests/bantam/rusting_kernels_check.py, build "top2"). The engine was not run with either, on no card and not on the
+Both off unless asked. For RustingStrata 1.9.3 by Vasyl Trefilov (RustingStrata License 1.0: LICENSE-RustingStrata, next to this patch; the
+patch is under the same licence). With 1.9.1: compiled with patches 01 to 41 (cargo check --lib --tests); the routing kernel is checked on the CPU
+against a second computation (tests/bantam/rusting_kernels_check.py, build "top2"). The engine was not run with either, on no card and not on the
 simulated one: tests/standin_cuda/run.py is still to do, and the new unit test (cargo test the_strongest_experts_stay) was only run with its
 three functions compiled alone.
 
 diff --git a/src/cuda/kernels.cu b/src/cuda/kernels.cu
-index 0dc5a6c1b646da9663ddb997165b1cdc09eafdbc..0f6a9dab826abe7e3c277f79491531a75640d19b 100644
+index f31eed7..d75a815 100644
 --- a/src/cuda/kernels.cu
 +++ b/src/cuda/kernels.cu
-@@ -8086,10 +8086,33 @@ __device__ void topk_near_warp(const float* p, const int* table, float near, int
+@@ -9013,10 +9013,33 @@ __device__ void topk_near_warp(const float* p, const int* table, float near, int
  #pragma unroll
          for (int r = 0; r < TOPK_R; r++) prob[r] /= s;
      }
@@ -55,10 +55,10 @@ index 0dc5a6c1b646da9663ddb997165b1cdc09eafdbc..0f6a9dab826abe7e3c277f79491531a7
          score[r] = i >= n ? -1.0f : near > 0.0f ? (here ? near * prob[r] : prob[r]) : here ? prob[r] : -1.0f;
      }
 diff --git a/src/cuda/mod.rs b/src/cuda/mod.rs
-index 4caa0a9945df5dabbf403e459908cd060c4c8f91..6db4aac97be8a1ebe7ce6030f481f04afe2af4bf 100644
+index 27abb2b..6408f3b 100644
 --- a/src/cuda/mod.rs
 +++ b/src/cuda/mod.rs
-@@ -1069,7 +1069,7 @@ impl Gpu {
+@@ -1237,7 +1237,7 @@ impl Gpu {
          let combine_scales = crate::cpu_worker::CoPrune::parse(std::env::var("STRATA_COPRUNE").ok().as_deref()).is_some();
          let src = if combine_scales { format!("#define STRATA_COMBINE_SCALE 1\n{src}") } else { src };
          let route_near = crate::gpu_model::route_near() != 0.0 || crate::gpu_model::cache_draft() > 0;
@@ -68,10 +68,10 @@ index 4caa0a9945df5dabbf403e459908cd060c4c8f91..6db4aac97be8a1ebe7ce6030f481f04a
          let src = if block_cache { format!("#define STRATA_KV_BLOCK_CACHE 1\n{src}") } else { src };
          let qsa_tc = (maj, min) == (7, 5) && !mma_fma && !llama_numerics() && kv_k_mode < 4 && kv_v_mode < 4 && std::env::var("STRATA_QSA_TC").is_ok_and(|v| v == "1");
 diff --git a/src/gpu_model.rs b/src/gpu_model.rs
-index 5e5ee468ee263cebde11c6bbdaca02338f07ac71..2074aef09e328e7af076584a8900dc3c40052aa0 100644
+index 241ff7b..bf2a4df 100644
 --- a/src/gpu_model.rs
 +++ b/src/gpu_model.rs
-@@ -942,7 +942,43 @@ pub fn route_near() -> f32 {
+@@ -935,7 +935,43 @@ pub fn route_near() -> f32 {
      static V: std::sync::LazyLock<f32> = std::sync::LazyLock::new(|| near_asked(std::env::var("STRATA_ROUTE_NEAR").ok().as_deref()));
      *V
  }
@@ -116,10 +116,10 @@ index 5e5ee468ee263cebde11c6bbdaca02338f07ac71..2074aef09e328e7af076584a8900dc3c
  
  /// bun-engine: `STRATA_CACHE_DRAFT=N` (1 to 8): up to N drafts a step by the model itself with only the experts on the
  /// card (after CCAMoE, arXiv 2611.28550), where no other drafter runs. 0: off.
-@@ -5653,8 +5689,11 @@ impl<'a> GpuModel<'a> {
-             if pend != 0 { g.hc_write(x, pend, p("inj"), ne, c.hc_n, nt, true)?; }
-             Ok(())
+@@ -6629,8 +6665,11 @@ impl<'a> GpuModel<'a> {
          };
+         let start_layer = from.unwrap_or(self.first);
+         self.prefetch_first_stream_layer(start_layer)?;
 +        // bun-engine: a draft by the model itself may leave layers out (`STRATA_DRAFT_SKIP`); the check after it runs all.
 +        let skip = if self.own.on.get() && from.is_none() { draft_skip() } else { None };
          for (i, l) in self.layers.iter().enumerate().skip(from.map_or(0, |il| il - self.first)) {
@@ -128,7 +128,7 @@ index 5e5ee468ee263cebde11c6bbdaca02338f07ac71..2074aef09e328e7af076584a8900dc3c
              if let Some(lp) = self.loops.as_ref().filter(|lp| from != Some(il) && lp.at(il)) {
                  let pend = self.hc_pend.take();
                  if pend != 0 { g.hc_write(x, pend, p("inj"), ne, c.hc_n, nt, true)?; }
-@@ -7877,6 +7916,19 @@ mod tests {
+@@ -9086,6 +9125,19 @@ mod tests {
      fn the_card_first_switches_are_off_unless_asked() {
          assert_eq!([None, Some("1.5"), Some("1"), Some("0.5"), Some("101"), Some("x")].map(super::near_asked), [0.0, 1.5, 0.0, 0.0, 0.0, 0.0]);
          assert_eq!((super::route_near(), super::cache_draft(), super::kv_block_cache(), super::card_kv_grow()), (0.0, 0, 0, false));

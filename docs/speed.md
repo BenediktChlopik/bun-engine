@@ -2,7 +2,7 @@
 
 ## Speed summary (current estimates)
 
-<a id="pool-speed"></a>**Output** is what the model writes, **input** how fast it reads a prompt that is new to it. — means that nobody has measured or estimated it. In the pool a model is as fast as alone; the pool itself has not been measured.
+<a id="pool-speed"></a>**Output** is what the model writes, **input** how fast it reads a prompt that is new to it. — means that nobody has measured or estimated it. In the pool a model is as fast as alone; the pool itself has not been measured. RustingStrata is at 1.9.3 since 31 December and its speed is not measured: the figures are from the version that their row or line names.
 
 | Model | Card | Engine | Output | Input | Status |
 |---|---|---|---:|---:|---|

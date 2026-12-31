@@ -1,16 +1,17 @@
-bun-engine: two faster kernels that 1.9.1 has for AMD cards only, on NVIDIA. The same bits.
-STRATA_HC_FUSE=1: the hyper-connection read before every half layer takes 3 launches instead of 5: the norm hands on its output already
-rounded to 8 bits, and the activation and the mixing run inside the matrix products (upstream 29db9b44, ffdbb6fe, 3bf04962).
+bun-engine: two faster kernels that upstream has for AMD cards only, on NVIDIA. The same bits.
+STRATA_HC_FUSE=1: the hyper-connection read before every half layer takes 3 launches instead of 5: the activation and the mixing run inside the
+matrix products (upstream 29db9b44, ffdbb6fe, 3bf04962). That the norm hands on its output already rounded to 8 bits, the third part of these,
+upstream does on NVIDIA by itself.
 STRATA_QSA_PAR=N: from token N on, a step that writes picks its blocks of the window with the whole card instead of one of its core
 clusters a row, and scores them with four blocks a cluster (upstream c7c51938). Both off unless asked.
-Ours, for RustingStrata 1.9.1 by Vasyl Trefilov (RustingStrata License 1.0: LICENSE-RustingStrata, next to this patch; the
-patch is under the same licence). Never run on a card.
+Ours, for RustingStrata 1.9.3 by Vasyl Trefilov (RustingStrata License 1.0: LICENSE-RustingStrata, next to this patch; the patch is under the same
+licence). Never run on a card.
 
 diff --git a/src/cuda/kernels.cu b/src/cuda/kernels.cu
-index e97e0fd..0dc5a6c 100644
+index 7a606ae..f31eed7 100644
 --- a/src/cuda/kernels.cu
 +++ b/src/cuda/kernels.cu
-@@ -1338,7 +1338,8 @@ QTYPES(DEF_DEQUANT)
+@@ -1363,7 +1363,8 @@ DEF_DEQUANT(141, mxfp8, 264)
  
  // HIP's gemv_* and gemvn_* take a trailing hsc: hc_silu fused into the store of the first matrix (gemv_row_q). CUDA
  // keeps its signatures; its float GEMV fuses the silu through `act` instead.
@@ -20,7 +21,7 @@ index e97e0fd..0dc5a6c 100644
  #define GEMV_ACT_PARAM , float hsc
  #define GEMV_ACT (blockIdx.z ? 0.0f : hsc)
  #else
-@@ -5339,7 +5340,7 @@ extern "C" __global__ void hc_mix_q(const float* xn, const float* g, float* out,
+@@ -5967,7 +5968,7 @@ extern "C" __global__ void hc_mix_q(const float* xn, const float* g, float* out,
      quant8(a, c, i, xq + (size_t)t * n, (float*)(xq + (size_t)nt * n) + t * (n / 32), m);
  }
  
@@ -29,7 +30,7 @@ index e97e0fd..0dc5a6c 100644
  // The Q8_0 `up` GEMV of a hyper-connection read (g = W lo) and then hc_mix_q in one launch, with the bits of the two
  // (HIP: one launch fewer a read). grid = (n / 32, tokens): a block owns 32 mixed values of one token. It quantizes the
  // token's lo as gemv_q8_0 does, computes rows c * n + i0 .. + 32 of each stream c with gemv_q8_0's row helpers into
-@@ -9862,7 +9863,7 @@ extern "C" __global__ void __launch_bounds__(1024) qsa_select(const float* score
+@@ -10935,7 +10936,7 @@ extern "C" __global__ void __launch_bounds__(1024) qsa_select(const float* score
      }
  }
  
@@ -39,10 +40,10 @@ index e97e0fd..0dc5a6c 100644
  // qsa_select is one block a row, so a step of 1 to 3 rows selects on 1 to 3 CUs and its time grows with the context.
  // Here block (g, r) of a (G, rows) grid, G <= QSEL_G, owns slice g of row r's competing blocks [lo, nb). A block
 diff --git a/src/cuda/mod.rs b/src/cuda/mod.rs
-index e8546e1..dfb551a 100644
+index 4f44f12..5d1bbde 100644
 --- a/src/cuda/mod.rs
 +++ b/src/cuda/mod.rs
-@@ -171,6 +171,10 @@ pub struct Gpu {
+@@ -178,6 +178,10 @@ pub struct Gpu {
      skc: Lazy,
      /// Streaming multiprocessors.
      sms: usize,
@@ -53,7 +54,7 @@ index e8546e1..dfb551a 100644
      /// The kernels were compiled for these independent K and V cache modes; `kv_mode` is the symmetric view
      /// (`kv_mode()`: the shared mode, 10 for mixed K/V).
      pub kv_mode: u32,
-@@ -922,6 +926,18 @@ static QSA_SCORE_OLD: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| st
+@@ -1088,6 +1092,18 @@ static QSA_SCORE_OLD: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| st
  static QSA_SCORE_ROWS: std::sync::LazyLock<usize> = std::sync::LazyLock::new(|| {
      std::env::var("STRATA_QSA_SCORE_ROWS").ok().and_then(|v| v.trim().parse::<usize>().ok()).map_or(16, |r| (r / 8 * 8).clamp(8, 24))
  });
@@ -72,7 +73,7 @@ index e8546e1..dfb551a 100644
  /// `STRATA_QSA_SCORE_CHECK=1` (prefill chunks): on the first 64 rows of each chunk, run `qsa_score` and `qsa_score_s`
  /// and print how many scores differ in any bit (expected 0) and how many rows pick a different top-k block set.
  static QSA_SCORE_CHECK: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| std::env::var("STRATA_QSA_SCORE_CHECK").is_ok_and(|v| v == "1"));
-@@ -1050,6 +1066,9 @@ impl Gpu {
+@@ -1218,6 +1234,9 @@ impl Gpu {
          let src = if route_near { format!("#define STRATA_ROUTE_NEAR 1\n{src}") } else { src };
          let block_cache = crate::gpu_model::kv_block_cache() > 0;
          let src = if block_cache { format!("#define STRATA_KV_BLOCK_CACHE 1\n{src}") } else { src };
@@ -80,30 +81,30 @@ index e8546e1..dfb551a 100644
 +        let src = if hc_fuse { format!("#define STRATA_HC_FUSE 1\n{src}") } else { src };
 +        let src = if qsa_chain { format!("#define STRATA_QSA_CHAIN 1\n{src}") } else { src };
          let chain = chain_requested(std::env::var("STRATA_DS_PREFILL_CHAIN").ok().as_deref());
-         let src = if chain { format!("#define STRATA_DS_PREFILL_CHAIN 1\n{src}") } else { src };
-         let module = ctx.load_module(ptx(&src, arch, (maj, min))?).context("load cubin")?;
-@@ -1070,7 +1089,9 @@ impl Gpu {
+         let hc = chain && std::env::var("STRATA_DS_PREFILL_RESIDENT").as_deref() == Ok("1");
+         let src = if hc { format!("{src}\n{}", include_str!("ds_hc.cu")) } else { src };
+@@ -1240,7 +1259,9 @@ impl Gpu {
          let carveout_mode = carveout_mode();
-         for n in kernel_names_with(i8_gemm, dp4a_gemm || turing_i8).into_iter().chain(["nemo_scores".to_string(), "nemo_select".to_string(), "nemo_attend".to_string(),
-             "nemo_l2".to_string(), "nemo_scan".to_string(), "nemo_norm".to_string(), "nemo_q8k".to_string(), "nemo_iq".to_string(), "nemo_relu_sqr".to_string(), "minicpm5_moe_route".to_string(), "minicpm5_router_topk".to_string(), "minicpm5_sigmoid_mul".to_string()]).chain(route_near.then(|| "moe_route_near".to_string()))
--            .chain(["hk_reset", "hk_probe", "hk_fill"].into_iter().filter(|_| block_cache).map(String::from)) {
-+            .chain(["hk_reset", "hk_probe", "hk_fill"].into_iter().filter(|_| block_cache).map(String::from))
+         for n in kernel_names_with(i8_gemm, dp4a_gemm || turing_i8).into_iter().chain(["nemo_kv_rows".to_string(), "nemo_attn_tc".to_string(), "nemo_read".to_string(), "nemo_write".to_string(), "nemo_kv".to_string(), "nemo_attn".to_string(), "nemo_attn_chunk".to_string(),
+             "nemo_scores".to_string(), "nemo_select".to_string(), "nemo_attend".to_string(),
+-            "nemo_l2".to_string(), "nemo_scan".to_string(), "nemo_norm".to_string(), "nemo_q8k".to_string(), "nemo_iq".to_string(), "nemo_relu_sqr".to_string(), "cascade_conv".to_string(), "cascade_scan".to_string(), "minicpm5_moe_route".to_string(), "minicpm5_router_topk".to_string(), "minicpm5_sigmoid_mul".to_string()]).chain(["hk_reset", "hk_probe", "hk_fill"].into_iter().filter(|_| block_cache).map(String::from)).chain(route_near.then(|| "moe_route_near".to_string())) {
++            "nemo_l2".to_string(), "nemo_scan".to_string(), "nemo_norm".to_string(), "nemo_q8k".to_string(), "nemo_iq".to_string(), "nemo_relu_sqr".to_string(), "cascade_conv".to_string(), "cascade_scan".to_string(), "minicpm5_moe_route".to_string(), "minicpm5_router_topk".to_string(), "minicpm5_sigmoid_mul".to_string()]).chain(["hk_reset", "hk_probe", "hk_fill"].into_iter().filter(|_| block_cache).map(String::from)).chain(route_near.then(|| "moe_route_near".to_string()))
 +            .chain(hc_fuse.then(|| "hc_up_mix_q8_0".to_string()))
 +            .chain(["qsa_sel_hist", "qsa_sel_count", "qsa_sel_write"].into_iter().filter(|_| qsa_chain).map(String::from)) {
              let f = module.load_function(&n).with_context(|| format!("kernel {n}"))?;
              let stat = f.shared_size_bytes().with_context(|| format!("static shared memory of {n}"))?.max(0) as usize;
              let need = dyn_shmem_need(&n);
-@@ -1117,7 +1138,8 @@ impl Gpu {
+@@ -1296,7 +1317,8 @@ impl Gpu {
          let wait_policy = WaitPolicy::from_env();
          let done = ctx.new_event(wait_policy.event_flags())?;
          let sms = ctx.attribute(sys::CUdevice_attribute::CU_DEVICE_ATTRIBUTE_MULTIPROCESSOR_COUNT)? as usize;
--        let g = Gpu { ctx, side: stream.fork()?, copy: stream.fork()?, in_copy: Default::default(), copy_ev: Default::default(), stream, nb: AtomicUsize::new(usize::MAX), fns, i8_gemm, dp4a_gemm, turing_i8, combine_scales, q8, prefill_input: Default::default(), moe_gate_q8: Default::default(), gd: Default::default(), sk: Default::default(), xh: Default::default(), xk: Default::default(), skc: Default::default(), sms, kv_mode: if kv_k_mode == kv_v_mode { kv_k_mode } else { 10 }, kv_k_mode, kv_v_mode, qsa_policy, qsa_auto_log: Default::default(), flags, int8_mma, turing, pascal, max_smem: max_optin, am, tk_part: Default::default(), tk_out: Default::default(), graphs: Default::default(), graphs_full: Default::default(), capturing: Default::default(), ring, marks: Default::default(), done, wait_policy, lag: Default::default(), fr: Default::default(), cs: Default::default(), mla_part: Default::default(), pinned: Default::default(), margin: AtomicUsize::new(0) };
+-        let g = Gpu { ctx, side: stream.fork()?, copy: stream.fork()?, in_copy: Default::default(), copy_ev: Default::default(), stream, nb: AtomicUsize::new(usize::MAX), fns, i8_gemm, dp4a_gemm, turing_i8, combine_scales, q8, prefill_input: Default::default(), moe_gate_q8: Default::default(), gd: Default::default(), sk: Default::default(), xh: Default::default(), xk: Default::default(), skc: Default::default(), sms, kv_mode: if kv_k_mode == kv_v_mode { kv_k_mode } else { 10 }, kv_k_mode, kv_v_mode, qsa_policy, qsa_auto_log: Default::default(), flags, int8_mma, turing, pascal, max_smem: max_optin, am, tk_part: Default::default(), tk_out: Default::default(), graphs: Default::default(), graphs_full: Default::default(), capturing: Default::default(), blas: Default::default(), ring, marks: Default::default(), host_events: Default::default(), timeline: Default::default(), done, wait_policy, lag: Default::default(), fr: Default::default(), cs: Default::default(), mla_part: Default::default(), pinned: Default::default(), margin: AtomicUsize::new(0) };
 +        let qsel = if qsa_chain { Some(stream.alloc_zeros::<i32>(QSEL_ROWS * QSEL_ROW)?) } else { None };
-+        let g = Gpu { ctx, side: stream.fork()?, copy: stream.fork()?, in_copy: Default::default(), copy_ev: Default::default(), stream, nb: AtomicUsize::new(usize::MAX), fns, i8_gemm, dp4a_gemm, turing_i8, combine_scales, q8, prefill_input: Default::default(), moe_gate_q8: Default::default(), gd: Default::default(), sk: Default::default(), xh: Default::default(), xk: Default::default(), skc: Default::default(), sms, hc_fuse, qsel, kv_mode: if kv_k_mode == kv_v_mode { kv_k_mode } else { 10 }, kv_k_mode, kv_v_mode, qsa_policy, qsa_auto_log: Default::default(), flags, int8_mma, turing, pascal, max_smem: max_optin, am, tk_part: Default::default(), tk_out: Default::default(), graphs: Default::default(), graphs_full: Default::default(), capturing: Default::default(), ring, marks: Default::default(), done, wait_policy, lag: Default::default(), fr: Default::default(), cs: Default::default(), mla_part: Default::default(), pinned: Default::default(), margin: AtomicUsize::new(0) };
++        let g = Gpu { ctx, side: stream.fork()?, copy: stream.fork()?, in_copy: Default::default(), copy_ev: Default::default(), stream, nb: AtomicUsize::new(usize::MAX), fns, i8_gemm, dp4a_gemm, turing_i8, combine_scales, q8, prefill_input: Default::default(), moe_gate_q8: Default::default(), gd: Default::default(), sk: Default::default(), xh: Default::default(), xk: Default::default(), skc: Default::default(), sms, hc_fuse, qsel, kv_mode: if kv_k_mode == kv_v_mode { kv_k_mode } else { 10 }, kv_k_mode, kv_v_mode, qsa_policy, qsa_auto_log: Default::default(), flags, int8_mma, turing, pascal, max_smem: max_optin, am, tk_part: Default::default(), tk_out: Default::default(), graphs: Default::default(), graphs_full: Default::default(), capturing: Default::default(), blas: Default::default(), ring, marks: Default::default(), host_events: Default::default(), timeline: Default::default(), done, wait_policy, lag: Default::default(), fr: Default::default(), cs: Default::default(), mla_part: Default::default(), pinned: Default::default(), margin: AtomicUsize::new(0) };
          LIVE_GPUS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
          Ok(g)
      }
-@@ -1475,7 +1497,7 @@ impl Gpu {
+@@ -1671,7 +1693,7 @@ impl Gpu {
  
      /// `gemvq`; with z = 2 also the matrix of `pair.2` rows at byte offset `pair.0` into the output at byte offset
      /// `pair.1` (token stride `pair.2`).
@@ -112,7 +113,7 @@ index e8546e1..dfb551a 100644
          // gemvn takes 4 inputs at most. A larger batch (step_rows, Inkling 2's draft verify: up to 16 rows) runs 4 at
          // a time; a part of a quantized x reads its rows and scales where the whole batch's layout put them.
          if nt > 4 {
-@@ -1484,15 +1506,15 @@ impl Gpu {
+@@ -1680,15 +1702,15 @@ impl Gpu {
                  // The second matrix writes at y + pair.1 with a token stride of its own row count.
                  let y2 = if z == 2 { pair.1 + 4 * t0 as i64 * (pair.2 as i64 - y_stride as i64) } else { 0 };
                  let (xqt, xdo) = if xq == 0 { (0, 0) } else { (xq + (t0 * w.cols) as u64, ((nt - t0) * w.cols + t0 * w.cols / 8) as i64) };
@@ -131,7 +132,7 @@ index e8546e1..dfb551a 100644
          if nt == 0 { bail!("gemvn: no inputs"); }
          let (ncols, k1) = Self::gemv_cols("gemv", w.ty, w.cols)?;
          let (mut c, rpw) = Self::gemv_cfg(w.ty, w.rows, w.cols, 1);
-@@ -1505,17 +1527,17 @@ impl Gpu {
+@@ -1701,17 +1723,17 @@ impl Gpu {
              c.shared_mem_bytes = per;
              for t in 0..nt {
                  let (xt, yt) = (x + 4 * t as u64 * x_stride as u64, y + 4 * t as u64 * y_stride as u64);
@@ -152,7 +153,7 @@ index e8546e1..dfb551a 100644
          Ok(())
      }
  
-@@ -1834,6 +1856,8 @@ impl Backend for Gpu {
+@@ -2063,6 +2085,8 @@ impl Backend for Gpu {
              xk: Default::default(),
              skc: Default::default(),
              sms: self.sms,
@@ -161,7 +162,7 @@ index e8546e1..dfb551a 100644
              kv_mode: self.kv_mode,
              flags: self.flags,
              kv_k_mode: self.kv_k_mode,
-@@ -2264,7 +2288,9 @@ impl Backend for Gpu {
+@@ -2540,7 +2564,9 @@ impl Backend for Gpu {
      fn gemv(&self, w: &GpuTensor, x: u64, y: u64) -> anyhow::Result<()> {
          let (ncols, kn) = Self::gemv_cols("gemv", w.ty, w.cols)?;
          let (c, rpw) = Self::gemv_cfg_sk(w.ty, w.rows, w.cols).unwrap_or_else(|| Self::gemv_cfg(w.ty, w.rows, w.cols, 1));
@@ -172,7 +173,7 @@ index e8546e1..dfb551a 100644
          Ok(())
      }
  
-@@ -2273,16 +2299,21 @@ impl Backend for Gpu {
+@@ -2549,16 +2575,21 @@ impl Backend for Gpu {
      }
  
      fn gemvq(&self, w: &GpuTensor, x: u64, x_stride: usize, xq: u64, y: u64, y_stride: usize, nt: usize) -> anyhow::Result<()> {
@@ -197,7 +198,7 @@ index e8546e1..dfb551a 100644
          Ok(true)
      }
  
-@@ -2294,7 +2325,7 @@ impl Backend for Gpu {
+@@ -2570,7 +2601,7 @@ impl Backend for Gpu {
          }
          // The launch is sized for the larger matrix.
          let ((a, ya), (b, yb)) = if a.rows >= b.rows { ((a, ya), (b, yb)) } else { ((b, yb), (a, ya)) };
@@ -206,7 +207,7 @@ index e8546e1..dfb551a 100644
      }
  
      fn moe_gemv(&self, ty: GgmlType, rows: usize, cols: usize, w: u64, stride: usize, ids: u64, k: usize, x: u64, x_stride: usize, xg: usize, y: u64, pair: Option<(i64, i64)>, xq: u64) -> anyhow::Result<()> {
-@@ -2936,7 +2967,9 @@ impl Backend for Gpu {
+@@ -3374,7 +3405,9 @@ impl Backend for Gpu {
          Ok(())
      }
  
@@ -217,7 +218,7 @@ index e8546e1..dfb551a 100644
          let prof = crate::gpu_model::pf_prof::active();
          if prof { self.wait()?; }
          let t0 = std::time::Instant::now();
-@@ -2944,6 +2977,17 @@ impl Backend for Gpu {
+@@ -3382,6 +3415,17 @@ impl Backend for Gpu {
          // Decode and verify steps (a few rows) keep qsa_score; both kernels give the same bits.
          self.qsa_score_launch(!*QSA_SCORE_OLD && rows >= 16, q, pool, score, step, r0, rows, nbs, top)?;
          if prof { self.wait()?; crate::gpu_model::pf_prof::add_score(t0.elapsed().as_secs_f64()); }
@@ -235,20 +236,17 @@ index e8546e1..dfb551a 100644
          launch!(self, "qsa_select", cfg((rows as u32, 1), 1024, 0), score, sel, mask, step, r0 as i32, nbs as i32, top as i32, sst as i32, mw as i32, win as i32);
          Ok(())
      }
-@@ -2989,6 +3033,16 @@ impl Backend for Gpu {
-         Ok(())
-     }
+@@ -3431,6 +3475,13 @@ impl Backend for Gpu {
+     // Quantizing streams independently requires whole 32-value blocks.
+     fn hc_norm_xq(&self, n: usize) -> bool { n % 32 == 0 }
  
-+    // bun-engine: as on HIP. The norm quantizes each stream row of n on its own, so n must be whole blocks of 32.
-+    fn hc_norm_xq(&self, n: usize) -> bool { self.hc_fuse && n % 32 == 0 }
-+
++    // bun-engine: STRATA_HC_FUSE, as on HIP: the `up` product and the mixing in one launch.
 +    fn hc_up_mix_q(&self, up: &GpuTensor, lo: u64, xn: u64, out: u64, n: usize, hc: usize, nt: usize, xq: u64) -> anyhow::Result<bool> {
 +        let smem = Self::xq_smem(up.ty, up.cols) + (4 * 32 * hc) as u32;
 +        if !self.hc_fuse || up.ty != GgmlType::Q8_0 || up.cols % 256 != 0 || up.rows != hc * n || n % 32 != 0 || xq == 0 || smem > 48 << 10 { return Ok(false); }
 +        launch!(self, "hc_up_mix_q8_0", cfg(((n / 32) as u32, nt as u32), 256, smem), up.ptr, lo, up.cols as i32, up.scale, xn, out, n as i32, hc as i32, xq, nt as i32);
 +        Ok(true)
 +    }
-+
      fn hc_mix_q(&self, xn: u64, g: u64, out: u64, n: usize, hc: usize, nt: usize, xq: u64) -> anyhow::Result<()> {
          if xq == 0 || n % 32 != 0 { return self.hc_mix(xn, g, out, n, hc, nt).and_then(|_| if xq != 0 { self.quant_xq(out, n, n, nt, xq) } else { Ok(()) }); }
          launch!(self, "hc_mix_q", cfg((n.div_ceil(256) as u32, nt as u32), 32, 0), xn, g, out, n as i32, hc as i32, xq, nt as i32);

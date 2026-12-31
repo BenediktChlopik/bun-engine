@@ -1,16 +1,16 @@
-bun-engine: STRATA_SWAP_DEFER=1: an expert that changes places is copied beside the next token instead of before it. STRATA_PLE_WILLNEED=1:
-a token's rows of the n-gram table are asked from the SSD all at once. After eiselems/RustingStrata, commit 9c9cfa1c by Marcus Eisele
-(points F7 and F8 there, on by default); the other points of that commit are kernel changes that 1.9.1 has in its own form or that could not
-be tested here. Never run on a GTX 16 or RTX 20. RustingStrata 1.9.1 is by Vasyl Trefilov (RustingStrata License 1.0: LICENSE-RustingStrata,
-next to this patch; the patch is under the same licence).
+bun-engine: STRATA_SWAP_DEFER=1: an expert that changes places is copied beside the next token instead of before it (not with upstream's indirect
+expert pools). STRATA_PLE_WILLNEED=1: a token's rows of the n-gram table are asked from the SSD all at once. After eiselems/RustingStrata, commit
+9c9cfa1c by Marcus Eisele (points F7 and F8 there, on by default); the other points of that commit are kernel changes that the engine has in its own
+form (for AMD cards) or that could not be tested here. Never run on a GTX 16 or RTX 20. RustingStrata 1.9.3 is by Vasyl Trefilov (RustingStrata
+License 1.0: LICENSE-RustingStrata, next to this patch; the patch is under the same licence).
 
 diff --git a/src/expert_cache.rs b/src/expert_cache.rs
-index 5929670f..5c2718e4 100644
+index d2c1b91..f32add3 100644
 --- a/src/expert_cache.rs
 +++ b/src/expert_cache.rs
-@@ -189,6 +189,13 @@ pub struct ExpertCache {
-     mapped: bool,
-     arena: bool,
+@@ -357,6 +357,13 @@ pub struct ExpertCache {
+     /// Every expert lies in host memory the device copies from in place (`experts_in_place`, `--arena` on Vulkan).
+     in_place: bool,
      lend: Option<Lend>,
 +    /// bun-engine, `STRATA_SWAP_DEFER=1` (after eiselems' fork, commit 9c9cfa1c): `adapt`'s swaps as (layer, expert, slot).
 +    /// The evicted expert's table entry is cleared at once; `pend` waits for `upload_swaps` (on the copy stream, after the
@@ -21,26 +21,53 @@ index 5929670f..5c2718e4 100644
 +    up: Vec<(usize, usize, usize)>,
  }
  
- /// Where routing profiles and calibration files live: `$XDG_CACHE_HOME`, `%LOCALAPPDATA%` on Windows, else
-@@ -371,7 +378,8 @@ impl ExpertCache {
-         }
-         let prompt = vec![0.0; counts.len()];
+ /// Whether every routed expert of the MoE layers in `layers` lies in host memory `gpu` copies from in place
+@@ -586,7 +593,7 @@ impl ExpertCache {
+         let mapped_ranges = std::mem::take(&mut mapped_guard.ranges);
+         drop(mapped_guard);
          let mut cache = ExpertCache { pools, specs: pool_specs, margin, full: (0, 0), layers: out, n_expert: n, evict: None, counts, long, prompt, steady, profile, recorded: false, swaps: 0, mapped,
--            arena: arena.is_some() && !mapped, lend: None };
-+            arena: arena.is_some() && !mapped, lend: None,
-+            defer: std::env::var_os("STRATA_SWAP_DEFER").is_some_and(|v| v == "1"), pend: Vec::new(), up: Vec::new() };
+-            mapped_ranges, arena: arena.is_some() && !mapped, addressing, poisoned: false, weight_htod_bytes: 0, metadata_htod_bytes, dtod_bytes: 0, last_resize: ResizeTelemetry::default(), in_place: false, lend: None };
++            mapped_ranges, arena: arena.is_some() && !mapped, addressing, poisoned: false, weight_htod_bytes: 0, metadata_htod_bytes, dtod_bytes: 0, last_resize: ResizeTelemetry::default(), in_place: false, lend: None, defer: std::env::var_os("STRATA_SWAP_DEFER").is_some_and(|v| v == "1"), pend: Vec::new(), up: Vec::new() };
          if mapped { return Ok(cache); }
          cache.fill(m, gpu, true)?;
          cache.full = (cache.slot_bytes_total(), cache.slots());
-@@ -416,6 +424,7 @@ impl ExpertCache {
-     /// caller clears them. Returns whether the slots changed.
+@@ -656,6 +663,8 @@ impl ExpertCache {
      pub fn resize(&mut self, m: &dyn ExpertSource, gpu: &dyn Backend, budget: usize) -> anyhow::Result<bool> {
+         self.ensure_available()?;
          if !self.can_resize_pools() { return Ok(false); }
 +        self.commit_swaps(m, gpu)?;
-         let total: usize = self.specs.iter().map(|(b, k)| b * k).sum();
-         let frac = (budget.min(self.full.0) as f64 / total.max(1) as f64).min(1.0);
-         let want: Vec<usize> = self.specs.iter().map(|&(_, k)| pool_slots(frac, k, 1)).collect();
-@@ -568,6 +577,7 @@ impl ExpertCache {
++        self.end_lend(m, gpu)?;
+         if self.indirect() {
+             return self.resize_indirect(m, gpu, budget, None);
+         }
+@@ -705,7 +714,8 @@ impl ExpertCache {
+ 
+     pub(crate) fn resize_accounted(&mut self, m: &dyn ExpertSource, gpu: &dyn Backend, budget: usize,
+                                    ledger: &mut DeviceLedger) -> anyhow::Result<bool> {
+-        self.end_lend(gpu)?;
++        self.commit_swaps(m, gpu)?;
++        self.end_lend(m, gpu)?;
+         self.ensure_available()?;
+         let result = if self.indirect() {
+             self.resize_indirect(m, gpu, budget, Some(ledger))
+@@ -788,7 +798,8 @@ impl ExpertCache {
+     /// along with whether storage changed. A pending request stays separate from committed
+     /// ledger categories until its allocation succeeds.
+     pub(crate) fn reclaim(&mut self, m: &dyn ExpertSource, gpu: &dyn Backend, target: crate::gpu_arena::ReclamationTarget, ledger: &mut DeviceLedger) -> anyhow::Result<(u64, bool)> {
+-        self.end_lend(gpu)?;
++        self.commit_swaps(m, gpu)?;
++        self.end_lend(m, gpu)?;
+         self.ensure_available()?;
+         match target {
+             crate::gpu_arena::ReclamationTarget::BytesWithFullResidency(bytes) => {
+@@ -890,11 +901,13 @@ impl ExpertCache {
+     }
+ 
+     pub(crate) fn fit_below(&mut self, m: &dyn ExpertSource, gpu: &dyn Backend, limit: u64) -> anyhow::Result<(u64, bool)> {
+-        self.end_lend(gpu)?;
++        self.commit_swaps(m, gpu)?;
++        self.end_lend(m, gpu)?;
+         anyhow::ensure!(!self.indirect(), "fit_below does not support indirect expert addressing");
          anyhow::ensure!(!gpu.beside_active(), "fit_below runs outside a block that splits the queues (beside, batch, a copy block), so its copies share one");
          anyhow::ensure!(self.arena, "fit_below moves the pools of one arena, not separately allocated ones");
          if self.pools.is_empty() { return Ok((limit, false)) }
@@ -48,15 +75,27 @@ index 5929670f..5c2718e4 100644
          let mut changed = false;
          let (mut out, mut back) = (0, 0);
          let (mut out_bytes, mut back_bytes) = (0u64, 0u64);
-@@ -798,6 +808,7 @@ impl ExpertCache {
-     /// stride still address every slot of a layer (decode graphs keep their addresses). The slots are filled here
-     /// and by every `take_back`; `lend_out` empties them before a chunked prefill. Returns the extra slots.
+@@ -1164,6 +1177,7 @@ impl ExpertCache {
+     /// still address every slot of a layer. The slots are filled here and by every `take_back`; `lend_out` empties them
+     /// before a chunked prefill. Returns the extra slots (0 with indirect pools: not lent there).
      pub fn attach_lend(&mut self, m: &dyn ExpertSource, gpu: &dyn Backend, slab: Buf) -> anyhow::Result<usize> {
 +        self.commit_swaps(m, gpu)?;
          let n = self.lend_slab(gpu, slab)?;
          self.take_back(m, gpu)?;
          Ok(n)
-@@ -839,7 +850,8 @@ impl ExpertCache {
+@@ -1210,9 +1224,9 @@ impl ExpertCache {
+     }
+ 
+     /// Before the pools move (`resize`, `reclaim`, `fit_below`): the lent slots are emptied and the loan ends.
+-    fn end_lend(&mut self, gpu: &dyn Backend) -> anyhow::Result<()> {
++    fn end_lend(&mut self, m: &dyn ExpertSource, gpu: &dyn Backend) -> anyhow::Result<()> {
+         if self.lend.is_none() { return Ok(()); }
+-        self.lend_out(gpu)?;
++        self.lend_out(m, gpu)?;
+         self.lend = None;
+         for p in &mut self.pools { p.lent = None; p.base = p.buf.addr(); }
+         crate::say!("expert slots: resized, the prefill slab is no longer lent");
+@@ -1221,7 +1235,8 @@ impl ExpertCache {
  
      /// Before a chunked prefill: the experts in the lent slots go back to the CPU and the slab, zeroed as at its
      /// allocation, belongs to the prefill. No-op when nothing is lent or it is out already.
@@ -65,8 +104,8 @@ index 5929670f..5c2718e4 100644
 +        self.commit_swaps(m, gpu)?;
          let Some(l) = self.lend.as_mut().filter(|l| !l.out) else { return Ok(()) };
          l.out = true;
-         let mut touched = Vec::new();
-@@ -861,6 +873,7 @@ impl ExpertCache {
+         let slab = l.buf.clone();
+@@ -1243,6 +1258,7 @@ impl ExpertCache {
      /// After a prefill: fill the lent slots again with each pool's hottest experts on the CPU (by `counts`, then the
      /// long-term counts). No-op when nothing is lent out.
      pub fn take_back(&mut self, m: &dyn ExpertSource, gpu: &dyn Backend) -> anyhow::Result<()> {
@@ -74,7 +113,7 @@ index 5929670f..5c2718e4 100644
          let Some(l) = self.lend.as_mut().filter(|l| l.out) else { return Ok(()) };
          l.out = false;
          let n = self.n_expert;
-@@ -1038,7 +1051,49 @@ impl ExpertCache {
+@@ -1466,8 +1482,50 @@ impl ExpertCache {
          self.swap(m, gpu, max_swaps)
      }
  
@@ -108,7 +147,7 @@ index 5929670f..5c2718e4 100644
 +        if !self.up.is_empty() {
 +            gpu.copy_join()?;
 +            for (il, e, slot) in std::mem::take(&mut self.up) {
-+                let idx = self.pools[self.layers[il].as_ref().unwrap().pool].idx(slot);
++                let idx = self.pools[self.layers[il].as_ref().unwrap().pool].table_index(slot);
 +                self.layers[il].as_mut().unwrap().table[e] = idx;
 +                touched.push(il);
 +            }
@@ -119,38 +158,37 @@ index 5929670f..5c2718e4 100644
 +        Ok(())
 +    }
 +
-     fn swap(&mut self, m: &dyn ExpertSource, gpu: &dyn Backend, max_swaps: usize) -> anyhow::Result<()> {
+     fn swap(&mut self, m: &dyn ExpertSource, gpu: &dyn Backend, max_swaps: usize) -> anyhow::Result<bool> {
+         anyhow::ensure!(!self.poisoned, "expert cache is poisoned after a failed device table sync");
 +        self.commit_swaps(m, gpu)?;
-         let n = self.n_expert;
-         for p in 0..self.pools.len() {
-             let mut hot: Vec<usize> = (0..self.counts.len())
-@@ -1053,8 +1108,13 @@ impl ExpertCache {
-                 let (oil, oe) = self.pools[p].owner[slot];
-                 self.layers[oil].as_mut().unwrap().table[oe] = -1;
-                 self.pools[p].owner[slot] = (h / n, h % n);
--                self.place(m, gpu, h / n, h % n, slot, false, Pages::Cold)?;
--                touched.extend([oil, h / n]);
-+                if self.defer {
-+                    self.pend.push((h / n, h % n, slot));
-+                    touched.push(oil);
-+                } else {
-+                    self.place(m, gpu, h / n, h % n, slot, false, Pages::Cold)?;
-+                    touched.extend([oil, h / n]);
+         let result = self.swap_inner(m, gpu, max_swaps);
+         if self.indirect() {
+             return result.map_err(|err| self.quarantine(gpu, err.context("swapping resident experts")));
+@@ -1504,6 +1562,13 @@ impl ExpertCache {
+                     touched.push(oil);
+                 }
+                 self.pools[p].owner[slot] = None;
++                // bun-engine, STRATA_SWAP_DEFER: the copy waits for the next forward (`upload_swaps`), the table entry for its commit.
++                if self.defer && !self.indirect() {
++                    self.pools[p].owner[slot] = Some((nil, ne));
++                    self.pend.push((nil, ne, slot));
++                    self.swaps += 1;
++                    continue;
 +                }
-                 self.swaps += 1;
-             }
-             touched.sort();
-@@ -1433,7 +1493,7 @@ pub(crate) mod tests {
-         let nl = m.cfg.n_layer;
+                 match self.place(m, gpu, nil, ne, slot, false, Pages::Cold) {
+                     Ok(()) => {
+                         self.pools[p].owner[slot] = Some((nil, ne));
+@@ -2202,7 +2267,7 @@ pub(crate) mod tests {
          ExpertCache { pools, specs: vec![], margin: 0, full: (0, 0), layers: ls, n_expert: n, evict: None,
              counts: vec![0.0; nl * n], long: vec![0.0; nl * n], prompt: vec![0.0; nl * n], steady: 1.0, profile: None,
--            recorded: false, swaps: 0, mapped: false, arena: true, lend: None }
-+            recorded: false, swaps: 0, mapped: false, arena: true, lend: None, defer: false, pend: vec![], up: vec![] }
+             recorded: false, swaps: 0, mapped: false, mapped_ranges: vec![], arena: true, addressing: ExpertAddressing::Contiguous, poisoned: false,
+-            weight_htod_bytes: 0, metadata_htod_bytes: 0, dtod_bytes: 0, last_resize: ResizeTelemetry::default(), in_place: false, lend: None }
++            weight_htod_bytes: 0, metadata_htod_bytes: 0, dtod_bytes: 0, last_resize: ResizeTelemetry::default(), in_place: false, lend: None, defer: false, pend: vec![], up: vec![] }
      }
  
-     /// A decode step while the buffer was grown swapped a parked expert in for a resident one, its pool had one host
-@@ -1511,7 +1571,7 @@ pub(crate) mod tests {
-                         assert!(if pos < p.cap() { home } else { lent });
+     /// What the device holds against the model: every slot has the bytes of the expert its owner names, every table points at
+@@ -2355,7 +2420,7 @@ pub(crate) mod tests {
+                         assert!(if pos < p.slot_cap() { home } else { lent });
                      }
                  }
 -                c.lend_out(&gpu).unwrap();
@@ -158,7 +196,7 @@ index 5929670f..5c2718e4 100644
                  assert_eq!(resident(&c), 7);
                  for il in 0..3 { for e in 0..8 { assert_eq!(c.resident(il, e), before[il][e] >= 0); } }
                  c.take_back(&m, &gpu).unwrap();
-@@ -1520,6 +1580,36 @@ pub(crate) mod tests {
+@@ -2364,6 +2429,36 @@ pub(crate) mod tests {
          let _ = std::fs::remove_file(&path);
      }
  
@@ -195,30 +233,30 @@ index 5929670f..5c2718e4 100644
      #[test]
      fn pool_slots_keep_the_floor_and_the_ceiling() {
          assert_eq!(pool_slots(0.0, 256, 1), 1);
-@@ -1542,7 +1632,7 @@ pub(crate) mod tests {
-             host: None,
+@@ -2387,7 +2482,7 @@ pub(crate) mod tests {
          })).collect();
          let mut c = ExpertCache { pools: vec![pool], specs: vec![(128, layers * n)], margin: 0, full: (layers * n * 128, layers * n), layers: ls, n_expert: n, evict: None, counts: vec![0.0; layers * n],
--            long: vec![0.0; layers * n], prompt: vec![0.0; layers * n], steady: 1.0, profile, recorded: false, swaps: 0, mapped: false, arena: false, lend: None };
-+            long: vec![0.0; layers * n], prompt: vec![0.0; layers * n], steady: 1.0, profile, recorded: false, swaps: 0, mapped: false, arena: false, lend: None, defer: false, pend: vec![], up: vec![] };
+             long: vec![0.0; layers * n], prompt: vec![0.0; layers * n], steady: 1.0, profile, recorded: false, swaps: 0, mapped: false, mapped_ranges: vec![], arena: false,
+-            addressing: ExpertAddressing::Contiguous, poisoned: false, weight_htod_bytes: 0, metadata_htod_bytes: 0, dtod_bytes: 0, last_resize: ResizeTelemetry::default(), in_place: false, lend: None };
++            addressing: ExpertAddressing::Contiguous, poisoned: false, weight_htod_bytes: 0, metadata_htod_bytes: 0, dtod_bytes: 0, last_resize: ResizeTelemetry::default(), in_place: false, lend: None, defer: false, pend: vec![], up: vec![] };
          for il in 0..layers {
              for e in 0..resident {
-                 c.pools[0].owner.push((il, e));
-@@ -1576,7 +1666,7 @@ pub(crate) mod tests {
+                 c.pools[0].owner.push(Some((il, e)));
+@@ -2421,7 +2516,7 @@ pub(crate) mod tests {
          })).collect();
          let mut c = ExpertCache {
              pools: vec![], specs: vec![], margin: 0, full: (0, 0), layers, n_expert: 4, counts: vec![0.0; 8], long: vec![0.0; 8],
--            prompt: vec![0.0; 8], steady: 1.0, profile: None, recorded: false, swaps: 0, mapped: true, evict: None, arena: false, lend: None,
-+            prompt: vec![0.0; 8], steady: 1.0, profile: None, recorded: false, swaps: 0, mapped: true, evict: None, arena: false, lend: None, defer: false, pend: vec![], up: vec![],
+-            prompt: vec![0.0; 8], steady: 1.0, profile: None, recorded: false, swaps: 0, mapped: true, mapped_ranges: vec![], evict: None, arena: false, lend: None,
++            prompt: vec![0.0; 8], steady: 1.0, profile: None, recorded: false, swaps: 0, mapped: true, mapped_ranges: vec![], evict: None, arena: false, lend: None, defer: false, pend: vec![], up: vec![],
+             addressing: ExpertAddressing::Contiguous, poisoned: false, weight_htod_bytes: 0, metadata_htod_bytes: 0, dtod_bytes: 0, last_resize: ResizeTelemetry::default(), in_place: false,
          };
          assert!(c.mapped());
-         assert!(c.fully_resident());
 diff --git a/src/gpu_model.rs b/src/gpu_model.rs
-index e58985f2..0a05a983 100644
+index e570f58..a770434 100644
 --- a/src/gpu_model.rs
 +++ b/src/gpu_model.rs
-@@ -3611,6 +3611,8 @@ impl<'a> GpuModel<'a> {
-         let t0 = std::time::Instant::now();
+@@ -4328,6 +4328,8 @@ impl<'a> GpuModel<'a> {
+         if self.kvrt.is_some() { self.kv_stream_ubatch(self.pos, nt)?; }
          self.blocks_ready(nt)?;
          self.run(nt)?;
 +        // bun-engine: the expert copies of the last `adapt`, beside this forward (STRATA_SWAP_DEFER).
@@ -226,7 +264,7 @@ index e58985f2..0a05a983 100644
          if self.next.is_none() { return Ok(()); }
          self.gpu.sync()?;
          let t1 = std::time::Instant::now();
-@@ -6823,6 +6825,7 @@ impl<'a> GpuModel<'a> {
+@@ -8038,6 +8040,7 @@ impl<'a> GpuModel<'a> {
      /// `count`.
      fn after_experts(&mut self, nt: usize, count: usize) -> anyhow::Result<()> {
          if self.own.on.get() { return Ok(()); }
@@ -235,10 +273,10 @@ index e58985f2..0a05a983 100644
          let fast = self.expert_fast_path();
          let k = self.m.cfg.n_expert_used;
 diff --git a/src/gpu_model/prefill.rs b/src/gpu_model/prefill.rs
-index 776ff890..f8caf57a 100644
+index 746d2bc..96f85dc 100644
 --- a/src/gpu_model/prefill.rs
 +++ b/src/gpu_model/prefill.rs
-@@ -585,7 +585,7 @@ impl GpuModel<'_> {
+@@ -632,7 +632,7 @@ impl GpuModel<'_> {
                  // into them during decode) and right after they are uploaded again.
                  let check = std::env::var_os("STRATA_LEND_CHECK").is_some_and(|v| v != "0");
                  if out && check { let (n, bad) = cache.check_lent(q.m, &*q.gpu)?; crate::say!("lend check before prefill: {bad} of {n} lent experts differ from the file"); }
@@ -248,10 +286,10 @@ index 776ff890..f8caf57a 100644
              }
              p = q.next.as_deref_mut();
 diff --git a/src/model.rs b/src/model.rs
-index 727546d4..aa04043e 100644
+index ebbb0a8..8623b13 100644
 --- a/src/model.rs
 +++ b/src/model.rs
-@@ -1080,6 +1080,10 @@ impl<'a> Model<'a> {
+@@ -1272,6 +1272,10 @@ impl<'a> Model<'a> {
      /// Hash in sequence order, then read independent n-gram rows concurrently. Even a short
      /// verification block can touch dozens of unrelated pages in the mapped table.
      pub(crate) fn ple_batch(&self, prev: &mut [i64; 2], tokens: &[u32]) -> Vec<f32> {
@@ -261,4 +299,4 @@ index 727546d4..aa04043e 100644
 +        if *AHEAD && tokens.len() <= 4 { for (p, n) in self.ple_pages(*prev, tokens) { crate::weights::will_need(p, n); } }
          use rayon::prelude::*;
          if let [t] = tokens { return self.ple_embed(prev, *t); }
-         let rows: Vec<u64> = tokens.iter().flat_map(|&t| self.ple_rows(prev, t)).collect();
+         let mut rows = Vec::with_capacity(tokens.len() * self.ple.as_ref().map_or(0, |p| p.vocab.len()));

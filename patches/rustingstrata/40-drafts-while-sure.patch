@@ -1,6 +1,6 @@
 bun-engine: STRATA_DRAFT_MIN_P=P (0 to 1), Strata's `--spec-min-p`: the first draft of a step always, another one only while the draft head
 gave the one before at least the probability P. So `--mtp 3` checks three drafts where the text is easy and one where it is not.
-1.9.1 decides by recent hits instead: with a part of the experts on the CPU all drafts only after 11 steps of 12 with a hit, else one. With P
+Without it the engine decides by recent hits: with a part of the experts on the CPU all drafts only after 11 steps of 12 with a hit, else one. With P
 set that rule is off; the pause after many misses stays. SpecFit and DraftBridge (patches 01, 08) have rules of their own and come first.
 Why: Strata's authors measured this model as Unsloth GGUF on an RTX 3060 12 GB with P = 0.5: 61 tok/s without drafts, 71 with 3 (small draft
 layer) and 86 with 3 (BF16 draft layer), 69 with 4 (terminal/strata_control/qwen4_fit.py, "MTP_SPEC_DEFAULT", at 464a7bd). It is their engine
@@ -8,15 +8,15 @@ and their draft layer: what it gives here is not measured.
 The probability of a draft (`specfit::top_share`, also used by SpecFit and DraftBridge) no longer takes the exponential of scores that cannot
 count. It can differ in the fifth decimal place.
 Every draft is checked by the model as before, so what is written keeps its distribution. Off unless asked; `rusting run --draft-min-p` sets it.
-The idea is Strata's (MIT, LICENSE-Strata in patches/strata), the code ours, for RustingStrata 1.9.1 by Vasyl Trefilov (RustingStrata License
-1.0: LICENSE-RustingStrata, next to this patch; the patch is under the same licence). Compiled with
-patches 01 to 39, unit tests of the rule pass (cargo test --lib specfit); never run on a card.
+The idea is Strata's (MIT, LICENSE-Strata in patches/strata), the code ours, for RustingStrata 1.9.3 by Vasyl Trefilov (RustingStrata License
+1.0: LICENSE-RustingStrata, next to this patch; the patch is under the same licence). With 1.9.1: compiled with patches 01 to 39, unit tests of the
+rule passed (cargo test --lib specfit); never run on a card.
 
 diff --git a/src/gpu_model.rs b/src/gpu_model.rs
-index 0b5f2aa..5e5ee46 100644
+index 806dcd6..ef52cf2 100644
 --- a/src/gpu_model.rs
 +++ b/src/gpu_model.rs
-@@ -6558,14 +6558,16 @@ impl<'a> GpuModel<'a> {
+@@ -7578,14 +7578,16 @@ impl<'a> GpuModel<'a> {
              return Ok((vec![t], next, 0));
          }
          let is_eagle = h.eagle.is_some();
@@ -37,7 +37,7 @@ index 0b5f2aa..5e5ee46 100644
          // the longest chain that can be rolled back and still fits the window
          let most = (if self.has_delta() { self.nsnap } else { self.tmax() - 1 }).min(self.tmax() - 1).min(self.ctx.saturating_sub(self.pos + 1));
          let mut toks = vec![t];
-@@ -6586,6 +6588,7 @@ impl<'a> GpuModel<'a> {
+@@ -7606,6 +7608,7 @@ impl<'a> GpuModel<'a> {
                  if bridge || specfit { p.push(self.draft_share()?); }
                  toks.push(d);
                  if specfit && !bridge && i + 1 < k_eff && !self.tail().mtp.as_ref().unwrap().costs.deeper(&p) { break; }

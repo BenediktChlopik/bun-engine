@@ -1,6 +1,6 @@
 // A libcuda.so.1 without a card: device memory is host memory (counted against a limit), streams run at once, kernels come
 // from cc.sh. For functional tests of bun-engine's engine patches. Settings: FK_NAME (the card, or several: "A;B"), FK_CC (75),
-// FK_MEM (MB, of each card or "A;B"), FK_USED (MB that others use, the same way), FK_LOG=1 (allocations, time per kernel), FK_DRY=1 (compute and copy nothing: only the memory plan).
+// FK_MEM (MB, of each card or "A;B"), FK_USED (MB that others use, the same way), FK_LOG=1 (allocations, time per kernel), FK_SEEN=1 (name every kernel at its first launch), FK_DRY=1 (compute and copy nothing: only the memory plan).
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -185,6 +185,7 @@ API cuLaunchKernel(void* f, unsigned gx, unsigned gy, unsigned gz, unsigned bx, 
     std::vector<std::vector<char>> a(k->n);
     for (int i = 0; i < k->n; i++) a[i].assign((char*)params[i], (char*)params[i] + k->sizes[i]);
     if (smem > (64u << 10)) { fprintf(stderr, "fakecuda: %s asks for %u bytes of shared memory\n", k->name, smem); return INVALID; }
+    if (getenv("FK_SEEN")) { static std::map<std::string, int> seen; std::lock_guard<std::recursive_mutex> l(mu); if (!seen[k->name]++) fprintf(stderr, "fakecuda: first %s\n", k->name); }
     if (!gx || !gy || !gz || !bx) { fprintf(stderr, "fakecuda: %s launched with grid %ux%ux%u, block %u\n", k->name, gx, gy, gz, bx); return INVALID; }
     for (int i = 0; i < k->n; i++) if (k->sizes[i] == 8) { ptr v; memcpy(&v, params[i], 8); std::lock_guard<std::recursive_mutex> l(mu); if (!own(s, v, k->name)) return INVALID; }
     return go(s, [=]() mutable {

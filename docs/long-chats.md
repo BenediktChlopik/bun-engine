@@ -4,7 +4,7 @@
 
 Qwen4 is made to see its earlier thinking again: `preserve_thinking` is on in its template. The thinking then belongs to every later prompt of the chat, and a good server does not read it anew each time. What the next turn reads of the last reply:
 
-| Your program | RustingStrata 1.9.1 | with our [patch 34](../RUSTING_PATCHES.md) |
+| Your program | RustingStrata 1.9.3 | with our [patch 34](../RUSTING_PATCHES.md) |
 |---|---|---|
 | sends the thinking back (`reasoning_content`) | nothing, if every token comes out as the model wrote it, else the whole reply | nothing |
 | speaks the Messages API, as Claude Code does, and the reply was a tool call with several arguments (an edit, a new file) | **the whole reply:** thinking, text and the new file, because the arguments come back sorted by name and not as the model wrote them | **nothing** |
@@ -56,7 +56,7 @@ bin/bun-engine start door            # then point your program at http://127.0.0
 
 ## Chats on the SSD
 
-After a restart, after another model in the pool, or when the RAM had no room for a chat, RustingStrata 1.9.1 reads the whole chat again. With our [patch 37](../RUSTING_PATCHES.md) it loads what it has read before from the SSD, and reads only what is new:
+After a restart, after another model in the pool, or when the RAM had no room for a chat, RustingStrata 1.9.3 reads the whole chat again. With our [patch 37](../RUSTING_PATCHES.md) it loads what it has read before from the SSD, and reads only what is new:
 
 ```bash
 bin/bun-engine rusting build                 # once, after the update
@@ -158,7 +158,7 @@ Yes, both halves, and the tricks come from there. No code was taken.
 
 ## Replies that go in circles
 
-A model in 3 bits sometimes does not stop: it writes the same lines until the token limit, or a coding agent reads the same file again and again. RustingStrata 1.9.1 has penalties and a thinking budget, but does not notice
+A model in 3 bits sometimes does not stop: it writes the same lines until the token limit, or a coding agent reads the same file again and again. RustingStrata 1.9.3 has penalties and a thinking budget, but does not notice
 a loop. Our [patch 43](../RUSTING_PATCHES.md) does. The rules come from papers ([report, in German](<../reports/Anti Loop Papers für Inference Engines.md>)); **it is compiled and tested without a model (its rules, and the loop that writes a reply with a scripted model), but it never ran on a card, and no paper measured Qwen4 in IQ3_XXS.**
 
 | What goes in circles | How it is noticed | With `--loop-guard act` |
@@ -274,9 +274,9 @@ Several with commas: `--loop-guard act,end`. What counts as a circle: `--loop-gu
 
 ## A program hangs up
 
-You close the chat window, or a coding agent gives up after some minutes and asks again. RustingStrata 1.9.1 keeps the lost request in the queue until its turn, and a prompt that is being read is read to its end for nobody. With our [patch 39](../RUSTING_PATCHES.md):
+You close the chat window, or a coding agent gives up after some minutes and asks again. RustingStrata 1.9.3 keeps the lost request in the queue until its turn, and a prompt that is being read is read to its end for nobody. With our [patch 39](../RUSTING_PATCHES.md):
 
-| The lost request | 1.9.1 | now |
+| The lost request | 1.9.3 | now |
 |---|---|---|
 | waits in the queue | stays until its turn | is out within half a second |
 | its prompt is being read, 30,000 tokens on a GTX 1660 | the next chat waits up to 3 minutes | at most one piece: 2,048 tokens, 6 to 13 seconds |

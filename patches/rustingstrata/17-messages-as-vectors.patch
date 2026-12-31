@@ -5,11 +5,11 @@ back; they enter in place of the token embeddings, at the positions of text. Che
 embedding table), size, finite numbers. Such a reply is written without drafts, and a prompt with vectors sets the drafters aside, as an
 image does. Not with --parallel, together with images, or in the Messages API. Off unless a request asks.
 Sending the expected embedding instead of a token is CIPHER's idea (arXiv:2310.06272); predicting the embedding instead of the word is
-JEPA's. Ours, for RustingStrata 1.9.1 by Vasyl Trefilov (RustingStrata License 1.0: LICENSE-RustingStrata, next to this patch; the patch is
-under the same licence). src/latent.rs is tested by itself; the engine with it was compiled, never run.
+JEPA's. Ours, for RustingStrata 1.9.3 by Vasyl Trefilov (RustingStrata License 1.0: LICENSE-RustingStrata, next to this patch; the patch is
+under the same licence). With 1.9.1: src/latent.rs was tested by itself; the engine with it was compiled, never run.
 
 diff --git a/src/chat.rs b/src/chat.rs
-index 4aeb53fd..7cb60f29 100644
+index a33579f..a0e925a 100644
 --- a/src/chat.rs
 +++ b/src/chat.rs
 @@ -189,6 +189,11 @@ impl Msg {
@@ -34,10 +34,10 @@ index 4aeb53fd..7cb60f29 100644
          }
          let calls = match m.get("tool_calls") {
 diff --git a/src/gpu_model.rs b/src/gpu_model.rs
-index 7cdd4f21..c7d75df3 100644
+index e8b8959..2e30756 100644
 --- a/src/gpu_model.rs
 +++ b/src/gpu_model.rs
-@@ -5083,6 +5083,8 @@ impl<'a> GpuModel<'a> {
+@@ -6101,6 +6101,8 @@ impl<'a> GpuModel<'a> {
      }
  
      /// Last hidden state (before output_norm; the stack with hyper-connections) of the last `step`.
@@ -47,10 +47,10 @@ index 7cdd4f21..c7d75df3 100644
  
      /// MTP draft: logits for the token after `token`, from hidden state `row` of the last `step` or `verify` (the
 diff --git a/src/gpu_model/prefill.rs b/src/gpu_model/prefill.rs
-index 9365cd81..ac7a6e92 100644
+index 9ce2841..c322519 100644
 --- a/src/gpu_model/prefill.rs
 +++ b/src/gpu_model/prefill.rs
-@@ -533,11 +533,13 @@ impl GpuModel<'_> {
+@@ -580,11 +580,13 @@ impl GpuModel<'_> {
      pub(super) fn prefill_image_rows(&mut self, embs: &[Vec<f32>], pos: &[[i32; 4]], ids: &[u32]) -> anyhow::Result<usize> {
          let c = &self.m.cfg;
          let Some(chunk) = self.pf.as_ref().map(|p| p.chunk) else { return Ok(0) };
@@ -65,7 +65,7 @@ index 9365cd81..ac7a6e92 100644
          let segs = crate::backend::mrope_segments(&pos[..n]);
          let first = segs.iter().flat_map(|&(a, ..)| pos[a].map(|p| [p, 0]).concat()).collect();
          anyhow::ensure!(self.pos + n <= self.ctx, "context full ({} tokens; raise --ctx)", self.ctx);
-@@ -548,7 +550,7 @@ impl GpuModel<'_> {
+@@ -595,7 +597,7 @@ impl GpuModel<'_> {
          } else {
              vec![]
          };
@@ -76,7 +76,7 @@ index 9365cd81..ac7a6e92 100644
          r?;
 diff --git a/src/latent.rs b/src/latent.rs
 new file mode 100644
-index 00000000..c19eae2e
+index 0000000..c19eae2
 --- /dev/null
 +++ b/src/latent.rs
 @@ -0,0 +1,254 @@
@@ -335,10 +335,10 @@ index 00000000..c19eae2e
 +    }
 +}
 diff --git a/src/lib.rs b/src/lib.rs
-index 25bd8a80..0a104a4c 100644
+index 6dc0190..dd9090c 100644
 --- a/src/lib.rs
 +++ b/src/lib.rs
-@@ -51,6 +51,7 @@ pub mod inkling2;
+@@ -54,6 +54,7 @@ pub mod inkling2;
  pub mod ngram;
  pub mod specfit;
  pub mod draftbridge;
@@ -347,10 +347,10 @@ index 25bd8a80..0a104a4c 100644
  pub mod muse_glimmer;
  pub mod kv_turbo;
 diff --git a/src/main.rs b/src/main.rs
-index 5b7f83d0..0354586d 100644
+index ba168b6..32af7a4 100644
 --- a/src/main.rs
 +++ b/src/main.rs
-@@ -651,6 +651,10 @@ impl Runner<'_> {
+@@ -759,6 +759,10 @@ impl Runner<'_> {
              _ => f(),
          }
      }
@@ -360,8 +360,8 @@ index 5b7f83d0..0354586d 100644
 +    }
      /// Forget the sequence so far.
      fn reset(&mut self) -> anyhow::Result<()> {
-         match self { Runner::Spark(m) => { m.reset(); Ok(()) } Runner::Cpu(m, st) => { *st = State::new(&m.cfg); Ok(()) } Runner::Gpu(g) => g.reset(), Runner::Slot(_) | Runner::Own(_) => Ok(()) }
-@@ -5859,7 +5863,8 @@ fn decode(r: &mut Runner, tok: &Tokenizer, mtp: bool, smp: &mut Sampler, mut log
+         match self { Runner::Spark(m) => { m.reset(); Ok(()) } Runner::Cpu(m, st) => { st.reset(&m.cfg); Ok(()) } Runner::Gpu(g) => g.reset(), Runner::Slot(_) | Runner::Own(_) => Ok(()) }
+@@ -6254,7 +6258,8 @@ fn decode(r: &mut Runner, tok: &Tokenizer, mtp: bool, smp: &mut Sampler, mut log
      let track_think = budget > 0 || smp.think_temp.is_some() || smp.answer_temp.is_some();
      smp.temp = smp.phase_temp(in_think, base_temp);
      // With a logit_bias or grammar every token is picked from the logits here: no speculation, no argmax on the GPU.
@@ -371,9 +371,9 @@ index 5b7f83d0..0354586d 100644
      // A token's text out (once it ends on a whole character), tracking the think block for the budget; true: stop.
      macro_rules! out_text { () => {{
          let s = tok.decode(&out[start..])?;
-@@ -5882,7 +5887,14 @@ fn decode(r: &mut Runner, tok: &Tokenizer, mtp: bool, smp: &mut Sampler, mut log
-         stop
+@@ -6278,7 +6283,14 @@ fn decode(r: &mut Runner, tok: &Tokenizer, mtp: bool, smp: &mut Sampler, mut log
      }} }
+     memory::mark_decode_started();
      'outer: while out.len() < n {
 -        let next = match ahead.take() { Some(t) => t, None => smp.pick(&logits)? as u32 };
 +        let next = match ahead.take() {
@@ -387,7 +387,7 @@ index 5b7f83d0..0354586d 100644
          if eos.contains(&next) { stopped = true; break; }
          let mut feed = false;
          // The first token goes out before the forward that feeds it (time to first token); each step below returns
-@@ -7648,6 +7660,11 @@ fn handle(mut w: TcpStream, q: anyhow::Result<serve::Request>, l: Option<&mut Lo
+@@ -8075,6 +8087,11 @@ fn handle(mut w: TcpStream, q: anyhow::Result<serve::Request>, l: Option<&mut Lo
                  }
                  _ => {}
              }
@@ -399,7 +399,7 @@ index 5b7f83d0..0354586d 100644
              let key_name = if who.name.is_empty() { "open" } else { who.name.as_str() };
              // The `done:` line of a chat request, and its line in the usage log.
              let log = |last: &serve::Last, experts: &str, drafts: &str| {
-@@ -7720,6 +7737,23 @@ fn handle(mut w: TcpStream, q: anyhow::Result<serve::Request>, l: Option<&mut Lo
+@@ -8149,6 +8166,23 @@ fn handle(mut w: TcpStream, q: anyhow::Result<serve::Request>, l: Option<&mut Lo
                      hist_ids = h?;
                      return Ok((None, None, ids?));
                  }
@@ -423,7 +423,7 @@ index 5b7f83d0..0354586d 100644
                  let mmproj = e.mmproj_for(&l.target.path);
                  let mmproj = mmproj.as_deref().context("image input needs --mmproj")?;
                  let media = media_grids(mmproj, &images, true)?;
-@@ -7800,6 +7834,10 @@ fn handle(mut w: TcpStream, q: anyhow::Result<serve::Request>, l: Option<&mut Lo
+@@ -8229,6 +8263,10 @@ fn handle(mut w: TcpStream, q: anyhow::Result<serve::Request>, l: Option<&mut Lo
                      Some(0)
                  }
              };
@@ -434,7 +434,7 @@ index 5b7f83d0..0354586d 100644
              if think_open && let (Some(c), Some(close)) = (smp.limit.as_mut(), tok.token_id("</think>")) { c.after_think(close); }
              let mut think = Think::new(think_open);
              let mut blocks = AnthStream::new(think_open);  // a Messages API stream's content blocks
-@@ -7945,6 +7983,11 @@ fn handle(mut w: TcpStream, q: anyhow::Result<serve::Request>, l: Option<&mut Lo
+@@ -8374,6 +8412,11 @@ fn handle(mut w: TcpStream, q: anyhow::Result<serve::Request>, l: Option<&mut Lo
                      return Err(err);
                  }
              };
@@ -446,7 +446,7 @@ index 5b7f83d0..0354586d 100644
              // Fall back to completed tool calls when the reply was cut off in a later call. A malformed first call
              // goes out as plain text. An incomplete reply can still finish with "length".
              let (whole, calls) = if tools && let Some(at) = call_start(&hold.text) {
-@@ -8030,12 +8073,14 @@ fn handle(mut w: TcpStream, q: anyhow::Result<serve::Request>, l: Option<&mut Lo
+@@ -8459,12 +8502,14 @@ fn handle(mut w: TcpStream, q: anyhow::Result<serve::Request>, l: Option<&mut Lo
                  let mut last = chunk(json!({}), Some(finish));
                  last["usage"] = usage;
                  last["timings"] = timings;
@@ -463,10 +463,10 @@ index 5b7f83d0..0354586d 100644
                      "choices": [{"index": 0, "message": message, "finish_reason": finish}], "usage": usage, "timings": timings}))
              }
 diff --git a/src/ops.rs b/src/ops.rs
-index 19dd1c43..59328417 100644
+index 6b1405d..d4ffef1 100644
 --- a/src/ops.rs
 +++ b/src/ops.rs
-@@ -338,6 +338,8 @@ pub struct Sampler {
+@@ -351,6 +351,8 @@ pub struct Sampler {
      pub in_tool: bool,
      /// The request's `logit_bias` and grammar, applied after the penalties.
      pub limit: Option<crate::grammar::Constraint>,
@@ -475,7 +475,7 @@ index 19dd1c43..59328417 100644
      /// Temperature while inside `<think>` and after `</think>`; `None` keeps `temp` for that phase.
      #[doc(hidden)]
      pub think_temp: Option<f32>,
-@@ -372,7 +374,7 @@ impl Sampler {
+@@ -385,7 +387,7 @@ impl Sampler {
      pub fn greedy() -> Self {
          Sampler { temp: 0.0, top_k: 0, top_p: 1.0, min_p: 0.0, rng: 1, presence: 0.0, frequency: 0.0, repeat: 1.0, last_n: 64,
              dry_mult: 0.0, dry_base: 1.75, dry_allowed: 2, dry_breakers: Default::default(), tool_tags: None,
@@ -485,10 +485,10 @@ index 19dd1c43..59328417 100644
  
      /// True when any sampling penalty is active, so raw unpenalized GPU argmax is NOT equivalent to `pick`.
 diff --git a/src/serve.rs b/src/serve.rs
-index 3ed64d49..52e08934 100644
+index e636572..5743adc 100644
 --- a/src/serve.rs
 +++ b/src/serve.rs
-@@ -913,6 +913,8 @@ pub struct ChatRequest {
+@@ -928,6 +928,8 @@ pub struct ChatRequest {
      /// `logit_bias`, and a GBNF `grammar` the reply must follow (see `crate::grammar`).
      pub logit_bias: Vec<(crate::grammar::BiasKey, f32)>,
      pub grammar: Option<std::sync::Arc<crate::grammar::Grammar>>,
@@ -497,7 +497,7 @@ index 3ed64d49..52e08934 100644
      /// Per-request control vector toggle (`cvec` or `chat_template_kwargs.cvec`).
      #[cfg(feature = "cvec")]
      pub cvec: Option<bool>,
-@@ -1005,6 +1007,11 @@ pub fn chat_request(body: &[u8]) -> anyhow::Result<ChatRequest> {
+@@ -1020,6 +1022,11 @@ pub fn chat_request(body: &[u8]) -> anyhow::Result<ChatRequest> {
              x => Some(x.as_u64().context("chat_template_kwargs.thinking_budget must be an integer >= 0")? as usize),
          },
      };
@@ -509,7 +509,7 @@ index 3ed64d49..52e08934 100644
      #[cfg(feature = "cvec")]
      let cvec = v["cvec"].as_bool()
          .or_else(|| v["chat_template_kwargs"]["cvec"].as_bool());
-@@ -1024,7 +1031,7 @@ pub fn chat_request(body: &[u8]) -> anyhow::Result<ChatRequest> {
+@@ -1039,7 +1046,7 @@ pub fn chat_request(body: &[u8]) -> anyhow::Result<ChatRequest> {
          dry_multiplier: num("dry_multiplier", |f| (0.0..=5.0).contains(&f), "a number in [0, 5]")?,
          dry_base: num("dry_base", |f| f > 1.0 && f <= 4.0, "a number in (1, 4]")?,
          dry_allowed_length: int("dry_allowed_length", 1)?.map(|n| n as usize), seed: int("seed", 0)?, stop,

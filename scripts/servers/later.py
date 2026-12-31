@@ -11,7 +11,7 @@ usage: bin/bun-engine later "TASK" [--file F]... [--tokens N]    put a task on t
               it, or behind the cluster. Ends when the list is done; --stay: waits for new ones. Ctrl-C stops, the list stays
 
 A real request ends the running tasks at once: the door hangs up on them, and RustingStrata stops behind the token or the piece of the prompt it is at. What
-was written until then is kept ("later show N"), but the task begins from the start the next time: the engine cannot go on with a half answer of a chat.
+was written until then is kept ("later show N"), but the task begins from the start the next time: `later` does not go on with a half answer.
 The model only writes text here. No command is run, no file of yours is changed, and it gets no tools. An answer can be wrong, as always.
 A task that ended although nobody asked runs alone the next time, so that one that ends the engine does not take others with it.
 The list is in runs/later/, one file for each task, readable for you only. A task with --file holds a copy of that text.

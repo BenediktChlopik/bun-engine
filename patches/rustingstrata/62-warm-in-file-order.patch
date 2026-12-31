@@ -7,9 +7,10 @@ most used still come first, and the drive reads on. Also after other programs to
 measured: a unit test checks the order. Ours.
 
 diff --git a/src/gpu_model/idle.rs b/src/gpu_model/idle.rs
+index cbac5c3..60409b2 100644
 --- a/src/gpu_model/idle.rs
 +++ b/src/gpu_model/idle.rs
-@@ -27,6 +27,14 @@
+@@ -27,6 +27,14 @@ fn fitting(list: Vec<(usize, usize)>, room: u64) -> Vec<(usize, usize)> {
      list.into_iter().take_while(|r| { sum += r.1 as u64; sum <= room }).collect()
  }
  
@@ -24,7 +25,7 @@ diff --git a/src/gpu_model/idle.rs b/src/gpu_model/idle.rs
  /// One of each layer in turn, each layer's in its order.
  fn in_turn<T: Copy>(layers: &[Vec<T>]) -> Vec<T> {
      (0..layers.iter().map(Vec::len).max().unwrap_or(0)).flat_map(|k| layers.iter().filter_map(move |l| l.get(k).copied())).collect()
-@@ -66,7 +74,7 @@
+@@ -66,7 +74,7 @@ impl Idle {
          if self.warm.as_ref().is_some_and(|w| w.thread.is_finished()) && self.warm.take().unwrap().thread.join().unwrap_or(false) { self.done = Some(Instant::now()); }
          let Some(margin) = self.margin else { return };
          if self.warm.is_some() || since < QUIET || self.done.is_some_and(|t| t.elapsed() < AGAIN) || crate::weights::fits_ram() { return; }
@@ -33,7 +34,7 @@ diff --git a/src/gpu_model/idle.rs b/src/gpu_model/idle.rs
          self.done = Some(Instant::now());
          if list.is_empty() { return; }
          let (stop, mapping) = (Arc::new(AtomicBool::new(false)), g.m.w.g.mapping());
-@@ -140,6 +148,8 @@
+@@ -140,6 +148,8 @@ mod tests {
          assert_eq!(in_turn(&[vec![1, 2, 3], vec![], vec![4]]), [1, 4, 2, 3]);
          assert_eq!(fitting(vec![(0, 10), (10, 10), (20, 1)], 20), [(0, 10), (10, 10)]);
          assert!(fitting(vec![(0, 10)], 9).is_empty());

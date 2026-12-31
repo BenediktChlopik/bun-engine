@@ -1,8 +1,8 @@
 diff --git a/src/gpu_model.rs b/src/gpu_model.rs
-index 5b03a96..649e2d3 100644
+index 4faa777..08f0844 100644
 --- a/src/gpu_model.rs
 +++ b/src/gpu_model.rs
-@@ -417,7 +417,16 @@ fn next_out(states: &[(usize, usize)], over: usize, short: usize) -> usize {
+@@ -427,7 +427,16 @@ fn next_out(states: &[(usize, usize)], over: usize, short: usize) -> usize {
  /// and copied, not taken, when a prompt starts from it, so several system prompts stay reusable across conversations.
  #[derive(Clone)]
  /// `sq`: rows given back and the positions before them (`endless`).
@@ -18,9 +18,9 @@ index 5b03a96..649e2d3 100644
 +pub fn rpc_park() -> bool { *RPC_PARK }
 +static RPC_PARK: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| std::env::var_os("STRATA_RPC_PARK").is_some_and(|v| v == "1"));
  
- /// bun-engine: `STRATA_CKPT=1`: the checkpoints inside a prompt (`save_branch`) also with several slots, each slot its own, and
- /// a chat may start from what another slot of the same key has read (FrontierReplay, arXiv 2611.26020: a prefix can be
-@@ -528,12 +537,16 @@ impl PartCopy {
+ /// bun-engine: K/V rows in host memory. The history before a reply (`stash_parked`) is the first rows of the state after it, so the
+ /// two share them: of `all`, the first `len` bytes belong to this state.
+@@ -485,12 +494,16 @@ impl PartCopy {
  }
  
  impl Parked {
@@ -40,7 +40,7 @@ index 5b03a96..649e2d3 100644
      }
  
      /// Whether two states hold the same buffers. A draft head present or set aside changes which the model has, so a
-@@ -1461,6 +1474,11 @@ pub struct GpuModel<'a> {
+@@ -1563,6 +1576,11 @@ pub struct GpuModel<'a> {
      rpc_early: std::collections::VecDeque<rpc::Early>,
      /// bun-engine: the RoPE offset that the workers have for a slot (none: 0), see `rpc_rope`.
      rpc_rope_at: HashMap<usize, i32>,
@@ -52,17 +52,17 @@ index 5b03a96..649e2d3 100644
      /// bun-engine: whether one chat guesses its next token for the worker (`STRATA_RPC_GUESS`).
      pub guess: guess::Pace,
      /// bun-engine: the first worker gets the next piece of a prompt while this machine computes the one before
-@@ -2775,7 +2793,7 @@ impl<'a> GpuModel<'a> {
-         crate::weights::trim_working_set();
-         let mut cache = cache;
-         if let Some(c) = &mut cache { let _ = c.pin_evicted(&*gpu); }
--        Ok(GpuModel { m, _expert_reg: expert_reg, gpu, layers, output_norm, output_hc, output, ple_ring, qsa, ple_prev: [-1, -1], saved_ple_prev: [-1, -1], ple_undo: ([-1, -1], vec![]), bufs, x, worker, logits, amax, ids, slots, step_buf, ple_step, rope_buf, rope_offset: 0, hada, mrope: false, mrope_buf: gpu_mrope, pf_mrope: None, pf_mrope_buf: None, ctx, pos: 0, last_head: None, saved, saved_pos: 0, saved_ids: vec![], reply_base: vec![], reply_mark: 0, x_of: None, reply_kept: false, sys: None, parked: vec![], branches: vec![], query: false, away: vec![], owner: 0, saved_owner: 0, sys_owner: 0, saved_cvec: false, sys_cvec: false, #[cfg(feature = "cvec")] slot_cvec: false, #[cfg(feature = "cvec")] cvec: None, cache_ram: 0, cache, adapt_every, adapt_swaps, keep_decode_set, hits: 0, misses: 0, tokens: 0, mailbox_writes: Default::default(), mailbox_reads: Default::default(), pids, loops, dense_pf, host_exp, hc_defer: Default::default(), hc_pend: Default::default(), hc_cnt, cpu_time: Duration::ZERO, pf_cpu_time: Duration::ZERO, handoff_route_scratch: Default::default(), handoff_cpu_y: Default::default(), resumed: Default::default(), lora_applied: Default::default(), lora_down, lora_tmp, lora_host, lora_host_deltas: lora_host || std::env::var_os("STRATA_LORA_HOST").is_some(), drafts: (0, 0), split_time: Default::default(), k, nsnap, short: 32, pf, pf_auto, pf_arena, prompt_cache_path: None, shelf: None, bt, mtp, dflash, ext_draft, ext_draft_pend: Vec::new(), drafts_off: None, mhc_ones, graph_tag: 0, ngram: None, own: Default::default(), blocks, first: range.start, next: None, rpc: Vec::new(), rpc_ahead: Default::default(), rpc_early: Default::default(), rpc_rope_at: Default::default(), guess: guess::Pace::from_env(), look_ahead: *RPC_AHEAD, keep_history: *RPC_HISTORY, vram_margin,
-+        Ok(GpuModel { m, _expert_reg: expert_reg, gpu, layers, output_norm, output_hc, output, ple_ring, qsa, ple_prev: [-1, -1], saved_ple_prev: [-1, -1], ple_undo: ([-1, -1], vec![]), bufs, x, worker, logits, amax, ids, slots, step_buf, ple_step, rope_buf, rope_offset: 0, hada, mrope: false, mrope_buf: gpu_mrope, pf_mrope: None, pf_mrope_buf: None, ctx, pos: 0, last_head: None, saved, saved_pos: 0, saved_ids: vec![], reply_base: vec![], reply_mark: 0, x_of: None, reply_kept: false, sys: None, parked: vec![], branches: vec![], query: false, away: vec![], owner: 0, saved_owner: 0, sys_owner: 0, saved_cvec: false, sys_cvec: false, #[cfg(feature = "cvec")] slot_cvec: false, #[cfg(feature = "cvec")] cvec: None, cache_ram: 0, cache, adapt_every, adapt_swaps, keep_decode_set, hits: 0, misses: 0, tokens: 0, mailbox_writes: Default::default(), mailbox_reads: Default::default(), pids, loops, dense_pf, host_exp, hc_defer: Default::default(), hc_pend: Default::default(), hc_cnt, cpu_time: Duration::ZERO, pf_cpu_time: Duration::ZERO, handoff_route_scratch: Default::default(), handoff_cpu_y: Default::default(), resumed: Default::default(), lora_applied: Default::default(), lora_down, lora_tmp, lora_host, lora_host_deltas: lora_host || std::env::var_os("STRATA_LORA_HOST").is_some(), drafts: (0, 0), split_time: Default::default(), k, nsnap, short: 32, pf, pf_auto, pf_arena, prompt_cache_path: None, shelf: None, bt, mtp, dflash, ext_draft, ext_draft_pend: Vec::new(), drafts_off: None, mhc_ones, graph_tag: 0, ngram: None, own: Default::default(), blocks, first: range.start, next: None, rpc: Vec::new(), rpc_ahead: Default::default(), rpc_early: Default::default(), rpc_rope_at: Default::default(), rpc_park_next: 1, rpc_park_gone: Default::default(), rpc_held: Default::default(), guess: guess::Pace::from_env(), look_ahead: *RPC_AHEAD, keep_history: *RPC_HISTORY, vram_margin,
-                       cur: 0, seqs, kv_cap: if grow { vec![kv0; ns] } else { vec![] }, kv0, card_cap, kv_ready: steps.map_or(vec![], |n| vec![n; ns]), kv_first: steps.unwrap_or(0),
+@@ -3347,7 +3365,7 @@ impl<'a> GpuModel<'a> {
+             }
+         }
+         let short = if dense_stream.is_some() && chunk > 0 { 2 } else { 32 };
+-        Ok(GpuModel { m, endless: None, x_of: None, query: false, away: vec![], pf_cpu_time: Duration::ZERO, rpc_early: Default::default(), rpc_rope_at: Default::default(), guess: guess::Pace::from_env(), shelf: None, rpc_ahead: Default::default(), look_ahead: *RPC_AHEAD, keep_history: *RPC_HISTORY, own: Default::default(), blocks, card_cap, _expert_reg: expert_reg, _held: held, gpu, layers, output_norm, output_hc, output, ple_ring, qsa, ple_prev: [-1, -1], saved_ple_prev: [-1, -1], ple_undo: ([-1, -1], vec![]), bufs, x, worker, logits, amax, ids, slots, step_buf, ple_step, rope_buf, rope_offset: 0, hada, mrope: false, mrope_buf: gpu_mrope, pf_mrope: None, pf_mrope_buf: None, ctx, pos: 0, last_head: None, saved, saved_pos: 0, saved_ids: vec![], reply_base: vec![], reply_mark: 0, reply_kept: false, checkpoints: vec![], parked: vec![], owner: 0, saved_owner: 0, saved_cvec: false, #[cfg(feature = "cvec")] slot_cvec: false, #[cfg(feature = "cvec")] cvec: None, cache_ram: 0, ck_max: CK_DEFAULT, ck_step: CK_STEP, ck_next: 0, slot_used: vec![0; ns], use_tick: 1, cache, adapt_every, adapt_swaps, keep_decode_set, hits: 0, misses: 0, tokens: 0, mailbox_writes: Default::default(), mailbox_reads: Default::default(), pids, loops, dense_pf, host_exp, hc_defer: Default::default(), hc_pend: Default::default(), hc_cnt, cpu_time: Duration::ZERO, handoff_route_scratch: Default::default(), handoff_cpu_y: Default::default(), resumed: Default::default(), lora_applied: Default::default(), lora_down, lora_tmp, output_lora, output_lora_zero, output_lora_tmp, lora_host, lora_host_deltas: lora_host || std::env::var_os("STRATA_LORA_HOST").is_some(), drafts: (0, 0), split_time: Default::default(), k, nsnap, short, pf, pf_auto, pf_arena, prompt_cache_path: None, bt, mtp, dflash, ext_draft, ext_draft_pend: Vec::new(), drafts_off: None, mhc_ones, graph_tag: 0, ngram: None, first: range.start, next: None, rpc: Vec::new(), vram_margin,
++        Ok(GpuModel { m, endless: None, x_of: None, query: false, away: vec![], pf_cpu_time: Duration::ZERO, rpc_early: Default::default(), rpc_rope_at: Default::default(), rpc_park_next: 1, rpc_park_gone: Default::default(), rpc_held: Default::default(), guess: guess::Pace::from_env(), shelf: None, rpc_ahead: Default::default(), look_ahead: *RPC_AHEAD, keep_history: *RPC_HISTORY, own: Default::default(), blocks, card_cap, _expert_reg: expert_reg, _held: held, gpu, layers, output_norm, output_hc, output, ple_ring, qsa, ple_prev: [-1, -1], saved_ple_prev: [-1, -1], ple_undo: ([-1, -1], vec![]), bufs, x, worker, logits, amax, ids, slots, step_buf, ple_step, rope_buf, rope_offset: 0, hada, mrope: false, mrope_buf: gpu_mrope, pf_mrope: None, pf_mrope_buf: None, ctx, pos: 0, last_head: None, saved, saved_pos: 0, saved_ids: vec![], reply_base: vec![], reply_mark: 0, reply_kept: false, checkpoints: vec![], parked: vec![], owner: 0, saved_owner: 0, saved_cvec: false, #[cfg(feature = "cvec")] slot_cvec: false, #[cfg(feature = "cvec")] cvec: None, cache_ram: 0, ck_max: CK_DEFAULT, ck_step: CK_STEP, ck_next: 0, slot_used: vec![0; ns], use_tick: 1, cache, adapt_every, adapt_swaps, keep_decode_set, hits: 0, misses: 0, tokens: 0, mailbox_writes: Default::default(), mailbox_reads: Default::default(), pids, loops, dense_pf, host_exp, hc_defer: Default::default(), hc_pend: Default::default(), hc_cnt, cpu_time: Duration::ZERO, handoff_route_scratch: Default::default(), handoff_cpu_y: Default::default(), resumed: Default::default(), lora_applied: Default::default(), lora_down, lora_tmp, output_lora, output_lora_zero, output_lora_tmp, lora_host, lora_host_deltas: lora_host || std::env::var_os("STRATA_LORA_HOST").is_some(), drafts: (0, 0), split_time: Default::default(), k, nsnap, short, pf, pf_auto, pf_arena, prompt_cache_path: None, bt, mtp, dflash, ext_draft, ext_draft_pend: Vec::new(), drafts_off: None, mhc_ones, graph_tag: 0, ngram: None, first: range.start, next: None, rpc: Vec::new(), vram_margin,
+                       cur: 0, seqs, kv_cap: if grow { vec![kv0; ns] } else { vec![] }, kv0, kv_ready: steps.map_or(vec![], |n| vec![n; ns]), kv_first: steps.unwrap_or(0),
                        kv_win: if grow { vec![0; ns] } else { vec![] }, kv_drop: vec![0; ns.max(1)],
-                       endless: None, kv_window_on: std::env::var_os("STRATA_KV_WINDOW").is_some_and(|v| v != "0"), rows: vec![], row_keys: HashMap::new(), row_tokens: 0, cpu_frac: 0.5, cpu_unsampled: 0, kv_stage, stage_rows: 0, pf_total: 0, pf_nested: false, ahead: None, ahead_at: std::cell::Cell::new(None), ahead_log: None, pf_new: 0, pf_all_cpu: false, mid_wave: false, hand: Vec::new(), ledger,
-@@ -4786,10 +4804,10 @@ impl<'a> GpuModel<'a> {
-     }
+                       kv_window_on: std::env::var_os("STRATA_KV_WINDOW").is_some_and(|v| v != "0"), rows: vec![], row_keys: HashMap::new(), row_tokens: 0, cpu_frac: 0.5, cpu_unsampled: 0, kv_stage, stage_rows: 0, pf_total: 0, pf_nested: false, mid_wave: false, ahead: None, ahead_at: Default::default(), ahead_log: None, pf_new: 0, pf_all_cpu: false, pinned_host, hand: Vec::new(), stream: dense_stream, ledger, host_kv_bytes: kv_mapped_host, paged_kv_pinned_bytes, kvrt, ptables, kv_pl,
+@@ -5697,10 +5715,10 @@ impl<'a> GpuModel<'a> {
+     /// Snapshot the current saved GPU state into a host-memory `Parked` record if it fits in `cache_ram`.
  
      /// Snapshot the current saved GPU state into a host-memory `Parked` record if it fits in `cache_ram`.
 -    fn snapshot_saved(&self, cap: usize) -> anyhow::Result<Option<Parked>> {
@@ -75,7 +75,7 @@ index 5b03a96..649e2d3 100644
              crate::detail!("park: nothing to park ({} saved ids at position {}, windowed {})", n, self.saved_pos, self.windowed(self.cur));
              return Ok(None)
          }
-@@ -4801,6 +4819,21 @@ impl<'a> GpuModel<'a> {
+@@ -5715,6 +5733,21 @@ impl<'a> GpuModel<'a> {
          let sq = self.squeeze_state();
          let rows = Self::squeezed_rows(n, sq);
          let sq = if rows == n { (0, 0) } else { sq };
@@ -97,7 +97,7 @@ index 5b03a96..649e2d3 100644
          let mut parts = vec![];
          let mut p = Some(self);
          while let Some(q) = p {
-@@ -4810,7 +4843,7 @@ impl<'a> GpuModel<'a> {
+@@ -5724,7 +5757,7 @@ impl<'a> GpuModel<'a> {
              parts.push(PartCopy { ple_prev: q.saved_ple_prev, slot, kv, head: q.head_rows(n)? });
              p = q.next.as_deref();
          }
@@ -106,43 +106,34 @@ index 5b03a96..649e2d3 100644
      }
  
      /// bun-engine: the host memory of all parked states; rows that two of them share count once.
-@@ -4927,7 +4960,7 @@ impl<'a> GpuModel<'a> {
-                 Err(e) => { crate::say!("checkpoint: {}: {e}; the prompt goes on without it", dir.display()); return Ok(()); }
-             }
-         }
--        self.branches.push(Checkpoint { state: Parked { ids: self.saved_ids.clone(), owner: self.saved_owner, parts, sys: false, cvec: self.saved_cvec, sq: (0, 0) }, file, turn, query: false });
-+        self.branches.push(Checkpoint { state: Parked { ids: self.saved_ids.clone(), owner: self.saved_owner, parts, sys: false, cvec: self.saved_cvec, sq: (0, 0), held: None }, file, turn, query: false });
-         self.trim_branches();
-         Ok(())
-     }
-@@ -4990,7 +5023,7 @@ impl<'a> GpuModel<'a> {
+@@ -5861,7 +5894,7 @@ impl<'a> GpuModel<'a> {
              let kv = q.kv_bufs().iter().map(|(k, r)| q.gpu.get::<u8>(k, 0, k.len() / r * n).map(Rows::from)).collect::<anyhow::Result<_>>()?;
-             parts.push(PartCopy { ple_prev: c.ple_prev, slot, kv, head: None });
+             parts.push(PartCopy { ple_prev: part.ple_prev, slot: part.data.clone(), kv, head: None });
          }
--        Ok(Some(Parked { ids: b.ids.clone(), owner: b.owner, parts, sys: false, cvec: b.cvec, sq: (0, 0) }))
-+        Ok(Some(Parked { ids: b.ids.clone(), owner: b.owner, parts, sys: false, cvec: b.cvec, sq: (0, 0), held: None }))
+-        Ok(Some(Parked { ids: c.ids.clone(), owner: c.owner, parts, sys: false, cvec: c.cvec, sq: (0, 0) }))
++        Ok(Some(Parked { ids: c.ids.clone(), owner: c.owner, parts, sys: false, cvec: c.cvec, sq: (0, 0), held: None }))
      }
  
      /// bun-engine, `STRATA_SHELF=DIR` (`shelf.rs`): what is read of a chat also goes to the SSD, and a prompt that goes on from there is not
-@@ -5475,7 +5508,7 @@ impl<'a> GpuModel<'a> {
+@@ -6419,7 +6452,7 @@ impl<'a> GpuModel<'a> {
                  }
                  parts.push(PartCopy { ple_prev: [p0, p1], slot, kv, head: None });
              }
--            loaded.push(Parked { ids, owner, parts, sys: false, cvec, sq: (0, 0) });
-+            loaded.push(Parked { ids, owner, parts, sys: false, cvec, sq: (0, 0), held: None });
+-            loaded.push(Parked { ids, owner, parts, sys, cvec, sq: (0, 0) });
++            loaded.push(Parked { ids, owner, parts, sys, cvec, sq: (0, 0), held: None });
          }
          Ok(loaded)
      }
-@@ -5496,7 +5529,7 @@ impl<'a> GpuModel<'a> {
-             parts.push(PartCopy { ple_prev: s.2, slot: s.0.clone(), kv, head });
-             p = q.next.as_deref();
-         }
--        Ok(Some(Parked { ids: s.3.clone(), owner: pk.owner, parts, sys: false, cvec: pk.cvec, sq: if n <= pk.sq.1 { (0, 0) } else { pk.sq } }))
-+        Ok(Some(Parked { ids: s.3.clone(), owner: pk.owner, parts, sys: false, cvec: pk.cvec, sq: if n <= pk.sq.1 { (0, 0) } else { pk.sq }, held: None }))
+@@ -6437,7 +6470,7 @@ impl<'a> GpuModel<'a> {
+             let kv = k.kv.iter().zip(q.kv_bufs()).map(|(d, (b, r))| d.first(b.len() / r * rows)).collect();
+             PartCopy { ple_prev: c.ple_prev, slot: c.data.clone(), kv, head: k.head.clone() }
+         }).collect();
+-        Ok(Some(Parked { ids: s.ids.clone(), owner: pk.owner, parts, sys: false, cvec: s.cvec, sq: if n <= pk.sq.1 { (0, 0) } else { pk.sq } }))
++        Ok(Some(Parked { ids: s.ids.clone(), owner: pk.owner, parts, sys: false, cvec: s.cvec, sq: if n <= pk.sq.1 { (0, 0) } else { pk.sq }, held: None }))
      }
  
      /// Write slot `s`'s saved state (its cached prompt) to `path` (`serve --slot-save-path`); returns its tokens and
-@@ -5564,6 +5597,9 @@ impl<'a> GpuModel<'a> {
+@@ -6503,6 +6536,9 @@ impl<'a> GpuModel<'a> {
          if self.saved.is_empty() { self.save_state()?; }
          // A state read from a file must fit the buffers it goes to.
          ensure!(self.parked_fits(&p), "saved state does not fit this model's buffers");
@@ -152,7 +143,7 @@ index 5b03a96..649e2d3 100644
          let mut head = None;
          let mut q = Some(&mut *self);
          for c in p.parts {
-@@ -8317,7 +8353,7 @@ mod tests {
+@@ -9557,7 +9593,7 @@ mod tests {
      #[test]
      fn parked_shape_is_the_buffers_not_the_token_count() {
          // `kv` is each copy's length in bytes, as `snapshot_saved` writes it (`one row per token`).
@@ -161,8 +152,47 @@ index 5b03a96..649e2d3 100644
              parts: vec![super::PartCopy { head: None, ple_prev: [0, 0], slot: slot.iter().map(|&n| vec![0u8; n]).collect(),
                  kv: kv.iter().map(|&n| vec![0u8; n].into()).collect() }] };
          let base = parked(10, &[4], &[80]);
+diff --git a/src/gpu_model/prefill.rs b/src/gpu_model/prefill.rs
+index a1a3fc1..6a70452 100644
+--- a/src/gpu_model/prefill.rs
++++ b/src/gpu_model/prefill.rs
+@@ -2735,7 +2735,7 @@ mod tests {
+         assert_eq!(gm.ck_bytes_at(64), 256);
+         assert_eq!((gm.ck_max, gm.ck_step), (8, 4096), "on by default: 8 per slot, 4096 tokens apart");
+         // Distinct id ranges: a parked state that continues another one replaces it (`insert_parked`).
+-        let parked = |base: u32, n: usize, bytes: usize| super::super::Parked { sq: (0, 0),
++        let parked = |base: u32, n: usize, bytes: usize| super::super::Parked { sq: (0, 0), held: None,
+             ids: (base..base + n as u32).collect(), owner: 0, sys: false, cvec: false,
+             parts: vec![super::super::PartCopy { ple_prev: [-1, -1], slot: vec![vec![0u8; bytes]], kv: vec![], head: None }],
+         };
+@@ -3263,7 +3263,7 @@ mod tests {
+                 gm.shelf_all();
+                 gm.snapshot_saved(usize::MAX).unwrap().unwrap()
+             };
+-            let same = |gm: &GpuModel| {
++            let same = |gm: &mut GpuModel| {
+                 let got = gm.snapshot_saved(usize::MAX).unwrap().unwrap();
+                 assert_eq!((gm.pos, &got.ids, got.parts[0].ple_prev), (2500, &want.ids, [5, -1]));
+                 assert!(got.parts[0].slot == want.parts[0].slot, "the recurrent state");
+@@ -3271,14 +3271,14 @@ mod tests {
+             };
+             let mut gm = new();
+             assert_eq!(gm.shelf_begin(&ids, 2600, 0).unwrap(), 2500);
+-            same(&gm);
++            same(&mut gm);
+             // From tokens that the slot has already: their rows are not touched, the others come from the file.
+             gm.reset().unwrap();
+             gm.kv_need(0, 2700).unwrap();
+             fill(&gm, 1);
+             for (b, r) in gm.kv_bufs() { let w = b.len() / r; gm.gpu.put(&vec![0u8; w * 400], b, w * 2100).unwrap(); }
+             assert_eq!(gm.shelf_begin(&ids, 2600, 1100).unwrap(), 2500);
+-            same(&gm);
++            same(&mut gm);
+             // Whole prompts: nothing is read twice, and another chat or a short gain is read as before.
+             let mut gm = new();
+             assert_eq!(gm.prefill_cached(&ids, 0, 2690).unwrap().1, 2500);
 diff --git a/src/gpu_model/rpc.rs b/src/gpu_model/rpc.rs
-index 35c92cf..8a1613a 100644
+index 42e7dc0..bed2077 100644
 --- a/src/gpu_model/rpc.rs
 +++ b/src/gpu_model/rpc.rs
 @@ -14,7 +14,7 @@
@@ -281,10 +311,10 @@ index 35c92cf..8a1613a 100644
      fn rpc_step(&mut self, pos: usize, toks: &[u32], rows: &[f32], pe: &[f32]) -> anyhow::Result<Vec<f32>> {
          let nt = toks.len();
 diff --git a/src/main.rs b/src/main.rs
-index 25cdb85..0a24ea5 100644
+index 0cc7fa9..b8c77cb 100644
 --- a/src/main.rs
 +++ b/src/main.rs
-@@ -1328,8 +1328,8 @@ impl Engine {
+@@ -1536,8 +1536,8 @@ impl Engine {
              let tok = Tokenizer::from_gguf(&m.w.g).ok();
              g.ngram = Some(rusting_strata::ngram::NgramDrafter::new(ngram_cfg, tok.as_ref())?);
          }

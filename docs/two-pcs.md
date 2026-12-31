@@ -21,7 +21,7 @@ curl http://127.0.0.1:8000/v1/models                               # check: qwen
 - **RAM:** by our count each PC has just enough with a window in 4 bits (about 14.1 of 15.5 GB behind a full window). A desktop on the laptop takes 1 to 2 GB more; then experts come from the SSD now and then.
 - **If somebody plays on the laptop,** use [`start share`](#the-gaming-pc-helps-while-nobody-plays) there and `pool remote qwen ADDRESS` here instead: the model then leaves the card for a game, and the server's own card goes on.
 - **One model over both PCs** is the other way: [next section](#qwen4-as-one-model-on-two-pcs). Each PC then holds only its part of the model, both cards read every prompt together, and with two chats both
-  write all the time. 1.9.1 refuses it for Qwen4 ([RPC.md](https://github.com/RustingStudio/RustingStrata/blob/v1.9.1/docs/RPC.md)); [our patches 29, 35 and 36](../patches/rustingstrata/README.md) build it.
+  write all the time. 1.9.3 refuses it for Qwen4 ([RPC.md](https://github.com/RustingStudio/RustingStrata/blob/v1.9.3/docs/RPC.md)); [our patches 29, 35 and 36](../patches/rustingstrata/README.md) build it.
 - Tested with stand-in servers only, never on two PCs.
 
 <a id="rusting-three-pcs"></a>**An RTX 3060 in a third PC beside them.** The server with the GTX 1660 keeps the pool. All three run the same Qwen4 on RustingStrata.
@@ -88,7 +88,7 @@ bin/bun-engine start rusting --model abliterated
 - **What its maker measured** ([his page](https://huggingface.co/SC117/Qwen4-35B-A3B-abliterated-GSQ-RCO-GGUF)): with the IQ3_S file 5 refusals in 40 test prompts, and 1 with high reasoning effort; in his reference with another file of the model 99 of 100 before the change and 10 after. For IQ3_XXS 9 of 10
   quality questions right, as many as the file it was made from. Nothing of it was measured here. It answers what the original would not: what you do with that is yours to answer for.
 - **Drafts:** another abliterated GSQ-RCO file of this model [kept its draft head useful](https://github.com/nicoloproietti/qwen4-gtx1660) on RustingStrata 1.8.6 (99 % of drafts accepted on rewrites, 67-69 % on prose), so `--users 1` drafts as usual.
-- **Never run here:** that RustingStrata 1.9.1 takes this file with Unsloth's table is read in the engine's code only, and `cluster --rusting` has not run on two PCs with any file. The first start will show it:
+- **Never run here:** that RustingStrata takes this file with Unsloth's table is read in the code of 1.9.1 only, not tried with 1.9.3, and `cluster --rusting` has not run on two PCs with any file. The first start will show it:
   the laptop's line `n-gram table:` and the server's `listening on`. Found while building this: the server could not open a model whose n-gram table is a link into another folder, which is how every
   `download UD-...` stores it; its mount of the laptop's folder now follows links.
 

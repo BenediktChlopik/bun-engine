@@ -9,14 +9,14 @@ rule is written into the built-in renderer (4 ms). 4,000 random chats gave the s
 It goes with patch 34: the model's own tokens of an earlier reply are only taken where the prompt shows its thinking whole, or they would bring the loop back.
 What it costs: such a reply is read again in the next turn, from its start. Patch 43 is the other half: it looks at the reply that is being written.
 Off unless asked; `rusting run` sets it for Qwen4, `--loop-guard off` or --set STRATA_TRIM_LOOPS=0 does not. It changes the prompt, and so the answers.
-For RustingStrata 1.9.1 by Vasyl Trefilov (RustingStrata License 1.0: LICENSE-RustingStrata, next to this patch; the patch is under the same licence, the
+For RustingStrata 1.9.3 by Vasyl Trefilov (RustingStrata License 1.0: LICENSE-RustingStrata, next to this patch; the patch is under the same licence, the
 rule under Apache-2.0). Never run with the real model or on a card.
 
 diff --git a/src/chat.rs b/src/chat.rs
-index 76054c71..69d1ee6a 100644
+index 2cb4dd0..fe32ebd 100644
 --- a/src/chat.rs
 +++ b/src/chat.rs
-@@ -369,12 +369,15 @@ fn render_qwen4(msgs: &[Msg], tools: &[Json], effort: Option<&str>, think: bool,
+@@ -371,12 +371,15 @@ fn render_qwen4(msgs: &[Msg], tools: &[Json], effort: Option<&str>, think: bool,
      }
      s += "<|im_end|>\n";
      let last_user = if preserve { None } else { msgs.iter().rposition(|m| m.role == "user") };
@@ -33,7 +33,7 @@ index 76054c71..69d1ee6a 100644
                  for call in &m.calls {
                      s += &format!("<tool_call>\n<function={}>\n", call.name);
 diff --git a/src/lib.rs b/src/lib.rs
-index 94e94a3c..d6e33a0a 100644
+index 7e1b2c6..2b0fccb 100644
 --- a/src/lib.rs
 +++ b/src/lib.rs
 @@ -20,6 +20,7 @@ pub mod ops;
@@ -45,10 +45,10 @@ index 94e94a3c..d6e33a0a 100644
  pub mod backend;
  pub mod gpu_arena;
 diff --git a/src/main.rs b/src/main.rs
-index cda217c5..25cdb85e 100644
+index b7e4fa7..0cc7fa9 100644
 --- a/src/main.rs
 +++ b/src/main.rs
-@@ -8511,8 +8511,11 @@ fn handle(mut w: TcpStream, q: anyhow::Result<serve::Request>, l: Option<&mut Lo
+@@ -8949,8 +8949,11 @@ fn handle(mut w: TcpStream, q: anyhow::Result<serve::Request>, l: Option<&mut Lo
                  && (!think_open || hold.text.contains("</think>")) && tok.token_id(replies::END).is_some_and(|t| tok.is_special(t)) {
                  let (text, uses) = calls.as_ref().map_or((&hold.text, &[][..]), |c| (&c.0, &c.1[..]));
                  if let Ok(m) = sent_back(think_open, text, uses, anth) {
@@ -63,7 +63,7 @@ index cda217c5..25cdb85e 100644
                  }
 diff --git a/src/trim_loops.rs b/src/trim_loops.rs
 new file mode 100644
-index 00000000..841031d1
+index 0000000..841031d
 --- /dev/null
 +++ b/src/trim_loops.rs
 @@ -0,0 +1,104 @@

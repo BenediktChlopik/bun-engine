@@ -1,50 +1,46 @@
-bun-engine: STRATA_CKPT=1: the points inside a long prompt from which it can be continued exist with --parallel too, for each chat its own, and a
-chat starts from what another chat of the same key has already read, if that is at least 512 tokens more than it knows itself (FrontierReplay,
-arXiv 2611.26020). STRATA_CKPT_DIR=DIR: these points lie on the SSD instead of in RAM, up to 32 a chat instead of 8 (HiState, arXiv
-2610.41508); about 66 MB each with Qwen4-35B-A3B; the files have no name and vanish with the engine. STRATA_CKPT_EVERY=N: tokens between
-two of them (4096). Off unless asked.
-Ours, for RustingStrata 1.9.1 by Vasyl Trefilov (RustingStrata License 1.0: LICENSE-RustingStrata, next to this patch; the
-patch is under the same licence). Never run on a card.
+bun-engine: three switches around upstream's context checkpoints (--ctx-checkpoints, on unless set to 0): the points inside a long prompt from
+which it can be continued, for each chat its own, with --parallel too.
+STRATA_CKPT=1: a chat starts from what another chat of the same key has already read, if that is at least 512 tokens more than it knows itself
+(FrontierReplay, arXiv 2611.26020). Not beside a draft head (patch 33) or with --rpc.
+STRATA_CKPT_DIR=DIR: the checkpoints lie on the SSD instead of in RAM, up to 32 a chat instead of 8 (HiState, arXiv 2610.41508); about 66 MB
+each with Qwen4-35B-A3B; the files have no name and vanish with the engine.
+STRATA_CKPT_EVERY=N: tokens between two of them, instead of --checkpoint-min-step (4096).
+Off unless asked. Without checkpoints (--ctx-checkpoints 0, --rpc, a model without recurrent layers) the last two do nothing. With 1.9.1 this
+patch also brought the checkpoints for --parallel; upstream has its own now.
+Ours, for RustingStrata 1.9.3 by Vasyl Trefilov (RustingStrata License 1.0: LICENSE-RustingStrata, next to this patch; the patch is under the same
+licence). Never run on a card.
 
 diff --git a/src/gpu_model.rs b/src/gpu_model.rs
-index 144987b..95938c2 100644
+index b9b1787..977a673 100644
 --- a/src/gpu_model.rs
 +++ b/src/gpu_model.rs
-@@ -376,6 +376,57 @@ fn saved_lens(layers: &[Layer]) -> impl Iterator<Item = (usize, usize)> + '_ {
- #[derive(Clone)]
- struct Parked { ids: Vec<u32>, owner: u64, parts: Vec<PartCopy>, sys: bool, cvec: bool }
+@@ -1008,6 +1008,42 @@ struct Seq { pos: usize, rope: i32, saved: Vec<(Buf, Buf)>, saved_pos: usize, sa
+              cvec_on: bool,
+              ple_prev: [i64; 2], saved_ple_prev: [i64; 2], ple_undo: ([i64; 2], Vec<u32>) }
  
-+/// bun-engine: `STRATA_CKPT=1`: the checkpoints inside a prompt (`save_branch`) also with several slots, each slot its own, and
-+/// a chat may start from what another slot of the same key has read (FrontierReplay, arXiv 2611.26020: a prefix can be
-+/// continued only where a copy of the recurrent state was kept).
++/// bun-engine: `STRATA_CKPT=1`: a chat may start from what another slot of the same key has read (FrontierReplay, arXiv
++/// 2611.26020: a prefix can be continued only where a copy of the recurrent state was kept).
 +static CKPT: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| std::env::var_os("STRATA_CKPT").is_some_and(|v| v == "1"));
-+/// bun-engine: `STRATA_CKPT_DIR=DIR`: the checkpoints lie in files there instead of in RAM (HiState, arXiv 2610.41508), up to
-+/// 32 a slot instead of 8.
++/// bun-engine: `STRATA_CKPT_DIR=DIR`: the context checkpoints lie in files there instead of in RAM (HiState, arXiv
++/// 2610.41508), up to 32 a slot.
 +static CKPT_DIR: std::sync::LazyLock<Option<std::path::PathBuf>> = std::sync::LazyLock::new(|| std::env::var_os("STRATA_CKPT_DIR").filter(|v| !v.is_empty()).map(Into::into));
-+/// bun-engine: `STRATA_CKPT_EVERY=N`: tokens between two checkpoints of a prompt, 4096 unless set.
-+static CKPT_EVERY: std::sync::LazyLock<usize> = std::sync::LazyLock::new(|| std::env::var("STRATA_CKPT_EVERY").ok().and_then(|v| v.trim().parse().ok()).filter(|&n| n > 0).unwrap_or(4096));
-+/// Tokens that another slot must have in advance, so that copying its K/V is worth it.
-+fn share_min() -> usize { (*CKPT_EVERY).min(512) }
-+
-+/// A state inside a prompt that is still in its slot's K/V: the recurrent buffers, in RAM or in a file.
-+struct Checkpoint { state: Parked, file: Option<CheckpointFile> }
-+
-+impl std::ops::Deref for Checkpoint { type Target = Parked; fn deref(&self) -> &Parked { &self.state } }
++/// bun-engine: `STRATA_CKPT_EVERY=N`: tokens between two context checkpoints, instead of `--checkpoint-min-step`.
++static CKPT_EVERY: std::sync::LazyLock<Option<usize>> = std::sync::LazyLock::new(|| std::env::var("STRATA_CKPT_EVERY").ok().and_then(|v| v.trim().parse().ok()).filter(|&n| n > 0));
 +
 +/// The buffers of a checkpoint one after the other. On Unix the file has no name anymore, so it goes with the process.
 +struct CheckpointFile { file: std::fs::File, lens: Vec<Vec<usize>>, path: Option<std::path::PathBuf> }
 +
 +impl CheckpointFile {
-+    fn write(dir: &std::path::Path, parts: &[PartCopy]) -> std::io::Result<CheckpointFile> {
++    fn write(dir: &std::path::Path, parts: &[CheckpointPart]) -> std::io::Result<CheckpointFile> {
 +        use std::io::Write;
 +        static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 +        std::fs::create_dir_all(dir)?;
 +        let path = dir.join(format!("strata-ckpt-{}-{}", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
 +        let file = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(true).open(&path)?;
-+        let mut f = CheckpointFile { file, lens: parts.iter().map(|p| p.slot.iter().map(Vec::len).collect()).collect(), path: Some(path) };
++        let mut f = CheckpointFile { file, lens: parts.iter().map(|p| p.data.iter().map(Vec::len).collect()).collect(), path: Some(path) };
 +        #[cfg(unix)]
 +        if let Some(p) = f.path.take() { std::fs::remove_file(p)?; }
-+        for b in parts.iter().flat_map(|p| &p.slot) { f.file.write_all(b)?; }
++        for b in parts.iter().flat_map(|p| &p.data) { f.file.write_all(b)?; }
 +        Ok(f)
 +    }
 +
@@ -58,113 +54,108 @@ index 144987b..95938c2 100644
 +
 +impl Drop for CheckpointFile { fn drop(&mut self) { if let Some(p) = &self.path { let _ = std::fs::remove_file(p); } } }
 +
-+impl Checkpoint {
-+    /// Its recurrent buffers, a list for each part of the model.
-+    fn slots(&self) -> anyhow::Result<Vec<Vec<Vec<u8>>>> {
-+        match &self.file { Some(f) => Ok(f.read().context("reading a checkpoint")?), None => Ok(self.parts.iter().map(|p| p.slot.clone()).collect()) }
-+    }
-+}
-+
- /// One part's share of a parked state: its history ring position, saved slot buffers and KV rows.
+ /// A saved state of a slot in host memory (see `GpuModel::checkpoints`): the tokens behind it and whose request they
+ /// belong to, and per pipeline part the buffers `save_state` fills (`slot`), with the position and the PLE tokens the
+ /// state had, and whether the control vector was on when it was computed (a state is only taken back under the
+@@ -1017,13 +1053,20 @@ struct Seq { pos: usize, rope: i32, saved: Vec<(Buf, Buf)>, saved_pos: usize, sa
+ /// a slot keeps at most one of those. The others are context checkpoints taken while a prompt is prefilled
+ /// (`checkpoint`).
  #[derive(Clone)]
- struct PartCopy {
-@@ -960,7 +1011,7 @@ struct Seq { pos: usize, rope: i32, saved: Vec<(Buf, Buf)>, saved_pos: usize, sa
-              saved_cvec: bool, sys_cvec: bool,
-              #[cfg(feature = "cvec")]
-              cvec_on: bool,
--             ple_prev: [i64; 2], saved_ple_prev: [i64; 2], ple_undo: ([i64; 2], Vec<u32>) }
-+             ple_prev: [i64; 2], saved_ple_prev: [i64; 2], ple_undo: ([i64; 2], Vec<u32>), branches: Vec<Checkpoint> }
+-struct Checkpoint { ids: Vec<u32>, owner: u64, sys: bool, cvec: bool, parts: Vec<CheckpointPart> }
++struct Checkpoint { ids: Vec<u32>, owner: u64, sys: bool, cvec: bool, parts: Vec<CheckpointPart>, file: Option<std::sync::Arc<CheckpointFile>> }
  
- /// See `GpuModel::sys`.
- type Stash = (Vec<Vec<u8>>, usize, [i64; 2], Vec<u32>);
-@@ -1088,7 +1139,7 @@ pub struct GpuModel<'a> {
-     /// Saved states that a request with another history replaced, most recent first (`park`).
-     parked: Vec<Parked>,
-     // Only the recurrent state. KV rows belong to the live text prefix.
--    branches: Vec<Parked>,
-+    branches: Vec<Checkpoint>,
-     /// Whose request `prefill_cached` serves (an API key's number): it reuses only states of the same owner, so one
-     /// key cannot learn from the cached-token count or the response time what another key sent.
-     pub owner: u64,
-@@ -2803,6 +2854,7 @@ impl<'a> GpuModel<'a> {
-         std::mem::swap(&mut self.ple_prev, &mut q.ple_prev);
-         std::mem::swap(&mut self.saved_ple_prev, &mut q.saved_ple_prev);
-         std::mem::swap(&mut self.ple_undo, &mut q.ple_undo);
-+        std::mem::swap(&mut self.branches, &mut q.branches);
-         self.seqs[self.cur] = q;
-         self.cur = s;
-         #[cfg(feature = "cvec")]
-@@ -4263,9 +4315,11 @@ impl<'a> GpuModel<'a> {
-     }
+ /// One pipeline part's share of a `Checkpoint`.
+ #[derive(Clone)]
+ struct CheckpointPart { data: Vec<Vec<u8>>, pos: usize, ple_prev: [i64; 2] }
  
-     fn trim_branches(&mut self) {
--        let room = self.cache_ram.saturating_sub(self.parked.iter().map(Parked::bytes).sum());
-+        let others = self.seqs.iter().flat_map(|q| &q.branches).map(|p| p.bytes() + p.ids.len() * 4).sum::<usize>();
-+        let room = self.cache_ram.saturating_sub(self.parked.iter().map(Parked::bytes).sum::<usize>() + others);
-         let mut bytes = self.branches.iter().map(|p| p.bytes() + p.ids.len() * 4).sum::<usize>();
--        while self.branches.len() > 8 || bytes > room {
-+        let most = if CKPT_DIR.is_some() { 32 } else { 8 };
-+        while self.branches.len() > most || bytes > room && !self.branches.is_empty() {
-             // Preserve coverage of early and late edits even on very long prompts.
-             let i = (0..self.branches.len().saturating_sub(1)).min_by_key(|&i| {
-                 let left = if i == 0 { 0 } else { self.branches[i - 1].ids.len() };
-@@ -4277,8 +4331,8 @@ impl<'a> GpuModel<'a> {
-     }
+ impl Checkpoint {
++    /// Its parts with their buffers, read back where they lie in a file (`STRATA_CKPT_DIR`).
++    fn loaded(&self) -> anyhow::Result<std::borrow::Cow<'_, [CheckpointPart]>> {
++        let Some(f) = &self.file else { return Ok(std::borrow::Cow::Borrowed(&self.parts)) };
++        let data = f.read().context("reading a checkpoint")?;
++        Ok(std::borrow::Cow::Owned(self.parts.iter().zip(data).map(|(p, data)| CheckpointPart { data, pos: p.pos, ple_prev: p.ple_prev }).collect()))
++    }
++
+     /// The position of the state: the number of tokens behind it.
+     fn n(&self) -> usize { self.ids.len() }
  
-     fn save_branch(&mut self, ids: &[u32]) -> anyhow::Result<()> {
--        if self.cache_ram == 0 || self.slots() != 1 || self.windowed(self.cur) || !self.rpc.is_empty() { return Ok(()); }
--        let bytes = ids.len() * 4 + self.parts().flat_map(|q| q.slot_lens()).sum::<usize>();
-+        if self.cache_ram == 0 || self.slots() != 1 && !*CKPT || self.windowed(self.cur) || !self.rpc.is_empty() { return Ok(()); }
-+        let bytes = ids.len() * 4 + if CKPT_DIR.is_some() { 0 } else { self.parts().flat_map(|q| q.slot_lens()).sum::<usize>() };
-         if bytes + self.parked.iter().map(Parked::bytes).sum::<usize>() > self.cache_ram { return Ok(()); }
-         self.save_state()?;
-         (self.saved_ids, self.saved_owner, self.saved_cvec) = (ids.to_vec(), self.owner, self.cvec_enabled());
-@@ -4287,7 +4341,14 @@ impl<'a> GpuModel<'a> {
-             let slot = q.slot().iter().map(|b| q.gpu.get::<u8>(b, 0, b.len())).collect::<anyhow::Result<_>>()?;
-             parts.push(PartCopy { ple_prev: q.saved_ple_prev, slot, kv: vec![], head: None });
+@@ -4868,7 +4911,7 @@ impl<'a> GpuModel<'a> {
+         if self.rpc.is_empty() && !self.saved_ids.is_empty() && self.saved_pos == self.saved_ids.len() && self.saved_owner == self.owner && self.saved_cvec == self.cvec_enabled() {
+             let (ids, owner, cv) = (self.saved_ids.clone(), self.saved_owner, self.saved_cvec);
+             let parts = self.read_parts()?;
+-            self.set_sys(Checkpoint { ids, owner, sys: true, cvec: cv, parts });
++            self.set_sys(Checkpoint { ids, owner, sys: true, cvec: cv, parts, file: None });
          }
--        self.branches.push(Parked { ids: ids.to_vec(), owner: self.owner, parts, sys: false, cvec: self.saved_cvec });
+         self.save_state()?;
+         let t = self.tail();
+@@ -4925,7 +4968,9 @@ impl<'a> GpuModel<'a> {
+     /// (`--ctx-checkpoints`, `--checkpoint-min-step`). None under `--rpc` (a worker's state has no host copy) and
+     /// none for a model without recurrent layers (its saved state is a position, which the K/V rows in place give).
+     pub fn set_ctx_checkpoints(&mut self, n: usize, step: usize) {
+-        self.ck_step = step.max(1);
++        // bun-engine: `STRATA_CKPT_DIR` keeps up to 32 a slot, `STRATA_CKPT_EVERY` sets the step.
++        let n = if n > 0 && CKPT_DIR.is_some() { n.max(32) } else { n };
++        self.ck_step = CKPT_EVERY.unwrap_or(step).max(1);
+         self.ck_max = if n > 0 && !self.rpc.is_empty() {
+             crate::say!("ctx-checkpoints: off, a worker's state has no host copy under --rpc");
+             0
+@@ -4997,7 +5042,8 @@ impl<'a> GpuModel<'a> {
+     /// slot's first; without room for it, none is taken, as a parked conversation is never dropped for one.
+     fn checkpoint(&mut self, ids: &[u32]) -> anyhow::Result<()> {
+         let n = ids.len();
+-        let bytes = self.ck_bytes_at(n);
++        // With `STRATA_CKPT_DIR` only the ids stay in RAM.
++        let bytes = if CKPT_DIR.is_some() { 4 * n } else { self.ck_bytes_at(n) };
+         let cap = self.cache_ram;
+         let (mut dropped, mut total) = (0, self.host_states_bytes());
+         while total + bytes > cap {
+@@ -5012,13 +5058,20 @@ impl<'a> GpuModel<'a> {
+         }
+         let t0 = std::time::Instant::now();
+         self.save_state()?;
+-        let parts = self.read_parts()?;
++        let mut parts = self.read_parts()?;
+         let ms = t0.elapsed().as_secs_f64() * 1e3;
+         let cv = self.cvec_enabled();
+         let mut p = Some(&mut *self);
+         while let Some(q) = p { q.saved_ids = ids.to_vec(); q.saved_owner = q.owner; q.saved_cvec = cv; p = q.next.as_deref_mut(); }
 +        let mut file = None;
 +        if let Some(dir) = &*CKPT_DIR {
 +            match CheckpointFile::write(dir, &parts) {
-+                Ok(f) => { file = Some(f); for p in &mut parts { p.slot.clear(); } }
++                Ok(f) => { file = Some(std::sync::Arc::new(f)); parts.iter_mut().for_each(|p| p.data.clear()); }
 +                Err(e) => { crate::say!("checkpoint: {}: {e}; the prompt goes on without it", dir.display()); return Ok(()); }
 +            }
 +        }
-+        self.branches.push(Checkpoint { state: Parked { ids: ids.to_vec(), owner: self.owner, parts, sys: false, cvec: self.saved_cvec }, file });
-         self.trim_branches();
-         Ok(())
-     }
-@@ -4296,11 +4357,12 @@ impl<'a> GpuModel<'a> {
-         self.branches.truncate(i + 1);
-         let b = self.branches.pop().unwrap();
-         let n = b.ids.len();
-+        let slots = b.slots()?;
-         let mut part = Some(&mut *self);
--        for copy in &b.parts {
-+        for (copy, slot) in b.parts.iter().zip(&slots) {
-             let q = part.take().context("missing checkpoint device")?;
-             q.saved_ids.clear();
--            for (buf, data) in q.slot().iter().zip(&copy.slot) { q.gpu.put(data, buf, 0)?; }
-+            for (buf, data) in q.slot().iter().zip(slot) { q.gpu.put(data, buf, 0)?; }
-             (q.saved_pos, q.saved_ple_prev, q.saved_owner, q.saved_cvec) = (n, copy.ple_prev, b.owner, b.cvec);
-             part = q.next.as_deref_mut();
+         self.checkpoints.retain(|c| c.sys || c.n() != n);
+-        self.insert_checkpoint(Checkpoint { ids: ids.to_vec(), owner: self.owner, sys: false, cvec: cv, parts });
++        self.insert_checkpoint(Checkpoint { ids: ids.to_vec(), owner: self.owner, sys: false, cvec: cv, parts, file });
+         let k = self.checkpoints.iter().filter(|c| !c.sys).count();
+         crate::detail!("checkpoint: slot {} at {n} ({} MiB in {ms:.1} ms, {k} of {}, {dropped} dropped)",
+             self.cur, bytes as f64 / 1048576.0, self.ck_max);
+@@ -5055,7 +5108,7 @@ impl<'a> GpuModel<'a> {
+             q.saved_cvec = cv;
+             p = q.next.as_deref_mut();
          }
-@@ -4310,6 +4372,48 @@ impl<'a> GpuModel<'a> {
-         Ok(n)
+-        self.set_sys(Checkpoint { ids: ids.to_vec(), owner: self.owner, sys: true, cvec: cv, parts });
++        self.set_sys(Checkpoint { ids: ids.to_vec(), owner: self.owner, sys: true, cvec: cv, parts, file: None });
+         // Also keep it among the parked states: the per-slot stash holds one system prompt, a caller that alternates
+         // two would otherwise read each from scratch.
+         if let Some(mut pk) = self.snapshot_saved(self.cache_ram)? {
+@@ -5171,6 +5224,49 @@ impl<'a> GpuModel<'a> {
+         Ok(Some(Parked { ids: self.saved_ids.clone(), owner: self.saved_owner, parts, sys: false, cvec: self.saved_cvec }))
      }
  
 +    /// `STRATA_CKPT`: the slot, other than the current one, that holds the longest state of `own` which `ids` continues and
 +    /// which is longer than `floor`: (slot, its checkpoint or None for its saved state, tokens). The K/V rows before a
 +    /// saved state or a checkpoint do not change while the slot goes on, also while its prompt is being read.
-+    fn other_slot(&self, ids: &[u32], own: u64, cv: bool, floor: usize) -> Option<(usize, Option<usize>, usize)> {
++    pub(super) fn other_slot(&self, ids: &[u32], own: u64, cv: bool, floor: usize) -> Option<(usize, Option<usize>, usize)> {
 +        if !*CKPT || !self.rpc.is_empty() || self.mtp.is_some() { return None; }
 +        let mut best = (0, None, floor);
 +        for (s, q) in self.seqs.iter().enumerate().filter(|&(s, _)| s != self.cur && !self.windowed(s)) {
 +            if q.saved_owner != own || q.saved_cvec != cv || q.saved_pos != q.saved_ids.len() { continue; }
 +            if q.saved_ids.len() > best.2 && ids.starts_with(&q.saved_ids) { best = (s, None, q.saved_ids.len()); }
-+            for (i, b) in q.branches.iter().enumerate() {
-+                if b.ids.len() > best.2 && b.owner == own && b.cvec == cv && ids.starts_with(&b.ids) && q.saved_ids.starts_with(&b.ids) { best = (s, Some(i), b.ids.len()); }
++            for (i, c) in q.checkpoints.iter().enumerate().filter(|(_, c)| !c.sys && c.owner == own && c.cvec == cv) {
++                if c.n() > best.2 && ids.starts_with(&c.ids) && q.saved_ids.starts_with(&c.ids) { best = (s, Some(i), c.n()); }
 +            }
 +        }
 +        (best.2 > floor).then_some(best)
@@ -172,10 +163,10 @@ index 144987b..95938c2 100644
 +
 +    /// Start the current slot from a state of slot `s` (`other_slot`): its K/V rows and recurrent state are copied by way of
 +    /// host RAM, as from a parked state. False: `cache_ram` does not hold them, nothing has changed.
-+    fn copy_slot(&mut self, s: usize, branch: Option<usize>) -> anyhow::Result<bool> {
++    pub(super) fn copy_slot(&mut self, s: usize, ck: Option<usize>) -> anyhow::Result<bool> {
 +        let cur = self.cur;
 +        self.use_slot(s);
-+        let pk = match branch { None => self.snapshot_saved(self.cache_ram), Some(i) => self.snapshot_branch(i, self.cache_ram) };
++        let pk = match ck { None => self.snapshot_saved(self.cache_ram), Some(i) => self.snapshot_checkpoint(i, self.cache_ram) };
 +        self.use_slot(cur);
 +        let Some(pk) = pk? else { return Ok(false) };
 +        self.parked.insert(0, pk);
@@ -184,22 +175,41 @@ index 144987b..95938c2 100644
 +    }
 +
 +    /// `snapshot_saved` of checkpoint `i`.
-+    fn snapshot_branch(&self, i: usize, cap: usize) -> anyhow::Result<Option<Parked>> {
-+        let b = &self.branches[i];
-+        let n = b.ids.len();
-+        if self.snapshot_bytes(n) > cap { return Ok(None); }
++    fn snapshot_checkpoint(&self, i: usize, cap: usize) -> anyhow::Result<Option<Parked>> {
++        let c = &self.checkpoints[i];
++        let n = c.n();
++        if self.parts().any(|p| p.kvrt.is_some()) || self.snapshot_bytes(n) > cap { return Ok(None); }
++        let loaded = c.loaded()?;
 +        let mut parts = vec![];
-+        for ((q, c), slot) in self.parts().zip(&b.parts).zip(b.slots()?) {
++        for (q, part) in self.parts().zip(loaded.iter()) {
 +            let kv = q.kv_bufs().iter().map(|(k, r)| q.gpu.get::<u8>(k, 0, k.len() / r * n)).collect::<anyhow::Result<_>>()?;
-+            parts.push(PartCopy { ple_prev: c.ple_prev, slot, kv, head: None });
++            parts.push(PartCopy { ple_prev: part.ple_prev, slot: part.data.clone(), kv, head: None });
 +        }
-+        Ok(Some(Parked { ids: b.ids.clone(), owner: b.owner, parts, sys: false, cvec: b.cvec }))
++        Ok(Some(Parked { ids: c.ids.clone(), owner: c.owner, parts, sys: false, cvec: c.cvec }))
 +    }
 +
      fn insert_parked(&mut self, mut pk: Parked) {
          // A system-prompt state stays when a longer conversation that starts with it is parked. Only a state of the
          // same shape is replaced or shadowed: a state parked with the draft head aside must not drop the one parked
-@@ -7087,6 +7191,19 @@ impl<'a> GpuModel<'a> {
+@@ -5574,7 +5670,7 @@ impl<'a> GpuModel<'a> {
+         self.checkpoints.retain(|c| !c.sys);
+         if let Some(st) = states.next().filter(|st| st.ids.len() < n && self.saved_ids.starts_with(&st.ids) && st.parts.len() == self.parts().count()) {
+             self.set_sys(Checkpoint { ids: st.ids.clone(), owner, sys: true, cvec: st.cvec, parts: st.parts.iter()
+-                .map(|c| CheckpointPart { data: c.slot.clone(), pos: st.ids.len(), ple_prev: c.ple_prev }).collect() });
++                .map(|c| CheckpointPart { data: c.slot.clone(), pos: st.ids.len(), ple_prev: c.ple_prev }).collect(), file: None });
+         }
+         Ok(n)
+     }
+@@ -5653,7 +5749,7 @@ impl<'a> GpuModel<'a> {
+     /// takes it from there.
+     fn put_checkpoint(&mut self, c: &Checkpoint) -> anyhow::Result<()> {
+         let mut p = Some(&mut *self);
+-        for part in &c.parts {
++        for part in c.loaded()?.iter() {
+             let Some(q) = p else { break };
+             for (b, d) in q.slot().iter().zip(&part.data) { q.gpu.put(d, b, 0)?; }
+             (q.saved_pos, q.saved_ple_prev, q.saved_ids, q.saved_owner, q.saved_cvec) = (part.pos, part.ple_prev, c.ids.clone(), c.owner, c.cvec);
+@@ -8295,6 +8391,19 @@ impl<'a> GpuModel<'a> {
  
  #[cfg(test)]
  mod tests {
@@ -207,10 +217,10 @@ index 144987b..95938c2 100644
 +    #[test]
 +    fn a_checkpoint_in_a_file_comes_back() {
 +        let dir = std::env::temp_dir().join(format!("strata-ckpt-test-{}", std::process::id()));
-+        let part = |a: u8| super::PartCopy { ple_prev: [1, 2], slot: vec![vec![a; 10], vec![], vec![a + 1; 5000]], kv: vec![], head: None };
++        let part = |a: u8| super::CheckpointPart { data: vec![vec![a; 10], vec![], vec![a + 1; 5000]], pos: 1, ple_prev: [1, 2] };
 +        let parts = [part(3), part(7)];
 +        let f = super::CheckpointFile::write(&dir, &parts).unwrap();
-+        for _ in 0..2 { assert_eq!(f.read().unwrap(), parts.iter().map(|p| p.slot.clone()).collect::<Vec<_>>()); }
++        for _ in 0..2 { assert_eq!(f.read().unwrap(), parts.iter().map(|p| p.data.clone()).collect::<Vec<_>>()); }
 +        drop(f);
 +        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
 +        std::fs::remove_dir(&dir).unwrap();
@@ -220,42 +230,42 @@ index 144987b..95938c2 100644
      #[test]
      fn a_saved_state_in_host_ram_leaves_its_vram_to_the_experts() {
 diff --git a/src/gpu_model/prefill.rs b/src/gpu_model/prefill.rs
-index 21f2e27..c6ab828 100644
+index 29b8536..031f1ad 100644
 --- a/src/gpu_model/prefill.rs
 +++ b/src/gpu_model/prefill.rs
-@@ -776,6 +776,7 @@ impl GpuModel<'_> {
-         if let Some(s) = &self.sys { see(self.sys_owner, &s.3); }
-         for q in &self.seqs { if let Some(s) = &q.sys { see(q.sys_owner, &s.3); } }
-         for p in &self.parked { see(p.owner, &p.ids); }
-+        for b in self.seqs.iter().flat_map(|q| &q.branches).chain(&self.branches) { see(b.owner, &b.ids); }
-         best
-     }
- 
-@@ -797,7 +798,7 @@ impl GpuModel<'_> {
-             // Save at existing chunk boundaries, without copying the growing KV cache.
-             let mut last = from;
-             self.prefill_with(&tokens[from..keep], &mut |g| {
--                if g.pos >= last + 4096 && g.pos < keep && !g.mid_wave {
-+                if g.pos >= last + *super::CKPT_EVERY && g.pos < keep && !g.mid_wave {
-                     g.save_branch(&tokens[..g.pos])?;
-                     last = g.pos;
-                 }
-@@ -845,7 +846,17 @@ impl GpuModel<'_> {
-         let branch = self.branches.iter().rposition(|b| b.ids.len() > floor && b.owner == own && b.cvec == cv
-             && self.saved_owner == own && self.saved_cvec == cv && self.saved_ids.starts_with(&b.ids)
-             && tokens[..keep].starts_with(&b.ids));
--        let reused = if let Some(i) = branch {
-+        let here = branch.map_or(floor, |i| self.branches[i].ids.len());
-+        let far = self.other_slot(&tokens[..keep], own, cv, here + super::share_min() - 1);
+@@ -905,7 +905,16 @@ impl GpuModel<'_> {
+         let best = self.parked.iter().enumerate().filter(|(_, p)| p.owner == own && p.cvec == cv && tokens[..keep].starts_with(&p.ids) && self.parked_fits(p))
+             .max_by_key(|(_, p)| p.ids.len()).map(|(i, p)| (i, p.ids.len()))
+             .filter(|&(_, n)| n > local);
+-        let reused = if let Some((i, n)) = best {
++        // bun-engine: `STRATA_CKPT`: another slot of the same key may know more of this prompt than this one does.
++        let far = self.other_slot(&tokens[..keep], own, cv, best.map_or(local, |(_, n)| n) + self.ck_step.min(512) - 1);
 +        let mut copied = false;
-+        if let Some((s, b, n)) = far {
-+            copied = self.copy_slot(s, b)?;
++        if let Some((s, c, n)) = far {
++            copied = self.copy_slot(s, c)?;
 +            crate::detail!("cache_begin: {n} tokens of slot {s} {}", if copied { "copied" } else { "do not fit into cache_ram" });
 +        }
 +        let reused = if let Some((.., n)) = far.filter(|_| copied) {
-+            self.sys = None;
 +            n
-+        } else if let Some(i) = branch {
-             self.rewind_branch(i)?
-         } else if let Some((i, n)) = best {
++        } else if let Some((i, n)) = best {
              let copy = self.parked[i].sys.then(|| self.parked[i].clone());
+             self.unpark(i)?;
+             if let Some(c) = copy { self.insert_parked(c); }
+@@ -2569,7 +2578,7 @@ mod tests {
+         gm.ck_max = 0;
+         // Slot 1: a checkpoint after 40 of these tokens. Slot 2: a saved state after 60 that `ids` extend.
+         gm.use_slot(1);
+-        gm.checkpoints.push(super::super::Checkpoint { ids: ids[..40].to_vec(), owner: 7, sys: false, cvec: false, parts: vec![] });
++        gm.checkpoints.push(super::super::Checkpoint { ids: ids[..40].to_vec(), owner: 7, sys: false, cvec: false, parts: vec![], file: None });
+         gm.use_slot(2);
+         (gm.saved_ids, gm.saved_owner) = (ids[..60].to_vec(), 7);
+         gm.use_slot(0);
+@@ -2590,7 +2599,7 @@ mod tests {
+     fn fake_checkpoint(ids: &[u32], n: usize, data: usize) -> super::super::Checkpoint {
+         super::super::Checkpoint {
+             ids: ids[..n].to_vec(), owner: 0, sys: false, cvec: false,
+-            parts: vec![super::super::CheckpointPart { data: vec![vec![0u8; data]], pos: n, ple_prev: [-1, -1] }],
++            parts: vec![super::super::CheckpointPart { data: vec![vec![0u8; data]], pos: n, ple_prev: [-1, -1] }], file: None,
+         }
+     }
+ 

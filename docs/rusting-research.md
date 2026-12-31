@@ -177,9 +177,9 @@ What slows a prompt changes with its length. In pieces of 512 tokens 78-82 % of 
 
 - **6 GB: let them wait in line.** Nobody has measured chats that share a step on such a card. On an RTX 3060 that held 22 % of the experts, two chats together wrote 62-66 tok/s, and a single one with a draft wrote 61 ([hosting](https://github.com/RustingStudio/RustingStrata/blob/v1.9.1/docs/HOSTING.md), [benchmarks](https://github.com/RustingStudio/RustingStrata/blob/v1.9.1/docs/BENCHMARKS.md)).
   Strata makes them wait on a 6 GB laptop card and wrote 38, 45 and 46 tok/s in total with 1, 2 and 4 requests ([#11881](https://github.com/Niko1221/strata/issues/11881)).
-- **RTX 3060: four at once.** They wrote 73-79 tok/s in total, 1.2 to 1.3 times the line. Eight gained nothing more. 1.9.1 has no drafts with `--parallel`; our patch 33 adds them for a chat that writes alone.
+- **RTX 3060: four at once.** They wrote 73-79 tok/s in total, 1.2 to 1.3 times the line. Eight gained nothing more. RustingStrata has no drafts with `--parallel`; our patch 33 adds them for a chat that writes alone.
 - **Reading an old chat again costs far more.** Four agents in turn on a GTX 1660 SUPER spent 2 h 13 min of 2 h 47 min on it. A chat of 137,000 tokens took 460 s after it had been dropped, and 21-24 s from RAM ([#565](https://github.com/RustingStudio/RustingStrata/issues/565)). 1.9.1 repairs one cause: chats with the same system prompt pushed each other out.
-- **`--cache-ram`:** 2 GB hold about 197,000 tokens in 8 bits or 373,000 in 4 bits, for all chats put aside together. 1.9.1 stores a chat and its last reply twice and so holds half of that; our patch 31 stores them once.
+- **`--cache-ram`:** 2 GB hold about 197,000 tokens in 8 bits or 373,000 in 4 bits, for all chats put aside together. RustingStrata stores a chat and its last reply twice and so holds half of that; our patch 31 stores them once.
 - **One key for all who trust each other:** the engine then reads a common system prompt only once. With keys of their own everybody's is read anew ([roadmap](https://github.com/RustingStudio/RustingStrata/blob/v1.9.1/ROADMAP.md)).
 
 ## Early exit, router, reading ahead: what works without training
@@ -217,7 +217,7 @@ None of it (patches 30 to 33) has run on a real card; how it was checked is in [
 | [One address for two PCs](two-pcs.md#rusting-two-pcs) | laptop and server | two chats at once, about the sum of both cards | `pool add ... --url`, `pool add both --among` |
 | [One model on two PCs](two-pcs.md#qwen4-as-one-model-on-two-pcs) | laptop and server | half the model in each PC's RAM; both cards read a prompt together, and write together for two chats | `cluster --rusting` (patches 29, 35, 36) |
 | What was read stays: the reply with `--parallel`, the start of the last two turns, one copy of a chat put aside | all | up to several minutes less for a chat that would be read again | by itself (patch 31) |
-| Two faster kernels that 1.9.1 uses on AMD cards only | all | +2 to +5 % writing, estimated | the first by itself, the second if the tuner finds it faster (patch 30) |
+| Two faster kernels that upstream uses on AMD cards only (1.9.3 has a part of the first on NVIDIA itself) | all | +2 to +5 % writing, estimated against 1.9.1 | the first by itself, the second if the tuner finds it faster (patch 30) |
 | Drafts on a `--parallel` server while a single chat writes | RTX 3060 | what one draft brings a single chat | by itself with several users; on 6 GB `--mtp 1` (patch 33) |
 | Search of the window on tensor cores | RTX 2060 | a part of 940 → 2,071 tok/s at 262K | if the tuner finds it faster (patch 32) |
 | SpecFit really chooses the number of drafts | all, most on the RTX 3060 | in another engine +73 % on code over no drafts | `--specfit`, tried by the tuner |
@@ -246,11 +246,11 @@ and the figures are their authors'.** Most of it is for other models (Hy4.1, Nem
 **Built as [patches 19 to 24](../patches/rustingstrata/README.md)**, each with a switch of its own and off unless asked. **None has run on a card, and no speed is measured.**
 The papers behind them, and what their authors measured: [#114](https://github.com/BenediktChlopik/bun-engine/issues/114).
 
-**Where RustingStrata stands today** ([source](https://github.com/RustingStudio/RustingStrata/blob/v1.9.1/src/main.rs), [its own figures](https://github.com/RustingStudio/RustingStrata/blob/v1.9.1/docs/HOSTING.md)):
+**Where RustingStrata stood with 1.9.1** ([source](https://github.com/RustingStudio/RustingStrata/blob/v1.9.1/src/main.rs), [its own figures](https://github.com/RustingStudio/RustingStrata/blob/v1.9.1/docs/HOSTING.md)):
 
 - With `--parallel N` up to 4 chats share a step. On an RTX 3060 with Qwen4 (Q5_K_M, 30 GB of RAM) 1 / 2 / 4 / 8 chats wrote 44 / 62 / 73 / 72 tok/s in total: **more than 4 at once gain nothing.**
 - Prompts are read one after the other, and between two pieces the other chats write for as long as the piece took. Bigger pieces read faster but stop the others longer: 4,096 tokens paused them for 2.2 s, 512 for 0.4 s.
-- There are no MTP drafts, and the checkpoints inside a long prompt exist for one chat only.
+- There are no MTP drafts, and the checkpoints inside a long prompt exist for one chat only. (1.9.3 keeps context checkpoints for every chat, `--ctx-checkpoints`, but does not start one chat from another's.)
 
 **What is built, and how to turn it on:** `bin/bun-engine rusting tune` tries all of it with 2, 4 and 8 chats and keeps what is faster. By hand:
 
@@ -262,7 +262,7 @@ bin/bun-engine rusting run --parallel 4 --set STRATA_PF_WAVE=1 --set STRATA_CKPT
 |---|---|---|---|
 | 19 AgentServe | `STRATA_QUEUE=1` | a short message is answered while a long prompt is being read | only the order; the card is not divided |
 | 20 Layered Prefill | `STRATA_PF_WAVE=1` | faster prompts: experts are copied once for 8,192 tokens instead of once for 2,048 | the experts of a layer come over PCIe; needs about 0.6 GB more of the experts' video memory while a prompt is read |
-| 21 FrontierReplay, HiState | `STRATA_CKPT=1`, `STRATA_CKPT_DIR=DIR` | another question about the same long text starts from what is already read; also for a second chat of the same key | the points lie every 4,096 tokens (with patch 20 every 8,192) |
+| 21 FrontierReplay, HiState | `STRATA_CKPT=1`, `STRATA_CKPT_DIR=DIR` | another question about the same long text starts from what is already read; also for a second chat of the same key | the points are the context checkpoints of 1.9.3, every 4,096 tokens (with patch 20 every 8,192); `_DIR` needs them on |
 | 22 BigRabbit | `STRATA_RIGHT_SIZE=1` | the best number of chats per step, found while running | the others take turns instead of being parked |
 | 23 Ostinato | `STRATA_SHORT_CPU=1` | messages below 256 tokens: the CPU computes the missing experts, nothing is copied | one card; **answers can differ slightly** |
 | 24 Bevy | `STRATA_RUN_AHEAD=1` | chats do not wait for each other's experts, layer by layer | a missing expert goes into the RAM and to the CPU, not to the card |

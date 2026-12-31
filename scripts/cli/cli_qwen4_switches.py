@@ -105,9 +105,10 @@ CHATS = [
     own("STRATA_RUN_AHEAD", "Each chat at its own pace", TWO + "Nobody waits for another chat's experts. " + TRIED),
     auto("STRATA_PARALLEL_DRAFTS", "Guess while one chat writes alone", TWO + "Automatic: on between 8 and 24 GB. " + NEVER),
     auto("STRATA_KEEP_TURNS", "The last reply is not read again", TWO + "Automatic: on below 24 GB. " + NEVER),
-    own("STRATA_CKPT", "Points to go on from in long prompts", "A chat takes over what another one of the same key has read. A second question was answered faster on an RTX 2060, writing was slower."),
-    number("STRATA_CKPT_DIR", "Folder for these points", "On the SSD in place of the RAM. Unencrypted.", r"[^\s].{0,300}", "~/bun-engine-points", wants="STRATA_CKPT"),
-    number("STRATA_CKPT_EVERY", "Tokens between two points", "Automatic: 4096.", r"\d{3,6}", "4096", "tokens", wants="STRATA_CKPT"),
+    own("STRATA_CKPT", "Start from what another chat has read", TWO + "Takes it over if both have the same key and begin alike. Not with guesses from the draft head, not over two PCs. " + NEVER),
+    number("STRATA_CKPT_DIR", "Folder for the points to go back to", "The engine keeps points in a chat to go on from; they lie in this folder in place of the RAM, up to 32 a chat. Unencrypted.",
+           r"[^\s].{0,300}", "~/bun-engine-points"),
+    number("STRATA_CKPT_EVERY", "Tokens between two such points", "Automatic: 4096.", r"\d{3,6}", "4096", "tokens"),
     auto("STRATA_DROP_GONE", "A program that hangs up leaves", "Its prompt is no longer read to the end. Automatic: on. " + NEVER),
     auto("STRATA_KEEP_THINKING", "Replies keep the words the model wrote", "So its thinking is not read again. Automatic: on. " + NEVER),
 ]

@@ -1,5 +1,5 @@
 bun-engine: what the engine does with the RAM while nobody asks. Two switches, both off unless set; `rusting run` sets the first one with Qwen4.
-STRATA_WARM=1 (N above 1: the MB that stay free, else 1024): 1.9.1 reads a model ahead only if all of it fits in RAM. A 17 GB file in 16 GB does not,
+STRATA_WARM=1 (N above 1: the MB that stay free, else 1024): 1.9.3 reads a model ahead only if all of it fits in RAM. A 17 GB file in 16 GB does not,
 so after a start the first prompt and the first tokens wait for the SSD, expert by expert; and a long prompt, which streams every expert, leaves the
 RAM with those it read last, not with those that writing needs. Now a thread reads the experts that are not in video memory while it is quiet, the
 most used of every layer first, as many as RAM is available. A request stops it behind the tensor being read. Again after five minutes without a
@@ -8,22 +8,22 @@ STRATA_REST=SECONDS, with STRATA_SHELF (patch 37); `rusting run --smooth` sets 6
 aside, and the window of the one in use, which --kv-host keeps there (patch 14 gives that RAM back). They are written to the SSD first, and only what
 is there whole is dropped. The next message loads them as after a restart. Chats that the shelf does not take (squeezed by patch 47, with pictures)
 stay in RAM.
-Goes on top of patches 01 to 50, for RustingStrata 1.9.1 by Vasyl Trefilov (RustingStrata License 1.0: LICENSE-RustingStrata, next to this patch; the
+Goes on top of patches 01 to 50, for RustingStrata 1.9.3 by Vasyl Trefilov (RustingStrata License 1.0: LICENSE-RustingStrata, next to this patch; the
 patch is under the same licence). Checked on the simulated card (STRATA_REST: tests/standin_cuda/run.py rest). Never run on a real card, and no
 time measured.
 
 diff --git a/src/gpu_model.rs b/src/gpu_model.rs
-index f232b04..6bbc68d 100644
+index 56252e6..0017a77 100644
 --- a/src/gpu_model.rs
 +++ b/src/gpu_model.rs
-@@ -184,6 +184,7 @@ pub mod pf_prof;
+@@ -186,6 +186,7 @@ pub mod pf_prof;
  pub mod rpc;
  pub mod guess;
  pub mod endless;
 +pub mod idle;
  
- use host_share::{HOST_BLOCKS, HostShare};
- 
+ pub use dense_stream::{
+     CoordinatedPlacement, DensePlacementPlan, DenseStreamBudget, DenseStreamStats,
 diff --git a/src/gpu_model/idle.rs b/src/gpu_model/idle.rs
 new file mode 100644
 index 0000000..cbac5c3
@@ -176,10 +176,10 @@ index 0000000..cbac5c3
 +    }
 +}
 diff --git a/src/main.rs b/src/main.rs
-index 0ba613d..a263781 100644
+index 31adbac..b7e4fa7 100644
 --- a/src/main.rs
 +++ b/src/main.rs
-@@ -6359,6 +6359,7 @@ impl Serving {
+@@ -6759,6 +6759,7 @@ impl Serving {
          if let Some(l) = l.as_deref_mut() && matches!(&l.r, Runner::Gpu(g) if g.slots() > 1) { return self.serve_slots(l, e); }
          let rx = self.rx.lock().unwrap();
          let mut last = Instant::now();
@@ -187,7 +187,7 @@ index 0ba613d..a263781 100644
          loop {
              // The chat that asked for the freed model comes first.
              let parked = self.parked.lock().unwrap().take();
-@@ -6372,10 +6373,14 @@ impl Serving {
+@@ -6772,10 +6773,14 @@ impl Serving {
                      continue;
                  }
                  Err(std::sync::mpsc::RecvTimeoutError::Timeout) if l.is_some() && self.idle.lock().unwrap().is_some_and(|d| last.elapsed() >= d) => return Next::Idle,
@@ -203,7 +203,7 @@ index 0ba613d..a263781 100644
              // The model the request names, else the one `--auto-unload` freed.
              if chat && let Some(p) = self.other(&q, l.as_deref().map(|l| &l.target)).or_else(|| {
                  self.asleep.lock().unwrap().as_ref().filter(|_| l.is_none()).map(|(t, _)| t.clone())
-@@ -6935,8 +6940,9 @@ impl Serving {
+@@ -7339,8 +7344,9 @@ impl Serving {
                  came
              };
              let mut open = true;
@@ -214,7 +214,7 @@ index 0ba613d..a263781 100644
                  if open && self.stopped() { say!("stopped"); open = false; }
                  // Once a load or unload is requested, stop dispatching queued requests and drain every worker before
                  // returning the action to the model loop. This keeps the runner alive through active generations.
-@@ -7006,6 +7012,9 @@ impl Serving {
+@@ -7412,6 +7418,9 @@ impl Serving {
                      let list: Vec<_> = (0..n).map(|i| idle_slot(g, i)).collect();
                      self.stats.lock().unwrap().slot_list = list;
                  }
@@ -225,10 +225,10 @@ index 0ba613d..a263781 100644
                      s.land(g, usize::MAX);
                      {
 diff --git a/src/weights.rs b/src/weights.rs
-index 13fec50..1a4ab83 100644
+index 7cce464..04af5a8 100644
 --- a/src/weights.rs
 +++ b/src/weights.rs
-@@ -593,6 +593,14 @@ pub fn will_need(p: usize, n: usize) {
+@@ -686,6 +686,14 @@ pub fn will_need(p: usize, n: usize) {
      }
  }
  

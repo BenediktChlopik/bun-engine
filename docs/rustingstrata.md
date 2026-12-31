@@ -1,9 +1,9 @@
 # RustingStrata, the standard engine
 
 **The standard engine since 29 December 2026** for `start qwen`, `start muse`, `start share` and the [pool](pools.md#pool-engines).
-[RustingStrata](https://github.com/RustingStudio/RustingStrata) 1.9.1 (by Vasyl Trefilov, [its own licence](../patches/rustingstrata/LICENSE-RustingStrata)) is
+[RustingStrata](https://github.com/RustingStudio/RustingStrata) 1.9.3 (by Vasyl Trefilov, [its own licence](../patches/rustingstrata/LICENSE-RustingStrata)) is
 written in Rust and takes the same model files. On gredo11dev's GTX 1660 (31 GiB of RAM) version 1.9.0 wrote about as fast as Strata with a third of the RAM. **With our patches 01 to 24 it ran on their RTX 2060;
-on a GTX 1660, and with patches 25 to 59, it has not run yet.** [What each patch does](../RUSTING_PATCHES.md) · [what is set by itself](../README.md#at-a-glance)
+on a GTX 1660, and with patches 25 to 65, it has not run yet.** Those runs were with 1.9.1 and 1.9.0: 1.9.3 has not run on a card, and its speed is not measured. [What each patch does](../RUSTING_PATCHES.md) · [what is set by itself](../README.md#at-a-glance)
 
 | In this section | |
 |---|---|
@@ -169,7 +169,7 @@ bin/bun-engine measure qwen --only =strata --fill 22500
   - It works with the window in RAM, drafts, several chats, two cards (the looped layers stay on one) and FPGA boards. Patches 20 and 24 pause with it. `tune` does not try it, because it only costs tok/s;
     `rusting tune --loops 3` finds the best settings for it. In the pool: `pool add qwen --engine rusting --gpus 0 -- --loops 3`.
   - Checked on a simulated card with drawn adapters, **never with the real adapter or on a real card.**
-- <a id="rusting-muse"></a>**Muse Glimmer 30B** ([engine's notes](https://github.com/RustingStudio/RustingStrata/blob/v1.9.1/docs/MODELS.md#muse-glimmer-15-30b)). `start muse` runs it here since 29 December; `start muse --llama` runs it on llama.cpp.
+- <a id="rusting-muse"></a>**Muse Glimmer 30B** ([engine's notes](https://github.com/RustingStudio/RustingStrata/blob/v1.9.3/docs/MODELS.md#muse-glimmer-15-30b)). `start muse` runs it here since 29 December; `start muse --llama` runs it on llama.cpp.
 
   ```bash
   bin/bun-engine download muse             # 11.7 GB, ask first. Another file: MUSE_MODEL=/path/file.gguf
@@ -177,7 +177,7 @@ bin/bun-engine measure qwen --only =strata --fill 22500
   bin/bun-engine start muse
   ```
 
-  - **What the engine cannot do with Muse** (read off its source): it answers one request at a time, always takes the likeliest word (no temperature), and sends the answer only when it is complete, also to a
+  - **What the engine cannot do with Muse** (read off the source of 1.9.1): it answers one request at a time, always takes the likeliest word (no temperature), and sends the answer only when it is complete, also to a
     program that asks for a stream. The CPU computes the attention, so it gets slower the longer the chat is.
   - **Window:** it lies in RAM in 32 bits, about 27 KB a token and only as far as the chat has grown: 1.7 GB for 64K, 7 GB for 256K. So 64K is the default below 24 GB of RAM; `--ctx N` wins.
   - **Cards:** all of them, the largest first; `--main N` for one. What does not fit is computed by the CPU. 300 MB of each card stay free (`--vram-margin`).
@@ -250,7 +250,7 @@ bin/bun-engine measure qwen --only =strata --fill 22500
   ([#24](https://github.com/BenediktChlopik/bun-engine/issues/24)): try it if the engine does not start or a prompt ends in an error.
 - **The CPU helps to read** on every card below 24 GB (the engine's `--prefill-cpu`, set since 29 December; [why](https://github.com/BenediktChlopik/bun-engine/issues/83)). Answers can differ a little with it, also between two runs.
   Without: `start rusting --no-prefill-cpu`. `--plain` and `--boards` leave it out too.
-- <a id="rusting-patches"></a>**What our patches change on a 6 GB card at 256K.** The plan of the memory is simulated with the real model's shapes, 250 MB of the card used by other programs and one MTP draft:
+- <a id="rusting-patches"></a>**What our patches change on a 6 GB card at 256K.** The plan of the memory is simulated with the real model's shapes, 250 MB of the card used by other programs and one MTP draft. Simulated with 1.9.1, not again with 1.9.3:
 
   | | 1.9.1 as it is | with our patches |
   |---|---:|---:|
@@ -259,7 +259,7 @@ bin/bun-engine measure qwen --only =strata --fill 22500
   | RAM for the window, per chat | 2,720 MB, always | 170 MB, up to 2,720 MB as the chat grows |
   | chats at once with 256K each (`--parallel`) | 1 | 3 planned, 510 MB of RAM at the start |
 
-  The first row is a fault of 1.9.1: it counts the window in RAM as video memory. 1.9.0 does not have it. On the CPU the experts of this file are read and
+  The first row is a fault of 1.9.1: it counts the window in RAM as video memory. Neither 1.9.0 nor 1.9.3 has it. On the CPU the experts of this file are read and
   computed about 1.9 times as fast (3.8 → 7.3 GB/s, measured on two cores of an Intel Xeon with the code that a Ryzen uses). **On an RTX 2060 the tuned start keeps
   02, 12, 14 and 16 of these patches and writes 36 tok/s; how much each brings alone lies within that laptop's noise.** Bigger pieces helped others: 618 → 1,120 tok/s from 512 to 2,048 on an RTX 3060 Laptop with 6 GB
   ([#222](https://github.com/RustingStudio/RustingStrata/issues/222)).
@@ -272,10 +272,12 @@ bin/bun-engine measure qwen --only =strata --fill 22500
   off by default except [those for 6 GB](#rusting-patches). One alone: `rusting run --set STRATA_EXPERT_TIERING=1`; the web page lists all of them under Settings, "Our switches".
   `rusting tune` tries most of them.
 - **Drafts from your own files:** `rusting run --lookup DIR`, `--lookup-text FILE`, `--lookup-session` ([guide](lookup.md#with-rustingstrata)). Never run on a card.
-- **Version: 1.9.1, meant to be as fast as 1.9.0.** 1.9.1 alone wrote 4 % slower on a GTX 1660 SUPER: it keeps about 66 MB of the card free for a copy
-  of the model's state, so 442 instead of 483 experts fit ([#656](https://github.com/RustingStudio/RustingStrata/issues/656)). 1.9.0 took that room out of its safety margin later.
+- **Version: 1.9.3, since 31 December 2026** (before: 1.9.1), with our patches carried over. **Tested only with a simulated card: it has not run on a real one, and its speed is not measured.**
+  Every PC needs `rusting build` again. It keeps context checkpoints of its own (`--ctx-checkpoints`, 8 unless set), which patches 21, 31, 37 and 44 build on. Patches 64 and 65 were only compiled with it (`cargo check`), not tested.
+- **Meant to be as fast as 1.9.0.** 1.9.1 alone wrote 4 % slower than 1.9.0 on a GTX 1660 SUPER: it keeps about 66 MB of the card free for a copy
+  of the model's state, so 442 instead of 483 experts fit ([#656](https://github.com/RustingStudio/RustingStrata/issues/656)). 1.9.0 took that room out of its safety margin later, and 1.9.3 keeps it like 1.9.1.
   [Our patch 02](../patches/rustingstrata/README.md) puts the copy into the RAM, so the experts get the room back and the margin stays whole; `rusting run` turns it on for a
-  card of 8 GB or less (`STRATA_SAVED_HOST=0` turns it off). At 256K patch 13 matters more ([above](#rusting-patches)). **Worked out from the source;** `tune` kept it on an RTX 2060, on a GTX 1660 it is not measured. The daily
+  card below 24 GB (`STRATA_SAVED_HOST=0` turns it off). **Worked out from the source;** `tune` kept it on an RTX 2060 with 1.9.1, on a GTX 1660 it is not measured. The daily
   engine job leaves the version alone. The figures from a GTX 1660 on this page are from 1.9.0.
 - **Compare with 1.9.0:** build it from its own folder, then run the same measurement with each:
 

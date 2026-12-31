@@ -25,7 +25,7 @@
 [submodule "third_party/rustingstrata"]
 	path = third_party/rustingstrata
 	url = https://github.com/RustingStudio/RustingStrata
-	# held at 1.9.1, which patch 02 is written for (the speed of 1.9.0 on a 6 GB card): a newer release comes as a pull request, main moves when it is merged
+	# held at 1.9.3, which our patches are written for (speed on a card not measured): a newer release comes as a pull request, main moves when it is merged
 	follow = releases
 	shallow = true
 	ignore = dirty

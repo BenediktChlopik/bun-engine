@@ -88,7 +88,7 @@ fetches the recorded version and patches it.
 |---|---|---|
 | llama.cpp | main, 29 December 2026; before: b13729 `a7309679fed956cbe27856a5e013835b8c658db5` | `fb89eb95f8936e56d5ca22241a37f5cb1075dadb` |
 | Strata | v0.2.44 (engine 0.1.96) | `464a7bde8c67caf98a65a971fa8bc9856720941c` |
-| RustingStrata | v1.9.1 with [our patches](../patches/rustingstrata/README.md), held on purpose ([why](rustingstrata.md)); before: v1.9.0 `5a9ed4acb884a80ab58a61ca6690895f8fae702a` | `5090dc56fc3c2c7c2618be8ec08003255ce6c7ca` |
+| RustingStrata | v1.9.3 (31 December 2026) with [our patches](../patches/rustingstrata/README.md), held on purpose ([why](rustingstrata.md)), not run on a card; before: v1.9.1 `5090dc56fc3c2c7c2618be8ec08003255ce6c7ca` | `ed3145261752a677abc44b6aadb97d1e1a03a547` |
 | TritFabric (own engine and boards) | main, 16 December 2026 | `226e6ebb3290f54bfbf67be2c54cd452e4ab20bf` |
 | Bantam | your fork: its launcher `run.sh` and the model download; its engine changes are llama.cpp patches 07-10, 15 and 16 | `5e0d78bb08b51de05227965706634ca16803224d` |
 
@@ -117,7 +117,7 @@ Self-contained: follow this section and the ground rules in [the ground rules](#
 
 **What was tested,** all by one user, gredo11dev: on a GTX 1660 with 31 GiB of RAM RustingStrata 1.9.0 (28-32 tok/s) and Strata with chats of up to 206,523 tokens
 ([33 tok/s](results.md#11-qwen4-35b-a3b-on-a-gtx-1660-27-and-28-december)); on an RTX 2060 with 15.4 GB of RAM RustingStrata 1.9.1 with our patches 01 to 24 ([36 tok/s](results.md#rtx-2060-measured)). **Not tested:** our patches on a GTX 1660, a GTX 1660 with
-16 GB of RAM, patches 25 to 52 on any card, Qwen4 on NixOS with a card. We ourselves tested only with stand-ins for the cards.
+16 GB of RAM, patches 25 to 65 on any card, RustingStrata 1.9.3 (held now) on a card, Qwen4 on NixOS with a card. We ourselves tested only with stand-ins for the cards.
 
 | Item | Need | Check |
 |---|---|---|

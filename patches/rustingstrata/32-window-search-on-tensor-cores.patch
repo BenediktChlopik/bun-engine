@@ -1,13 +1,13 @@
 bun-engine: STRATA_QSA_TC=1, RTX 20 only: while a prompt is read, the search in a long window is scored on the tensor cores, and the
 attention goes over the blocks it has chosen on them too, from token 8192 on (STRATA_CUDA_QSA_GATHER=N: from N on). Kernels and the
 idea by Marco Martini, written for an RTX 2080 SUPER in his fork (marcomartini97/RustingStrata, commits 33c50a62, 6e4b2fe8, 2790d219 and
-edbeab0e, under the RustingStrata License), here taken over to 1.9.1 and to --kv q8 and q4 with our half-size index (patch 15). Half
+edbeab0e, under the RustingStrata License), here taken over to 1.9.3 and to --kv q8 and q4 with our half-size index (patch 15). Half
 precision: rounds a little differently. Off unless asked.
-Ours, for RustingStrata 1.9.1 by Vasyl Trefilov (RustingStrata License 1.0: LICENSE-RustingStrata, next to this patch; the
+Ours, for RustingStrata 1.9.3 by Vasyl Trefilov (RustingStrata License 1.0: LICENSE-RustingStrata, next to this patch; the
 patch is under the same licence). Never run on a card.
 
 diff --git a/src/cuda/mod.rs b/src/cuda/mod.rs
-index dfb551a..4caa0a9 100644
+index 5d1bbde..27abb2b 100644
 --- a/src/cuda/mod.rs
 +++ b/src/cuda/mod.rs
 @@ -13,6 +13,8 @@ use std::path::{Path, PathBuf};
@@ -19,7 +19,7 @@ index dfb551a..4caa0a9 100644
  mod host_share;
  mod nvrtc;
  
-@@ -171,6 +173,8 @@ pub struct Gpu {
+@@ -178,6 +180,8 @@ pub struct Gpu {
      skc: Lazy,
      /// Streaming multiprocessors.
      sms: usize,
@@ -28,7 +28,7 @@ index dfb551a..4caa0a9 100644
      /// bun-engine: `STRATA_HC_FUSE=1` (`hc_fuse_asked`): the hyper-connection read in 3 launches instead of 5.
      hc_fuse: bool,
      /// bun-engine: scratch of the index search on the whole card (`qsa_sel_*`, `STRATA_QSA_PAR`), zeroed: the kernels leave it so.
-@@ -931,6 +935,8 @@ static QSA_SCORE_ROWS: std::sync::LazyLock<usize> = std::sync::LazyLock::new(||
+@@ -1097,6 +1101,8 @@ static QSA_SCORE_ROWS: std::sync::LazyLock<usize> = std::sync::LazyLock::new(||
  static QSA_PAR: std::sync::LazyLock<usize> = std::sync::LazyLock::new(|| {
      std::env::var("STRATA_QSA_PAR").ok().and_then(|v| v.trim().parse().ok()).filter(|&n| n > 0).unwrap_or(usize::MAX)
  });
@@ -37,7 +37,7 @@ index dfb551a..4caa0a9 100644
  /// kernels.cu's `QSEL_G` and `QSEL_ROW`, and the rows a call of `qsa_sel_*` may have.
  const QSEL_G: usize = 256;
  const QSEL_ROW: usize = 3 * 2048 + 8 + 2 * QSEL_G;
-@@ -1066,6 +1072,8 @@ impl Gpu {
+@@ -1234,6 +1240,8 @@ impl Gpu {
          let src = if route_near { format!("#define STRATA_ROUTE_NEAR 1\n{src}") } else { src };
          let block_cache = crate::gpu_model::kv_block_cache() > 0;
          let src = if block_cache { format!("#define STRATA_KV_BLOCK_CACHE 1\n{src}") } else { src };
@@ -46,7 +46,7 @@ index dfb551a..4caa0a9 100644
          let (hc_fuse, qsa_chain) = (hc_fuse_asked(), *QSA_PAR != usize::MAX);
          let src = if hc_fuse { format!("#define STRATA_HC_FUSE 1\n{src}") } else { src };
          let src = if qsa_chain { format!("#define STRATA_QSA_CHAIN 1\n{src}") } else { src };
-@@ -1079,6 +1087,7 @@ impl Gpu {
+@@ -1249,6 +1257,7 @@ impl Gpu {
              crate::detail!("cuda device {device}: {} native __dp4a prefill GEMM + {attn} prefill attention enabled", if pascal { "Pascal" } else { "TU11x" });
          }
          if turing_i8 { crate::say!("cuda device {device}: prompts on int8 tensor cores (STRATA_TURING_I8)"); }
@@ -54,24 +54,24 @@ index dfb551a..4caa0a9 100644
          let turing = !int8_mma && (maj, min) >= (7, 5);
          // The per-block dynamic shared memory ceiling the driver reports: 96 KiB on Volta per the roadmap, but
          // possibly less (reserve), and shared with the function's static part. Never a constant.
-@@ -1091,6 +1100,7 @@ impl Gpu {
-             "nemo_l2".to_string(), "nemo_scan".to_string(), "nemo_norm".to_string(), "nemo_q8k".to_string(), "nemo_iq".to_string(), "nemo_relu_sqr".to_string(), "minicpm5_moe_route".to_string(), "minicpm5_router_topk".to_string(), "minicpm5_sigmoid_mul".to_string()]).chain(route_near.then(|| "moe_route_near".to_string()))
-             .chain(["hk_reset", "hk_probe", "hk_fill"].into_iter().filter(|_| block_cache).map(String::from))
+@@ -1261,6 +1270,7 @@ impl Gpu {
+             "nemo_scores".to_string(), "nemo_select".to_string(), "nemo_attend".to_string(),
+             "nemo_l2".to_string(), "nemo_scan".to_string(), "nemo_norm".to_string(), "nemo_q8k".to_string(), "nemo_iq".to_string(), "nemo_relu_sqr".to_string(), "cascade_conv".to_string(), "cascade_scan".to_string(), "minicpm5_moe_route".to_string(), "minicpm5_router_topk".to_string(), "minicpm5_sigmoid_mul".to_string()]).chain(["hk_reset", "hk_probe", "hk_fill"].into_iter().filter(|_| block_cache).map(String::from)).chain(route_near.then(|| "moe_route_near".to_string()))
              .chain(hc_fuse.then(|| "hc_up_mix_q8_0".to_string()))
 +            .chain(["qsa_score_tc", "qsa_select_list", "attn_gather_tc"].into_iter().filter(|_| qsa_tc).map(String::from))
              .chain(["qsa_sel_hist", "qsa_sel_count", "qsa_sel_write"].into_iter().filter(|_| qsa_chain).map(String::from)) {
              let f = module.load_function(&n).with_context(|| format!("kernel {n}"))?;
              let stat = f.shared_size_bytes().with_context(|| format!("static shared memory of {n}"))?.max(0) as usize;
-@@ -1139,7 +1149,7 @@ impl Gpu {
+@@ -1318,7 +1328,7 @@ impl Gpu {
          let done = ctx.new_event(wait_policy.event_flags())?;
          let sms = ctx.attribute(sys::CUdevice_attribute::CU_DEVICE_ATTRIBUTE_MULTIPROCESSOR_COUNT)? as usize;
          let qsel = if qsa_chain { Some(stream.alloc_zeros::<i32>(QSEL_ROWS * QSEL_ROW)?) } else { None };
--        let g = Gpu { ctx, side: stream.fork()?, copy: stream.fork()?, in_copy: Default::default(), copy_ev: Default::default(), stream, nb: AtomicUsize::new(usize::MAX), fns, i8_gemm, dp4a_gemm, turing_i8, combine_scales, q8, prefill_input: Default::default(), moe_gate_q8: Default::default(), gd: Default::default(), sk: Default::default(), xh: Default::default(), xk: Default::default(), skc: Default::default(), sms, hc_fuse, qsel, kv_mode: if kv_k_mode == kv_v_mode { kv_k_mode } else { 10 }, kv_k_mode, kv_v_mode, qsa_policy, qsa_auto_log: Default::default(), flags, int8_mma, turing, pascal, max_smem: max_optin, am, tk_part: Default::default(), tk_out: Default::default(), graphs: Default::default(), graphs_full: Default::default(), capturing: Default::default(), ring, marks: Default::default(), done, wait_policy, lag: Default::default(), fr: Default::default(), cs: Default::default(), mla_part: Default::default(), pinned: Default::default(), margin: AtomicUsize::new(0) };
-+        let g = Gpu { ctx, side: stream.fork()?, copy: stream.fork()?, in_copy: Default::default(), copy_ev: Default::default(), stream, nb: AtomicUsize::new(usize::MAX), fns, i8_gemm, dp4a_gemm, turing_i8, combine_scales, q8, prefill_input: Default::default(), moe_gate_q8: Default::default(), gd: Default::default(), sk: Default::default(), xh: Default::default(), xk: Default::default(), skc: Default::default(), sms, qsa_tc, hc_fuse, qsel, kv_mode: if kv_k_mode == kv_v_mode { kv_k_mode } else { 10 }, kv_k_mode, kv_v_mode, qsa_policy, qsa_auto_log: Default::default(), flags, int8_mma, turing, pascal, max_smem: max_optin, am, tk_part: Default::default(), tk_out: Default::default(), graphs: Default::default(), graphs_full: Default::default(), capturing: Default::default(), ring, marks: Default::default(), done, wait_policy, lag: Default::default(), fr: Default::default(), cs: Default::default(), mla_part: Default::default(), pinned: Default::default(), margin: AtomicUsize::new(0) };
+-        let g = Gpu { ctx, side: stream.fork()?, copy: stream.fork()?, in_copy: Default::default(), copy_ev: Default::default(), stream, nb: AtomicUsize::new(usize::MAX), fns, i8_gemm, dp4a_gemm, turing_i8, combine_scales, q8, prefill_input: Default::default(), moe_gate_q8: Default::default(), gd: Default::default(), sk: Default::default(), xh: Default::default(), xk: Default::default(), skc: Default::default(), sms, hc_fuse, qsel, kv_mode: if kv_k_mode == kv_v_mode { kv_k_mode } else { 10 }, kv_k_mode, kv_v_mode, qsa_policy, qsa_auto_log: Default::default(), flags, int8_mma, turing, pascal, max_smem: max_optin, am, tk_part: Default::default(), tk_out: Default::default(), graphs: Default::default(), graphs_full: Default::default(), capturing: Default::default(), blas: Default::default(), ring, marks: Default::default(), host_events: Default::default(), timeline: Default::default(), done, wait_policy, lag: Default::default(), fr: Default::default(), cs: Default::default(), mla_part: Default::default(), pinned: Default::default(), margin: AtomicUsize::new(0) };
++        let g = Gpu { ctx, side: stream.fork()?, copy: stream.fork()?, in_copy: Default::default(), copy_ev: Default::default(), stream, nb: AtomicUsize::new(usize::MAX), fns, i8_gemm, dp4a_gemm, turing_i8, combine_scales, q8, prefill_input: Default::default(), moe_gate_q8: Default::default(), gd: Default::default(), sk: Default::default(), xh: Default::default(), xk: Default::default(), skc: Default::default(), sms, hc_fuse, qsel, kv_mode: if kv_k_mode == kv_v_mode { kv_k_mode } else { 10 }, kv_k_mode, kv_v_mode, qsa_policy, qsa_auto_log: Default::default(), flags, int8_mma, turing, pascal, max_smem: max_optin, am, tk_part: Default::default(), tk_out: Default::default(), graphs: Default::default(), graphs_full: Default::default(), capturing: Default::default(), blas: Default::default(), ring, marks: Default::default(), host_events: Default::default(), timeline: Default::default(), done, wait_policy, lag: Default::default(), fr: Default::default(), cs: Default::default(), mla_part: Default::default(), pinned: Default::default(), margin: AtomicUsize::new(0), qsa_tc };
          LIVE_GPUS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
          Ok(g)
      }
-@@ -1763,11 +1773,15 @@ impl Gpu {
+@@ -1985,11 +1995,15 @@ impl Gpu {
      }
  
      fn qsa_score_launch(&self, s: bool, q: u64, pool: u64, score: u64, step: u64, r0: usize, rows: usize, nbs: usize, top: usize) -> anyhow::Result<()> {
@@ -89,7 +89,7 @@ index dfb551a..4caa0a9 100644
          }
          Ok(())
      }
-@@ -1856,6 +1870,7 @@ impl Backend for Gpu {
+@@ -2085,6 +2099,7 @@ impl Backend for Gpu {
              xk: Default::default(),
              skc: Default::default(),
              sms: self.sms,
@@ -97,7 +97,7 @@ index dfb551a..4caa0a9 100644
              hc_fuse: self.hc_fuse,
              qsel: None,
              kv_mode: self.kv_mode,
-@@ -2848,6 +2863,10 @@ impl Backend for Gpu {
+@@ -3247,6 +3262,10 @@ impl Backend for Gpu {
                             hd: usize, scale: f32, sel: u64, sst: usize) -> anyhow::Result<()> {
          anyhow::ensure!(attn_prefill_gather_fits(nh, nkv, hd),
                          "attn_prefill_gather: head_dim {hd} with {nh} heads on {nkv} KV heads unsupported (256, group 1/2/4/8/12/16)");
@@ -108,7 +108,7 @@ index dfb551a..4caa0a9 100644
          let smem = attn_prefill_gather_smem(nh / nkv, hd);
          anyhow::ensure!(smem <= self.max_smem as usize,
                          "attn_prefill_gather: {smem} B of shared memory, {} allowed", self.max_smem);
-@@ -2865,6 +2884,8 @@ impl Backend for Gpu {
+@@ -3264,6 +3283,8 @@ impl Backend for Gpu {
      /// threshold, `auto` resolves `idx_top_k * factor` with checked arithmetic and logs the result once (or its
      /// reason). Unset or `0` keeps gather disabled; the factor is a heuristic, not a cross-GPU law.
      fn qsa_gather_min(&self, idx_top_k: usize) -> Option<usize> {
@@ -117,7 +117,7 @@ index dfb551a..4caa0a9 100644
          let resolved = resolve_qsa_gather(self.qsa_policy, idx_top_k, self.has_qsa_gather());
          if let QsaGatherPolicy::Auto { .. } = self.qsa_policy {
              let line = match resolved {
-@@ -2988,6 +3009,10 @@ impl Backend for Gpu {
+@@ -3426,6 +3447,10 @@ impl Backend for Gpu {
              launch!(self, "qsa_sel_write", c, score, sel, scr, step, r0 as i32, nbs as i32, top as i32, sst as i32, win as i32);
              return Ok(());
          }

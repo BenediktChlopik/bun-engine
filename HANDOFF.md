@@ -6,7 +6,7 @@ die Übersicht in [README.md](README.md), Bedienung und Messwerte in [docs/](doc
 ## In fünf Sätzen
 
 - **Ziel:** Qwen4-35B-A3B (UD-IQ3_XXS) mit 256K-Fenster auf einer 6-GB-Karte (GTX 1660, RTX 2060) und 16 GB RAM: 30 tok/s schreiben, 300 lesen.
-- **Standard-Engine ist RustingStrata 1.9.1** mit unseren 51 Patches (Nummern bis 52, 45 steckt in 43), danach llama.cpp (`--llama`) und Strata (`--engine strata`).
+- **Standard-Engine ist RustingStrata 1.9.3** (seit 31. Dezember; Tempo nicht gemessen, nie auf einer Karte gelaufen) mit unseren 64 Patches (Nummern bis 65, 45 steckt in 43), danach llama.cpp (`--llama`) und Strata (`--engine strata`).
 - **RTX 2060:** Ziel laut einem Nutzer hinter einem langen Prompt erreicht (31 / 416 tok/s). **GTX 1660:** Schreiben ja (33-34), Lesen neuer Prompts nein (154, mit Strata).
 - Wir selbst haben nie auf einer Karte gemessen. Alle echten Zahlen kommen von gredo11dev.
 - **Offene Arbeit steht in den Issues,** der Reihe nach in [#93](https://github.com/BenediktChlopik/bun-engine/issues/93). Als Nächstes fehlen vor allem Messungen ([#65](https://github.com/BenediktChlopik/bun-engine/issues/65)), nicht Code.
@@ -36,7 +36,8 @@ die Übersicht in [README.md](README.md), Bedienung und Messwerte in [docs/](doc
 
 ## Was nie gelaufen ist
 
-- **RustingStrata-Patches 25 bis 52** auf einer Karte, auch `cluster --rusting`, `--endless`, `--shelf` und Bilder auf zwei PCs. Was ohne Karte geprüft ist: [RUSTING_PATCHES.md](RUSTING_PATCHES.md#what-was-checked). Rohdaten der Tester: [logs/2026-12-29](logs/2026-12-29/INDEX.md).
+- **RustingStrata 1.9.3** auf einer Karte, mit oder ohne Patches. Die gemessenen Zahlen oben stammen von 1.9.1 und 1.9.0.
+- **RustingStrata-Patches 25 bis 65** auf einer Karte, auch `cluster --rusting`, `--endless`, `--shelf` und Bilder auf zwei PCs. Was ohne Karte geprüft ist: [RUSTING_PATCHES.md](RUSTING_PATCHES.md#what-was-checked). Rohdaten der Tester: [logs/2026-12-29](logs/2026-12-29/INDEX.md).
 - **Muse auf RustingStrata**, auch nicht mit einem kleinen Modell.
 - **Der geänderte `rusting tune`** (`drafts_again`, `last_word` in `scripts/launchers/rusting_tune.py`): nur gelesen und auf Syntax geprüft.
 - **llama.cpp `fb89eb95f8`:** nie ganz gebaut, nie gestartet ([#89](https://github.com/BenediktChlopik/bun-engine/issues/89)).
@@ -64,7 +65,7 @@ die Übersicht in [README.md](README.md), Bedienung und Messwerte in [docs/](doc
 
 - **Mehrere Sitzungen schreiben gleichzeitig nach `main`.** Vor jedem Commit und Merge `git fetch origin main`. Patchnummern stoßen zusammen, dann umnummerieren und bei Konflikten beide Seiten behalten.
 - **Zahlen nur bei gleichem Fenster vergleichen.** Einstellungen für 256K legen das Fenster in den RAM und wirken bei 16K langsamer.
-- **RustingStrata bleibt auf 1.9.1.** Der Engine-Job (alle sechs Stunden) bietet neue Releases als Pull Request an, `main` ändert sich erst beim Mergen. Die anderen Engines (llama.cpp, Strata, TritFabric, Bantam) setzt er seit dem 30.12. selbst auf main, wenn die Patches passen und die Tests ohne CUDA bestehen (`follow = off` in `.gitmodules` schaltet eine ab).
+- **RustingStrata bleibt auf 1.9.3** (am 31. Dezember auf Wort des Besitzers von 1.9.1 gehoben; Patches nur mit simulierter Karte geprüft, 64 und 65 nur kompiliert (`cargo check`), nicht getestet; jeder PC braucht `rusting build`). Der Engine-Job (alle sechs Stunden) bietet neue Releases als Pull Request an, `main` ändert sich erst beim Mergen. Die anderen Engines (llama.cpp, Strata, TritFabric, Bantam) setzt er seit dem 30.12. selbst auf main, wenn die Patches passen und die Tests ohne CUDA bestehen (`follow = off` in `.gitmodules` schaltet eine ab).
 - **llama.cpp blockiert beim Update?** `python3 scripts/update_engine.py llama.cpp --no-build` nennt den ersten Patch, der klemmt. Danach können weitere klemmen: Bei #42 waren es sechs, gemeldet war einer.
 - **CUDA 12.0 aus Ubuntu reicht nicht:** `hc-fused.cu` bricht dort ab (`__bfloat1622float2`). Mit 13.1 geht es.
 - **`tests/checks/rusting_check.py` startet den Tuner** mit einer Ersatz-Engine. Wer das nicht will: `rusting run --dry-run` startet nichts.

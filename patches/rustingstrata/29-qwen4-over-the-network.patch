@@ -1,11 +1,11 @@
-bun-engine: Qwen4 over the network. 1.9.1 refuses `--rpc` for a model with PLE layers, because their input comes from the n-gram table by the
-tokens before. Now the main machine computes these rows as before and sends them with every STEP and PREFILL, and the worker hands them to its
+bun-engine: Qwen4 over the network. RustingStrata 1.9.3 refuses `--rpc` for a model with PLE layers, because their input comes from the n-gram table
+by the tokens before. Now the main machine computes these rows as before and sends them with every STEP and PREFILL, and the worker hands them to its
 layers; the PLE layers stay on one machine. Every message about a conversation names its slot, LOAD says how many there are, and after a prompt
 the worker places its experts as the main machine does (SETTLE). Protocol version 4: both machines need this build. The loading of the workers
 moved from main.rs into the library (rpc::load_workers), so that a test can do it. Off unless `--rpc` is given.
-Ours, for RustingStrata 1.9.1 by Vasyl Trefilov (RustingStrata License 1.0: LICENSE-RustingStrata, next to this patch; the patch is under the
-same licence). On the CPU stand-in for a GTX 1660 (tests/standin_cuda) a tiny Qwen4 with PLE, recurrent layers, experts and a draft head gives
-the same bits with its first layers on a worker as with the same layers on a second local card: prompts of several pieces, chats that go on,
+Ours, for RustingStrata 1.9.3 by Vasyl Trefilov (RustingStrata License 1.0: LICENSE-RustingStrata, next to this patch; the patch is under the
+same licence). With 1.9.1: on the CPU stand-in for a GTX 1660 (tests/standin_cuda) a tiny Qwen4 with PLE, recurrent layers, experts and a draft head
+gave the same bits with its first layers on a worker as with the same layers on a second local card: prompts of several pieces, chats that go on,
 drafts that are checked and taken back (tests/rpc.rs, qwen4_rpc_matches_local_split). Never run on a card or between two PCs.
 
 diff --git a/docs/RPC.md b/docs/RPC.md
@@ -32,10 +32,10 @@ index dd414bc..54ad443 100644
  
  ## Why the worker does not hold experts for the main machine
 diff --git a/src/gpu_model.rs b/src/gpu_model.rs
-index 7db3c22..e99ce95 100644
+index bb6bc11..fa0b324 100644
 --- a/src/gpu_model.rs
 +++ b/src/gpu_model.rs
-@@ -2614,7 +2614,7 @@ impl<'a> GpuModel<'a> {
+@@ -3199,7 +3199,7 @@ impl<'a> GpuModel<'a> {
          self.blocks_stale();
          self.rope_offset = 0;
          self.ple_prev = [-1, -1];
@@ -44,7 +44,7 @@ index 7db3c22..e99ce95 100644
          if let Some(n) = self.next.as_mut() { n.reset()?; }
          Ok(())
      }
-@@ -3874,13 +3874,17 @@ impl<'a> GpuModel<'a> {
+@@ -4579,13 +4579,17 @@ impl<'a> GpuModel<'a> {
      fn put_embed(&mut self, tokens: &[u32]) -> anyhow::Result<()> {
          let hc = self.m.cfg.hc_n.max(1);
          let mut emb: Vec<f32> = tokens.iter().flat_map(|&t| self.m.embed(t).repeat(hc)).collect();
@@ -67,7 +67,7 @@ index 7db3c22..e99ce95 100644
          self.note_short_tokens(tokens);
          Ok(())
      }
-@@ -4097,7 +4101,7 @@ impl<'a> GpuModel<'a> {
+@@ -4860,7 +4864,7 @@ impl<'a> GpuModel<'a> {
          self.saved_ple_prev = self.ple_prev;
          self.saved_pos = self.pos;
          self.saved_ids.clear();
@@ -76,7 +76,7 @@ index 7db3c22..e99ce95 100644
          if let Some(n) = self.next.as_mut() { n.save_state()?; }
          Ok(())
      }
-@@ -4920,7 +4924,7 @@ impl<'a> GpuModel<'a> {
+@@ -5872,7 +5876,7 @@ impl<'a> GpuModel<'a> {
      }
  
      fn rpc_rollback(&mut self, start: usize, keep: usize) -> anyhow::Result<()> {
@@ -85,7 +85,7 @@ index 7db3c22..e99ce95 100644
          Ok(())
      }
  
-@@ -4976,7 +4980,7 @@ impl<'a> GpuModel<'a> {
+@@ -5938,7 +5942,7 @@ impl<'a> GpuModel<'a> {
              df.pos = self.pos;
              df.pend_ctx = 0;
          }
@@ -95,10 +95,10 @@ index 7db3c22..e99ce95 100644
          Ok(())
      }
 diff --git a/src/gpu_model/prefill.rs b/src/gpu_model/prefill.rs
-index 5748955..a6e1402 100644
+index 0e80827..5c2c38e 100644
 --- a/src/gpu_model/prefill.rs
 +++ b/src/gpu_model/prefill.rs
-@@ -481,6 +481,8 @@ impl GpuModel<'_> {
+@@ -525,6 +525,8 @@ impl GpuModel<'_> {
          // The prompt's routing predicts the reply's: place its hot experts now instead of 64 per adapt during decode.
          if !self.pf_nested {
              self.adapt_experts()?;
@@ -107,7 +107,7 @@ index 5748955..a6e1402 100644
              self.lend_experts(false)?;
          }
          let s = self.tail();
-@@ -1047,7 +1049,7 @@ impl GpuModel<'_> {
+@@ -1151,7 +1153,7 @@ impl GpuModel<'_> {
                      m.embed_into(tk, first);
                      for h in rest.chunks_mut(ne) { h.copy_from_slice(first); }
                  });
@@ -117,7 +117,7 @@ index 5748955..a6e1402 100644
                  if let Some(w) = &mut wave { w.st.pe.push(std::mem::take(&mut owned.1)); }
                  (&owned.0, &owned.1)
 diff --git a/src/gpu_model/rpc.rs b/src/gpu_model/rpc.rs
-index c477699..a10e8d0 100644
+index faf47ae..10a4118 100644
 --- a/src/gpu_model/rpc.rs
 +++ b/src/gpu_model/rpc.rs
 @@ -3,7 +3,9 @@
@@ -439,10 +439,10 @@ index c477699..a10e8d0 100644
          t.join().unwrap();
      }
 diff --git a/src/main.rs b/src/main.rs
-index f64d2c1..b5f75db 100644
+index 2ee2499..7d49ab3 100644
 --- a/src/main.rs
 +++ b/src/main.rs
-@@ -1267,7 +1267,7 @@ impl Engine {
+@@ -1466,7 +1466,7 @@ impl Engine {
              anyhow::ensure!(self.parallel <= 1, "--parallel does not work with --rpc");
              anyhow::ensure!(!auto_given, "--chunk dynamic does not work with --rpc");
              anyhow::ensure!(self.prompt_cache.is_none(), "--prompt-cache does not work with --rpc");
@@ -450,8 +450,8 @@ index f64d2c1..b5f75db 100644
 +            self.rpc_load(m, &bk, k, ns)?
          };
          let mut auto = auto_given.then(|| (auto_min_chunk(self.ctx), auto_max_chunk().max(auto_min_chunk(self.ctx))));
-         let mut bk = Some(bk);
-@@ -1345,40 +1345,12 @@ impl Engine {
+         let stream_cfg = if self.resident_layers.is_some() {
+@@ -1555,40 +1555,12 @@ impl Engine {
      /// `--split` (workers first) or by free VRAM. Returns the workers with their rollback snapshots and draft length,
      /// the first local layer, and the local devices' shares.
      #[allow(clippy::type_complexity)]

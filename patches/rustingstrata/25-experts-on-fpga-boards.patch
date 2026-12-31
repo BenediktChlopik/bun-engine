@@ -5,12 +5,12 @@ reads them from the model file. One board holds 10 of 40 layers (2: 21, 3: 31, 4
 (Q4_K, IQ3_S, IQ3_XXS; IQ4_XS is quantized a second time); STRATA_BOARD_LAYERS=0,1,... names them. The MTP layer stays on the CPU. Changes the
 answers: the boards compute in Q4_K. If a board fails, the CPU takes over from the model file, with its own bits, and the boards are not
 used again. Off without the switch.
-Ours, for RustingStrata 1.9.1 by Vasyl Trefilov (RustingStrata License 1.0: LICENSE-RustingStrata, next to this patch; the patch is under the
+Ours, for RustingStrata 1.9.3 by Vasyl Trefilov (RustingStrata License 1.0: LICENSE-RustingStrata, next to this patch; the patch is under the
 same licence; the board library is bun-engine's own code). Tried with simulated boards and a simulated card, never on real ones.
 
 diff --git a/src/boards.rs b/src/boards.rs
 new file mode 100644
-index 00000000..b333966c
+index 0000000..b333966
 --- /dev/null
 +++ b/src/boards.rs
 @@ -0,0 +1,193 @@
@@ -208,10 +208,10 @@ index 00000000..b333966c
 +    }
 +}
 diff --git a/src/cpu_worker.rs b/src/cpu_worker.rs
-index cbfe8921..85916817 100644
+index f546d05..51cd9c7 100644
 --- a/src/cpu_worker.rs
 +++ b/src/cpu_worker.rs
-@@ -174,24 +174,31 @@ pub trait HostExperts {
+@@ -232,24 +232,31 @@ pub trait HostExperts {
  struct ModelExperts {
      m: &'static Model<'static>,
      fused: Vec<bool>,
@@ -245,7 +245,7 @@ index cbfe8921..85916817 100644
          // Gate and up first: they are read first.
          ["ffn_gate_exps.weight", "ffn_up_exps.weight", "ffn_down_exps.weight"].iter()
              .filter_map(|s| m.w.layer(il, s).ok())
-@@ -207,12 +214,29 @@ impl HostExperts for ModelExperts {
+@@ -265,12 +272,29 @@ impl HostExperts for ModelExperts {
      }
  
      fn one(&mut self, il: usize, h: &[f32], sel: &[(usize, f32)]) -> &[f32] {
@@ -275,23 +275,22 @@ index cbfe8921..85916817 100644
          let ModelExperts { m, fused, multi, owned, .. } = self;
          if fused[il] && let Some(ys) = multi.run(m, il, hs, sels) { return Some(ys); }
          owned.clear();
-@@ -247,8 +271,10 @@ impl CpuWorker {
-     pub fn new(m: &Model, gpu: &dyn Backend, moe_layers: Vec<usize>) -> anyhow::Result<CpuWorker> {
+@@ -340,8 +364,10 @@ impl CpuWorker {
+             .ok_or_else(|| anyhow::anyhow!("CpuWorker: n_layer overflow ({})", m.cfg.n_layer))?;
          let mp = m as *const Model as usize;
          let top = moe_layers.iter().copied().max().unwrap_or(0);
 +        // The draft layer stays on the CPU: it is not one of the model's own layers.
 +        let boards = if moe_layers.iter().any(|&il| il < m.cfg.n_layer) { crate::boards::Boards::of(m)? } else { None };
-         Self::spawn(gpu, m.cfg.n_expert_used, m.cfg.n_embd, moe_layers, m.w.g.moe.pin, Box::new(move || -> Box<dyn HostExperts> {
+         Self::spawn(gpu, m.cfg.n_expert_used, m.cfg.n_embd, moe_layers, max_layers, m.w.g.moe.pin, Box::new(move || -> Box<dyn HostExperts> {
 -            model_experts(unsafe { &*(mp as *const Model<'static>) }, top)
 +            model_experts(unsafe { &*(mp as *const Model<'static>) }, top, boards)
          }))
      }
  
-@@ -913,4 +939,37 @@ mod tests {
-         assert_eq!(route_words.as_ptr(), ptr_route);
-         assert_eq!(out.as_ptr(), ptr_out);
+@@ -1199,4 +1225,36 @@ mod tests {
+         assert!(validate_configured_layers(&too_many, MAX_CONFIGURED_LAYERS + 1).is_err(), "65535 layers rejected");
+         assert!(validate_configured_layers(&too_many[..MAX_CONFIGURED_LAYERS - 1], MAX_CONFIGURED_LAYERS + 1).is_ok());
      }
-+
 +    /// bun-engine: expert layers on (simulated) FPGA boards against the CPU. Needs `BOARDS_MODEL`, a file with experts of
 +    /// Qwen4-35B-A3B's shapes, `STRATA_BOARDS` and `BUN_ENGINE_FPGA="--fpga --fpga-mock"`; without them it does nothing.
 +    /// With `--fpga-mock-fail-after N` in there the boards fail on the way, and the results become the CPU's.
@@ -326,26 +325,26 @@ index cbfe8921..85916817 100644
 +    }
  }
 diff --git a/src/gpu_model/ahead.rs b/src/gpu_model/ahead.rs
-index 45c0b402..a50ac982 100644
+index 103d3de..d884fbd 100644
 --- a/src/gpu_model/ahead.rs
 +++ b/src/gpu_model/ahead.rs
 @@ -96,7 +96,8 @@ impl GpuModel<'_> {
-         let (mem, host) = self.gpu.host_mailbox(layout.stride * ROWS)?;
+         let (mem, host) = self.gpu.host_mailbox(layout.stride() * ROWS)?;
          let (mp, top) = (self.m as *const Model as usize, c.n_layer);
          // SAFETY: the model outlives `self`, whose drop ends the crew's threads (as with `CpuWorker::new`).
 -        let crew = Crew::new(move || crate::cpu_worker::model_experts(unsafe { &*(mp as *const Model<'static>) }, top), !crate::weights::fits_ram())?;
 +        let boards = crate::boards::Boards::of(self.m)?;
 +        let crew = Crew::new(move || crate::cpu_worker::model_experts(unsafe { &*(mp as *const Model<'static>) }, top, boards), !crate::weights::fits_ram())?;
-         crate::detail!("run-ahead: up to {ROWS} chats a step, {} KB of mailboxes", 4 * layout.stride * ROWS >> 10);
+         crate::detail!("run-ahead: up to {ROWS} chats a step, {} KB of mailboxes", 4 * layout.stride() * ROWS >> 10);
          Ok(Ahead { dev: mem.addr(), _mem: mem, host: host as usize, layout, seq: 0, crew, keys: HashMap::new(), count: [0; 4] })
      }
 diff --git a/src/lib.rs b/src/lib.rs
-index 5e71fd8b..8958a2d7 100644
+index ca7cc78..b7a4d5b 100644
 --- a/src/lib.rs
 +++ b/src/lib.rs
-@@ -28,6 +28,7 @@ mod crew;
- pub mod vulkan;
- pub mod hip;
+@@ -30,6 +30,7 @@ pub mod hip;
+ #[cfg(target_os = "macos")]
+ pub mod metal;
  pub mod gpu_model;
 +pub mod boards;
  pub mod cpu_moe;

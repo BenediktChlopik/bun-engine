@@ -1,19 +1,19 @@
 bun-engine: STRATA_PLE_RAW=1, NVIDIA, prompts: the n-gram rows go to the card as the file has them and are unpacked there.
 
-1.9.1 unpacks the 16 rows of every token on the CPU and copies 8,192 bytes a token; packed (Q5_0) they are 1,408. The card
-unpacks them with 1.9.1's own dequant_* kernel. Not with --rpc, several cards, pictures or layer by layer reading (patch 20): there
+1.9.3 unpacks the 16 rows of every token on the CPU and copies 8,192 bytes a token; packed (Q5_0) they are 1,408. The card
+unpacks them with 1.9.3's own dequant_* kernel. Not with --rpc, several cards, pictures or layer by layer reading (patch 20): there
 others need the rows as floats. The same bits. The counterpart of Strata's PLE_COMPACT (MIT licence).
 An estimate: 0.1 to 0.3 % of a prompt's time, more where the CPU is busy. Off without the switch.
 The idea is Strata's where named; the code is ours, on RustingStrata's functions. Speed: not measured, on no card.
 Checked: the same logits and replies on the stand-in for the card (tests/standin_cuda), whose model has a filled n-gram table.
-For RustingStrata 1.9.1 by Vasyl Trefilov (RustingStrata License 1.0: LICENSE-RustingStrata, next to this patch; the patch is
+For RustingStrata 1.9.3 by Vasyl Trefilov (RustingStrata License 1.0: LICENSE-RustingStrata, next to this patch; the patch is
 under the same licence).
 
 diff --git a/src/backend.rs b/src/backend.rs
-index f51567f..0a7dff5 100644
+index cd31b3d..5425b26 100644
 --- a/src/backend.rs
 +++ b/src/backend.rs
-@@ -1109,6 +1109,8 @@ pub trait Backend: Send {
+@@ -1508,6 +1508,8 @@ pub trait Backend: Send {
      /// the GEMM of `down` takes int8 rows, those rows, in one launch. `Some(true)`: the next GEMM with `SAME_X` on `xn` has its rows.
      /// `None`: nothing was run.
      fn hc_write_norm_gemm(&self, _r: u64, _out: u64, _inj: u64, _w: u64, _xn: u64, _down: &GpuTensor, _n: usize, _hc: usize, _nt: usize, _clear: bool, _eps: f32) -> anyhow::Result<Option<bool>> { Ok(None) }
@@ -23,26 +23,25 @@ index f51567f..0a7dff5 100644
      fn hc_gemm_fuse(&self) -> bool { false }
      /// Whether `rms_norm_streams` and `hc_write_norm` write `xq` inside their own launch and `gemvq2_silu` reads it:
 diff --git a/src/cuda/mod.rs b/src/cuda/mod.rs
-index 956e31b..97f21a8 100644
+index 43e18a3..a943fca 100644
 --- a/src/cuda/mod.rs
 +++ b/src/cuda/mod.rs
-@@ -3139,6 +3139,11 @@ impl Backend for Gpu {
-         Ok(())
-     }
+@@ -3576,6 +3576,10 @@ impl Backend for Gpu {
+     // Quantizing streams independently requires whole 32-value blocks.
+     fn hc_norm_xq(&self, n: usize) -> bool { n % 32 == 0 }
  
 +    fn dequant_at(&self, ty: GgmlType, cols: usize, scale: f32, w: u64, rows: usize, out: u64) -> anyhow::Result<bool> {
 +        launch!(self, &kname("dequant", ty), cfg((rows as u32, 1), 32, 0), w, out, Self::gemv_cols("dequant", ty, cols)?.0, scale);
 +        Ok(true)
 +    }
-+
      fn hc_gemm_fuse(&self) -> bool { self.pf_hc.is_some() }
  
      fn hc_write_norm_gemm(&self, r: u64, out: u64, inj: u64, w: u64, xn: u64, down: &GpuTensor, n: usize, hc: usize, nt: usize, clear: bool, eps: f32) -> anyhow::Result<Option<bool>> {
 diff --git a/src/gpu_model/prefill.rs b/src/gpu_model/prefill.rs
-index 15d3f13..1a4e846 100644
+index 8fba10a..92517cd 100644
 --- a/src/gpu_model/prefill.rs
 +++ b/src/gpu_model/prefill.rs
-@@ -1121,12 +1121,19 @@ impl GpuModel<'_> {
+@@ -1227,12 +1227,19 @@ impl GpuModel<'_> {
          let anon = pre.as_ref().map(|_| self.m.w.g.anon_spans()).unwrap_or_default();
          let tl1 = std::time::Instant::now();
          let mut owned: (Vec<f32>, Vec<f32>);
@@ -63,7 +62,7 @@ index 15d3f13..1a4e846 100644
                      let pe = if self.ple_ring.is_some() { self.m.ple_batch(&mut self.ple_prev, toks) } else { Vec::new() };
                      (self.embed_rows(toks, true), pe)
                  } else {
-@@ -1150,6 +1157,13 @@ impl GpuModel<'_> {
+@@ -1256,6 +1263,13 @@ impl GpuModel<'_> {
          if !emb.is_empty() { g.put(emb, &pf.slab, x0)?; }
          if let Some(w) = wave.as_ref().filter(|w| self.layers.get(w.il).is_some_and(|l| l.ple.is_some())) { g.put(&w.st.pe[w.i], &pf.slab, pf.lay.emb)?; }
          if !pe.is_empty() { g.put(pe, &pf.slab, pf.lay.emb)?; }
@@ -78,10 +77,10 @@ index 15d3f13..1a4e846 100644
          g.put(&[self.pos as i32 + self.rope_offset, 0], &self.rope_buf, 0)?;
          let mut step = self.step_buf.addr();
 diff --git a/src/model.rs b/src/model.rs
-index 1aa3548..97bf647 100644
+index 1e14ec1..b5f790a 100644
 --- a/src/model.rs
 +++ b/src/model.rs
-@@ -1101,6 +1101,28 @@ impl<'a> Model<'a> {
+@@ -1294,6 +1294,28 @@ impl<'a> Model<'a> {
          pe
      }
  

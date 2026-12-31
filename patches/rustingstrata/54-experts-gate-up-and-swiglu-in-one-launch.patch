@@ -1,6 +1,6 @@
 bun-engine: STRATA_MOE_SWIGLU=1, NVIDIA: an expert's gate and up, their SwiGLU and its rounding to 8 bits in one launch.
 
-While it writes, 1.9.1 starts moe_gemv for the gate and up of the chosen experts, waits, and starts swiglu_q, which reads both
+While it writes, 1.9.3 starts moe_gemv for the gate and up of the chosen experts, waits, and starts swiglu_q, which reads both
 results from the card's memory, multiplies them and rounds the product for the down matrix. moe_guq_* does all of it: a block
 takes 32 hidden values of one expert (one 8-bit scale), leaves their gate and up in shared memory, multiplies and rounds them
 there. One launch less a layer, no way through the card's memory, and the lookup tables are loaded for a quarter of the blocks.
@@ -13,14 +13,15 @@ leaves parts of a big card idle; `rusting tune` tries it.
 Checked: the kernels of all six types against the old three launches, thread by thread on the CPU (tests/checks/rusting_kernels);
 compiled by NVIDIA's own compiler for an RTX 3060 (sm_86) and a GTX 16 (sm_75), at most 56 registers; on the stand-in for the
 card (tests/standin_cuda) the same logits and replies as without.
-For RustingStrata 1.9.1 by Vasyl Trefilov (RustingStrata License 1.0: LICENSE-RustingStrata, next to this patch; the patch is
+1.9.3 itself joins gate, up and SwiGLU where the down matrix reads floats; this patch does it where the down matrix takes 8-bit rows.
+For RustingStrata 1.9.3 by Vasyl Trefilov (RustingStrata License 1.0: LICENSE-RustingStrata, next to this patch; the patch is
 under the same licence).
 
 diff --git a/src/backend.rs b/src/backend.rs
-index ef79758..589ac7c 100644
+index dc3acec..4cb26f5 100644
 --- a/src/backend.rs
 +++ b/src/backend.rs
-@@ -578,6 +578,9 @@ pub trait Backend: Send {
+@@ -727,6 +727,9 @@ pub trait Backend: Send {
      }
      /// out = the first `rows` rows of `w` as floats (a test helper).
      fn dequant(&self, w: &GpuTensor, rows: usize, out: u64) -> anyhow::Result<()>;
@@ -31,10 +32,10 @@ index ef79758..589ac7c 100644
      /// the nt rows of n int8 values, then their f32 scales (one per 32 values), nt * (n + n / 8) bytes in all.
      fn quant_xq(&self, x: u64, x_stride: usize, n: usize, nt: usize, out: u64) -> anyhow::Result<()>;
 diff --git a/src/cuda/kernels.cu b/src/cuda/kernels.cu
-index ac47ac3..6f5c02b 100644
+index df38276..01972ee 100644
 --- a/src/cuda/kernels.cu
 +++ b/src/cuda/kernels.cu
-@@ -1521,6 +1521,45 @@ FTYPES(DEF_FGEMV)
+@@ -1565,6 +1565,45 @@ DEF_FGEMV(141, mxfp8, 264)
      }
  ITYPES(DEF_IGEMV)
  
@@ -81,10 +82,10 @@ index ac47ac3..6f5c02b 100644
  // A given xq has its scales xdo bytes after it (a 4-row part of a larger quantized batch keeps that batch's layout).
  // grid.z = 2 also runs a second matrix of rows2 <= rows rows at byte offset w2 into output at byte offset y2, whose
 diff --git a/src/cuda/mod.rs b/src/cuda/mod.rs
-index b34046d..d37b5de 100644
+index caf269d..72a7b47 100644
 --- a/src/cuda/mod.rs
 +++ b/src/cuda/mod.rs
-@@ -1011,6 +1011,9 @@ macro_rules! launch {
+@@ -1179,6 +1179,9 @@ mod blas;
  /// are the same), else 256.
  fn nr_block(n: usize) -> u32 { if n <= 128 { 128 } else { 256 } }
  
@@ -94,7 +95,7 @@ index b34046d..d37b5de 100644
  pub(crate) fn kname(prefix: &str, ty: GgmlType) -> String { format!("{prefix}_{}", ty.name().to_lowercase()) }
  
  /// The UUID of every CUDA device in CUDA's order, the order `Gpu::new` counts in: `None` for a device the driver
-@@ -1079,6 +1082,9 @@ impl Gpu {
+@@ -1247,6 +1250,9 @@ impl Gpu {
          // bun-engine: STRATA_ROWS_IQ3=1: a warp reads the weights of 2 to 4 rows of an IQ3 expert before it decodes them (kernels.cu QR<18>).
          let rows_iq3 = std::env::var_os("STRATA_ROWS_IQ3").is_some_and(|v| v == "1");
          let src = if rows_iq3 { format!("#define STRATA_ROWS_IQ3 1\n{src}") } else { src };
@@ -103,16 +104,16 @@ index b34046d..d37b5de 100644
 +        let src = if moe_swiglu { format!("#define STRATA_MOE_SWIGLU 1\n{src}") } else { src };
          let src = if qsa_chain { format!("#define STRATA_QSA_CHAIN 1\n{src}") } else { src };
          let chain = chain_requested(std::env::var("STRATA_DS_PREFILL_CHAIN").ok().as_deref());
-         let src = if chain { format!("#define STRATA_DS_PREFILL_CHAIN 1\n{src}") } else { src };
-@@ -1103,6 +1109,7 @@ impl Gpu {
-             "nemo_l2".to_string(), "nemo_scan".to_string(), "nemo_norm".to_string(), "nemo_q8k".to_string(), "nemo_iq".to_string(), "nemo_relu_sqr".to_string(), "minicpm5_moe_route".to_string(), "minicpm5_router_topk".to_string(), "minicpm5_sigmoid_mul".to_string()]).chain(route_near.then(|| "moe_route_near".to_string()))
-             .chain(["hk_reset", "hk_probe", "hk_fill", "hk_drop"].into_iter().filter(|_| block_cache).map(String::from))
+         let hc = chain && std::env::var("STRATA_DS_PREFILL_RESIDENT").as_deref() == Ok("1");
+@@ -1273,6 +1279,7 @@ impl Gpu {
+             "nemo_scores".to_string(), "nemo_select".to_string(), "nemo_attend".to_string(),
+             "nemo_l2".to_string(), "nemo_scan".to_string(), "nemo_norm".to_string(), "nemo_q8k".to_string(), "nemo_iq".to_string(), "nemo_relu_sqr".to_string(), "cascade_conv".to_string(), "cascade_scan".to_string(), "minicpm5_moe_route".to_string(), "minicpm5_router_topk".to_string(), "minicpm5_sigmoid_mul".to_string()]).chain(["hk_reset", "hk_probe", "hk_fill", "hk_drop"].into_iter().filter(|_| block_cache).map(String::from)).chain(route_near.then(|| "moe_route_near".to_string()))
              .chain(hc_fuse.then(|| "hc_up_mix_q8_0".to_string()))
 +            .chain(MOE_GUQ.iter().filter(|_| moe_swiglu).map(|&t| kname("moe_guq", t)))
              .chain(["qsa_score_tc", "qsa_select_list", "attn_gather_tc"].into_iter().filter(|_| qsa_tc).map(String::from))
              .chain(["qsa_sel_hist", "qsa_sel_count", "qsa_sel_write"].into_iter().filter(|_| qsa_chain).map(String::from)) {
              let f = module.load_function(&n).with_context(|| format!("kernel {n}"))?;
-@@ -2361,6 +2368,15 @@ impl Backend for Gpu {
+@@ -2637,6 +2644,15 @@ impl Backend for Gpu {
          Ok(())
      }
  
@@ -129,37 +130,21 @@ index b34046d..d37b5de 100644
          let (ncols, kn) = Self::gemv_cols("moe_gemv", ty, cols)?;
          let (mut c, _) = Self::gemv_cfg(ty, rows, cols, k);
 diff --git a/src/gpu_model.rs b/src/gpu_model.rs
-index 9241f43..5b03a96 100644
+index 0017a77..4faa777 100644
 --- a/src/gpu_model.rs
 +++ b/src/gpu_model.rs
-@@ -7817,8 +7817,16 @@ impl<'a> GpuModel<'a> {
-                     // A backend whose batch runs in order (HIP) does the routed and the shared SwiGLU in one launch.
-                     let sw2 = !sh_gemm && rot.is_none() && !g.batch_overlaps() && !md.ty.float_x() && c.n_ff_exp % 32 == 0 && c.n_ff_shexp % 32 == 0
-                         && shared.as_ref().is_some_and(|s| !s.down.ty.float_x());
-+                    // bun-engine: STRATA_MOE_SWIGLU: gate, up and the SwiGLU of the routed experts in one launch. Not with a host share, whose
-+                    // rows come from a second launch, nor where the down matrix reads the floats.
-+                    let mut fused = false;
-                     g.batch(&mut || {
--                        if mg.ty == mu.ty && (mg.rows, mg.cols) == (mu.rows, mu.cols) {
-+                        let alike = mg.ty == mu.ty && (mg.rows, mg.cols) == (mu.rows, mu.cols) && (su == sg);
-+                        fused = alike && hs.is_none() && rot.is_none() && !sw2 && !md.ty.float_x() && mg.rows == c.n_ff_exp
-+                            && g.moe_gu_q(mg.ty, mg.rows, mg.cols, wg, sg, slots, kt, k, wu.wrapping_sub(wg) as i64, p("hq"), p("ffq"))?;
-+                        if fused {
-+                            dq = p("ffq");
-+                        } else if mg.ty == mu.ty && (mg.rows, mg.cols) == (mu.rows, mu.cols) {
-                             let pair = (wu.wrapping_sub(wg) as i64, p("ue") as i64 - p("ge") as i64);
-                             g.moe_gemv(mg.ty, mg.rows, mg.cols, wg, sg, slots, kt, hx, ne, k, p("ge"), Some(pair), p("hq"))?;
-                         } else {
-@@ -7846,10 +7854,10 @@ impl<'a> GpuModel<'a> {
-                     if sh_gemm {
-                         let s = shared.as_ref().unwrap();
-                         g.gemm_dense(&s.down, nt, p("shg"), c.n_ff_shexp, p("shy"), ne, 0)?;
--                        dq = swd()?;
-+                        if !fused { dq = swd()?; }
-                     } else {
-                         g.batch(&mut || {
--                            if !sw2 { dq = swd()?; }
-+                            if !sw2 && !fused { dq = swd()?; }
-                             if let Some(s) = shared { g.gemvq(&s.down, p("shg"), c.n_ff_shexp, sq, p("shy"), ne, nt)?; }
-                             Ok(())
-                         })?;
+@@ -9021,6 +9021,14 @@ impl<'a> GpuModel<'a> {
+                                 && g.moe_gate_up_swiglu(mg.ty, mg.rows, mg.cols, wg, wu, sg, slots, kt, hx, ne, k, p("ge"))?
+                             {
+                                 gu_fused = true;
++                            } else if su == sg && !cache.indirect() && hs.is_none() && rot.is_none() && !sw2 && mg_hq != 0
++                                && g.gemv_input(md.ty) == crate::backend::GemvInput::Q8_32 && mg.rows == c.n_ff_exp
++                                && g.moe_gu_q(mg.ty, mg.rows, mg.cols, wg, sg, slots, kt, k, wu.wrapping_sub(wg) as i64, mg_hq, p("ffq"))?
++                            {
++                                // bun-engine, STRATA_MOE_SWIGLU: gate, up and the SwiGLU of the routed experts in one launch, straight into the
++                                // quantized rows the down matrix reads. Not with a host share, whose rows come from a second launch.
++                                gu_fused = true;
++                                dq = p("ffq");
+                             } else {
+                                 let w2 = if cache.indirect() { (mu.off as i64) - (mg.off as i64) } else { wu.wrapping_sub(wg) as i64 };
+                                 let pair = (w2, p("ue") as i64 - p("ge") as i64);
