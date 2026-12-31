@@ -85,6 +85,16 @@ def check(name, ok, note=""):
         failed.append(name)
 
 
+def gone(words, wait=10):
+    """no process with these words in its command line runs any more, at the latest after WAIT seconds"""
+    end = time.time() + wait
+    while subprocess.run(["pgrep", "-f", words], stdout=subprocess.DEVNULL).returncode == 0:
+        if time.time() > end:
+            return False
+        time.sleep(0.1)
+    return True
+
+
 def script(path, text):
     with open(path, "w") as f:
         f.write(text)
@@ -107,7 +117,8 @@ with tempfile.TemporaryDirectory() as d:
     script(d + "/bin/nvidia-smi", "#!/bin/sh\nif [ \"$THERE\" = gaming ]; then card='NVIDIA GeForce RTX 3060, 12288'; elif [ -n \"$THERE\" ]; then card='NVIDIA GeForce RTX 2060, 6144'; else card=${CARD_HERE:-NVIDIA GeForce GTX 1660, 6144}; fi\n"
            "case \"$*\" in *index*) echo \"0, $card\";; *) echo \"$card\";; esac\n")
     # the other PC is this one, seen from its home folder; ssh hands its last argument to a shell there
-    script(d + "/bin/ssh", '#!/bin/sh\necho "ssh $*" >> "$LOG"\nfor last; do :; done\ncase "$last" in *"test -f scripts/servers/kv_store.py"*) last=$(printf %s "$last" | sed "s|test -f scripts/servers/kv_store.py|true|");; esac\ncase "$last" in *sftp-server*) exec cat;; *"kv_store.py --port"*) exec "' + d + '/store";; *"bun-engine download"*) [ -n "$FULL_DISK" ] && case "$*" in *me@gaming*) exit 1;; *) exit 0;; esac;; esac\ncase "$*" in *me@gaming*) there=gaming; export SHARE_DIR="$HOME/share-gaming"; export RUSTING_DIR="$RUSTING_DIR-gaming"; [ -n "$GAMING_EMPTY" ] && export RUSTING_MODEL="/nowhere/${RUSTING_MODEL##*/}";; *) there=1;; esac\ncd "$HOME" && THERE=$there RUSTING_RAM_KB=${RAM_THERE_KB:-16000000} RUSTING_AVAIL_KB=${AVAIL_THERE_KB:-14000000} exec sh -c "$last"\n')
+    # ssh takes no environment along: the mark of the server here must not be on the processes "there", or "already running" counts one that still ends
+    script(d + "/bin/ssh", '#!/bin/sh\nunset BUN_ENGINE_SERVER\necho "ssh $*" >> "$LOG"\nfor last; do :; done\ncase "$last" in *"test -f scripts/servers/kv_store.py"*) last=$(printf %s "$last" | sed "s|test -f scripts/servers/kv_store.py|true|");; esac\ncase "$last" in *sftp-server*) exec cat;; *"kv_store.py --port"*) exec "' + d + '/store";; *"bun-engine download"*) [ -n "$FULL_DISK" ] && case "$*" in *me@gaming*) exit 1;; *) exit 0;; esac;; esac\ncase "$*" in *me@gaming*) there=gaming; export SHARE_DIR="$HOME/share-gaming"; export RUSTING_DIR="$RUSTING_DIR-gaming"; [ -n "$GAMING_EMPTY" ] && export RUSTING_MODEL="/nowhere/${RUSTING_MODEL##*/}";; *) there=1;; esac\ncd "$HOME" && THERE=$there RUSTING_RAM_KB=${RAM_THERE_KB:-16000000} RUSTING_AVAIL_KB=${AVAIL_THERE_KB:-14000000} exec sh -c "$last"\n')
     script(d + "/bin/sshfs", '#!/bin/sh\necho "sshfs $*" >> "$LOG"\ncase "$1" in *missing*) exit 1;; esac\n[ -n "$NO_READING" ] && [ "$THERE" = gaming ] && exit 1\ncd "$HOME" && cp "${1#*:}"/* "$2"\n# "passive": it stays until the connection ends\ncase "$*" in *passive*) trap "rm -f \\"$2\\"/*; exit 0" TERM; exec 3<&0; cat <&3 > /dev/null & wait; rm -f "$2"/*;; esac\n')
     script(d + "/bin/fusermount3", '#!/bin/sh\necho "fusermount3 $*" >> "$LOG"\nrm -f "$2"/*\n')
     env = dict(os.environ, PATH=d + "/bin:" + os.environ["PATH"], HOME=home, RUSTING_DIR=state, RUSTING_BIN=d + "/engine", LOG=log, IN_NIX_SHELL="1", BUN_ENGINE_FREE_GIB="60", POOL_PCS=d + "/pcs.json",
@@ -267,8 +278,10 @@ with tempfile.TemporaryDirectory() as d:
           and any("--model %s/%s --kv" % (stream, QWEN) in x for x in began.splitlines() if x.startswith("rpc-worker")), out + did)
     check("... from the PC with the files, read-only, without a key on the helper", "sshfs cluster:%s/q4 %s -f -o passive,ro," % (home, stream) in began
           and any("me@laptop s=" in x and "sftp-server -R" not in x for x in began.splitlines()) and '"$x" -R' in began, did)
+    # the script "there" sees a moment later than the launcher that the connection is gone, then it ends too
     check("... and Ctrl-C ends all of it, with nothing left on the helper", code == 0 and not left and not os.listdir(stream)
-          and not subprocess.run(["pgrep", "-f", "sshfs cluster:" + home], stdout=subprocess.PIPE, text=True).stdout, out + did + left)
+          and not subprocess.run(["pgrep", "-f", "sshfs cluster:" + home], stdout=subprocess.PIPE, text=True).stdout
+          and gone("rusting_stream.py " + home), out + did + left)
     code, out, did = run(*three, GAMING_EMPTY="1", NO_READING="1")
     check("rusting --helper: one that cannot read over the network either is named, and no engine starts there", code != 0
           and "me@gaming cannot read the model over the network" in out and len([x for x in did.splitlines() if x.startswith(("rpc-worker", "serve"))]) == 1, out + did)
