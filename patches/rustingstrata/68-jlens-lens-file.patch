@@ -2,7 +2,7 @@ bun-engine: J-Lens, part 1 of 2: the lens file and its readout (src/jlens.rs), i
 
 A J-Lens reads the hidden state after a layer as a ranked list of tokens: lm_head(J_l h), no norm in between. The lens is a file of its own,
 little endian: b"BEJLENS1"; u32 n_layers, d_out, d_in; n_layers u32 layer ids; then per layer a d_out x d_in f32 matrix, row by row. It is
-mapped, not copied. The method is Anthropic's (arXiv 2607.15495); the code is ours. Does nothing by itself: patch 67 and --jlens use it.
+mapped, not copied. The method is Anthropic's (arXiv 2607.15495); the code is ours. Does nothing by itself: patch 69 and --jlens use it.
 Checked: unit tests on made-up files. Whether a lens fitted elsewhere (pacomc999/qwen_jspace) reads this engine's states at the same point and
 with the same stream order is not verified; no real lens or model was used.
 For RustingStrata 1.9.3 by Vasyl Trefilov (RustingStrata License 1.0: LICENSE-RustingStrata, next to this patch; the patch is under the same

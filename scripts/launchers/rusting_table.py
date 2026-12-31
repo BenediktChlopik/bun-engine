@@ -107,7 +107,7 @@ ROWS = [
                      tokens: --set STRATA_IMAGE_MAX_TOKENS=1024 (4096; a 1920x1080 screenshot takes about 2000)
 """,
         opt("--vision off|FILE", qwen=True, metavar="off|FILE")),
-    row("""       --jlens FILE    J-Lens (patches 66, 67): a request with "jlens": {"layers": [20]} also gets the likeliest tokens at those layers
+    row("""       --jlens FILE    J-Lens (patches 68, 69): a request with "jlens": {"layers": [20]} also gets the likeliest tokens at those layers
                      for its reply. FILE is a lens in our format (BEJLENS1). One chat on one card. That reply is slow (computed on the CPU) and
                      is written without drafts. Never run with a real model or lens; whether a lens fitted elsewhere fits this engine is not verified
 """,

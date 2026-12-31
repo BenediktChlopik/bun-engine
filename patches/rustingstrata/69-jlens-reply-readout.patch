@@ -1,4 +1,4 @@
-bun-engine: J-Lens, part 2 of 2: --jlens FILE, a reply is read at layers of the model while it is written (needs patch 66), issue #120.
+bun-engine: J-Lens, part 2 of 2: --jlens FILE, a reply is read at layers of the model while it is written (needs patch 68), issue #120.
 
 "jlens": {"layers": [20, 30], "top": 8} on /v1/chat/completions (up to 8 layers, top 1 to 50) adds "jlens" to the reply's message (streaming:
 to the last chunk): per picked token the likeliest tokens at each layer, with their logits. The state is the one after the layer, a control
@@ -13,10 +13,10 @@ For RustingStrata 1.9.3 by Vasyl Trefilov (RustingStrata License 1.0: LICENSE-Ru
 licence).
 
 diff --git a/src/gpu_model.rs b/src/gpu_model.rs
-index efdd4dc..afb5b1a 100644
+index 0960006..38153dd 100644
 --- a/src/gpu_model.rs
 +++ b/src/gpu_model.rs
-@@ -1548,6 +1548,10 @@ pub struct GpuModel<'a> {
+@@ -1557,6 +1557,10 @@ pub struct GpuModel<'a> {
      mtp: Option<MtpHead>,
      /// Standalone DFlash parallel block-diffusion draft model (loaded via `--draft-model`).
      dflash: Option<DFlashGpu>,
@@ -27,16 +27,16 @@ index efdd4dc..afb5b1a 100644
      /// Standalone external causal LM draft model (e.g. `nvidia/Qwen3.5-4B-Qwen3.8-27B-Draft`, loaded via `--draft-model`).
      ext_draft: Option<Box<GpuModel<'a>>>,
      ext_draft_pend: Vec<u32>,
-@@ -3370,7 +3374,7 @@ impl<'a> GpuModel<'a> {
+@@ -3381,7 +3385,7 @@ impl<'a> GpuModel<'a> {
              }
          }
          let short = if dense_stream.is_some() && chunk > 0 { 2 } else { 32 };
--        Ok(GpuModel { m, endless: None, x_of: None, query: false, away: vec![], pf_cpu_time: Duration::ZERO, rpc_early: Default::default(), rpc_rope_at: Default::default(), rpc_park_next: 1, rpc_park_gone: Default::default(), rpc_held: Default::default(), handover: None, skip: 0, guess: guess::Pace::from_env(), shelf: None, rpc_ahead: Default::default(), look_ahead: *RPC_AHEAD, keep_history: *RPC_HISTORY, own: Default::default(), blocks, card_cap, _expert_reg: expert_reg, _held: held, gpu, layers, output_norm, output_hc, output, ple_ring, qsa, ple_prev: [-1, -1], saved_ple_prev: [-1, -1], ple_undo: ([-1, -1], vec![]), bufs, x, worker, logits, amax, ids, slots, step_buf, ple_step, rope_buf, rope_offset: 0, hada, mrope: false, mrope_buf: gpu_mrope, pf_mrope: None, pf_mrope_buf: None, ctx, pos: 0, last_head: None, saved, saved_pos: 0, saved_ids: vec![], reply_base: vec![], reply_mark: 0, reply_kept: false, checkpoints: vec![], parked: vec![], owner: 0, saved_owner: 0, saved_cvec: false, #[cfg(feature = "cvec")] slot_cvec: false, #[cfg(feature = "cvec")] cvec: None, cache_ram: 0, ck_max: CK_DEFAULT, ck_step: CK_STEP, ck_next: 0, slot_used: vec![0; ns], use_tick: 1, cache, adapt_every, adapt_swaps, keep_decode_set, hits: 0, misses: 0, tokens: 0, mailbox_writes: Default::default(), mailbox_reads: Default::default(), pids, loops, dense_pf, host_exp, hc_defer: Default::default(), hc_pend: Default::default(), hc_cnt, cpu_time: Duration::ZERO, handoff_route_scratch: Default::default(), handoff_cpu_y: Default::default(), resumed: Default::default(), lora_applied: Default::default(), lora_down, lora_tmp, output_lora, output_lora_zero, output_lora_tmp, lora_host, lora_host_deltas: lora_host || std::env::var_os("STRATA_LORA_HOST").is_some(), drafts: (0, 0), split_time: Default::default(), k, nsnap, short, pf, pf_auto, pf_arena, prompt_cache_path: None, bt, mtp, dflash, ext_draft, ext_draft_pend: Vec::new(), drafts_off: None, mhc_ones, graph_tag: 0, ngram: None, first: range.start, next: None, rpc: Vec::new(), vram_margin,
-+        Ok(GpuModel { m, endless: None, x_of: None, query: false, away: vec![], pf_cpu_time: Duration::ZERO, rpc_early: Default::default(), rpc_rope_at: Default::default(), rpc_park_next: 1, rpc_park_gone: Default::default(), rpc_held: Default::default(), handover: None, skip: 0, guess: guess::Pace::from_env(), shelf: None, rpc_ahead: Default::default(), look_ahead: *RPC_AHEAD, keep_history: *RPC_HISTORY, own: Default::default(), blocks, card_cap, _expert_reg: expert_reg, _held: held, gpu, layers, output_norm, output_hc, output, ple_ring, qsa, ple_prev: [-1, -1], saved_ple_prev: [-1, -1], ple_undo: ([-1, -1], vec![]), bufs, x, worker, logits, amax, ids, slots, step_buf, ple_step, rope_buf, rope_offset: 0, hada, mrope: false, mrope_buf: gpu_mrope, pf_mrope: None, pf_mrope_buf: None, ctx, pos: 0, last_head: None, saved, saved_pos: 0, saved_ids: vec![], reply_base: vec![], reply_mark: 0, reply_kept: false, checkpoints: vec![], parked: vec![], owner: 0, saved_owner: 0, saved_cvec: false, #[cfg(feature = "cvec")] slot_cvec: false, #[cfg(feature = "cvec")] cvec: None, cache_ram: 0, ck_max: CK_DEFAULT, ck_step: CK_STEP, ck_next: 0, slot_used: vec![0; ns], use_tick: 1, cache, adapt_every, adapt_swaps, keep_decode_set, hits: 0, misses: 0, tokens: 0, mailbox_writes: Default::default(), mailbox_reads: Default::default(), pids, loops, dense_pf, host_exp, jlens_cap: None, jlens_seen: Default::default(), hc_defer: Default::default(), hc_pend: Default::default(), hc_cnt, cpu_time: Duration::ZERO, handoff_route_scratch: Default::default(), handoff_cpu_y: Default::default(), resumed: Default::default(), lora_applied: Default::default(), lora_down, lora_tmp, output_lora, output_lora_zero, output_lora_tmp, lora_host, lora_host_deltas: lora_host || std::env::var_os("STRATA_LORA_HOST").is_some(), drafts: (0, 0), split_time: Default::default(), k, nsnap, short, pf, pf_auto, pf_arena, prompt_cache_path: None, bt, mtp, dflash, ext_draft, ext_draft_pend: Vec::new(), drafts_off: None, mhc_ones, graph_tag: 0, ngram: None, first: range.start, next: None, rpc: Vec::new(), vram_margin,
+-        Ok(GpuModel { m, endless: None, x_of: None, query: false, away: vec![], pf_cpu_time: Duration::ZERO, rpc_early: Default::default(), rpc_rope_at: Default::default(), rpc_park_next: 1, rpc_park_gone: Default::default(), rpc_held: Default::default(), handover: None, skip: 0, guess: guess::Pace::from_env(), shelf: None, rpc_ahead: Default::default(), look_ahead: *RPC_AHEAD, stages: *RPC_STAGES, keep_history: *RPC_HISTORY, own: Default::default(), blocks, card_cap, _expert_reg: expert_reg, _held: held, gpu, layers, output_norm, output_hc, output, ple_ring, qsa, ple_prev: [-1, -1], saved_ple_prev: [-1, -1], ple_undo: ([-1, -1], vec![]), bufs, x, worker, logits, amax, ids, slots, step_buf, ple_step, rope_buf, rope_offset: 0, hada, mrope: false, mrope_buf: gpu_mrope, pf_mrope: None, pf_mrope_buf: None, ctx, pos: 0, last_head: None, saved, saved_pos: 0, saved_ids: vec![], reply_base: vec![], reply_mark: 0, reply_kept: false, checkpoints: vec![], parked: vec![], owner: 0, saved_owner: 0, saved_cvec: false, #[cfg(feature = "cvec")] slot_cvec: false, #[cfg(feature = "cvec")] cvec: None, cache_ram: 0, ck_max: CK_DEFAULT, ck_step: CK_STEP, ck_next: 0, slot_used: vec![0; ns], use_tick: 1, cache, adapt_every, adapt_swaps, keep_decode_set, hits: 0, misses: 0, tokens: 0, mailbox_writes: Default::default(), mailbox_reads: Default::default(), pids, loops, dense_pf, host_exp, hc_defer: Default::default(), hc_pend: Default::default(), hc_cnt, cpu_time: Duration::ZERO, handoff_route_scratch: Default::default(), handoff_cpu_y: Default::default(), resumed: Default::default(), lora_applied: Default::default(), lora_down, lora_tmp, output_lora, output_lora_zero, output_lora_tmp, lora_host, lora_host_deltas: lora_host || std::env::var_os("STRATA_LORA_HOST").is_some(), drafts: (0, 0), split_time: Default::default(), k, nsnap, short, pf, pf_auto, pf_arena, prompt_cache_path: None, bt, mtp, dflash, ext_draft, ext_draft_pend: Vec::new(), drafts_off: None, mhc_ones, graph_tag: 0, ngram: None, first: range.start, next: None, rpc: Vec::new(), vram_margin,
++        Ok(GpuModel { m, endless: None, x_of: None, query: false, away: vec![], pf_cpu_time: Duration::ZERO, rpc_early: Default::default(), rpc_rope_at: Default::default(), rpc_park_next: 1, rpc_park_gone: Default::default(), rpc_held: Default::default(), handover: None, skip: 0, guess: guess::Pace::from_env(), shelf: None, rpc_ahead: Default::default(), look_ahead: *RPC_AHEAD, stages: *RPC_STAGES, jlens_cap: None, jlens_seen: Default::default(), keep_history: *RPC_HISTORY, own: Default::default(), blocks, card_cap, _expert_reg: expert_reg, _held: held, gpu, layers, output_norm, output_hc, output, ple_ring, qsa, ple_prev: [-1, -1], saved_ple_prev: [-1, -1], ple_undo: ([-1, -1], vec![]), bufs, x, worker, logits, amax, ids, slots, step_buf, ple_step, rope_buf, rope_offset: 0, hada, mrope: false, mrope_buf: gpu_mrope, pf_mrope: None, pf_mrope_buf: None, ctx, pos: 0, last_head: None, saved, saved_pos: 0, saved_ids: vec![], reply_base: vec![], reply_mark: 0, reply_kept: false, checkpoints: vec![], parked: vec![], owner: 0, saved_owner: 0, saved_cvec: false, #[cfg(feature = "cvec")] slot_cvec: false, #[cfg(feature = "cvec")] cvec: None, cache_ram: 0, ck_max: CK_DEFAULT, ck_step: CK_STEP, ck_next: 0, slot_used: vec![0; ns], use_tick: 1, cache, adapt_every, adapt_swaps, keep_decode_set, hits: 0, misses: 0, tokens: 0, mailbox_writes: Default::default(), mailbox_reads: Default::default(), pids, loops, dense_pf, host_exp, hc_defer: Default::default(), hc_pend: Default::default(), hc_cnt, cpu_time: Duration::ZERO, handoff_route_scratch: Default::default(), handoff_cpu_y: Default::default(), resumed: Default::default(), lora_applied: Default::default(), lora_down, lora_tmp, output_lora, output_lora_zero, output_lora_tmp, lora_host, lora_host_deltas: lora_host || std::env::var_os("STRATA_LORA_HOST").is_some(), drafts: (0, 0), split_time: Default::default(), k, nsnap, short, pf, pf_auto, pf_arena, prompt_cache_path: None, bt, mtp, dflash, ext_draft, ext_draft_pend: Vec::new(), drafts_off: None, mhc_ones, graph_tag: 0, ngram: None, first: range.start, next: None, rpc: Vec::new(), vram_margin,
                        cur: 0, seqs, kv_cap: if grow { vec![kv0; ns] } else { vec![] }, kv0, kv_ready: steps.map_or(vec![], |n| vec![n; ns]), kv_first: steps.unwrap_or(0),
                        kv_win: if grow { vec![0; ns] } else { vec![] }, kv_drop: vec![0; ns.max(1)],
                        kv_window_on: std::env::var_os("STRATA_KV_WINDOW").is_some_and(|v| v != "0"), rows: vec![], row_keys: HashMap::new(), row_tokens: 0, cpu_frac: 0.5, cpu_unsampled: 0, kv_stage, stage_rows: 0, pf_total: 0, pf_nested: false, mid_wave: false, ahead: None, ahead_at: Default::default(), ahead_log: None, pf_new: 0, pf_all_cpu: false, pinned_host, hand: Vec::new(), stream: dense_stream, ledger, host_kv_bytes: kv_mapped_host, paged_kv_pinned_bytes, kvrt, ptables, kv_pl,
-@@ -6876,7 +6880,32 @@ impl<'a> GpuModel<'a> {
+@@ -6947,7 +6951,32 @@ impl<'a> GpuModel<'a> {
  
      // Explicit handoff submits a route and waits on the host during the forward.
      fn forward_graph_allowed(&self) -> bool {
@@ -70,7 +70,7 @@ index efdd4dc..afb5b1a 100644
      }
  
      /// Run the forward of `nt` tokens as a recorded graph (graph key `nt` and the attention regime), recorded on first use.
-@@ -6912,7 +6941,7 @@ impl<'a> GpuModel<'a> {
+@@ -6983,7 +7012,7 @@ impl<'a> GpuModel<'a> {
              #[cfg(feature = "cvec")] { self.cvec.is_none() }
              #[cfg(not(feature = "cvec"))] { true }
          };
@@ -79,7 +79,7 @@ index efdd4dc..afb5b1a 100644
          let flush = || -> anyhow::Result<()> {
              self.hc_defer.set(false);
              let pend = self.hc_pend.take();
-@@ -6957,6 +6986,14 @@ impl<'a> GpuModel<'a> {
+@@ -7028,6 +7057,14 @@ impl<'a> GpuModel<'a> {
                  };
                  g.cvec_apply(target, cv.dir.addr(), cv.s.addr(), on_addr, cv.mode, il as i32, ne, hc_streams, nt, on_stride)?;
              }
@@ -95,7 +95,7 @@ index efdd4dc..afb5b1a 100644
              #[cfg(test)]
              self.inject_stream_fault(StreamFault::BetweenLayers(il))?;
 diff --git a/src/main.rs b/src/main.rs
-index 31f6113..feb8c0f 100644
+index d5aae54..928bd33 100644
 --- a/src/main.rs
 +++ b/src/main.rs
 @@ -279,6 +279,11 @@ struct Engine {
@@ -144,12 +144,12 @@ index 31f6113..feb8c0f 100644
          Ok(m)
      }
  
-@@ -6291,7 +6316,13 @@ fn decode(r: &mut Runner, tok: &Tokenizer, mtp: bool, smp: &mut Sampler, mut log
-     smp.temp = smp.phase_temp(in_think, base_temp);
+@@ -6292,7 +6317,13 @@ fn decode(r: &mut Runner, tok: &Tokenizer, mtp: bool, smp: &mut Sampler, mut log
      // With a logit_bias or grammar every token is picked from the logits here: no speculation, no argmax on the GPU.
      // bun-engine: the same when the reply goes out as vectors, which are made from the logits.
--    let free = smp.limit.is_none() && smp.latent.is_none();
-+    let free = smp.limit.is_none() && smp.latent.is_none() && smp.jlens.is_none();
+     // bun-engine: but the tool check alone drafts: its drafts are compared with picks from the logits, and end at `<tool_call>` (`in_call`).
+-    let free = smp.limit.as_ref().is_none_or(|c| c.drafting()) && smp.latent.is_none();
++    let free = smp.limit.as_ref().is_none_or(|c| c.drafting()) && smp.latent.is_none() && smp.jlens.is_none();
 +    // bun-engine, `--jlens`: armed here, after the prompt, so the first token has no readout (the prompt's chunks
 +    // are not read) and no readout of an earlier position can be taken for it. A reply started again starts empty.
 +    if let Some(t) = smp.jlens.as_mut() {
@@ -159,7 +159,7 @@ index 31f6113..feb8c0f 100644
      // A token's text out (once it ends on a whole character), tracking the think block for the budget; true: stop.
      macro_rules! out_text { () => {{
          let s = tok.decode(&out[start..])?;
-@@ -6321,6 +6352,7 @@ fn decode(r: &mut Runner, tok: &Tokenizer, mtp: bool, smp: &mut Sampler, mut log
+@@ -6322,6 +6353,7 @@ fn decode(r: &mut Runner, tok: &Tokenizer, mtp: bool, smp: &mut Sampler, mut log
              None => {
                  let t = smp.pick(&logits)? as u32;
                  if let Some(l) = smp.latent.as_mut() { l.take(t, &logits); }
@@ -167,7 +167,7 @@ index 31f6113..feb8c0f 100644
                  t
              }
          };
-@@ -6477,6 +6509,8 @@ fn decode(r: &mut Runner, tok: &Tokenizer, mtp: bool, smp: &mut Sampler, mut log
+@@ -6478,6 +6510,8 @@ fn decode(r: &mut Runner, tok: &Tokenizer, mtp: bool, smp: &mut Sampler, mut log
      })();
      // Phase temperatures are scoped to this decode: a sampler reused for a continuation, tool-call round or retry
      // must start again from the request/server temperature, not the last phase temperature.
@@ -176,7 +176,7 @@ index 31f6113..feb8c0f 100644
      smp.temp = base_temp;
      result
  }
-@@ -8532,6 +8566,16 @@ fn handle(mut w: TcpStream, q: anyhow::Result<serve::Request>, l: Option<&mut Lo
+@@ -8537,6 +8571,16 @@ fn handle(mut w: TcpStream, q: anyhow::Result<serve::Request>, l: Option<&mut Lo
              if (latents || req.latent.is_some()) && (anth || r.model().is_none()) {
                  return send(&mut w, "400 Bad Request", json!({"error": {"message": "latent messages work on /v1/chat/completions, with a model of the main engine and without --parallel", "type": "invalid_request_error"}}));
              }
@@ -193,7 +193,7 @@ index 31f6113..feb8c0f 100644
              let key_name = if who.name.is_empty() { "open" } else { who.name.as_str() };
              // The `done:` line of a chat request, and its line in the usage log.
              let log = |last: &serve::Last, experts: &str, drafts: &str| {
-@@ -8762,6 +8806,7 @@ fn handle(mut w: TcpStream, q: anyhow::Result<serve::Request>, l: Option<&mut Lo
+@@ -8767,6 +8811,7 @@ fn handle(mut w: TcpStream, q: anyhow::Result<serve::Request>, l: Option<&mut Lo
                  if think_open { return send(&mut w, "400 Bad Request", json!({"error": {"message": "a latent reply needs thinking off (reasoning_effort none)", "type": "invalid_request_error"}})); }
                  smp.latent = Some(rusting_strata::latent::Trace::new(mix));
              }
@@ -201,7 +201,7 @@ index 31f6113..feb8c0f 100644
              if think_open && let (Some(c), Some(close)) = (smp.limit.as_mut(), tok.token_id("</think>")) { c.after_think(close); }
              // bun-engine: this chat with the reply `m` at its end, as the next prompt has it.
              let with_reply = |m: Msg| tpl.prompt(jinja, &[&req.messages[..], &[m]].concat(), &req.tools, think, preserve, false).ok();
-@@ -8945,6 +8990,8 @@ fn handle(mut w: TcpStream, q: anyhow::Result<serve::Request>, l: Option<&mut Lo
+@@ -8950,6 +8995,8 @@ fn handle(mut w: TcpStream, q: anyhow::Result<serve::Request>, l: Option<&mut Lo
                  let (dim, embed) = (m.cfg.n_embd, |t: u32, o: &mut [f32]| m.embed_into(t, o));
                  t.wire(&out, dim, &rusting_strata::latent::space(dim, m.cfg.n_vocab, &embed), &embed).map_err(|e| say!("request {i}: {e:#}")).ok()
              });
@@ -210,7 +210,7 @@ index 31f6113..feb8c0f 100644
              // Fall back to completed tool calls when the reply was cut off in a later call. A malformed first call
              // goes out as plain text. An incomplete reply can still finish with "length".
              let (whole, calls) = if tools && let Some(at) = call_start(&hold.text) {
-@@ -9069,6 +9116,7 @@ fn handle(mut w: TcpStream, q: anyhow::Result<serve::Request>, l: Option<&mut Lo
+@@ -9074,6 +9121,7 @@ fn handle(mut w: TcpStream, q: anyhow::Result<serve::Request>, l: Option<&mut Lo
                  last["usage"] = usage;
                  last["timings"] = timings;
                  if let Some(l) = latent { last["choices"][0]["delta"]["latent"] = l; }
@@ -218,7 +218,7 @@ index 31f6113..feb8c0f 100644
                  Ok(write!(w, "data: {last}\n\ndata: [DONE]\n\n")?)
              } else {
                  let mut message = match &calls { Some(c) => calls_json(c, false), None => {
-@@ -9076,6 +9124,7 @@ fn handle(mut w: TcpStream, q: anyhow::Result<serve::Request>, l: Option<&mut Lo
+@@ -9081,6 +9129,7 @@ fn handle(mut w: TcpStream, q: anyhow::Result<serve::Request>, l: Option<&mut Lo
                      if r.is_empty() { json!({"role": "assistant", "content": a}) } else { json!({"role": "assistant", "content": a, "reasoning_content": r}) }
                  } };
                  if let Some(l) = latent { message["latent"] = l; }
@@ -350,7 +350,7 @@ index b5f790a..1bc16e5 100644
 +    }
  }
 diff --git a/src/ops.rs b/src/ops.rs
-index 16f528d..e6a9591 100644
+index c7fe683..87a7d74 100644
 --- a/src/ops.rs
 +++ b/src/ops.rs
 @@ -353,6 +353,8 @@ pub struct Sampler {

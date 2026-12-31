@@ -202,7 +202,7 @@ bin/bun-engine measure qwen --only =strata --fill 22500
   - **A chat with a picture writes without MTP drafts,** so a little slower. The first text chat after it is read from the start.
   - **Off:** `--vision off`. Another file: `--vision FILE`. Not with `cluster --deepseek`.
   - Checked on a simulated GTX 1660 with a tiny model and drawn pictures ([how](../RUSTING_PATCHES.md#what-was-checked)), **never with the real reader or on a real card.**
-- <a id="rusting-jlens"></a>**J-Lens: a look into the model** ([#120](https://github.com/BenediktChlopik/bun-engine/issues/120), patches 66 and 67). A lens reads the hidden state after a layer as a ranked list of tokens:
+- <a id="rusting-jlens"></a>**J-Lens: a look into the model** ([#120](https://github.com/BenediktChlopik/bun-engine/issues/120), patches 68 and 69). A lens reads the hidden state after a layer as a ranked list of tokens:
   `lm_head(J_l h)`, with no norm in between ([paper](https://arxiv.org/abs/2607.15495)). It only reads; the reply is not steered. **Off without `--jlens`. Never run on a real card, nor with a real model or lens.**
 
   ```bash
