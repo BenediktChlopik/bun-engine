@@ -160,3 +160,13 @@ Vorgänger: logs/rawdata-20261229 (Issue #48, 27.–29.12.) und logs/rawdata-202
 | tower-repo/rusting/tune-told.json | 783 B | 2026-12-31 13:15 |
 | tower/serve-8991-restart.log | 15518 B | 2026-12-31 13:15 |
 | tower/tune-1660.log | 7393 B | 2026-12-31 13:15 |
+
+## Nachtrag: nach dem Snapshot (31.12., bis 17:11 CET)
+
+Aus dem ZIP-Export des 2060-Rechners. LAN-IP-Adressen und der Hostname im Journal sind maskiert.
+
+| Datei | Größe | Inhalt |
+|---|---|---|
+| laptop-repo/idletest/REPORT-pool.md | 3960 B | Idle-Test 3-Karten-Pool, Report |
+| laptop-repo/idletest/REPORT-pool.json | 419560 B | Idle-Test, Messreihe |
+| laptop-journal/bun-engine-pool-20261231-pm.log | 264533 B | journalctl --user -u bun-engine-pool ab 16:00 (Start und erste Anfragen des 3-Karten-Pools) |
