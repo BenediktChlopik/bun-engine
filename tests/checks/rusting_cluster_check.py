@@ -341,6 +341,7 @@ with tempfile.TemporaryDirectory() as d:
     served = lambda did: next((x for x in did.splitlines() if x.startswith("serve")), "")
     out, did, left, code = live(*on_gaming)
     check("rusting --hand-over: the PC that writes holds the model, so it writes alone", "STRATA_RPC_HANDOVER=1" in served(did) and "answers are written on me@gaming alone" in out and not left, out + did)
+    check("... and the chats put aside there leave the model its RAM, as on one PC", "--cache-ram" in served(did), did)
     out, did, left, code = live(*on_gaming, AVAIL_THERE_KB="9800000")
     check("... with too little RAM free there it is left off, and the start says why", "hand-over: off for this start, me@gaming cannot hold the model" in out
           and "GiB of the model" in out and "STRATA_RPC_HANDOVER" not in served(did) and "--split 22,38,40" in served(did) and not left, out + did)

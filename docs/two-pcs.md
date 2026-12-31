@@ -137,7 +137,8 @@ bin/bun-engine start rusting --model abliterated
   only the rows it does not have. Shorter prompts and every answer it handles alone.
   **It has to hold the whole model then, on its card and in free RAM**, else it reads the rest from the drive for every word: a real start of three PCs wrote 2 to 6 tok/s with about 9 GiB of RAM free beside an RTX 3060
   ([#101](https://github.com/BenediktChlopik/bun-engine/issues/101)). So the start asks that PC for its free RAM, its card and the size of the model, and where less than 2 GiB would be left it leaves `--hand-over` off,
-  says why, and writing goes through all PCs, each with its own layers on its card. `--hand-over-always` does it anyway. A model on a hard drive, on NTFS or on a network share is named for each PC (`drive   :`).
+  says why, and writing goes through all PCs, each with its own layers on its card. `--hand-over-always` does it anyway. A model on a hard drive, on NTFS or on a network share is named for each PC (`drive   :`). With `--hand-over` the RAM for chats put aside (`--cache-ram`) is
+  also set by what the model leaves free there, as on one PC.
   **`cluster tune` tries it last** and keeps it where it is faster; what it found for writing through all PCs stays beside it (`--else-split`), so each start of the pool takes the one that the free RAM allows.
   A try on which that PC is short of RAM is no measurement, and the same command tries it again.
   **Expected, not measured:** reading at most the sum of the cards, about 1,600 tok/s from figures of one card each (RTX 3060 about 1,000 by its owner, GTX 1660 and RTX 2060 about 300 each); writing as on that PC alone

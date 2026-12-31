@@ -319,7 +319,8 @@ def start_environment(r):
         if many > 1 and not a.plain and qwen and not rpc and (a.mtp or slots and a.mtp is None):
             mine.update({k: v for k, v in SLOT_DRAFTS.items() if k not in env and k not in mine})
         kept, shelf_says = shelf(a.shelf) if qwen and not rpc and "STRATA_SHELF" not in env else ({}, "")
-        if not a.plain and qwen and not rpc and 0 < size < LARGE:
+        whole_model = not rpc or env.get("STRATA_RPC_HANDOVER", "0") != "0"  # with --rpc only the PC that writes alone holds all of it
+        if not a.plain and qwen and whole_model and 0 < size < LARGE:
             value = lambda flag: next((cmd[i + 1] for i, x in enumerate(cmd[:-1]) if x == flag), None)
             need, spare = ram_plan(model(), sum(c[2] for c in use), a.ctx * many, value("--kv"), given("--kv-host"))
             ram_says = ram_words(need, spare)
