@@ -239,7 +239,7 @@ ROWS = [
     row("""       --set NAME=VALUE   a setting of the engine (environment). The switches of our patches go this way too:
                      patches/rustingstrata/README.md lists them, and "rusting tune" tries every one
 """,
-        opt("--set NAME=VALUE", off="the tab Our switches", action="append", default=[], metavar="NAME=VALUE")),
+        opt("--set NAME=VALUE", off="Settings, Our switches", action="append", default=[], metavar="NAME=VALUE")),
     row("""       --build any   the second build of "rusting build --any-cpu" instead of the usual one; if it is older than the source, the usual one runs
 """,
         opt("--build any", choices=("any",))),

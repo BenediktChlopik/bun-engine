@@ -35,7 +35,7 @@ def settings(items):
     """{id: (item, choice or None, words)} of everything that can be set; an example stands for a value"""
     out = {}
     for i in items:
-        if i.get("head") or i.get("fixed"):
+        if i.get("fixed"):
             continue
         if "choices" in i:
             out.update({i["id"] + ":" + c["id"]: (i, c, c["words"]) for c in i["choices"] if c["words"]})

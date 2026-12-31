@@ -41,7 +41,7 @@ The code of [`../bin/bun-engine`](../bin/bun-engine), in the order in which the 
 | [`cli_catalog.py`](cli/cli_catalog.py) | the models beside Qwen4 on the web page's "Models", and what "Tools" says about each server |
 | [`cli_qwen4.py`](cli/cli_qwen4.py) | Qwen4's features in plain words, for the web page. A new option of `rusting run` shows up there without a row; a row gives it better words and a place |
 | [`cli_qwen4_rules.py`](cli/cli_qwen4_rules.py) | its part: what the page takes from the launcher itself: options without words of their own, and what does not go together |
-| [`cli_qwen4_switches.py`](cli/cli_qwen4_switches.py) | its part: what a feature of that table is made of, and its tab "Our switches": every switch of our patches without an option of its own, with what it does |
+| [`cli_qwen4_switches.py`](cli/cli_qwen4_switches.py) | its part: what a feature of that table is made of, and its pages "Our switches": every switch of our patches without an option of its own, with what it does |
 | [`cli_jepa.py`](cli/cli_jepa.py) | everything about JEPA here: `jepa` and the page's section; reads its chapters from the documents |
 | [`cli_table.py`](cli/cli_table.py) | the table of commands (`@command`), the parser, `help --json` for the web page |
 | [`cli_start.py`](cli/cli_start.py) | a server in the background, waiting until it answers; the web page's own start |

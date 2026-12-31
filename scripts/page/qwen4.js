@@ -143,7 +143,6 @@ function pending() {
 
 // ---- one setting: a list, a switch or a value. It is built once, so what is typed stays; update() follows the rest
 function setting(item, store, list, change, idp = "") {
-  if (item.head) return { item, node: el("h4", { textContent: item.label }), update: () => {} };
   if (item.fixed) return { item, node: el("div", { className: "feature" }, el("b", { textContent: item.label }), dim(item.help)), update: () => {} };
   const id = "set-" + idp + (list === tune.items ? "tune-" : "") + item.id, help = el("p", { className: "dim", id: id + "-help" }), need = el("div", { className: "need" }), label = el("label", { htmlFor: id, textContent: item.label });
   const parts = [label];
@@ -205,11 +204,12 @@ function buildQwen() {
       input.oninput = () => { further = input.value; changed(); };
       box.append(el("div", { className: "feature" }, el("label", { htmlFor: "further", textContent: "Further options" }), dim("Everything else that \"start qwen\" takes, as in the terminal."), el("div", { className: "need line" }, input)));
     }
-    const tab = el("button", { type: "button", onclick: () => pickGroup(at) }, el("span", { textContent: g.label }), now), card = el("section", { className: "card group" }, el("h3", { textContent: g.label }), box);
-    drawnSettings.push({ all, now, last, tab, card });
+    const tab = el("button", { type: "button", onclick: () => pickGroup(at) }, el("span", { textContent: g.label }), now), card = el("section", { className: "card group" }, el("h3", { textContent: (g.set ? g.set + ": " : "") + g.label }), box);
+    drawnSettings.push({ all, now, last, tab, card, set: g.set || "" });
     return card;
   }));
-  $("cats").replaceChildren(...drawnSettings.map(d => d.tab));
+  // groups of one set, such as "Our switches", stand under its name
+  $("cats").replaceChildren(...drawnSettings.flatMap((d, at) => d.set && d.set !== (drawnSettings[at - 1] || {}).set ? [el("span", { className: "setname", textContent: d.set }), d.tab] : [d.tab]));
   pickGroup(0);
   tune = { items: spec.qwen4.tune, store: {} };
   const { all, box } = settingList(tune.items, tune.store, () => paint()), about = el("div", { className: "dim" }), go = el("div", { className: "line" });

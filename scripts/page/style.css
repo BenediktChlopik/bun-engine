@@ -178,6 +178,7 @@ details.group[open] > summary::after { transform: rotate(-135deg) translate(-2px
 
 /* ---- settings: a search, the kinds side by side, one card of them */
 #cats { display: flex; flex-wrap: wrap; gap: 4px; }
+#cats .setname { flex-basis: 100%; color: var(--dim); font-size: .75rem; margin-top: 4px; }
 #cats button { display: flex; gap: 6px; align-items: center; white-space: nowrap; background: none; color: var(--dim); }
 #cats button[aria-pressed=true] { background: var(--soft); border-color: var(--accent); color: var(--text); font-weight: 600; }
 #cats button span:last-child { font-size: .75rem; font-weight: 400; color: var(--ink); }

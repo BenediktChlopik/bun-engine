@@ -3,7 +3,7 @@ the words of the page; what "rusting run" takes is in scripts/launchers/rusting_
 "More options"), and what does not go together is asked of the launcher (cli_qwen4_rules.py). A row here gives an option better words and a place.
 tests/checks/qwen4_page_check.py compares the two: every option named here has to exist.
 
-A feature is a list of choices, a switch or a value (the tab "Our switches" and these building blocks: cli_qwen4_switches.py):
+A feature is a list of choices, a switch or a value (the pages "Our switches" and these building blocks: cli_qwen4_switches.py):
   id, label, help    what the page shows. The help says what it is good for, and what it costs
   choices            [{"id", "label", "words", "help", "no", "needs"}]; the first one is the usual setting, without words
   words              of a switch: what it adds to "start qwen"
@@ -25,7 +25,7 @@ import ports
 from cli_base import ROOT, RUSTING, qwen4_files
 from cli_build import dflash_file, env
 from cli_qwen4_rules import page_groups
-from cli_qwen4_switches import choice, OURS, pick, switch, value
+from cli_qwen4_switches import choice, OURS_PAGES, pick, switch, value
 
 
 SPEED = [
@@ -112,7 +112,7 @@ ENGINE = [
 ]
 GROUPS = [{"id": "speed", "label": "Speed", "items": SPEED}, {"id": "long", "label": "Long chats", "items": LONG}, {"id": "thinking", "label": "Thinking and agents", "items": THINKING},
           {"id": "pictures", "label": "Pictures", "items": PICTURES}, {"id": "people", "label": "Several people", "items": PEOPLE}, {"id": "cards", "label": "Cards and PCs", "items": CARDS},
-          {"id": "ours", "label": "Our switches", "items": OURS}, {"id": "engine", "label": "Engine", "items": ENGINE}]
+          {"id": "engine", "label": "Engine", "items": ENGINE}, *OURS_PAGES]
 # The tuner's own settings: their words go to "rusting tune", with those of the features above that say "tune"
 TUNE = [
     pick("what", "What to tune", "", choice("", "Everything", "About 75 starts on a 6 GB card, several hours. An RTX 2060 took 2.4 minutes for each."),

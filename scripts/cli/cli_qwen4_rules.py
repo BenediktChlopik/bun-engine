@@ -49,7 +49,7 @@ def words_of(groups):
     """every setting that becomes options of "rusting run": (its name, the entry, the dict that takes "no", its words)"""
     out = []
     for i in (i for g in groups for i in g["items"]):
-        if i.get("head") or i.get("fixed") or i.get("after") or i.get("server") or i.get("sets") or i["id"] == "engine":
+        if i.get("fixed") or i.get("after") or i.get("server") or i.get("sets") or i["id"] == "engine":
             continue  # not options of "rusting run" that could be refused (--set NAME=VALUE: the check looks at those as well)
         if i.get("source") == "cards":
             out.append((MANY_CARDS, i, None, ["--cards", "0,1"]))

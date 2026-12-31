@@ -1,4 +1,4 @@
-"""bin/bun-engine: the building blocks of the web page's table of Qwen4 features (cli_qwen4.py), and its tab "Our switches": every switch of our
+"""bin/bun-engine: the building blocks of the web page's table of Qwen4 features (cli_qwen4.py), and its pages "Our switches": every switch of our
 patches for RustingStrata that has no option of its own name, with what it does. They go to "rusting run" as "--set NAME=VALUE".
 tests/checks/qwen4_page_check.py fails when a switch of patches/rustingstrata/README.md is not on the page.
 
@@ -23,10 +23,6 @@ def switch(id, label, help, *words, **more):
 
 def value(id, label, help, flag, form, hint="", unit="", **more):
     return dict({"id": id, "label": label, "help": help, "flag": flag, "form": form, "hint": hint, "unit": unit}, **more)
-
-
-def head(id, label):
-    return {"id": id, "label": label, "help": "", "head": True}
 
 
 def fixed(id, label, help):
@@ -57,7 +53,6 @@ TWO = "For several chats at the same time. "
 PCS = {"pc": True, "wants": "pc"}
 
 ROOM = [
-    head("h-room", "Room on the card for experts"),
     auto("STRATA_SAVED_HOST", "Saved state in the RAM", "A 66 MB copy leaves the card. Automatic: on below 24 GB of video memory. " + KEPT),
     number("STRATA_MTP_WINDOW", "What the draft head looks back at", "Automatic: 32768 where the chat memory is in the RAM, 40 instead of 272 MB. 0: the whole window. " + TRIED, r"\d{1,6}", "32768", "tokens"),
     own("STRATA_QSA_F16", "Half-size search index", "The index of the window takes half the room. Rounds a little differently. " + TRIED),
@@ -68,7 +63,6 @@ ROOM = [
     number("STRATA_DFLASH_WINDOW", "What DFlash2 looks back at", "Only with the second small model. Automatic: 2048, 11 MB instead of 0.7 GB. " + NEVER, r"\d{1,6}", "2048", "tokens"),
 ]
 READING = [
-    head("h-read", "Reading prompts"),
     auto("STRATA_PF_LEND", "Prompts borrow the experts' room", "Reads 2,048 instead of 512 tokens at once. Automatic: on where the chat memory is in the RAM. " + KEPT, also=("STRATA_PF_PARK_MB=0",)),
     own("STRATA_PF_WAVE", "Layer by layer", "A long prompt goes through one layer after the other. Only with growing prompt pieces. In single tries on an RTX 2060 a long prompt was read faster, and writing was about the same or slower."),
     own("STRATA_PF_HC", "Prompts: fewer kernel starts", "One instead of four before every half layer. Same bits. " + NEVER),
@@ -78,7 +72,6 @@ READING = [
     auto("STRATA_READ_AHEAD", "Read again while nobody waits", "Where earlier thinking leaves a chat, the rest is read right behind the answer. Automatic: on. " + NEVER),
 ]
 WRITING = [
-    head("h-write", "Writing"),
     auto("STRATA_HC_FUSE", "Fewer kernel starts", "3 instead of 5 before every half layer, same bits. Automatic: on below 24 GB. " + NEVER),
     own("STRATA_QSA_PAR", "Pick window blocks with the whole card", "Counts in long chats. Same bits. " + NEVER),
     number("STRATA_CACHE_DRAFT", "Guesses without the draft head", "The model guesses with the experts on the card alone, 1 to 8 words. One card only. " + TRIED, r"[1-8]", "2", "words"),
@@ -89,7 +82,6 @@ WRITING = [
     own("STRATA_SWAP_DEFER", "Move experts beside the next word", "Experts change places while the next word is computed. " + TRIED),
 ]
 MEMORY = [
-    head("h-ram", "Processor, RAM and SSD"),
     auto("STRATA_ROW_PF", "Fetch experts from the RAM ahead", "Automatic: on (1568) below 24 GB. " + KEPT),
     auto("STRATA_IQ3_FAST", "Faster 3-bit unpacking", "On a processor without AVX-512, same bits. Automatic: on below 24 GB. " + KEPT),
     auto("STRATA_KV_STEPS", "Chat memory takes its RAM bit by bit", "170 MB at first instead of 2,720. Automatic: on where the chat memory is in the RAM. " + KEPT),
@@ -107,7 +99,6 @@ MEMORY = [
     auto("STRATA_CPU_STATS", "Count what the processor computes", "Only adds two numbers to the server's statistics. Automatic: on. " + NEVER),
 ]
 CHATS = [
-    head("h-chats", "Chats and requests"),
     auto("STRATA_QUEUE", "Short messages first", TWO + "Also between two pieces of a long prompt. Automatic: on with several chats. " + TRIED),
     own("STRATA_RIGHT_SIZE", "Find how many should share a step", TWO + TRIED),
     own("STRATA_RUN_AHEAD", "Each chat at its own pace", TWO + "Nobody waits for another chat's experts. " + TRIED),
@@ -120,7 +111,6 @@ CHATS = [
     auto("STRATA_KEEP_THINKING", "Replies keep the words the model wrote", "So its thinking is not read again. Automatic: on. " + NEVER),
 ]
 TWO_PCS = [
-    head("h-pcs", "Only with a second PC"),
     auto("STRATA_RPC_AHEAD", "Both PCs read at once", "Automatic: on. " + NEVER, **PCS),
     auto("STRATA_RPC_HISTORY", "Next turn reads only the last reply", "Automatic: on. " + NEVER, **PCS),
     auto("STRATA_RPC_PARK", "Keep a chat that lost its place", "In RAM, each PC its own part. Automatic: on. " + NEVER, **PCS),
@@ -129,17 +119,18 @@ TWO_PCS = [
          choice("on", "Always", "", sets("STRATA_RPC_GUESS=1")), choice("off", "Off", "", sets("STRATA_RPC_GUESS=0")), sets=True, **PCS),
 ]
 ANSWERS = [
-    head("h-answers", "Faster, but the answers change"),
     own("STRATA_COPRUNE", "Leave out weak experts in guesses", "While guesses are checked. 48 instead of 36 tok/s in one try on an RTX 2060."),
     number("STRATA_ROUTE_NEAR", "Prefer experts on the card", "They count this many times. 41.5 instead of 36 tok/s in one try at 1.5 on an RTX 2060. A second number (1.5,2): that many strongest ones too.",
            r"\d{1,2}(\.\d+)?(,\d)?", "1.5"),
     number("STRATA_BOARD_LAYERS", "Layers on the FPGA boards", "Only with boards, such as 0,1,2. " + NEVER, r"\d{1,2}(,\d{1,2})*", "0,1,2", wants="boards"),
 ]
 ALWAYS = [
-    head("h-always", "Always on, nothing to set"),
     fixed("always", "Fixes and additions", "A chat memory in the RAM no longer counts as video memory; the window cache gets its room before the experts; a parked chat holds its window once; requests are let in "
           "while a long prompt is read; 1-bit kernels for DeepSeek; pictures over two PCs; two models can talk in vectors (pool talk)."),
 ]
 INTRO = [fixed("intro", "What these are", "Switches of our patches that have no name of their own. The others (--bridge, --endless, --boards, …) are on the other tabs. A switch that is off "
                "here is left to the start and the tuner, which may turn it on; \"Tune\" tries most of them and keeps what is faster.")]
-OURS = INTRO + ROOM + READING + WRITING + MEMORY + CHATS + TWO_PCS + ANSWERS + ALWAYS
+# the pages of "Our switches" in Settings, one for each kind
+OURS_PAGES = [{"id": i, "label": label, "items": items, "set": "Our switches"} for i, label, items in (
+    ("room", "Room on the card for experts", INTRO + ROOM), ("reading", "Reading prompts", READING), ("writing", "Writing", WRITING), ("ram", "CPU, RAM and SSD", MEMORY),
+    ("chats", "Chats and requests", CHATS), ("twopcs", "Only with a second PC", TWO_PCS), ("answers", "Faster, but answers change", ANSWERS), ("always", "Always on", ALWAYS))]

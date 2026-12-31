@@ -104,7 +104,7 @@ bun-engine stop web
 bun-engine web install            # always there, under the same address
 ```
 
-![The page on a phone, four views of it: Qwen4 writes at 29 tok/s; the list of pages; the settings for speed, with drafts from your own project; the tab "Our switches"](media/web-ui.png)
+![The page on a phone, four views of it: Qwen4 writes at 29 tok/s; the list of pages; the settings for speed, with drafts from your own project; the tab "Our switches", now one page per kind](media/web-ui.png)
 
 *Example data: a stand-in for the engine and made-up cards, not a real run. The numbers are invented.*
 
@@ -122,7 +122,7 @@ dark unless **Light colors** at the foot of the list is switched on (each browse
   The line that ends an answer is green and says input, output, both speeds and the times; **Only finished answers** shows just those, **Whole log** goes back to the first line (up to 8 MB of each log; before, the last 1,000 lines).
 - **Models:** the Qwen4 files on this PC and those it can fetch. **Other models:** Muse, voice, speak, embeddings and DeepSeek with Get and Start, and the other models that RustingStrata runs with their repositories (**Show files**); a fetched one starts with Start (`start other FILE.gguf`). None of these other models was run here. **[Hugging Face link](#a-model-from-a-hugging-face-link):** paste one, see the files with their size, fetch one. **Make Qwen4 faster (tuning)** below it: what to tune, for how long, and start.
   If Qwen4 runs, it stops meanwhile and starts again afterwards.
-- **Settings:** every feature of Qwen4 in plain words, by purpose: speed, long chats, thinking and agents, pictures, several people, cards and PCs, **Our switches** (every switch of our RustingStrata patches without an option of its own, with what it does, what the start sets by itself and whether it ran on a card), engine; or search them by a word. What does not go together cannot be picked, and the page
+- **Settings:** every feature of Qwen4 in plain words, by purpose: speed, long chats, thinking and agents, pictures, several people, cards and PCs, engine, and under **Our switches** one page per kind (room on the card, reading, writing, CPU, RAM and SSD, chats, second PC, changed answers, always on): every switch of our RustingStrata patches without an option of its own, with what it does, what the start sets by itself and whether it ran on a card. Or search all pages by a word. What does not go together cannot be picked, and the page
   says why. **What will run** shows the command for the terminal; **Check without starting** shows the plan.
 - **Tasks:** downloads, building, tuning and measuring show how far they are and how long they still take; also on Start, and the list shows how many run. They go on when you close the page ([below](#work-in-the-background)).
 - **Tools:** beside Qwen4 the front door, the switch **Tune and test while nobody asks** ([on by default](quiet-hours.md)), the context diet, embeddings, the mathematics tool and measuring; further down Muse and the other servers, and the hardware report, each with a line that says what it is.
