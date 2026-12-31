@@ -194,7 +194,7 @@ def program(argv):
     if argv[0] == "idletest":
         time.sleep(0.3)
         return
-    if argv[0] in ("fieldtest", "featuretest"):  # "night --tests": $STANDIN/tune says "done", "findings", "broken" or "long-test"
+    if argv[0] in ("fieldtest", "featuretest", "cardtest"):  # "night --tests": $STANDIN/tune says "done", "findings", "broken" or "long-test"
         with open(folder + "/tune") as f:
             what = f.read().strip()
         if what == "broken":
@@ -204,7 +204,7 @@ def program(argv):
         if what == "long-test":
             import subprocess
             with open(folder + "/child", "w") as f:
-                f.write(str(subprocess.Popen([sys.executable, "-c", "import time; time.sleep(600)"]).pid))
+                f.write(str(subprocess.Popen([sys.executable, "-c", "import time; time.sleep(600)"], start_new_session=True).pid))  # as a test's server
             time.sleep(600)
         time.sleep(0.5)
         return

@@ -14,13 +14,13 @@ import cli_short  # noqa: F401
 import cli_help  # noqa: F401
 from cli_commands import refuse_card_job
 
-from cli_base import die, POOLS, read_json, rel, say, server_runs, STRATA
+from cli_base import die, ON_GPU, POOLS, read_json, rel, say, server_runs, STRATA
 from cli_build import RUNS
 from cli_engines import engine_word, ENGINE_WORDS, ENGINES, GONE
-from cli_jobs import note_terminal
+from cli_jobs import night_gives_way, note_terminal
 from cli_table import cluster_alias, COMMANDS, parse, SHORTHANDS
 from cli_short import NOW, six
-from cli_start import note_server
+from cli_start import note_server, terminal_server
 from cli_help import help_text
 
 
@@ -68,6 +68,8 @@ def main(argv):
         if c:
             if typed:
                 note_terminal(argv)
+                if terminal_server(argv) in ON_GPU:
+                    night_gives_way()  # here: note_server() holds the lock under which the night shift starts its server
                 note_server(argv, refuse=refuse_card_job)
             return c["run"](*parse(c, argv[n:]))
     if argv[0] in GONE:

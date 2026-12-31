@@ -103,8 +103,8 @@ Tasks for the model that run only after --quiet seconds in which nobody asked, a
 Only text is written: no commands, no changed files (bun-engine later -h; docs/quiet-hours.md)""",
     "night": """bun-engine night [--tests] [--quiet 30] [--minutes 20] [--dry-run] [-- options of "rusting tune"]
 After --quiet minutes in which nobody asked: stops the server, tunes for --minutes, starts it again with the same options. With --tests, when everything is
-tried: idletest, fieldtest and featuretest. A request at the front door ("start door") ends it at once and waits there for the server.
-With the cluster and a model over several PCs: "idletest cluster" first, then "cluster tune" in slices; fieldtest and featuretest only if the model
+tried: idletest, fieldtest, featuretest and cardtest. A request at the front door ("start door") ends it at once and waits there for the server.
+With the cluster and a model over several PCs: "idletest cluster" first, then "cluster tune" in slices; fieldtest, featuretest and cardtest only if the model
 file is on this PC (bun-engine night -h; docs/quiet-hours.md)""",
     "nightshift": """bun-engine nightshift [on | off | auto]   the switch for "night --tests" by itself: on until you say off. While it is on, the web page's server starts
 it when Qwen4 or the cluster runs behind the front door, once for each commit; "auto" is what the page asks every minute (docs/quiet-hours.md)""",
@@ -121,6 +121,9 @@ Muse Glimmer 1.5 30B, a dense model without experts, so the boards take whole fe
     "fieldtest": """bun-engine fieldtest [--short] [--list] [--fresh] [-- options of "rusting run"]   measures RustingStrata on this card: as it starts, beside
 Strata if that is set up, how busy the PC is, then "rusting tune --quick" and the tuned engine. About two hours, --short half an hour; it can be stopped and
 goes on. Writes runs/fieldtest/REPORT.md to send back. Sends and downloads nothing (benchmarks/fieldtest.py)""",
+    "cardtest": """bun-engine cardtest [--list] [--only ID,ID] [--fresh] [--pc me@laptop] [-- options of "rusting run"]   the open points that need a graphics card,
+as tests with a time limit each: passed, failed, measured or skipped with the reason. Goes on where it stopped, repeats nothing before an update. Writes
+runs/cardtest/REPORT.md on this PC only; downloads and builds nothing (benchmarks/cardtest.py)""",
     "idletest": """bun-engine idletest [cluster [--not-here] [[USER@]PC ...]] [--minutes N] [--every S] [--url URL]   what of the hardware nobody uses while the
 model runs: card power, video memory, CPU, RAM, SSD, network; only watches, sends no request. cluster (or pool): every PC of it, the others through SSH,
 also the PCs over which one model is split ("cluster pcs").

@@ -4,13 +4,14 @@ MODEL stands for the server or engine behind it; the longer words still work."""
 import os
 import sys
 
-from cli_base import alive, before_dashes, die, engine_choice, load, say, server_runs, SERVERS, TOOL
+from cli_base import alive, before_dashes, die, engine_choice, load, ON_GPU, say, server_runs, SERVERS, TOOL
 from cli_build import become, call, env, need_submodule, python
 from cli_fetch import models
 from cli_table import COMMANDS, terminal
 from cli_start import launch_command, note_server, PICKED, TYPED
 from cli_pool import cards_now, config, start_pool
 from cli_commands import port_of, refuse_card_job
+from cli_jobs import night_gives_way
 from cli_pool_commands import load_models, models_named
 
 ALIASES = {"aitherzeal": "bantam"}  # a model's name for the server that runs it
@@ -276,6 +277,8 @@ def six(argv, typed=False):
         port = option(args, "--port")
         cmd = launch_command(name, args, port_of({} if port is None else {"port": port}, name))
         if typed:
+            if name in ON_GPU:
+                night_gives_way()
             note_server(["start", name, "--foreground"] + ([] if port is None else ["--port", port]), name, refuse_card_job)
         become(cmd)
     return ["start", name] + args

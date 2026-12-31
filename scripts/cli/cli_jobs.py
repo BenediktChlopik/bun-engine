@@ -68,11 +68,37 @@ def night_server():
     return qwen_running() or ("pool" if alive("pool") else None)
 
 
+def below(pid):
+    """did the process pid start this one, directly or through others?"""
+    here = os.getppid()
+    while here > 1 and here != pid:
+        try:
+            with open("/proc/%d/stat" % here) as f:
+                here = int(f.read().rsplit(") ", 1)[1].split()[1])
+        except (OSError, ValueError, IndexError):
+            return False
+    return here == pid
+
+
 def night_has_card():
-    """True: the night shift (a job, or in a terminal) has stopped the server to tune. Not so for the "start" by which it brings it back"""
+    """True: the night shift (a job, or in a terminal) has stopped the server to tune or test. Not so for what it starts itself: the "start" that brings the
+    server back, and the ones of its tests"""
     by = (read_json(STATE + "/night.json") or {}).get("holder")
     got = by and stat(by["pid"])
-    return bool(got and got[2] == by["start"] and got[0] != "Z" and by["pid"] != os.getppid())
+    return bool(got and got[2] == by["start"] and got[0] != "Z" and not below(by["pid"]))
+
+
+def night_gives_way():
+    """what you start goes first: asks the night shift to end its run, and waits until its server is back. True: it had the card"""
+    if os.environ.get("BUN_ENGINE_JOB") or not night_has_card():
+        return False
+    with open(STATE + "/night.yield", "w"):
+        pass
+    say("night   : the night shift has the card: its run ends and the server comes back first")
+    end = time.monotonic() + NIGHT_WAIT
+    while night_has_card() and time.monotonic() < end:
+        time.sleep(0.2)
+    return True
 
 
 def card_job():
@@ -234,11 +260,13 @@ def on_disk(file):
 
 
 # what somebody types in a terminal and may take minutes: the page lists it with the jobs, so that both show the same
-LONG = ("download", "get", "measure", "bench", "idletest", "fieldtest", "featuretest", "night", "update", "tandem", "cpu-speed", "lora", "trunk4", "split-model", "pack", "layers")
+LONG = ("download", "get", "measure", "bench", "idletest", "fieldtest", "featuretest", "night", "cardtest", "update", "tandem", "cpu-speed", "lora", "trunk4", "split-model", "pack", "layers")
 LONG_SECOND = ("build", "tune", "setup", "check", "load", "run", "download")  # "rusting tune", "math setup", "rusting run", ...
 
 
-CARD_WORDS = ("rusting tune", "rusting check", "strata tune", "strata check", "llama tune")  # they need the card for themselves
+CARD_WORDS = ("rusting tune", "rusting check", "strata tune", "strata check", "llama tune", "cardtest")  # they need the card for themselves
+CARD_TOOLS = CARD_WORDS + ("measure", "fieldtest", "featuretest")  # typed by you, they end a run of the night shift first
+NIGHT_WAIT = float(os.environ.get("NIGHT_WAIT", 900))  # seconds for the night shift to bring its server back; the tests take less
 
 
 def note_terminal(words):
@@ -246,6 +274,8 @@ def note_terminal(words):
     second = words[1] if len(words) > 1 and words[1] in LONG_SECOND and words[0] not in ("job", "autostart", "web", "share") else ""
     if not (words[0] in LONG or second) or {"-h", "--help", "--dry-run"} & set(words):
         return
+    if " ".join([words[0], second]).strip() in CARD_TOOLS and "--list" not in words:
+        night_gives_way()
     me = stat(os.getpid())
     if not me:
         return

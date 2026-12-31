@@ -62,10 +62,12 @@ door, the page's server starts the night shift by itself (it looks every minute)
 1. After 30 quiet minutes: tuning, 20 minutes at a time, until everything is tried.
 2. With other PCs set up (`cluster pcs`, or [copies](pools.md) whose PCs an earlier `cluster tune` was told): `cluster tune`, the same way, for all PCs together. Their cards have to be free then. If it does not work, the night goes on without it; a game is no failure and it is tried again.
 3. [`idletest`](benchmarking.md#what-stays-unused) watches the running server for 10 minutes.
-4. In quiet times, with the server stopped: [`fieldtest`](fieldtest.md), then `featuretest`. Together many hours.
+4. In quiet times, with the server stopped: [`fieldtest`](fieldtest.md), then `featuretest`, then [`cardtest`](#tests-that-need-a-graphics-card). Together many hours, `cardtest` more than a day.
 
-A request ends what runs and the server starts again. A test goes on the next time where it stopped; the step or case that ran begins anew, and some take hours.
-The whole run happens once for each commit: after an update it is due again. Reports: `runs/idletest/`, `runs/fieldtest/`, `runs/featuretest/`. Nothing is sent anywhere.
+A request ends what runs and the server starts again. So do a game, `share pause`, another program that loads the card, and a server, job or measuring command that
+you start: your command waits until the server is back. While one of these holds the card no run begins. A test goes on the next time where it stopped; the step, case
+or command that ran begins anew, and some take hours.
+The whole run happens once for each commit: after an update it is due again. Reports: `runs/idletest/`, `runs/fieldtest/`, `runs/featuretest/`, `runs/cardtest/`. Nothing is sent anywhere.
 
 The same switch in a terminal: `bin/bun-engine nightshift` (shows it), `nightshift off`, `nightshift on`. **Stop** on the running job turns it off too.
 
@@ -83,6 +85,25 @@ After 30 quiet minutes it stops the server, runs `rusting tune --minutes 20`, an
 - A program that uses port 8080 itself, past the door, finds nobody there during a slice.
 - Only for Qwen4 on RustingStrata, started with `start qwen`, or the cluster below. Without the web page's server nothing starts by itself.
 
+### Tests that need a graphics card
+
+`cardtest` holds the open points of [issue #93](https://github.com/BenediktChlopik/bun-engine/issues/93) that need a real card and can run by themselves: each test
+has a short name, its points, what it needs (card, model, RAM, a second PC), its commands and a time limit. The result is `passed`, `failed`, `measured` or `skipped`
+with the reason, in `runs/cardtest/REPORT.md` on this PC. What has a result is not repeated before an update; `skipped` is looked at again each time, but the night
+shift ends for a commit when it is through: after installing something, `nightshift on` starts it anew.
+
+```bash
+bin/bun-engine cardtest --list            # the tests and what each lacks here
+bin/bun-engine cardtest --only LL-BATCH   # one test now; stop your server first
+```
+
+To switch it on for the night: `bin/bun-engine start qwen`, `bin/bun-engine start door` with your programs behind the door, and the web page's server
+(`bin/bun-engine web install`) with its switch on, which it is unless you turned it off. Without the web page: `bin/bun-engine night --tests`.
+
+Nothing is downloaded or built: a test that lacks a file or a build is `skipped`. No default and no tuning file of yours is written; what the tests tune stays in
+`runs/cardtest`. A second PC is used only while no game runs there. Which point belongs to which test, and which cannot run by themselves:
+[`benchmarks/cardtest_points.md`](../benchmarks/cardtest_points.md). Tried with stand-ins only, not with an engine or a card.
+
 ### With one model over several PCs
 
 The same switch works for the [cluster](pools.md#one-model-over-all-pcs-rpc) when a model of it is split over several PCs (`cluster pcs`). The front door has to lead to the cluster's port
@@ -96,7 +117,7 @@ bin/bun-engine night --tests --dry-run    # what it would do here
 
 1. [`idletest cluster`](benchmarking.md#what-stays-unused) watches every PC for 10 minutes, while the cluster runs.
 2. After 30 quiet minutes: the cluster stops, `cluster tune --minutes 20` runs, the cluster starts again. Until `cluster tune` has tried everything (`"finished": true` in `runs/pool-tune/best.json`).
-3. `fieldtest` and `featuretest` need the model file on this PC. Without it, as on a server with no room for it, they are left out.
+3. `fieldtest`, `featuretest` and `cardtest` need the model file on this PC. Without it, as on a server with no room for it, they are left out.
 
 - While the cluster is stopped a request waits at the door; while the model starts anew it waits at the cluster. That start takes as long as any start of it.
 - **A helper that is away is waited for:** while the cluster goes without a PC (a game on it, no answer), the tuning does not stop it.

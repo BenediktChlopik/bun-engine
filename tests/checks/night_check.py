@@ -29,7 +29,7 @@ d = tmp.name
 os.makedirs(d + "/rusting")
 port, front = Engine().port, Engine().port  # two free ones
 env = dict({k: v for k, v in os.environ.items() if k not in ("QUANT_NAME", "RUSTING_BIN", "RUSTING_MODEL", "Q4_MODELS")}, BUN_ENGINE_STATE=d + "/state", RUSTING_DIR=d + "/rusting", STANDIN=d,
-           NIGHT_MINUTE="1", USERS_FILE=d + "/none", BUN_ENGINE_POOLS=d + "/pools.json", POOL_TUNE_DIR=d + "/pool-tune",
+           NIGHT_MINUTE="1", USERS_FILE=d + "/none", SHARE_DIR=d + "/share", BUN_ENGINE_POOLS=d + "/pools.json", POOL_TUNE_DIR=d + "/pool-tune",
            BUN_ENGINE_LAUNCH=shlex.join([sys.executable, ROOT + "/tests/checks/quiet_standin.py"]))
 TOOL = [sys.executable, ROOT + "/bin/bun-engine"]
 
@@ -131,7 +131,7 @@ def night_to_the_end(*words):
     n = len(calls())
     p = night("--quiet", "0.5", *words)
     out = p.communicate(timeout=120)[0]
-    ran = [c["argv"] for c in calls()[n:] if c["argv"][0] in ("idletest", "fieldtest", "featuretest") or c["argv"][:2] == ["cluster", "tune"]]
+    ran = [c["argv"] for c in calls()[n:] if c["argv"][0] in ("idletest", "fieldtest", "featuretest", "cardtest") or c["argv"][:2] == ["cluster", "tune"]]
     return p.returncode, out, ran
 
 
@@ -191,7 +191,7 @@ def more_pcs_beside_qwen():
     n = len(calls())
     out = night("--tests", "--quiet", "0.5").communicate(timeout=120)[0]
     ran = [c["argv"][:3] for c in calls()[n:] if c["argv"][0] != "rusting" or c["argv"][1] == "tune"]
-    check("... and the night runs it between that tuning and the tests", ran == [["rusting", "tune", "--minutes"], ["cluster", "tune", "--minutes"], ["idletest", "--url", "http://127.0.0.1:%d" % port], ["fieldtest"], ["featuretest"]]
+    check("... and the night runs it between that tuning and the tests", ran == [["rusting", "tune", "--minutes"], ["cluster", "tune", "--minutes"], ["idletest", "--url", "http://127.0.0.1:%d" % port], ["fieldtest"], ["featuretest"], ["cardtest"]]
           and "everything is tried for the PCs together" in out and "tuning and tests are through" in out and up(), (ran, out))
     os.remove(d + "/pools.json")
 
@@ -205,7 +205,7 @@ def the_cluster_tests():
           and "tuning and tests are through" in out and "REPORT-pool.md" in out and os.path.exists(d + "/state/nightshift.tried"), (ran, out))
     open(d + "/model.gguf", "w").close()
     code, out, ran = night_to_the_end("--tests")
-    check("... with the model on this PC fieldtest and featuretest run too", code == 0 and [x[0] for x in ran] == ["idletest", "cluster", "fieldtest", "featuretest"] and cluster_up() and "are left out" not in out, (ran, out))
+    check("... with the model on this PC fieldtest, featuretest and cardtest run too", code == 0 and [x[0] for x in ran] == ["idletest", "cluster", "fieldtest", "featuretest", "cardtest"] and cluster_up() and "are left out" not in out, (ran, out))
     os.remove(d + "/model.gguf")
 
 
@@ -281,6 +281,37 @@ def the_cluster_switch():
     check("... and off, the cluster runs", job().get("state") != "running" and until(cluster_up, 60), job())
     r = tool("stop", "cluster")
     check("(the cluster stops)", r.returncode == 0 and not up() and until(lambda: not any(runs(c["pid"]) for c in calls("--rusting")), 30), r.stdout + r.stderr)
+
+
+def during_a_test():
+    """a night in the middle of a test, with the test's own engine in a session of its own: (the night, that engine)"""
+    if os.path.exists(d + "/child"):
+        os.remove(d + "/child")
+    n = len(calls("fieldtest"))
+    p = night("--tests", "--quiet", "0.5")
+    until(lambda: len(calls("fieldtest")) > n and os.path.exists(d + "/child"), 20)
+    return p, child()
+
+
+def something_else_goes_first():
+    p, engine = during_a_test()
+    r = tool("start", "qwen", "--port", str(port))
+    check("you start the server during a test: the run and the engine it left end, the server is back when \"start\" returns",
+          r.returncode == 0 and "the night shift has started it again" in r.stdout and up() and not runs(engine) and not runs(calls("fieldtest")[-1]["pid"]), r.stdout + r.stderr)
+    p.send_signal(signal.SIGINT)
+    p.communicate(timeout=60)
+    p, engine = during_a_test()
+    os.makedirs(d + "/share/hold", exist_ok=True)
+    with open(d + "/share/hold/check", "w") as f:  # as "share pause" or a game started with "share play"
+        json.dump({"text": "a game"}, f)
+    check("a game during a test: the run and its engine end, the server comes back", until(lambda: up() and not runs(engine), 40))
+    n = len(calls("fieldtest"))
+    time.sleep(2)
+    check("... and while the game runs no further run begins", len(calls("fieldtest")) == n and up())
+    p.send_signal(signal.SIGINT)
+    out = p.communicate(timeout=60)[0]
+    check("... said why, and Ctrl-C ends the night", p.returncode == 130 and "a game" in out and up(), out)
+    os.remove(d + "/share/hold/check")
 
 
 OPTIONS = ["--ctx", "8192", "--", "--note", "two words"]
@@ -371,17 +402,17 @@ try:
     check("(the server again)", tool("start", "qwen", "--port", str(port), *OPTIONS, QUANT_NAME="UD-X").returncode == 0 and up())
     first = calls("run")[-1]
     r = tool("night", "--tests", "--door", "http://127.0.0.1:%d" % front, "--dry-run")
-    check("--tests --dry-run names the tuning and then the tests, in order", r.returncode == 0 and '"rusting tune --minutes 20"' in r.stdout and '"idletest" while the server runs, then "fieldtest", then "featuretest"' in r.stdout, r.stdout + r.stderr)
+    check("--tests --dry-run names the tuning and then the tests, in order", r.returncode == 0 and '"rusting tune --minutes 20"' in r.stdout and '"idletest" while the server runs, then "fieldtest", then "featuretest", then "cardtest"' in r.stdout, r.stdout + r.stderr)
     ran = lambda n: [c["argv"] for c in calls()[n:] if c["argv"][0] != "rusting" or c["argv"][1] == "tune"]
     tune("done")
     n = len(calls())
     out = night("--tests", "--quiet", "0.5").communicate(timeout=60)[0]
-    check("--tests: first the tuning, then idletest beside the running server, then fieldtest and featuretest, then the server comes back and the night ends",
-          ran(n) == [["rusting", "tune", "--minutes", "20"], ["idletest", "--url", "http://127.0.0.1:%d" % port], ["fieldtest"], ["featuretest"]] and "tuning and tests are through" in out and up()
+    check("--tests: first the tuning, then idletest beside the running server, then fieldtest, featuretest and cardtest, then the server comes back and the night ends",
+          ran(n) == [["rusting", "tune", "--minutes", "20"], ["idletest", "--url", "http://127.0.0.1:%d" % port], ["fieldtest"], ["featuretest"], ["cardtest"]] and "tuning and tests are through" in out and up()
           and calls("run")[-1]["argv"] == first["argv"], (ran(n), out))
     tune("findings")
     out = night("--tests", "--quiet", "0.5").communicate(timeout=60)[0]
-    check("a test that ends with failed cases is through, the next one runs", out.count("with problems that its report names") == 2 and "tuning and tests are through" in out and up(), out)
+    check("a test that ends with failed cases is through, the next one runs", out.count("with problems that its report names") == 3 and "tuning and tests are through" in out and up(), out)
     tune("broken")
     n = len(calls())
     p = night("--tests", "--quiet", "0.5")
@@ -402,6 +433,7 @@ try:
     p.send_signal(signal.SIGINT)
     p.communicate(timeout=60)
     check("... and Ctrl-C ends the night, the server runs", p.returncode == 130 and up())
+    something_else_goes_first()
 
     # --- the switch: on until somebody says off; the web page asks every minute with "nightshift auto"
     tune("done")

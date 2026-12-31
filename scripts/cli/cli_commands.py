@@ -26,7 +26,7 @@ from cli_chats import chats_now, with_games
 from cli_cluster import cluster_info, cluster_words, other_pcs
 from cli_loaded import loaded_info
 from cli_logs import gather, places_from, places_text, pool_logs, show_all
-from cli_jobs import card_job, job_info, job_words, nightshift_on
+from cli_jobs import card_job, job_info, job_words, night_gives_way, nightshift_on
 from cli_qwen4 import qwen4_info
 
 
@@ -50,6 +50,8 @@ def refuse_card_job(name, got):
          extra="server", when="stopped")
 def start(names, got, extra):
     name, waits = names[0], "no-wait" not in got
+    if name in ON_GPU and "dry-run" not in got and night_gives_way() and not extra and alive(name) and ("port" not in got or port_of(got, name) == load(name)["port"]):
+        return say("%s: the night shift has started it again, it runs" % name)
     refuse_card_job(name, got)
     if name == "pool":
         if extra or set(got) - {"no-wait", "llama"}:

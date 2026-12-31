@@ -136,8 +136,9 @@ def card_is_taken(h):
     with open("/proc/%d/stat" % holder.pid) as f:
         start = int(f.read().rsplit(") ", 1)[1].split()[19])
     h.file("night.json", {"server": "qwen", "port": 1, "options": [], "env": {}, "holder": {"pid": holder.pid, "start": start}})
-    r = h.cli("start", "muse", "--port", free_port(), "--no-wait")
-    check("while the night shift has the card, no start", r.returncode != 0 and "job stop night" in r.stderr, r.stdout + r.stderr)
+    r = h.cli("start", "muse", "--port", free_port(), "--no-wait", NIGHT_WAIT="2")
+    check("while the night shift has the card, it is asked to make way; no start as long as it does not",
+          r.returncode != 0 and "job stop night" in r.stderr and os.path.exists(h.d + "/state/night.yield"), r.stdout + r.stderr)
     holder.kill()
     holder.wait()
     r = h.cli("start", "muse", "--port", free_port(), "--no-wait")

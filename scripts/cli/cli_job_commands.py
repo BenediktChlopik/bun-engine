@@ -11,7 +11,7 @@ import cli_voice
 from cli_base import alive, die, one_at_a_time, say
 from cli_build import need_submodule
 from cli_fetch import models
-from cli_jobs import job_info, job_name, job_words, JOBS, LANES, last_lines, nightshift_on, nightshift_runs, run_job, start_job, start_nightshift, steps_of, stop_job, switch_nightshift
+from cli_jobs import job_info, job_name, job_words, JOBS, LANES, last_lines, night_gives_way, nightshift_on, nightshift_runs, run_job, start_job, start_nightshift, steps_of, stop_job, switch_nightshift
 from cli_jepa import jepa_overview
 from cli_qwen4 import EXTRAS
 from cli_table import arg, command, opt
@@ -65,6 +65,8 @@ def job_start(names, got, extra):
     named = kind in ("download", "setup") or j.get("name")
     if len(names) > 1 and not named or "file" in got and kind not in ("download", "setup") or "new" in got and (kind != "download" or "/" not in names[-1]) or extra and not j.get("options") or "restart" in got and j.get("needs") != "card":
         die("%s does not take that" % kind)
+    if j.get("needs") in ("card", "server"):
+        night_gives_way()  # what you start goes before a run of the night shift
     if j.get("name") and len(names) < 2:
         die("%s wants a text: bun-engine job start %s \"...\"" % (kind, kind))
     if kind == "setup":

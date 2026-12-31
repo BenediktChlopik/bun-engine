@@ -23,6 +23,11 @@ QUICK = ("experts: decoded in one go", "cache: new experts one step later")  # t
 KEEP = ("QUANT_NAME", "Q4_MODELS", "Q4_HOST", "STRATA_DIR", "THREADS")
 
 
+def tune_dir():
+    """where "tune" writes what it found; STRATA_TUNE_DIR keeps a test's results apart from yours ("cardtest")"""
+    return os.environ.get("STRATA_TUNE_DIR") or S.STATE
+
+
 # ---- tune
 
 def command(c, port=None):
@@ -46,7 +51,7 @@ def start_config(argv):
 def tuned_options():
     """the run options in start-tuned.sh, [] without one"""
     try:
-        words = shlex.split(open(S.STATE + "/start-tuned.sh").read().splitlines()[2])[:-1]  # without "$@"
+        words = shlex.split(open(tune_dir() + "/start-tuned.sh").read().splitlines()[2])[:-1]  # without "$@"
         return words[words.index("run") + 1:]
     except (OSError, IndexError, ValueError):
         return []
@@ -62,7 +67,7 @@ def joined(options, argv):
 
 
 def write_start(config, note):
-    path = S.STATE + "/start-tuned.sh"
+    path = tune_dir() + "/start-tuned.sh"
     with open(path, "w") as f:
         f.write("#!/usr/bin/env bash\n# written by bin/bun-engine strata tune: %s\n%s exec %s \"$@\"\n"
                 % (note, " ".join("%s=%s" % (k, shlex.quote(os.environ[k])) for k in KEEP if k in os.environ), " ".join(map(shlex.quote, LAUNCH + command(config)))))
@@ -99,7 +104,7 @@ class PromptSearch:
         self.own = os.path.isfile(S.STATE + "/own/build/strata")
         self.results, self.best = [], None
         about = ["strata --prompt", stamp(S.base_config(a.label).get("exe")), stamp(S.STATE + "/own/build/strata"), S.quant(), [g[:3] for g in gpus], first, a.tokens, a.fill]
-        self.saved = Saved(S.STATE + "/tune-prompt-state.json", about, a.fresh, 5 + self.own + self.small + len(S.PROMPT_CHUNKS) + (len(S.PROMPT_GTX16) if self.gtx16 else 0) + (len(S.PROMPT_RTX20_OFFERS) if self.rtx20 else 0))
+        self.saved = Saved(tune_dir() + "/tune-prompt-state.json", about, a.fresh, 5 + self.own + self.small + len(S.PROMPT_CHUNKS) + (len(S.PROMPT_GTX16) if self.gtx16 else 0) + (len(S.PROMPT_RTX20_OFFERS) if self.rtx20 else 0))
         self.a, self.first, self.gpus, self.main = a, first, gpus, main
 
     def read(self, url):
@@ -113,7 +118,7 @@ class PromptSearch:
 
     def logs(self):
         """what the engine wrote: Strata's server sends it to the log named in the run config"""
-        paths = [S.STATE + "/tune.log"]
+        paths = [tune_dir() + "/tune.log"]
         try:
             paths.append(json.load(open(S.STATE + "/run.json")).get("log") or "")
         except (OSError, ValueError):
@@ -126,14 +131,14 @@ class PromptSearch:
 
         def start():
             port = free_port()
-            r = run_once(LAUNCH + command(c, port), dict(os.environ), S.STATE + "/tune.log", port, min(self.a.tokens, 128), then=self.read)
+            r = run_once(LAUNCH + command(c, port), dict(os.environ), tune_dir() + "/tune.log", port, min(self.a.tokens, 128), then=self.read)
             return dict(r, phases=phases(self.logs())) if timing and "error" not in r else r
 
         r = dict(self.saved.run([c, self.a.fill, again, timing], start), label=label, config=c)
         if again == COLD:
             return r
         self.results.append(r)
-        with open(S.STATE + "/tune-prompt.json", "w") as f:
+        with open(tune_dir() + "/tune-prompt.json", "w") as f:
             json.dump(self.results, f, indent=1)
         return r
 
@@ -190,7 +195,7 @@ def tune_prompt(argv):
     say("reads %.0f tok/s, not counted" % cold["read"] if "read" in cold else "failed: %s" % cold["error"])
     s.go("as set up")
     if not s.best:
-        die("it does not start; see %s/tune.log" % S.STATE)
+        die("it does not start; see %s/tune.log" % tune_dir())
     start = s.best
     s.where(s.best["config"])
     if s.own:
@@ -245,7 +250,7 @@ class Search:
         self.results, self.best, self.noise = [], None, 1.0
         self.small = next((g[2] for g in gpus if g[0] == main), 0) <= SMALL_CARD
         about = ["strata", stamp(base.get("exe")), stamp(S.STATE + "/own/build/strata"), S.quant(), [g[:3] for g in gpus], first, a.tokens, a.fill, a.quick]
-        self.saved = None if self.counting else Saved(S.STATE + "/tune-state.json", about, a.fresh, total)
+        self.saved = None if self.counting else Saved(tune_dir() + "/tune-state.json", about, a.fresh, total)
         self.a, self.first, self.gpus, self.base, self.main, self.rest = a, first, gpus, base, main, rest
 
     def on(self, k):
@@ -263,14 +268,14 @@ class Search:
 
         def start():
             port = free_port()
-            return run_once(LAUNCH + command(c, port), dict(os.environ), S.STATE + "/tune.log", port, tokens or self.a.tokens, fill)
+            return run_once(LAUNCH + command(c, port), dict(os.environ), tune_dir() + "/tune.log", port, tokens or self.a.tokens, fill)
 
         r = dict(self.saved.run([c, fill, tokens or self.a.tokens, again], start), label=label, config=c)
         if "filled" in r:  # reading and writing behind the long prompt in one figure
             r["both"] = turn({"gen": r["filled"], "prompt": r["long_read"][1]}) if r.get("long_read") else r["filled"]
         if again != COLD:
             self.results.append(r)
-        with open(S.STATE + "/tune.json", "w") as f:
+        with open(tune_dir() + "/tune.json", "w") as f:
             json.dump(self.results, f, indent=1)
         return r
 
@@ -416,7 +421,7 @@ def long_tries(s, name, offers):
     if a.kv == "int8":
         s.go("the window in 4 bits (--kv q4_0)", {"--kv": "q4_0"}, key="filled", margin=1.03, offer=True)
     if "filled" not in s.best:
-        s.tell("warning : nothing ran behind the long prompt; see %s/tune.log" % S.STATE)
+        s.tell("warning : nothing ran behind the long prompt; see %s/tune.log" % tune_dir())
 
 
 def tries(argv, total=None):
@@ -428,7 +433,7 @@ def tries(argv, total=None):
         n = 8192 if S.resident(a, gpus, main) > 8192 else 4096
         s.go("again, %d tokens of the window on the card" % n, {"--kv-resident": n})
     if not s.best:
-        die("it does not start; see %s/tune.log" % S.STATE)
+        die("it does not start; see %s/tune.log" % tune_dir())
     card_tries(s)
     draft_tries(s)
     name, offers = switch_tries(s)
@@ -463,7 +468,7 @@ def answers(url, model):
 
 def check(argv):
     """three starts in the engine's repeatable mode: twice without the speed switches (is the mode repeatable here?), once with them"""
-    if not os.path.exists(S.STATE + "/start-tuned.sh"):
+    if not os.path.exists(tune_dir() + "/start-tuned.sh"):
         die("no start-tuned.sh yet: bin/bun-engine strata tune")
     tuned = tuned_options()
     a, c = start_config(joined(tuned, argv))
@@ -489,10 +494,10 @@ def check(argv):
         import tune as T
         old, T.measure = T.measure, ask
         port = free_port()
-        r = run_once(LAUNCH + command(conf, port), dict(os.environ), S.STATE + "/check.log", port, 0)
+        r = run_once(LAUNCH + command(conf, port), dict(os.environ), tune_dir() + "/check.log", port, 0)
         T.measure = old
         if "error" in r:
-            die("%s: %s (see %s/check.log)" % (label, r["error"], S.STATE))
+            die("%s: %s (see %s/check.log)" % (label, r["error"], tune_dir()))
         got.append(texts["out"])
         say("%-18s %s" % (label, "answers kept" if len(got) == 1 else "%d of %d answers are the same" % (sum(x == y for x, y in zip(got[0], got[-1])), len(TEXTS))))
     if got[0] != got[1]:
