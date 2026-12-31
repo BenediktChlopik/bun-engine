@@ -242,10 +242,11 @@ th { font-weight: 600; }
 #agentlist, #agentnew { display: grid; gap: 10px; }
 #agentlist:empty, #agentnew:empty { display: none; }
 #agents form { gap: 10px 12px; align-items: start; }
-#agents .fields { display: grid; gap: 10px 12px; margin-top: 8px; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); }
-#agents form label.check { color: var(--text); font-size: .95rem; }
-#agents form p.dim { margin-top: 2px; font-size: .8rem; }
-#agents input:not([type=checkbox]), #agents select, #agents textarea { width: 100%; }
+.feature.agentfield { grid-template-columns: minmax(0, 1fr); }
+.agentfield label.check, #agents form label.check { color: var(--text); font-size: .95rem; }
+.agentfield p.dim, #agents form p.dim { margin-top: 2px; font-size: .8rem; }
+.agentfield input:not([type=checkbox]), .agentfield select, .agentfield textarea, #agents input:not([type=checkbox]), #agents select, #agents textarea { width: 100%; }
+.agentfield.unfound, #cats button[hidden], #cats .setname[hidden] { display: none; }
 #moderows { display: grid; gap: 6px; }
 #agents #moderows select { width: auto; }
 #connect .pair { display: grid; gap: 8px; grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr)); }

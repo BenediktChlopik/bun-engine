@@ -210,7 +210,7 @@ bin/bun-engine cluster                                         # card pools, mod
 ### Agents
 
 An agent is a name at the pool's address that answers with settings of its own: instructions, thinking, sampling, limits. It shares the loaded model, so it takes no card and hardly any RAM, and
-changing it restarts nothing. Several people each get their own. On the web page: **Agents**, or the page **Settings**, where the **Profile** picks Global (how Qwen4 starts, the default) or one agent: the same settings, kept with that agent (`--start`). Or:
+changing it restarts nothing. Several people each get their own. On the web page: **Agents** adds and removes them. Their settings are on the page **Settings**: the **Profile** picks Global (how Qwen4 starts, the default) or one agent, which then has the sub-tabs Behaviour, Sampling, Limits and Rights, and Qwen4's settings, kept with that agent (`--start`). Or:
 
 ```bash
 bin/bun-engine cluster agents --for anna,ben          # two profiles for each: anna-chat, anna-coder, ben-chat, ben-coder

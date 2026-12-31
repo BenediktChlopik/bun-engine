@@ -4,6 +4,7 @@ One line per change; every single commit is in the [history](https://github.com/
 
 ## 2026-12-31
 
+- **[Agents' settings are on the page Settings](docs/commands.md#the-dashboard-web-page)** ([#108](https://github.com/BenediktChlopik/bun-engine/issues/108)): sub-tabs Behaviour, Sampling, Limits and Rights for the agent picked as profile; **Edit** on Agents leads there
 - **[More settings for agents](docs/pools.md#agents)** ([#108](https://github.com/BenediktChlopik/bun-engine/issues/108)): stop words, JSON answers, language, allowed tools, pictures off, what happens on loops, a time limit per answer and tokens a day. A temperature (or any number) of 0 is now kept. Not tried with a real model
 - **"Our switches" in Settings are eight pages** ([#108](https://github.com/BenediktChlopik/bun-engine/issues/108)), one per kind; the search still goes through all of them
 - **[A helper of the cluster needs no model files](docs/two-pcs.md#helper-without-files) (#113):** without them it reads its layers once from the PC that has them, through the PC that starts the cluster, with `sshfs` and without an SSH key of its own; nothing is stored there. `--download` goes over to this when the disk there is too full. Not for a helper in Docker. Tried with the real `sshfs` on one PC, **not between real PCs**

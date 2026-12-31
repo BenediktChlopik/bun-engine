@@ -124,7 +124,7 @@ function remembered() {
 }
 
 function save() {
-  if (profile) return;  // an agent's settings are saved with the agent (agents.js)
+  if (profile) return;  // an agent's settings are saved with the agent (agentset.js)
   try { localStorage.setItem(SAVED, JSON.stringify({ chosen, model, wanted, further, base })); } catch (e) { /* no storage */ }
 }
 
@@ -210,6 +210,7 @@ function buildQwen() {
   }));
   // groups of one set, such as "Our switches", stand under its name
   $("cats").replaceChildren(...drawnSettings.flatMap((d, at) => d.set && d.set !== (drawnSettings[at - 1] || {}).set ? [el("span", { className: "setname", textContent: d.set }), d.tab] : [d.tab]));
+  buildAgentTabs();
   pickGroup(0);
   tune = { items: spec.qwen4.tune, store: {} };
   const { all, box } = settingList(tune.items, tune.store, () => paint()), about = el("div", { className: "dim" }), go = el("div", { className: "line" });
@@ -226,11 +227,17 @@ function pickGroup(at) {
   groupAt = at;
   $("find").value = "";
   findSettings();
+  if (state) paintProfile();  // "What will run" is not for an agent's own tabs
 }
 
 function findSettings() {
   const wanted = $("find").value.trim().toLowerCase();
-  drawnSettings.forEach(({ tab, card }, at) => {
+  drawnSettings.forEach(({ tab, card, agent, caption }, at) => {
+    if (agent) {  // only while an agent is the profile
+      tab.hidden = !profile;
+      if (caption) caption.hidden = !profile;
+      if (!profile) { card.hidden = true; return; }
+    }
     let found = 0;
     for (const node of card.querySelectorAll(".feature")) {
       const hit = !wanted || node.textContent.toLowerCase().includes(wanted);
@@ -242,6 +249,7 @@ function findSettings() {
     card.hidden = wanted ? !found : at !== groupAt;
     tab.setAttribute("aria-pressed", String(!wanted && at === groupAt));
   });
+  paintAgentFind(wanted);
 }
 
 // ---- the top panel: the model and the few settings that matter most, in one overview.
@@ -480,7 +488,7 @@ function paintQwen() {
   paintOthers();
   paintVoice();
   paintManage();
-  for (const { all, now, last: engineGroup } of drawnSettings) {
+  for (const { all, now, last: engineGroup } of drawnSettings.filter(d => !d.agent)) {
     all.forEach(s => s.update());
     const set = all.filter(s => isSet(s.item, chosen)).map(s => s.item.choices ? s.item.label + ": " + (choiceOf(s.item, chosen[s.item.id]) || { label: "" }).label : s.item.words ? s.item.label : s.item.label + ": " + chosen[s.item.id]);
     if (engineGroup && further.trim()) set.push(further.trim());

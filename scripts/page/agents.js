@@ -1,53 +1,27 @@
 // ---- the agents of the pool: names with settings of their own. Which settings there are, and what a profile starts with, comes from the tool
-// (scripts/pool/pools_agents.py); this file only draws them. Each one opens as a form in its own card.
-let editing = null;  // the name of the agent whose form is open, "" for a new one, null for none
+// (scripts/pool/pools_agents.py); this file only draws them. Their settings are on the page Settings (agentset.js).
+let editing = null;  // "" while the form for a new agent is open, else null
 
 const agentNamed = name => state.pool.agents.find(a => a.name === name);
 const option = name => name.replaceAll("_", "-");
 
-function agentField(f, now) {
-  const value = now[f.name], id = "agent-" + f.name;
-  const input = f.kind === "long" ? el("textarea", { rows: 5, maxLength: 20000 }) : f.kind === "lines" ? el("textarea", { rows: 2 }) : f.kind === "flag" ? el("input", { type: "checkbox" })
-    : f.kind === "choice" ? el("select", {}, ...f.choices.map(([v, text]) => el("option", { value: v, textContent: text })))
-    : f.kind === "model" ? el("select", { required: true }, ...state.pool.models.map(m => el("option", { value: m.name, textContent: m.name })))
-    : el("input", { type: "text", autocomplete: "off", spellcheck: false, inputMode: f.kind === "number" ? "decimal" : "text" });
-  Object.assign(input, { id, name: f.name });
-  if (f.kind === "user" && state.pool.people.length) input.setAttribute("list", "people");
-  if (f.kind === "model" && value && !state.pool.models.some(m => m.name === value)) input.append(el("option", { value, textContent: value + " (not in the cluster)" }));
-  if (f.kind === "flag") input.checked = Boolean(value);
-  else if (value !== undefined) input.value = f.kind === "json" ? JSON.stringify(value) : f.kind === "lines" ? value.join("\n") : f.kind === "names" ? value.join(", ") : value;
-  const help = f.help ? dim(f.help) : null;
-  if (help) { help.id = id + "-help"; input.setAttribute("aria-describedby", help.id); }
-  if (f.kind === "flag") return el("div", { className: "wide" }, el("label", { className: "check" }, input, f.label), help);
-  return el("div", { className: ["long", "json", "lines", "names"].includes(f.kind) || f.name === "about" ? "wide" : "" }, el("label", { htmlFor: id }, f.label + (f.unit ? " (" + f.unit + ")" : ""), input), help);
-}
-
-function agentForm(name, now) {
-  const fields = spec.agents.fields.filter(f => !f.hidden), box = el("form", { className: "agent" });
-  const draw = values => {
-    const typed = box.elements.title ? box.elements.title.value : name;
-    const title = el("input", { name: "title", required: true, value: typed, maxLength: 64, pattern: "[^\\s\\/:?#%,\\-][^\\s\\/:?#%,]*", autocomplete: "off", spellcheck: false, readOnly: Boolean(name), title: "No spaces and none of / : ? # % ," });
-    const start = name ? null : el("div", { className: "wide line" }, el("span", { className: "dim", textContent: "Start from:" }), ...Object.entries(spec.agents.kinds).map(([kind, set]) => {
-      const kept = () => Object.fromEntries(["model", "user"].map(k => [k, box.elements[k].value]).filter(([, v]) => v));
-      return button(kind, () => draw({ ...set, ...kept() }), "small", false, set.about);
-    }));
-    box.replaceChildren(...[start, el("div", { className: "wide" }, el("label", {}, "Name", title), dim("Programs use it as the \"model\", and it is a part of the address.")),
-      ...fields.filter(f => !f.more).map(f => agentField(f, values)),
-      el("details", { className: "wide", open: fields.some(f => f.more && values[f.name] !== undefined) }, el("summary", { textContent: "More settings" }), el("div", { className: "fields" }, ...fields.filter(f => f.more).map(f => agentField(f, values)))),
-      el("datalist", { id: "people" }, ...state.pool.people.map(p => el("option", { value: p }))),
-      el("div", { className: "wide line" }, el("button", { type: "submit", className: "main", textContent: "Save" }), button("Cancel", () => { editing = null; paintAgents(); }))].filter(Boolean));
-  };
-  draw(now);
+// a new agent: its name, what it starts from and which model; everything else is on the page Settings, where the agent is the profile
+function newAgentForm() {
+  const name = el("input", { name: "title", required: true, maxLength: 64, pattern: "[^\\s\\/:?#%,\\-][^\\s\\/:?#%,]*", autocomplete: "off", spellcheck: false, title: "No spaces and none of / : ? # % ," });
+  const kind = el("select", { name: "kind" }, el("option", { value: "", textContent: "Nothing: the model as it is" }), ...Object.entries(spec.agents.kinds).map(([k, set]) => el("option", { value: k, textContent: k + ": " + set.about })));
+  const model = el("select", { name: "model", required: true }, ...state.pool.models.map(m => el("option", { value: m.name, textContent: m.name })));
+  const user = el("input", { name: "user", autocomplete: "off", spellcheck: false, placeholder: "everybody" });
+  user.setAttribute("list", "people");
+  const labelled = (text, input, help) => el("div", { className: "wide" }, el("label", {}, text, input), help ? dim(help) : null);
+  const box = el("form", { className: "agent" }, labelled("Name", name, "Programs use it as the \"model\", and it is a part of the address."), labelled("Start from", kind), labelled("Model", model), labelled("Belongs to", user),
+    el("div", { className: "wide line" }, el("button", { type: "submit", className: "main", textContent: "Add and set up" }), button("Cancel", () => { editing = null; paintAgents(); })));
   box.onsubmit = async event => {
     event.preventDefault();
-    const agent = box.elements.title.value.trim(), options = { anew: true };  // the form holds all of it: what is empty is gone
-    if (!name && agentNamed(agent)) return tell("There is an agent " + agent + " already", true);
-    if (name && agentNamed(name).set.start) options.start = JSON.stringify(agentNamed(name).set.start);  // set on the Settings page
-    for (const f of fields) {
-      const input = box.elements[f.name], value = f.kind === "flag" ? input.checked : f.kind === "lines" ? input.value.replace(/^\n+|\n+$/g, "") : input.value.trim();
-      if (value) options[option(f.name)] = f.kind === "number" ? value.replace(",", ".") : value;
-    }
-    if (await run(cmd("pool agent"), [agent], { options })) { editing = null; paintAgents(); }
+    const agent = name.value.trim(), options = { model: model.value };
+    if (agentNamed(agent)) return tell("There is an agent " + agent + " already", true);
+    if (kind.value) options.kind = kind.value;
+    if (user.value.trim()) options.user = user.value.trim();
+    if (await run(cmd("pool agent"), [agent], { options })) { editing = null; paintAgents(); editAgent(agent); }
   };
   return box;
 }
@@ -61,13 +35,12 @@ function agentLine(set) {
 }
 
 function agentRow(a) {
-  const open = editing === a.name, set = a.set, off = Boolean(set.off);
+  const set = a.set, off = Boolean(set.off);
   return el("div", { className: "item" },
     el("div", { className: "line" }, el("span", { className: "name", textContent: a.name }), badge(a.state), set.priority ? el("span", { className: "badge priority", textContent: "priority" }) : null, el("span", { className: "dim", textContent: set.model })),
     set.about ? el("p", { textContent: set.about }) : null, agentLine(set) ? dim(agentLine(set)) : null,
-    open ? agentForm(a.name, set) : el("div", { className: "line" }, button("Connect", () => connectTo(a.name), "small"), button("Edit", () => { editing = a.name; paintAgents(); }, "small"),
-      menu("agent " + a.name, button("Start settings", () => { location.hash = "#/settings"; showProfile(a.name); }, "", false, "All settings of the page Settings, kept with this agent"),
-        button(off ? "Switch on" : "Switch off", () => run(cmd("pool agent"), [a.name], { options: off ? { without: "off" } : { off: true } })),
+    el("div", { className: "line" }, button("Connect", () => connectTo(a.name), "small"), button("Edit", () => editAgent(a.name), "small", false, "Its settings, on the page Settings"),
+      menu("agent " + a.name, button(off ? "Switch on" : "Switch off", () => run(cmd("pool agent"), [a.name], { options: off ? { without: "off" } : { off: true } })),
         button("Remove", () => confirm("Remove the agent " + a.name + "?") && run(cmd("pool agent"), [a.name], { options: { remove: true } }), "danger"))));
 }
 
@@ -176,67 +149,12 @@ function paintAgents() {
     return;
   }
   section.dataset.editing = editing;
-  redraw(place, [agents, models.map(m => m.name), people, editing], () => {
+  redraw($("people"), people, () => people.map(p => el("option", { value: p })));
+  redraw(place, [agents, models.map(m => m.name), people], () => {
     const groups = [...new Set(agents.map(a => a.set.user || ""))].sort();
     return groups.map(user => el("section", { className: "card" }, el("h3", { textContent: user || "For everybody" }), ...agents.filter(a => (a.set.user || "") === user).map(agentRow)));
   });
-  redraw($("agentnew"), [editing, models.map(m => m.name), people, agents.length], () => !models.length ? null : editing === "" ? el("section", { className: "card" }, el("h3", { textContent: "New agent" }), agentForm("", {}))
+  redraw($("agentnew"), [editing, models.map(m => m.name), people, agents.length], () => !models.length ? null : editing === "" ? el("section", { className: "card" }, el("h3", { textContent: "New agent" }), newAgentForm())
     : el("section", { className: "card" }, el("div", { className: "line" }, button("New agent", () => { editing = ""; paintAgents(); }, "main")), peopleForm()));
 }
 
-// ---- the Settings page for one profile: "Global" is how Qwen4 starts and the default, as it always was. An agent has all of the same settings of its own;
-// until it is saved with its own, it has those of Global. The page is the one of qwen4.js: its values (chosen, model, further) are swapped in place.
-let profile = "";  // "" is Global, else the name of an agent
-let kept = null;   // Global's values while an agent is shown
-
-const startOf = () => ({ chosen: Object.fromEntries(Object.entries(chosen).filter(([, v]) => v)), model, further: further.trim() });
-
-function swapIn(to) {
-  for (const k of Object.keys(chosen)) delete chosen[k];
-  Object.assign(chosen, to.chosen || {});
-  model = to.model || "";
-  further = to.further || "";
-  $("further").value = further;
-}
-
-function showProfile(next) {
-  if (next === profile) return;
-  if (!profile) kept = startOf();
-  const own = next && agentNamed(next) && agentNamed(next).set.start;
-  profile = next;
-  seenStart = null;
-  swapIn(profile ? own || kept : kept);
-  save();
-  paint();
-}
-
-const savedStart = () => ((agentNamed(profile) || { set: {} }).set.start || null);
-let seenStart = null;  // the shown agent's own settings as last looked at, as text
-const sorted = (k, x) => x && typeof x === "object" && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort()) : x;
-const whole = s => ({ chosen: s.chosen || {}, model: s.model || "", further: s.further || "" });  // the tool leaves out what is empty
-const samePlace = (a, b) => JSON.stringify(whole(a), sorted) === JSON.stringify(whole(b), sorted);
-
-function paintProfile() {
-  const { agents } = state.pool, pick = $("profilepick");
-  if (profile && !agentNamed(profile)) showProfile("");
-  if (profile) {  // saved anew, in a terminal or from another device: shown, unless there are unsaved changes here
-    const now = JSON.stringify(savedStart(), sorted);
-    if (seenStart !== null && seenStart !== now && samePlace(startOf(), JSON.parse(seenStart) || kept)) {
-      swapIn(savedStart() || kept);
-      setTimeout(paint);  // the settings above were drawn already
-    }
-    seenStart = now;
-  }
-  redraw(pick, [agents.map(a => [a.name, a.set.user])], () => [el("option", { value: "", textContent: "Global (how Qwen4 starts, and the default)" }), ...agents.map(a => el("option", { value: a.name, textContent: a.name + (a.set.user ? " (" + a.set.user + ")" : "") }))]);
-  pick.value = profile;
-  pick.closest(".line").hidden = !agents.length;
-  const own = profile ? savedStart() : null, differs = profile && !samePlace(startOf(), own || kept);
-  $("profilesave").hidden = $("profilecopy").hidden = !profile;
-  $("profilesave").disabled = busy || !differs;
-  $("profilecopy").disabled = busy || !profile || samePlace(startOf(), kept) && !own;
-  $("profilenote").textContent = profile ? (own ? "These are the settings of the agent " + profile + (differs ? ", with changes that are not saved." : ".") : "The agent " + profile + " has the settings of Global" + (differs ? ", with changes that are not saved." : " until you save its own."))
-    + " Starting Qwen4 is on Global." : "";
-}
-$("profilepick").onchange = () => showProfile($("profilepick").value);
-$("profilesave").onclick = () => run(cmd("pool agent"), [profile], { options: { start: JSON.stringify(startOf()) } });
-$("profilecopy").onclick = () => { swapIn(kept); save(); paint(); };
