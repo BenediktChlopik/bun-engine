@@ -262,12 +262,14 @@ def told(r):
     return "an answer is complete after %.1f s, %.1f tok/s together, a short question waits %.1f s" % (r["mean"], r["total"], r["wait"])
 
 
-def better(new, old, noise):
-    """is it a gain for the whole pool? One of the two figures that count gets better by more than chance, and nothing gets notably worse"""
+def better(new, old, noise, waits=False):
+    """is it a gain for the whole pool? One of the two figures that count gets better by more than chance, and nothing gets notably worse. waits:
+    also if a short question waits half as long, and a second at least less"""
     sooner, more = old["mean"] / new["mean"], new["total"] / old["total"]
     if new["wait"] > max(old["wait"] * WORSE["wait"], old["wait"] + 1):
         return False
-    return max(sooner, more) >= 1 + max(noise, LEAST) and sooner >= 1 / WORSE["mean"] and more >= 1 / WORSE["total"]
+    short = waits and new["wait"] * 2 <= old["wait"] and old["wait"] - new["wait"] >= 1
+    return (short or max(sooner, more) >= 1 + max(noise, LEAST)) and sooner >= 1 / WORSE["mean"] and more >= 1 / WORSE["total"]
 
 
 class Tuner:
@@ -293,7 +295,7 @@ class Tuner:
             at_once(measure, [n for n in names if n not in speeds])
         if errors:
             return {"error": errors[0]}
-        door = pools.gate(("127.0.0.1", 0), dict(ports), dict.fromkeys(ports, True), True, ready=set(ports), among={"all": names}, spread={"rule": config["rule"], "chats": config["chats"]})
+        door = pools.gate(("127.0.0.1", 0), dict(ports), dict.fromkeys(ports, True), True, ready=set(ports), among={"all": names}, spread={"rule": config["rule"], "chats": config["chats"], "short": config.get("short")})
         spread = door.RequestHandlerClass.desk.spread
         spread.speed = {n: list(speeds[n]) for n in names if n in speeds and not config.get("pair")}
         threading.Thread(target=door.serve_forever, daemon=True).start()
@@ -331,7 +333,7 @@ class Tuner:
         self.best, self.result = config, mean(got)
         say("          %s\n          two equal runs differ by %.0f %%" % (told(self.result), 100 * self.noise))
 
-    def go(self, label, **change):
+    def go(self, label, waits=False, **change):
         """one setting more; kept if it is a gain twice"""
         config = dict(self.best, **change)
         if config == self.best or self.over():
@@ -342,10 +344,10 @@ class Tuner:
         if "error" in got[-1]:
             say("          failed: %s" % got[-1]["error"])
             return False
-        gain = better(got[0], self.result, self.noise)
+        gain = better(got[0], self.result, self.noise, waits)
         if gain:  # chance does not come twice
             got = self.runs(config, 2)
-            gain = "error" not in got[-1] and better(got[1], self.result, self.noise)
+            gain = "error" not in got[-1] and better(got[1], self.result, self.noise, waits)
             if "error" in got[-1]:
                 got = got[:1]
         now = mean(got)
@@ -374,6 +376,9 @@ def tries(t, pcs, cluster):
         t.go(left + ", now with several chats at once", rule="left")
     if len(pcs) > 1:
         t.go("without %s, the slowest: it may hold up more than it helps" % pcs[-1].name, without=[pcs[-1].name])
+    used = [p for p in pcs if p.name not in t.best["without"]]
+    if len(used) > 1:
+        t.go("%s is kept free for short questions" % used[-1].name, waits=True, short=used[-1].name)
     if cluster and not t.best["without"]:
         for p in [p for p in pcs if p.to and not p.has["card"].endswith("3060")] or [p for p in pcs if p.to]:
             t.go("this PC and %s as one model" % p.name, pair=p.name, rule="usual")
@@ -469,6 +474,8 @@ def write_pools(a, t, pcs):
         say("          bin/bun-engine cluster add all --among %s   (if there is no such name yet)" % ",".join(names))
         return
     cfg["spread"] = {"rule": best["rule"], "chats": {n: c for n, c in best["chats"].items() if c > 1}}
+    if best.get("short"):
+        cfg["spread"]["short"] = best["short"]
     group = next((n for n, m in cfg["pools"].items() if set(m.get("among", [])) & set(best["chats"])), None)
     if group:
         cfg["pools"][group]["among"] = [n for n in cfg["pools"][group]["among"] if n not in best["without"]]
@@ -501,7 +508,8 @@ def finish(a, t, pcs, start):
     for p in pcs:
         n = t.best["chats"][p.name]
         say("          %-8s %-28s %s" % (p.name, p.has["card"], "not used: it held up the others" if p.name in t.best["without"] else "one chat at a time" if n == 1 else "%d chats at once" % n))
-    say("          requests: %s" % ("as usual" if t.best["rule"] == "usual" else "by what each PC still has to do"))
+    say("          requests: %s%s" % ("as usual" if t.best["rule"] == "usual" else "by what each PC still has to do",
+                                    ", %s is kept free for short questions" % t.best["short"] if t.best.get("short") else ""))
     write_pools(a, t, pcs)
     if not t.best.get("pair"):
         for p in pcs:
@@ -612,7 +620,7 @@ def main(argv):
     a.people = a.people or len(pcs) + 1
     if a.dry_run:
         alone = [p.name for p in pcs if p.to_tune() and not a.no_alone]
-        say("would   : %sthen all together, about %d tries of about 5 minutes with %d long chats at once" % ("tune %s alone, " % ", ".join(alone) if alone else "", 4 + len(pcs), a.people))
+        say("would   : %sthen all together, about %d tries of about 5 minutes with %d long chats at once" % ("tune %s alone, " % ", ".join(alone) if alone else "", 5 + len(pcs), a.people))
         return
     signal.signal(signal.SIGTERM, lambda *_: (_ for _ in ()).throw(KeyboardInterrupt()))
     fleet = Fleet(pcs)

@@ -133,7 +133,7 @@ bin/bun-engine cluster use qwen qwen-own     # run exactly these, unload all oth
 | `chats` | how many chats a Qwen4 on RustingStrata answers at once, 1 to 8 ([how](#several-chats-at-once)); beside `"pools"`: for all of them |
 | `like` | name of another model: this one is a copy that shares its server (see above) |
 
-Beside `"pools"`: `"spread": {"rule": "left", "chats": {"laptop": 2}}` says how the names behind an `among` share the requests (written by [`pool tune`](#pool-tune)). `usual` counts running replies, `left` what each still has to do.
+Beside `"pools"`: `"spread": {"rule": "left", "chats": {"laptop": 2}}` says how the names behind an `among` share the requests (written by [`pool tune`](#pool-tune)). `usual` counts running replies, `left` what each still has to do. `"short": "laptop"` keeps that PC free for short questions (up to about 1,200 tokens with everything): they go there while it does nothing else, longer requests only if no other PC takes them.
 
 **Why did one PC get everything?** A chat stays where its earlier messages were read, so one chat after the other goes to the same copy; requests that run at the same time are spread. Until speeds are measured (from streamed answers), all count as equally fast and the order of the list decides. The log says it for each request: `chosen from 3 (expected: qwen4-2060 21 s (has 98 % of the chat), qwen4-1660 61 s (speed not measured), …)`. These seconds are the pool's estimate, not a measurement.
 
@@ -528,6 +528,7 @@ The names are those of the pool file ([`pool add laptop --url ...`](two-pcs.md#r
 | requests by what each PC still has to do | the usual rule counts a long prompt that a PC is reading as one ordinary reply |
 | 2, then 4 chats at once, for each PC by itself | a card with room gains from it, a full one only gets slower |
 | the pool without its slowest PC | a chat that lands there may take longer than waiting for a fast one |
+| its slowest PC kept free for short questions (`"short"` in `"spread"`) | a short question waits behind long prompts otherwise; kept also if only that wait halves and the rest is not notably worse |
 | with `--cluster`: this PC and another as [one model](two-pcs.md#qwen4-as-one-model-on-two-pcs) | nobody has measured which way two PCs help more |
 
 In the end the same work runs on the fastest PC alone, and it says how much more all together write and how much sooner an answer is complete (one more try; nothing is changed by it).

@@ -216,6 +216,13 @@ r = pools.Spread(settings={"rule": "left", "chats": {"b": 2}})
 for name in "ab":
     r.begin(name, long)
 check('... and "chats" says who takes two at once', r.order(["a", "b"], short) == ["b", "a"])
+s = pools.Spread(settings={"short": "b"})
+s.speed = {"a": [1000, 100], "b": [500, 50]}
+tiny, big = pools.Spread.marks({"messages": [{"role": "user", "content": "hi"}]}), pools.Spread.marks({"messages": [{"role": "user", "content": "x" * 9000}]})
+first = (s.order(["a", "b"], tiny), s.order(["a", "b"], big), s.order(["b"], big))
+s.begin("b", tiny)
+check('"spread": "short" keeps a server for short questions: they go there while it is free, long ones last', first == (["b", "a"], ["a", "b"], ["b"]) and s.order(["a", "b"], tiny) == ["a", "b"]
+      and "kept free" in s.words(["a", "b"], tiny), first)
 bad = lambda s: "spread" in str(pools_plan_error({"pools": {}, "spread": s}))
 check("... a mistyped one is refused", bad({"rule": "x"}) and bad({"chats": {"a": 0}}) and bad([]) and not bad({"rule": "left", "chats": {"a": 2}}))
 w = pools.Spread().watch("a", long)

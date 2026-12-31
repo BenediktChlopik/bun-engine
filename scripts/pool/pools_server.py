@@ -35,11 +35,13 @@ class Spread:
     So an RTX 3060 beside a GTX 1660 gets more of the chats, also a second one while the first is written, if that is still sooner. Before
     anything is measured all count as equally fast, and the order of the list decides.
     "spread" of the pool file (written by "pool tune") changes that: {"rule": "left", "chats": {"laptop": 2}}. "usual" counts every running reply as one
-    of usual length; "left" counts what each still takes, also the long prompt that a server is reading, and that "chats" of them go at once."""
+    of usual length; "left" counts what each still takes, also the long prompt that a server is reading, and that "chats" of them go at once. "short": NAME
+    keeps that server free for short questions: they go there while it does nothing else, and longer requests only if no other server takes them."""
     READS = 1000  # characters a second: about 300 tokens, what a 6 GB card reads
     WRITES = 100  # characters a second: about 30 tokens
     REPLY = 2000  # characters of a usual reply: 20 seconds at WRITES
     LEAST = 4000, 400  # characters: less read or written says nothing about the speed
+    SHORT = 4000  # characters of a whole request (about 1,200 tokens): up to so many it is a short question
     WORDS = re.compile(rb'"(?:content|reasoning_content|text|thinking|delta|partial_json|arguments)"\s*:\s*"((?:[^"\\]|\\.)+)"')
 
     def __init__(self, file=None, settings=None):
@@ -56,6 +58,7 @@ class Spread:
 
     def follow(self, settings):
         self.rule, self.chats = (settings or {}).get("rule", "usual"), dict((settings or {}).get("chats", {}))
+        self.free = (settings or {}).get("short")
 
     @staticmethod
     def marks(body):
@@ -96,13 +99,20 @@ class Spread:
 
     def order(self, names, marks):
         with self.lock:
-            return sorted(names, key=lambda n: self.takes(n, marks))
+            got = sorted(names, key=lambda n: self.takes(n, marks))
+            if self.free in got:
+                if marks[-1][1] > self.SHORT:
+                    got.sort(key=lambda n: n == self.free)  # last: asked only if no other takes it
+                elif not self.busy[self.free]:
+                    got.sort(key=lambda n: n != self.free)
+            return got
 
     def words(self, names, marks):
         """for the log, why the first of NAMES was chosen: for each the seconds expected, how much of the chat it holds, and whether its speed was measured"""
         def one(n):
             said = ["has %d %% of the chat" % (100 * self.known(n, marks) / max(marks[-1][1], 1))] * bool(self.known(n, marks))
             said += ["%d at work" % self.busy[n]] * bool(self.busy[n]) + ["speed not measured"] * (n not in self.speed)
+            said += ["kept free for short questions"] * (n == self.free)
             return "%s %.0f s%s" % (n, self.takes(n, marks), " (%s)" % ", ".join(said) if said else "")
         with self.lock:
             return ", ".join(map(one, names))

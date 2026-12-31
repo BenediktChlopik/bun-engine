@@ -252,8 +252,8 @@ def groups_of(cfg):
 def check_spread(cfg):
     """die if "spread" (how the names behind an "among" share the requests, Spread in pools_server.py) says something else than it can"""
     s = cfg.get("spread", {})
-    if not isinstance(s, dict) or set(s) - {"rule", "chats"} or s.get("rule", "usual") not in ("usual", "left"):
-        die('"spread" has a "rule", usual or left, and "chats"')
+    if not isinstance(s, dict) or set(s) - {"rule", "chats", "short"} or s.get("rule", "usual") not in ("usual", "left") or not isinstance(s.get("short", ""), str):
+        die('"spread" has a "rule", usual or left, "chats", and "short": the name that is kept free for short questions')
     if not isinstance(s.get("chats", {}), dict) or not all(number(n) and n > 0 for n in s.get("chats", {}).values()):
         die('"spread": "chats" is how many chats each name takes at once, like {"laptop": 2}')
 
