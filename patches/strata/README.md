@@ -14,6 +14,7 @@ A switch is off unless named; `strata tune --own` tries the ones that fit the ca
 | 08 | build option `STRATA_TU11X_MMA` (`strata build` sets it on a GTX 16): the prompt kernels' MMA instructions on the CUDA cores | GTX 16 | ours, after RustingStrata's `mma16816` (`LICENSE-RustingStrata`) |
 | 09 | `STRATA_BF16_F32=1`: the prompt's BF16 products (hyper-connections) through FP32, as Strata does on a GTX 10 | GTX 16, only in a build with 08's option or a CUDA 12 toolkit | ours |
 | 10 | the server's line "reading the prompt" also moves on inside a piece, estimated; always on, also with the ready-made engine | any | ours |
+| 11 | `STRATA_PF_FUSED_ROUTES=1`: the expert cache's warm-up after a prompt also counts the layers whose prompt experts ran on the fused kernels | RTX 20; RTX 30 only where the prompt takes those kernels; no effect on a GTX 16 | ours; the idea is from `KyokoTanaami/strata-relic` |
 
 01-03: their authors call them exact. Here they are only compiled (sm_86, and the changed files for sm_75 too); `strata check`
 compares the answers with and without them.
@@ -28,6 +29,11 @@ on a GPU by us; 09 neither (`strata tune --prompt` tries it). `STRATA_TU11X_MMA=
 
 `STRATA_EXPERIMENTAL_SM60` in 09 and in `scripts/launchers/strata_lookup.py` is Strata's own name for a switch that its setup sets for every CUDA 12 toolkit. It does
 not make sm_60 code: the architecture is `CMAKE_CUDA_ARCHITECTURES` (sm_75 for a GTX 16). The name stays, so that the patches fit the next Strata.
+
+11: Strata learns which experts a prompt used only from the layers that group them on the CPU. On an RTX 20 it reads our 3-bit
+Qwen4 with the fused kernels by default (by the source), so those layers were left out; a long prompt read layer by layer
+already counts them all. Up to 32K tokens of a read, one card. Which experts stay on the card can differ, so answers need not
+be bit-equal. The speed is not measured; `strata tune` does not try it: `bin/bun-engine strata run --own --set STRATA_PF_FUSED_ROUTES=1`.
 
 Uses RustingStrata by Vasyl Trefilov.
 

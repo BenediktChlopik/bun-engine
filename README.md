@@ -92,7 +92,7 @@ All run as `bin/bun-engine <command>`.
 |---|---|---|---|---|
 | 1. [RustingStrata](docs/rustingstrata.md), **the standard** | `start qwen`, `start muse` | Qwen4, Muse, [DeepSeek V4.1 Flash](docs/rustingstrata.md#deepseek-v41-flash-with-rustingstrata) | `rusting build` (Rust 1.95, CUDA toolkit) | 1.9.3 + 64 patches |
 | 2. llama.cpp | `start qwen --llama`, `start muse --llama`, `cluster`, `bantam`, `ternary` | Qwen4, Muse, any GGUF file | `llama build` (CUDA toolkit, clang) | `fb89eb95f8` + 16 patches |
-| 3. Strata | `start qwen --engine strata` | Qwen4, Muse | `strata setup`: ready-made, no toolkit | 0.2.44 + 10 patches in `strata build` |
+| 3. Strata | `start qwen --engine strata` | Qwen4, Muse | `strata setup`: ready-made, no toolkit | 0.2.44 + 11 patches in `strata build` |
 | 4. [`fpga`](docs/fpga.md#fpga-the-fourth-engine), our own in C++ | `start fpga` | ternary AitherZeal | `fpga build`, 32 GB of RAM | TritFabric + 6 patches |
 
 [Which engine `start` takes](docs/commands.md#which-engine-start-takes) · [every option](docs/install.md#which-setup-fits) · [exact versions](docs/install.md#recorded-versions-29-december-2026)

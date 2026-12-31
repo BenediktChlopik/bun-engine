@@ -1,0 +1,140 @@
+bun-engine: the expert cache's warm-up also hears of the prompt layers on the fused kernels, off unless STRATA_PF_FUSED_ROUTES=1.
+
+Those layers group their experts on the card, so Prefill::on_routes never got their ids. With the switch they are copied
+into page-locked memory on the prompt's stream and handed over after the wait that ends the read, so nothing new is
+waited for. Up to 32K tokens of a read; one card. The idea is from KyokoTanaami/strata-relic; the code is our own.
+Test: tests/checks/strata_routes_check.py (the buffer's bookkeeping). The GPU path is type checked only, never run on a card.
+
+diff --git a/engine/include/strata/prefill/pending_routes.hpp b/engine/include/strata/prefill/pending_routes.hpp
+new file mode 100644
+index 0000000..0a2c7f0
+--- /dev/null
++++ b/engine/include/strata/prefill/pending_routes.hpp
+@@ -0,0 +1,48 @@
++// STRATA_PF_FUSED_ROUTES=1 (patch of bun-engine, off by default): the layers whose prompt experts run on the fused kernels
++// keep the routed expert ids on the card, so Prefill::on_routes (the expert cache's warm-up) never hears of them.  With the
++// switch, each such layer's ids are copied into page-locked memory on the prompt's own stream, and on_routes gets them once
++// the stream has been waited for anyway.  This is the bookkeeping for that buffer; no GPU calls here.
++#pragma once
++#include <cstddef>
++#include <cstdint>
++#include <vector>
++
++namespace strata::prefill {
++
++inline bool fused_routes_wanted(const char* env) { return env != nullptr && env[0] == '1' && env[1] == '\0'; }
++
++struct PendingRoutes {
++    struct Layer {
++        int64_t layer;
++        size_t at, count;
++    };
++    int32_t* ids = nullptr;   // page-locked host memory; allocated and freed by the owner
++    size_t cap = 0;           // ids it holds
++    size_t used = 0;
++    std::vector<Layer> layers;
++
++    bool fits(size_t count) const { return ids != nullptr && count <= cap - used; }
++
++    // where the copy of this layer's ids goes; only after fits(count)
++    int32_t* add(int64_t layer, size_t count) {
++        layers.push_back({layer, used, count});
++        int32_t* to = ids + used;
++        used += count;
++        return to;
++    }
++
++    // forget what is waiting (its copies may still be on the way: nothing reads them)
++    void drop() {
++        layers.clear();
++        used = 0;
++    }
++
++    // only once the copies have landed: sink(layer, ids, count) in the order they were added
++    template <class Sink>
++    void hand_over(Sink&& sink) {
++        for (const Layer& l : layers) sink(l.layer, static_cast<const int32_t*>(ids + l.at), static_cast<int64_t>(l.count));
++        drop();
++    }
++};
++
++}  // namespace strata::prefill
+diff --git a/engine/src/prefill/prefill.cpp b/engine/src/prefill/prefill.cpp
+index e3380ee..5d6bbeb 100644
+--- a/engine/src/prefill/prefill.cpp
++++ b/engine/src/prefill/prefill.cpp
+@@ -136,6 +136,7 @@
+ #include "strata/prefill/moe_fp4_tc.hpp"
+ #include "strata/prefill/moe_fp8_mxf_tc.hpp"
+ #include "strata/prefill/routed_stream.hpp"
++#include "strata/prefill/pending_routes.hpp"   // STRATA_PF_FUSED_ROUTES
+ #include "strata/core/peer_experts.hpp"
+ #include "strata/core/expert_nibble.hpp"
+ #include "strata/core/sm120_series.hpp"
+@@ -2205,6 +2206,7 @@ struct Prefill::Impl {
+     // C-4: the chunk's token ids on the device, for one batched embedding gather
+     int32_t* tok_dev = nullptr;
+     std::vector<int32_t> tok_host;
++    PendingRoutes routes;   // STRATA_PF_FUSED_ROUTES: fused layers' routed ids on their way to on_routes (page-locked)
+     PinnedUpload tok_up;
+     core::PinnedRing up_ring;                // #1996: every other upload of the prompt path whose host side is pageable
+     // APR (prism.hadamard): per layer, this device's copies of the gate/up (n_embd) and down (n_ff) sign vectors
+@@ -2445,6 +2447,7 @@ void Prefill::release() {
+     }
+     if (impl_->ex_start) (void) cudaEventDestroy(impl_->ex_start);
+     if (impl_->grp_host) cudaFreeHost(impl_->grp_host);
++    if (impl_->routes.ids) cudaFreeHost(impl_->routes.ids);
+ #ifdef STRATA_RTX30_CUDA
+     if (impl_->lm.dev && !impl_->lm.dev_borrowed) cudaFree(impl_->lm.dev);
+ #else  // not STRATA_RTX30_CUDA: the base text
+@@ -5588,6 +5591,29 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
+     core::SessionState& ss = *m.ss;
+     const auto t_start = Clock::now();
+     const int64_t LB = stage_lb_, LE = stage_le_;
++    // STRATA_PF_FUSED_ROUTES=1: tell on_routes about the fused layers too (pending_routes.hpp).  One card only.  The
++    // buffer holds up to 32K tokens of a read; what does not fit is left out, so the read never waits for it.
++    static const bool fused_routes_env = fused_routes_wanted(std::getenv("STRATA_PF_FUSED_ROUTES"));
++    const bool warm_fused = fused_routes_env && static_cast<bool>(on_routes) && LB == 0 && LE == g.n_layers;
++    m.routes.drop();   // (left by a read that stopped or failed)
++    if (warm_fused) {
++        const size_t want = static_cast<size_t>(std::min<int64_t>(n, 32768) * K * (LE - LB));
++        if (want > m.routes.cap) {
++            if (m.routes.ids != nullptr) {
++                (void) cudaStreamSynchronize(m.cs);   // (no copy of an earlier read may still be on its way)
++                (void) cudaFreeHost(m.routes.ids);
++                m.routes.ids = nullptr;
++                m.routes.cap = 0;
++            }
++            void* h = nullptr;
++            if (cudaHostAlloc(&h, want * sizeof(int32_t), cudaHostAllocDefault) == cudaSuccess) {
++                m.routes.ids = static_cast<int32_t*>(h);
++                m.routes.cap = want;
++            } else {
++                (void) cudaGetLastError();   // no warm-up from the fused layers; the prompt is read as before
++            }
++        }
++    }
+ #if defined(STRATA_Q4_LITE) && defined(STRATA_Q4_SM120_FILL)
+     const bool twin_first = twin_running();   // STRATA_PP_TWIN: this is the first of two units on this card, layers [0, LE)
+ #else
+@@ -8619,6 +8645,12 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
+                         // STRATA_PF_P1A=1 (gfx1151): the layer input's FP16 rows for the P1A kernels (p1a_input keeps nullptr otherwise)
+                         if (fused_nat && !fp4_nat && !fp8_nat) fused::p1a_input(had_gu ? nullptr : m.mixed_h, m.H_bytes);
+                         bool p1a_layer = false;
++                        if (warm_fused && m.routes.fits(static_cast<size_t>(T * K)) &&
++                            cudaMemcpyAsync(m.routes.add(l, static_cast<size_t>(T * K)), m.ids, static_cast<size_t>(T * K) * sizeof(int32_t),
++                                            cudaMemcpyDeviceToHost, m.cs) != cudaSuccess) {
++                            err = "prefill: the routed ids' copy for the warm-up failed";
++                            return false;
++                        }
+                         fused::group(m.ids, T * K, (int) K, (int) m.g->n_expert, m.GU, m.slot_dev, m.src_dev, m.cs);
+                         // launches over the experts in id order, each at most kMaxBatch experts (STRATA_PF_BATCH: below)
+                         // of which at most a third of the ring streamed: the next batch's blobs arrive while one computes.
+@@ -11751,6 +11783,7 @@ bool Prefill::run_impl(const int64_t* tokens, int64_t n, int64_t pos0, std::stri
+         err = std::string("prefill: ") + cudaGetErrorString(cudaGetLastError());
+         return false;
+     }
++    if (warm_fused) m.routes.hand_over(on_routes);   // (the wait above covers the copies)
+     // (PR #121) an expert copy that failed on the copy stream surfaces here, not in the next request
+     if (const cudaError_t cst = cudaStreamSynchronize(m.copy); cst != cudaSuccess) {
+         err = std::string("prefill: expert copy stream: ") + cudaGetErrorString(cst);
