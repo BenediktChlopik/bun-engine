@@ -3,8 +3,10 @@
 Every try starts the cluster as the pool would (pools_plan.py), gives it the work of pool_tune_load.py through an address of its own and stops it again, which
 ends the engines on all PCs. Tried are settings that change neither the answers nor the window of a chat: the cluster without a helper, which PC computes the
 first layers (only that one computes while the others do), the layers by the speed and memory of the cards, how many chats at once (up to 8), how many tokens of
-a prompt are read at once, and moving layers from one PC to another. The best stand in the model's entry of the pool file as "over_pcs" and hold while "pcs"
+a prompt are read at once, moving layers from one PC to another, and whether the PC with the files writes alone (--hand-over). The best stand in the model's entry of the pool file as "over_pcs" and hold while "pcs"
 names the same PCs. What was typed by hand ("chats", --split, --first, --chunk in "args") is not tried. A try in which a helper was left out is no measurement.
+A --hand-over try on which that PC has too little RAM free is no measurement either, and the same command tries it again.
+What was best without it is kept beside it, for a start on which the RAM is short.
 Each try also says how fast one chat writes alone and what each PC used under the load: the card's watts (nvidia-smi says 100 % busy also while it waits), the processor, RAM, disks and network."""
 
 import http.client
@@ -25,6 +27,7 @@ import pool_tune_use
 import pools
 import pools_chats
 import pools_plan
+import rusting_handover
 import share
 from rusting_options import RPC_CHUNK
 from rusting_tune_tries import newest_patch
@@ -38,6 +41,7 @@ PEOPLE = 6  # long chats of the test load, at least: with the short questions en
 ALONE = 128  # tokens that one chat writes while nobody else does
 MARGIN = 256  # MB of a card kept free in place of the engine's 512: more experts on it
 LEFT = re.compile(r"warning : without |game    : |\[[^\]]+\] busy: ")  # what rusting_cluster.py says when a helper does not take part
+NO_ROOM = "hand-over: off for this start"  # what rusting_handover.py says: the try would measure what is measured already
 
 
 class Away(Exception):
@@ -59,9 +63,11 @@ def may_try(cfg, name):
     every = {x.split("=")[0] for x in args}  # also what follows "--" goes to the engine
     fixed = {"chats": bool(entry.get("chats") or cfg.get("chats") or flags & {"--users", "--parallel"}), "split": "--split" in flags,
              "threads": "--threads" in every, "margin": "--vram-margin" in every,
-             "first": bool(flags & {"--split", "--first"}), "chunk": "--chunk" in flags}
+             "first": bool(flags & {"--split", "--first"}), "chunk": "--chunk" in flags,
+             "handover": bool(every & {"--hand-over", "--hand-over-always", "--endless"})}
     words = {"threads": "the CPU threads (--threads)", "margin": "the room for experts on the cards (--vram-margin)", "chats": "how many chats at once (\"chats\", --users)", "split": "how the layers are divided, and no helper is left out (--split)",
-             "first": "which PC computes the first layers (--split, --first)", "chunk": "the pieces of a prompt (--chunk)"}
+             "first": "which PC computes the first layers (--split, --first)", "chunk": "the pieces of a prompt (--chunk)",
+             "handover": "one PC writing alone (--hand-over, --endless)"}
     return {k for k, v in fixed.items() if not v}, ["fixed by the pool file, not tried: " + words[k] for k, v in fixed.items() if v]
 
 
@@ -76,7 +82,7 @@ def entry_with(pcs, entry, config):
 
 def kind(config):
     """settings that give the same layers when nothing names them: which PCs, in which order, divided which way"""
-    return " ".join([*config["without"], "|", config["first"] or "", config["split"] or ""])
+    return " ".join([*config["without"], "|", config["first"] or "", config["split"] or "", *(["alone"] if config.get("handover") else [])])
 
 
 class Cluster(P.Server):
@@ -98,6 +104,10 @@ class Cluster(P.Server):
     def said(self):
         with open(self.file, errors="replace") as f:
             return f.read().splitlines()
+
+    def no_room(self):
+        """whether --hand-over was left off, because its PC cannot hold the model just now"""
+        return any(x.startswith(NO_ROOM) for x in self.said())
 
     def without_a_helper(self):
         """the line that says a helper does not take part, or None"""
@@ -160,6 +170,8 @@ class Tuner(P.Tuner):
             whole(cluster)
             if why:
                 return {"error": why}
+            if config.get("handover") and cluster.no_room():
+                return {"error": "%s has too little RAM free for --hand-over just now: not measured, the same command tries it again" % self.pcs["files"], "later": True}
             self.heard(cluster, config)
             got = self.work(cluster, job, config)
             if "error" in got:
@@ -242,6 +254,8 @@ class Tuner(P.Tuner):
     def names(self, config):
         """the PCs in the order of their layers"""
         got = ["this PC"] + [h for h in self.helpers if h not in config["without"]] + [self.pcs["files"]]
+        if config.get("handover"):  # the order of reading: the helpers first, this PC next to last (rusting_handover.reading_order)
+            return [got[i] for i in rusting_handover.reading_order(sorted(range(len(got)), key=lambda i: got[i] != config["first"]))]
         return sorted(got, key=lambda x: x != config["first"]) if config["first"] else got
 
     def runs(self, config, n):
@@ -253,6 +267,8 @@ class Tuner(P.Tuner):
             if config != self.first and failed.get(key, [0])[0] >= 2:
                 return kept + [{"error": "%s (twice: not tried again)" % failed[key][1]}]
             got = self.once(config)
+            if got.get("later"):
+                return kept + [got]
             if "error" in got:
                 failed[key] = [failed.get(key, [0])[0] + 1, got["error"]]
                 self.saved.write()
@@ -308,6 +324,8 @@ def tries(t, may, chats):
     if "split" in may:
         divide(t)
     each_pc(t, may)
+    if "handover" in may:  # last, so that what was found before stays whole for a start on which that PC's RAM is short
+        t.go("%s writes alone, all PCs read a long prompt (--hand-over)" % t.pcs["files"], handover=True, split=None, other_split=t.best.get("other_split") or t.best["split"])
 
 
 def each_pc(t, may):
@@ -341,11 +359,14 @@ def words(t, config, chats):
     """these settings, for a person"""
     layers = t.layers(config)
     each = ["%s %s" % (name, what % n) for key, what in (("threads", "%d threads"), ("margin", "%d MB free")) for name, n in (config.get(key) or {}).items()]
+    alone = ""
+    if config.get("handover"):
+        alone = ", %s writes alone (with too little RAM free there: as without that, layers %s)" % (t.pcs["files"], config.get("other_split") or "by the speed of the cards")
     return "%d chat(s) at once, prompts in pieces of %d tokens, layers %s%s%s%s" % (
         config["users"] or chats, config["chunk"] or RPC_CHUNK,
         ", ".join("%d %% %s" % x for x in zip(layers, t.names(config))) if layers else "by the speed of the cards",
         ", %s first" % config["first"] if config["first"] else "", ", without %s" % " and ".join(config["without"]) if config["without"] else "",
-        ", " + ", ".join(each) if each else "")
+        ", " + ", ".join(each) if each else "") + alone
 
 
 def write(a, name, pcs, best, done):
@@ -405,7 +426,8 @@ def run(a, cfg, name):
     t, may, job = prepared(a, cfg, name)
     if a.dry_run:
         what = [x for k, x in (("split", "without each helper" if t.helpers else ""), ("split", "the layers by speed and memory of the cards"),
-                               ("first", "each helper as the first PC" if t.helpers else ""), ("chats", "chats at once, up to %d" % MOST_CHATS),
+                               ("first", "each helper as the first PC" if t.helpers else ""),
+                               ("handover", "the PC with the files writing alone (--hand-over)"), ("chats", "chats at once, up to %d" % MOST_CHATS),
                                ("chunk", "pieces of a prompt"), ("split", "moving layers from PC to PC"), ("threads", "the CPU threads of each PC"),
                                ("margin", "the room for experts on each card")) if k in may and x]
         P.say("would   : start the cluster as below, twice, then try one after the other, a start each, with %d long chats and %d short questions: %s" % (

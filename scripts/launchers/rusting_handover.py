@@ -30,7 +30,8 @@ def too_small(said, tokens, kv):
 
 def order_for(a, said, order, kv):
     """the order of the layers with --hand-over. Where the PC that writes cannot hold the model, writing goes through all PCs as without the option,
-    and A is changed so (its --split numbers were given in the order of reading, so they move with their PCs). "--hand-over-always": as asked for"""
+    and A is changed so: --else-split is its --split then; without one, --split numbers (given in the order of reading) move with their PCs.
+    "--hand-over-always": as asked for"""
     reading = reading_order(order)
     why = "" if a.hand_over == "always" or a.dry_run else too_small(said, a.ctx * a.users, kv)
     if not why:
@@ -39,7 +40,9 @@ def order_for(a, said, order, kv):
           "--hand-over-always does it anyway" % (a.other, why), flush=True)
     a.hand_over = None
     given = a.split.split(",") if a.split and a.split[:1].isdigit() else []
-    if len(given) == len(order):
+    if a.else_split:
+        a.split = a.else_split
+    elif len(given) == len(order):
         by_pc = dict(zip(reading, given))
         a.split = ",".join(by_pc[i] for i in order)
     return order

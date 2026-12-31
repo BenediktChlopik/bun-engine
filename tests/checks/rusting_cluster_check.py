@@ -336,6 +336,8 @@ with tempfile.TemporaryDirectory() as d:
           and "GiB of the model" in out and "STRATA_RPC_HANDOVER" not in served(did) and "--split 22,38,40" in served(did) and not left, out + did)
     out, did, left, code = live(*on_gaming, "--split", "20,30,50", AVAIL_THERE_KB="9800000")
     check("... and the numbers of --split, given in the order of reading, stay with their PCs", "--split 30,20,50" in served(did) and not left, out + did)
+    out, did, left, code = live(*on_gaming, "--split", "20,30,50", "--else-split", "10,30,60", AVAIL_THERE_KB="9800000")
+    check("... unless --else-split says which split that start gets", "--split 10,30,60" in served(did) and not left, out + did)
     out, did, left, code = live(*on_gaming, "--hand-over-always", AVAIL_THERE_KB="9800000")
     check("... --hand-over-always does it anyway", "STRATA_RPC_HANDOVER=1" in served(did) and not left, out + did)
     os.truncate(home + "/q4/" + QWEN, 0)

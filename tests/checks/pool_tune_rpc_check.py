@@ -45,6 +45,8 @@ def engine(args):
     layers = {41: 1.0, 49: 1.25}.get(split[1], 0.8) if len(split) == 3 else 0.8  # with three PCs only 49 % on the third one is better
     if len(split) == 3 and not flag("--rpc", "").startswith("127.0.0.1:50052,"):  # the third PC computes the first layers
         layers = (1.6 if split[0] == 58 else 1.4) if os.environ.get("TEST_FIRST") else 0.5
+    if os.environ.get("TEST_ALONE") and os.environ.get("STRATA_RPC_HANDOVER"):  # writing on one PC alone is faster
+        layers = 2.5
     places, at_work, lock = threading.Semaphore(chats), [], threading.Lock()
 
     class H(BaseHTTPRequestHandler):
@@ -97,8 +99,8 @@ def stand_ins(d):
            'case "$*" in *index,name*) echo "0, $name, $mib";; *index,memory.total*) echo "0, $mib";; *index,memory.free*) echo "0, 6000";; *index,memory.used*) echo "0, 100";; '
            '*index*) echo "0, $name, $mib";; *) echo "$name, $mib";; esac\n')
     script(d + "/bin/ssh", 'for last; do :; done\ncase "$*" in *me@gaming*) there=gaming; export SHARE_DIR="$HOME/share-gaming";; *) there=laptop;; esac\n'
-           'cd "$HOME" && THERE=$there RUSTING_RAM_KB=16000000 exec sh -c "$last"\n')
-    script(d + "/bin/sshfs", 'cd "$HOME" && cp "${1#*:}"/* "$2"\n')
+           'cd "$HOME" && THERE=$there RUSTING_RAM_KB=16000000 RUSTING_AVAIL_KB=${RUSTING_AVAIL_KB:-15000000} exec sh -c "$last"\n')
+    script(d + "/bin/sshfs", 'cd "$HOME" && for f in "${1#*:}"/*; do ln -s "$f" "$2/${f##*/}"; done\n')
     script(d + "/bin/fusermount3", 'rm -f "$2"/*\n')
     return home
 
@@ -178,6 +180,33 @@ def first_wins(d, tune, env):
     r = subprocess.run([sys.executable, ROOT + "/bin/bun-engine", "cluster", "plan", d + "/pools.json"], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=120)
     check("the third PC first is kept when it is faster, with its layers", code == 0 and found.get("first") == "me@gaming" and found.get("split") == "lanes"
           and entry.get("first") == "me@gaming" and "--first me@gaming" in r.stdout and "--split lanes" in r.stdout and not left(d), "%s\n%s\n%s" % (out, entry, r.stdout))
+
+
+def writing_alone(d, home, tune, env):
+    """the PC with the files writing alone (--hand-over): kept when faster, with what to do when its RAM is short; not measured while it is short"""
+    pool_file(d)
+    code, out = tune("--fresh", TEST_ALONE="1")
+    found = json.loads(read(d + "/state/best.json") or "{}").get("settings") or {}
+    entry = json.loads(read(d + "/pools.json"))["pools"]["qwen"].get("over_pcs", {})
+    r = subprocess.run([sys.executable, ROOT + "/bin/bun-engine", "cluster", "plan", d + "/pools.json"], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=120)
+    check("writing alone is kept when it is faster, with the split for a start where the RAM is short", code == 0 and found.get("handover") is True and entry.get("handover") is True
+          and found.get("other_split") and "writes alone" in out and "--hand-over" in r.stdout and "--else-split %s" % found["other_split"] in r.stdout and not left(d),
+          "%s\n%s\n%s" % (out, entry, r.stdout))
+    model = home + "/q4/" + QWEN
+    os.truncate(model, 6 << 30)  # sparse: the PC with the files (a 6 GB card) then needs about 2 GiB of RAM for it
+    pool_file(d)
+    open(env["LOG"], "w").close()
+    code, out = tune("--fresh", TEST_ALONE="1", RUSTING_AVAIL_KB="3000000")
+    state = json.loads(read(d + "/state/rpc-state.json") or "{}")
+    found = json.loads(read(d + "/state/best.json") or "{}").get("settings") or {}
+    check("with too little RAM free there it is not measured, said so, and not counted as failed", code == 0 and "has too little RAM free for --hand-over" in out
+          and not found.get("handover") and not any("handover" in x for x in list(state.get("tries", {"handover": []})) + list(state.get("failed", {})) if state["tries"].get(x))
+          and not left(d), out)
+    open(env["LOG"], "w").close()
+    code, out = tune(TEST_ALONE="1")
+    found = json.loads(read(d + "/state/best.json") or "{}").get("settings") or {}
+    check("... and the same command tries it again when there is room", code == 0 and found.get("handover") is True and not left(d), out)
+    os.truncate(model, 0)
 
 
 def helper_busy(d, home, tune, env):
@@ -264,6 +293,12 @@ def by_hand(d, tune, env):
     code, out = tune("--dry-run")
     check("... and the tuner does not try them", code == 0 and "not tried: how many chats" in out and "not tried: how the layers" in out and "pieces of a prompt" in out
           and "without each helper" not in out and "chats at once," not in out, out)
+    pool_file(d, over_pcs=dict(found, handover=True, other_split="20,40,40"))
+    code, out = plan()
+    check("a result with writing alone starts so, with the other split beside it", code == 0 and "--hand-over" in out and "--else-split 20,40,40" in out, out)
+    pool_file(d, args=["--split", "30,40,30"], over_pcs=dict(found, handover=True, other_split="20,40,40"))
+    code, out = plan()
+    check("... but not where --split was typed by hand", code == 0 and "--hand-over" not in out and "--else-split" not in out, out)
     pool_file(d, over_pcs={"users": "many"})
     code, out = plan()
     check("an \"over_pcs\" that cannot be read is named", code != 0 and "remove it" in out, out)
@@ -307,6 +342,7 @@ def main():
 
         whole_search(d, tune)
         first_wins(d, tune, env)
+        writing_alone(d, home, tune, env)
         helper_busy(d, home, tune, env)
         interrupted(d, env)
         by_hand(d, tune, env)

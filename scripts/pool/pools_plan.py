@@ -151,12 +151,18 @@ def over_pcs(pcs, p, part, chats):
     chats = int(own["--users"]) if str(own.get("--users", "")).isdigit() else chats
     own["--users"] = str(chats)
     found, helpers = found_for(pcs, p), pcs.get("helpers", [])
+    typed = own.keys() & {"--split", "--endless"} or {"--hand-over", "--hand-over-always"} & set(rest)
+    alone = bool(found.get("handover")) and not typed  # the PC with the files writes alone; where it cannot hold the model then, the other split
     if "--split" not in own:  # a typed one has a number for every PC
         helpers = [h for h in helpers if h not in found.get("without", [])]
         if found.get("split"):
             own["--split"] = found["split"]
         if found.get("first") in helpers:
             own.setdefault("--first", found["first"])
+    if alone:
+        own["--hand-over"] = None
+        if found.get("other_split"):
+            own["--else-split"] = found["other_split"]
     each = [w for key, flag in (("threads", "--threads-on"), ("margin", "--margin-on")) for pc, n in found.get(key, {}).items()
             if pc in ("this PC", pcs["files"], *helpers) for w in (flag, "%s=%d" % ("here" if pc == "this PC" else pc, n))]
     if own.get("--chunk") == "dynamic":  # for one PC alone ("pool tune" may have written it); all PCs read pieces of one size
@@ -319,7 +325,7 @@ def check_found(name, p):
     found = p.get("over_pcs", {})
     texts = lambda x: isinstance(x, list) and all(isinstance(y, str) for y in x)
     each = lambda x: isinstance(x, dict) and all(number(v) and v > 0 for v in x.values())  # {PC: threads, or MB of its card kept free}
-    ok = {"pcs": texts, "without": texts, "split": lambda x: isinstance(x, str), "first": lambda x: isinstance(x, str), "users": lambda x: number(x) and 0 < x < 9, "chunk": lambda x: number(x) and x >= 64,
+    ok = {"pcs": texts, "without": texts, "split": lambda x: isinstance(x, str), "handover": lambda x: isinstance(x, bool), "other_split": lambda x: isinstance(x, str), "first": lambda x: isinstance(x, str), "users": lambda x: number(x) and 0 < x < 9, "chunk": lambda x: number(x) and x >= 64,
           "threads": each, "margin": each}
     if not isinstance(found, dict) or not all(k in ok and ok[k](v) for k, v in found.items()):
         die('%s: "over_pcs" is written by "cluster tune" and cannot be read: remove it' % name)

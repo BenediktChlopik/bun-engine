@@ -5,6 +5,7 @@ One line per change; every single commit is in the [history](https://github.com/
 ## 2026-12-31
 
 - **DeepSeek V4.1 Flash on three PCs** (`cluster --deepseek PC --helper PC2`, patch 61): the helpers compute layers in the middle. A tiny model gives the same bits as one machine; never run on real PCs or with the real model ([#67](https://github.com/BenediktChlopik/bun-engine/issues/67))
+- **`cluster tune` tries `--hand-over`** ([#101](https://github.com/BenediktChlopik/bun-engine/issues/101)): kept where faster, with the split for a start on which the RAM is short; the pool picks by the RAM free then. Run with stand-ins only
 - **[`cluster --rusting --hand-over`](docs/two-pcs.md#hand-over) only where the writing PC can hold the model** ([#101](https://github.com/BenediktChlopik/bun-engine/issues/101)): else writing goes through all PCs and the start says why; `--hand-over-always` as before. A slow drive is named. Run with stand-ins only
 - - A PC of the pool can be kept free for short questions (`"spread": {"short": NAME}`); `cluster tune --copies` tries it. Run with stand-ins only ([#101](https://github.com/BenediktChlopik/bun-engine/issues/101)).
 - - `cluster --rusting --split memory`: layers by the speed of the cards, but none more than its card holds; `cluster tune` tries it. Calculated, never run on real cards ([#101](https://github.com/BenediktChlopik/bun-engine/issues/101)).

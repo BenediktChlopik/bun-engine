@@ -47,6 +47,7 @@ usage: bin/bun-engine cluster --rusting [USER@]OTHER_PC [options]       Qwen4 (t
                      the whole model then, so a game there stops answers, and it is not watched for one. Not with --endless.
                      Where its card and free RAM cannot hold the model (all of it has to stay there), this is left off and the start says
                      why: from the drive it wrote 2 to 6 tok/s. "--hand-over-always": as asked for, whatever it holds
+       --else-split A,B  the --split of a start where --hand-over is left off ("cluster tune" finds one for each of the two)
        --tuned X     off: nothing of what "rusting tune" found. Default: each PC takes the settings of its own card that work with several PCs;
                      those for one chat (drafts, the lent prompt buffer) only with --users 1, on the PC that writes. The start says which are on, and why others not
        --endless     a chat may grow longer than its window: at three quarters each attention layer keeps what was looked at most, on both PCs
@@ -168,6 +169,7 @@ def parser(deepseek):
         ap.add_argument("--endless", action="store_true")
         ap.add_argument("--hand-over", action="store_const", const="auto")
         ap.add_argument("--hand-over-always", dest="hand_over", action="store_const", const="always")
+        ap.add_argument("--else-split")  # the --split where --hand-over is left off ("cluster tune" found both)
         ap.add_argument("--tuned", choices=("on", "off"), default="on")
         ap.add_argument("--trim-loops", choices=("on", "off"))
         ap.add_argument("--chunk", type=piece, default=rusting.RPC_CHUNK)
@@ -701,6 +703,7 @@ def one_round(a, ds, use, away, told):
     b.helper = [x for x in a.helper if x not in away]
     b.split = a.split if not away or a.split in NAMED else None  # its numbers are for all of them
     if not ds:
+        b.else_split = a.else_split if not away or a.else_split in NAMED else None
         b.first = a.first if a.first in b.helper else None
     p = (deepseek if ds else qwen)(b, use)
     a.download = False  # once is enough

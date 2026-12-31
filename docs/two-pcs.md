@@ -138,6 +138,8 @@ bin/bun-engine start rusting --model abliterated
   **It has to hold the whole model then, on its card and in free RAM**, else it reads the rest from the drive for every word: a real start of three PCs wrote 2 to 6 tok/s with about 9 GiB of RAM free beside an RTX 3060
   ([#101](https://github.com/BenediktChlopik/bun-engine/issues/101)). So the start asks that PC for its free RAM, its card and the size of the model, and where less than 2 GiB would be left it leaves `--hand-over` off,
   says why, and writing goes through all PCs, each with its own layers on its card. `--hand-over-always` does it anyway. A model on a hard drive, on NTFS or on a network share is named for each PC (`drive   :`).
+  **`cluster tune` tries it last** and keeps it where it is faster; what it found for writing through all PCs stays beside it (`--else-split`), so each start of the pool takes the one that the free RAM allows.
+  A try on which that PC is short of RAM is no measurement, and the same command tries it again.
   **Expected, not measured:** reading at most the sum of the cards, about 1,600 tok/s from figures of one card each (RTX 3060 about 1,000 by its owner, GTX 1660 and RTX 2060 about 300 each); writing as on that PC alone
   (others report 64 to 72 tok/s for an RTX 3060, with 29 GB of RAM). **Gigabit Ethernet caps it** (calculated): a piece of 512 tokens is 16 MB, two of them pass the server's cable each way with three PCs, about 1,800 tok/s.
   The window goes over once per long prompt, about 1 s for 30,000 new tokens and 8 s for 256K. A game on a helper works as before: the cluster starts anew without it.
