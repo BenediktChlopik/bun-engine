@@ -77,6 +77,7 @@ bin/bun-engine rusting tune                                       # tries them a
 | 62 | with 51 (`STRATA_WARM`), no switch of its own | the quiet warm-up reads the experts in quarters by use, each quarter in the order of the file, so that a hard drive reads on (a warm-up of 8,924 MB took 257 s, #101) | only the order changes; a unit test of it; no speed measured |
 | 63 | `STRATA_QSA_INDEX_FUSE=1` (off, tried by `rusting tune`) | writing: a sparse layer's search is prepared in one launch instead of three. After Strata's `QSA_INDEX_FUSE`. Estimate: 0.1 to 0.3 % | the same |
 | 64 | `STRATA_TOOL_CHECK=1` (off; `rusting run --tool-check`) | agents: a tool call names a tool of the request and that tool's parameters. Requests with tools are then written without drafting. Unit test only, never run with a model | only calls change |
+| 65 | `STRATA_SHELF_APART=32768` with `--shelf` (off: 16,384) | [the SSD holds more chats](docs/long-chats.md#chats-on-the-ssd): the states kept inside a chat are further apart. A chat changed far back reads up to that many tokens again. About 14 % less room for a 160K chat, calculated | the same bits; `shelf.rs` by itself, never on a real card |
 
 **Drafts**
 

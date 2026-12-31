@@ -4,6 +4,7 @@ One line per change; every single commit is in the [history](https://github.com/
 
 ## 2026-12-31
 
+- **More chats on the SSD** (patch 65, [#114](https://github.com/BenediktChlopik/bun-engine/issues/114)): with `STRATA_SHELF_APART=32768` the states kept inside a chat are twice as far apart; the same bits, off without the switch. Tested by itself only, never run on a real card
 - **[The web page "Voice" manages the whole voice stack](docs/extras.md#voice-settings):** each part with ready or missing, Install as a job, all settings saved (also `voice save`), Start, Stop and Log; NeuTTS Mini 1 is the voice it starts with, Thorsten the way back without a login. New: `--speaker`, `--pause`, `--sensitivity`. Run with stand-ins only, NeuTTS Mini 1 not installed
 - `cluster tune` reads from each PC how many experts its card holds and tries the split that follows from it (by speed within that room, and every card equally full); it shows the count for each PC. Run with stand-ins only ([#101](https://github.com/BenediktChlopik/bun-engine/issues/101)).
 - **`fieldtest` also asks:** does a chat come back from the SSD after a restart (`--shelf`), and is reading faster without the CPU's help? Stand-ins only

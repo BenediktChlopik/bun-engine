@@ -1,0 +1,99 @@
+bun-engine: STRATA_SHELF_APART=N, the states that the shelf (patch 37) keeps inside a chat are N tokens apart instead of 16,384.
+
+The shelf keeps the newest states of a chat and, further back, the first of every 16,384 tokens: 66 MB each for Qwen4. With N=32768 about
+half of those go, and the shelf holds more chats. The state files and what is read from them stay as they were: the same bits. The price is a chat
+that is changed far back: it goes on from an older state and reads up to N tokens again (at 154 to 366 tok/s on a GTX 1660, 1.5 to 3.5 minutes
+for 32,768). Off without the switch (16,384). Lossless packing of the states was measured first and gives little: 81 % of the size with the
+bytes sorted and lzma, on two states of a tiny random model, and nothing by the difference to the state before.
+Sizes are calculated, not measured. Checked: shelf.rs by itself (13 tests, among them one of this switch). Never run on a real card.
+For RustingStrata 1.9.1 by Vasyl Trefilov (RustingStrata License 1.0: LICENSE-RustingStrata, next to this patch; the patch is
+under the same licence).
+
+diff --git a/src/shelf.rs b/src/shelf.rs
+index 48c27e7..ccc41ad 100644
+--- a/src/shelf.rs
++++ b/src/shelf.rs
+@@ -19,8 +19,11 @@ use std::time::SystemTime;
+ 
+ /// Tokens of a block. A multiple of the four that share a key of the search index.
+ pub const BLOCK: usize = 1024;
+-/// Of the states inside a chat the first of every `APART` tokens stays, and the last two.
++/// Of the states inside a chat the first of every `apart()` tokens stays, and the last two.
+ const APART: usize = 16384;
++/// bun-engine, `STRATA_SHELF_APART=N` (16384): further apart takes less room, and a chat that is changed far back reads more again.
++fn apart() -> usize { apart_of(std::env::var("STRATA_SHELF_APART").ok().as_deref()) }
++fn apart_of(asked: Option<&str>) -> usize { asked.and_then(|v| v.trim().parse().ok()).filter(|&n| n > 0).unwrap_or(APART) }
+ /// Bytes that wait for the SSD at most (or one file, if that is larger).
+ const WAITING: usize = 192 << 20;
+ const MAGIC: &[u8; 8] = b"BUNSHLF1";
+@@ -284,6 +287,8 @@ pub struct Shelf {
+     all: PathBuf,
+     dir: PathBuf,
+     most: u64,
++    /// `apart()`, as it was when the shelf was opened.
++    apart: usize,
+     tx: Option<std::sync::mpsc::Sender<Job>>,
+     thread: Option<std::thread::JoinHandle<()>>,
+     flight: Arc<Flight>,
+@@ -332,7 +337,7 @@ impl Shelf {
+             }
+             BUSY.fetch_sub(1, Relaxed);
+         })?;
+-        Ok(Shelf { all: all.to_path_buf(), dir, most, tx: Some(tx), thread: Some(thread), flight, soon })
++        Ok(Shelf { all: all.to_path_buf(), dir, most, apart: apart(), tx: Some(tx), thread: Some(thread), flight, soon })
+     }
+ 
+     pub fn dir(&self) -> &Path { &self.all }
+@@ -435,7 +440,7 @@ impl Shelf {
+         let new = Name::State { hash: hs[n - 1], n, start };
+         self.write(new, ids, state()?);
+         self.used(hs, &Found { n, path: self.path(new) });
+-        let old: Vec<PathBuf> = surplus(&self.states(&hs[..n - 1], &names)).into_iter().map(|n| self.path(Name::State { hash: hs[n - 1], n, start: false })).collect();
++        let old: Vec<PathBuf> = surplus(&self.states(&hs[..n - 1], &names), self.apart).into_iter().map(|n| self.path(Name::State { hash: hs[n - 1], n, start: false })).collect();
+         if !old.is_empty() { self.send(Job::Drop(old)); }
+         self.send(Job::Trim);
+         Ok(())
+@@ -456,10 +461,10 @@ impl Drop for Shelf {
+ }
+ 
+ /// Which earlier states of a chat go when a new one was written (`v`: lengths, the longest first, and whether it is a system prompt's).
+-/// The last one stays, for a reply that is asked again, and the first of every `APART` tokens, for a chat that is changed further back.
+-fn surplus(v: &[(usize, bool)]) -> Vec<usize> {
++/// The last one stays, for a reply that is asked again, and the first of every `apart` tokens, for a chat that is changed further back.
++fn surplus(v: &[(usize, bool)], apart: usize) -> Vec<usize> {
+     let own: Vec<usize> = v.iter().filter(|s| !s.1).map(|s| s.0).collect();
+-    own.iter().enumerate().filter(|&(k, &n)| k > 0 && own.get(k + 1).is_some_and(|&m| m / APART == n / APART)).map(|(_, &n)| n).collect()
++    own.iter().enumerate().filter(|&(k, &n)| k > 0 && own.get(k + 1).is_some_and(|&m| m / apart == n / apart)).map(|(_, &n)| n).collect()
+ }
+ 
+ /// Delete what was not used for longest until all shelves together have `most` bytes: of a chat its end first.
+@@ -646,8 +651,27 @@ mod tests {
+         let mut other = ids.clone();
+         other[21_000] += 1;
+         assert_eq!(go_on(&s, &other, 0).unwrap(), 20_000);
+-        assert_eq!(surplus(&[(9, false)]), [0usize; 0]);
+-        assert_eq!(surplus(&[(900, false), (800, true), (700, false), (600, false)]), [700]);
++        assert_eq!(surplus(&[(9, false)], APART), [0usize; 0]);
++        assert_eq!(surplus(&[(900, false), (800, true), (700, false), (600, false)], APART), [700]);
++    }
++
++    /// `STRATA_SHELF_APART`: further apart fewer states stay; a chat goes on from one further back, with the same state as reading gives.
++    #[test]
++    fn states_further_apart() {
++        assert_eq!((apart_of(None), apart_of(Some("32768")), apart_of(Some("0")), apart_of(Some("much"))), (APART, 32768, APART, APART));
++        let d = dir("apart");
++        let mut s = Shelf::open(&d.0, 1, 1 << 30).unwrap();
++        s.apart = 32768;
++        let ids = text(70_000, 4);
++        for n in (4000..=70_000).step_by(4000) { assert!(put(&s, &ids[..n], false, 4000).0); }
++        s.settle();
++        let left = || { let hs = chain(0, &ids); s.states(&hs, &s.names()).iter().map(|x| x.0).collect::<Vec<_>>() };
++        for _ in 0..200 { if left().len() < 5 { break; } std::thread::sleep(std::time::Duration::from_millis(10)); }
++        assert_eq!(left(), [68_000, 64_000, 36_000, 4000]);
++        let mut other = ids.clone();
++        other[21_000] += 1;
++        assert_eq!(go_on(&s, &other, 0).unwrap(), 4000, "20,000 with the usual spacing");
++        assert_eq!(go_on(&s, &ids, 0).unwrap(), 68_000);
+     }
+ 
+     /// The chat that was not used for longest goes first, its end before its start.
