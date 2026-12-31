@@ -1,8 +1,8 @@
 # The patches for RustingStrata
 
-State: 31 December 2026, RustingStrata 1.9.3 by Vasyl Trefilov, 64 patches in [`patches/rustingstrata`](patches/rustingstrata/README.md). They are made for a
+State: 31 December 2026, RustingStrata 1.9.3 by Vasyl Trefilov, 65 patches in [`patches/rustingstrata`](patches/rustingstrata/README.md). They are made for a
 GTX 1660 or an RTX 2060 with 6 GB, 16 GB of RAM and a window of 256K. **01 to 24 have run on a user's RTX 2060, with 1.9.1** ([numbers](docs/results.md#rtx-2060-measured)): 36 tok/s writing and 275 reading at 256K; 02, 12, 14 and 16 stayed on, the
-others were not kept by the tuner of that day, though 01 (SpecFit), 07 (LuckySpec) and 20 were clearly faster in single tries ([list](docs/results.md#rtx-2060-tries)). **25 to 65 have not run on a real card.** **With 1.9.3 no patch has run on one:**
+others were not kept by the tuner of that day, though 01 (SpecFit), 07 (LuckySpec) and 20 were clearly faster in single tries ([list](docs/results.md#rtx-2060-tries)). **25 to 66 have not run on a real card.** **With 1.9.3 no patch has run on one:**
 the port was tested only with a simulated card (64 and 65, ported later, were only compiled with `cargo check`, not tested), the speed is not measured, and every PC needs `rusting build` again. What was checked without a card is [below](#what-was-checked).
 
 - **Set by themselves** on a card below 24 GB: 02, 12, 15 (its first switch), 16, 30 (its first switch), 31 and 49 (its first two switches); with the window in RAM, as on both 6 GB cards, also 14; with `--parallel` between 8 and 24 GB also 33. On every card: 34 and 39; with Qwen4 also 41, which only tells more in the server's statistics, 44, which only works where earlier thinking leaves a chat, and the first switch of 51, which only works where the model does not fit in RAM. On every card also 43, which by itself only reports.
@@ -12,7 +12,7 @@ the port was tested only with a simulated card (64 and 65, ported later, were on
 - **Only for [`pool talk`](docs/pools.md#two-qwen4-talk-with-each-other):** 17. It changes nothing else.
 - **Only with FPGA boards:** 25, with `rusting run --boards N` ([how](docs/rustingstrata.md#rusting-boards)).
 - **Only when you ask for loops:** 27, with `rusting run --loops 2` or `3` ([how, and what to expect](docs/rustingstrata.md#rusting-loops)).
-- **Only with a second PC:** 28 and, for more than two PCs, 61 for DeepSeek ([`cluster --deepseek`](docs/two-pcs.md#deepseek-v41-flash-on-two-pcs)); 29, 35, 36, 38 and 48 for Qwen4 ([`cluster --rusting`](docs/two-pcs.md#qwen4-as-one-model-on-two-pcs)).
+- **Only with a second PC:** 28 and, for more than two PCs, 61 for DeepSeek ([`cluster --deepseek`](docs/two-pcs.md#deepseek-v41-flash-on-two-pcs)); 29, 35, 36, 38, 48 and 66 for Qwen4 ([`cluster --rusting`](docs/two-pcs.md#qwen4-as-one-model-on-two-pcs)).
 - **No patch is there twice.** Some work on the same problem in two ways: [which ones](#do-any-overlap).
 - **Not a patch, but set by `rusting run` since 29 December,** so that nothing idles ([what was found](https://github.com/BenediktChlopik/bun-engine/issues/83)): below 24 GB the engine's own `--prefill-cpu` (the CPU computes a part of a prompt's
   experts; off: `--no-prefill-cpu`), and one chat takes every free small card of the PC (one card: `--main N`). Not measured on a card.
@@ -167,6 +167,7 @@ It is RustingStrata's pull request 268 (by rislanov), rebuilt after what the mai
 | 35 | `STRATA_RPC_AHEAD=1`, `STRATA_RPC_EXIT=1` and `STRATA_RPC_HISTORY=1`, set by `rusting run --rpc HOST:PORT` | while a prompt is read, the other PC computes the next piece while this one computes the one before: both cards work at the same time. In 1.9.3 each waits for the other. The first of them also gets the tokens in place of their vectors, so less crosses the network. The server ends when the other PC is lost, instead of failing every later request. And a next turn starts where the history ended and reads only the last reply again; 1.9.3 keeps the reply instead, and reads the whole chat again whenever the next prompt words it differently, as after thoughts | the same bits, with the switches and without |
 | 36 | the engine's `--parallel N` with `--rpc`, set by [`cluster --rusting --users N`](docs/two-pcs.md#qwen4-as-one-model-on-two-pcs) | several chats on two PCs, which 1.9.3 refuses. While two or more write, one PC computes the step of one half of the chats and the other PC the other half's, so both cards work all the time. A chat that writes alone goes through one PC after the other, and none drafts | the same bits |
 | 38 | `STRATA_RPC_GUESS=auto`, set by `cluster --rusting --users 1` and `rusting run --rpc` with one chat; `1`: always | one chat keeps both PCs busy: while one computes a token, the other computes its layers for the token that the draft head expects next, and takes it back if it was wrong. `auto` measures it against the usual drafts and stays with what is faster | those without drafts |
+| 66 | `STRATA_RPC_STAGES=1`, set by `cluster --rusting --stages` | three PCs or more: a step of the chats, or a piece of a prompt, goes on to the next PC while the others work on others, so writing gains from 3 chats on. Calculated in #101: 1.6 to 1.7 times | the same bits |
 
 **DeepSeek V4.1 Flash**
 
@@ -316,6 +317,7 @@ A wrong token is one that the model, asked again without any shortcut, would not
 
 - **29:** the tiny Qwen4 on the simulated GTX 1660, its first layers on a worker ([`run.py test`](tests/standin_cuda/run.py) with the engine's `tests/rpc.rs`): every logit of prompts in several pieces, of chats that go on
   and of drafts that are checked and taken back has the same bits as with the same layers on a second card of one PC, with half of the layers on the worker and with two of eight. Two real PCs and the real model were never tried.
+- **66:** two chats and more on the tiny Qwen4 with two workers, stages off and on: the same words and the same logits as three cards in one PC, for steps and for pieces of a prompt (`qwen4_rpc_three_stages`), and the engine's server with two worker processes gives the answers of one PC with three cards. Real PCs, a real network and the real model were never tried.
 - **35:** the same test with the worker one piece of the prompt ahead (`STRATA_RPC_AHEAD=1`) and without: the same bits as two cards in one PC, with drafts, with only the first two layers on the
   worker (the layer of the n-gram table among them), with two cards on the main PC, with a reply that is kept for the next turn, and after a prompt that was given up halfway. It ran with the
   settings of `rusting run --rpc` on a 6 GB card: the window in RAM in 4 bits and the switches of 02, 12, 14, 30 and 31. A lost worker is told from a refused step by its type (the engine's unit tests).

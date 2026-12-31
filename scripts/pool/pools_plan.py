@@ -141,7 +141,7 @@ def over_pcs(pcs, p, part, chats):
         flag, eq, value = word.partition("=")
         if flag in ("--ctx", "--chunk", "--kv", "--split", "--first", "--model", "--users", "--parallel"):
             own["--users" if flag == "--parallel" else flag] = value if eq else words.pop(0) if words else ""
-        elif word == "--endless":
+        elif word in ("--endless", "--stages"):
             own[word] = None
         else:
             rest.append(word)
@@ -159,6 +159,8 @@ def over_pcs(pcs, p, part, chats):
             own["--split"] = found["split"]
         if found.get("first") in helpers:
             own.setdefault("--first", found["first"])
+        if found.get("stages") and helpers and not alone and "--endless" not in own and not {"--hand-over", "--hand-over-always"} & set(rest):
+            own["--stages"] = None
     if alone:
         own["--hand-over"] = None
         if found.get("other_split"):
@@ -326,7 +328,7 @@ def check_found(name, p):
     texts = lambda x: isinstance(x, list) and all(isinstance(y, str) for y in x)
     each = lambda x: isinstance(x, dict) and all(number(v) and v > 0 for v in x.values())  # {PC: threads, or MB of its card kept free}
     ok = {"pcs": texts, "without": texts, "split": lambda x: isinstance(x, str), "handover": lambda x: isinstance(x, bool), "other_split": lambda x: isinstance(x, str), "first": lambda x: isinstance(x, str), "users": lambda x: number(x) and 0 < x < 9, "chunk": lambda x: number(x) and x >= 64,
-          "threads": each, "margin": each}
+          "threads": each, "margin": each, "stages": lambda x: isinstance(x, bool)}
     if not isinstance(found, dict) or not all(k in ok and ok[k](v) for k, v in found.items()):
         die('%s: "over_pcs" is written by "cluster tune" and cannot be read: remove it' % name)
 

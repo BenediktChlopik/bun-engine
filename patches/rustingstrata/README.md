@@ -68,6 +68,7 @@ Our changes to [RustingStrata](https://github.com/RustingStudio/RustingStrata) 1
 | 63 | `STRATA_QSA_INDEX_FUSE=1`: while writing, each sparse layer pools its search keys and norms and turns its queries in one launch instead of three. The same bits. Kernel checked on the CPU and compiled with NVCC, never run on a card | ours; idea: Strata's `QSA_INDEX_FUSE` (MIT) |
 | 64 | `STRATA_TOOL_CHECK=1` (`rusting run --tool-check`), off: a tool call names a tool of the request and that tool's parameters; no drafting then. With 1.9.3 only compiled (`cargo check`), not tested; never run with a model | ours |
 | 65 | `STRATA_SHELF_APART=N` with `--shelf` (off: 16,384): the states kept inside a chat are N tokens apart, so the SSD holds more chats. The same bits. With 1.9.3 only compiled (`cargo check`), not tested; never run on a card | ours |
+| 66 | `STRATA_RPC_STAGES=1` (`cluster --rusting --stages`): with two workers or more, a step of the chats or a piece of a prompt goes on from PC to PC while the others work on others. The same answers | ours; [#101](https://github.com/BenediktChlopik/bun-engine/issues/101) |
 
 \* `rusting run` sets it on a card below 24 GB, \*\* there and with a window of 65,536 tokens or more (14: only with the window in RAM, as on 8 GB or less); \*\*\* with `--parallel` between 8 and 24 GB, or where you give `--mtp`; `--plain` sets none. All others are off: `rusting run --set NAME=VALUE`
 turns one on, `rusting tune` tries them and keeps what is faster. What changes the answers it only reports.
@@ -77,7 +78,7 @@ CPU (`python3 tests/checks/rusting_kernels_check.py`), and the whole engine on [
 same bits with 02, 12, 14, 15 (without `STRATA_QSA_F16`) and 16, 19, 20, 21, 24, 30 and 31 as without, and the same words with 33, as long as the same experts are on the card. That says nothing about speed.
 These figures are from 1.9.1. The patches ported to 1.9.3 were tested only with a simulated card; 64 and 65 were only compiled (`cargo check`), not tested.
 
-01 to 24 ran on a user's RTX 2060 with 1.9.1 ([numbers](../../docs/results.md#rtx-2060-measured)); 25 to 65 never ran on a card, and no patch has run on one with 1.9.3, whose speed is not measured.
+01 to 24 ran on a user's RTX 2060 with 1.9.1 ([numbers](../../docs/results.md#rtx-2060-measured)); 25 to 66 never ran on a card, and no patch has run on one with 1.9.3, whose speed is not measured.
 Every PC needs `rusting build` again. The version is held on purpose: see AGENTS.md, "Engines".
 
 Uses RustingStrata by Vasyl Trefilov.

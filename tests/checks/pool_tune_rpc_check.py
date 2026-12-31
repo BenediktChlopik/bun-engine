@@ -34,7 +34,8 @@ def script(path, text):
 def engine(args):
     """the stand-in for RustingStrata, both its server and its worker"""
     flag = lambda name, usual: args[args.index(name) + 1] if name in args else usual
-    print(" ".join(args), file=open(os.environ["LOG"], "a"), flush=True)
+    stages = ["STRATA_RPC_STAGES=1"] if os.environ.get("STRATA_RPC_STAGES") == "1" else []
+    print(" ".join(args + stages), file=open(os.environ["LOG"], "a"), flush=True)
     on, of = {"gaming": (1500, 1500), "laptop": (1800, 2500)}.get(os.environ.get("THERE"), (1200, 2000))  # experts on the card, of its layers
     print("[12:00:00] GPU memory: 900 MB for weights and state (KV 9 MB for 9 tokens, prefill 9 MB); plus %d of %d experts on the GPU in %d MB" % (on, of, on),
           file=sys.stderr if args[0] == "rpc-worker" else sys.stdout, flush=True)
@@ -162,6 +163,8 @@ def whole_search(d, tune):
     check("... the layers by what each card holds are said and tried: by speed within the room, and every card equally full",
           "room for experts on the cards: this PC 1200, me@gaming 4276, me@laptop 1800; the model has 6000" in out
           and any("--split 20,50,30" in x for x in servers()) and any("--split 16,59,25" in x for x in servers()), "%s\n%s" % (out, servers()))
+    check("... three stages were tried too, on top of what was kept",
+          any("STRATA_RPC_STAGES=1" in x and "--parallel 3" in x for x in servers()) and not any("STRATA_RPC_STAGES=1" in x for x in servers()[:2]), servers()[-6:])
     check("... up to 8 chats were tried", all(any("--parallel %d" % n in x for x in servers()) for n in (3, 4, 6, 8)), servers())
     check("... each try says how fast one chat writes alone and what each card drew", "one chat alone writes" in out
           and "watts under load: this PC 80, me@gaming 150, me@laptop 60" in out and "experts on its card: 1800 of 2500" in out, out)

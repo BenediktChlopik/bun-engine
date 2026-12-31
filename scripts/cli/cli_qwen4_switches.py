@@ -119,6 +119,8 @@ TWO_PCS = [
     auto("STRATA_RPC_EXIT", "End when the other PC is lost", "In place of failing every later request. Automatic: on. " + NEVER, **PCS),
     pick("STRATA_RPC_GUESS", "Keep both PCs busy in one chat", "One computes a guessed word ahead. STRATA_RPC_GUESS. " + NEVER, choice("", "Automatic"),
          choice("on", "Always", "", sets("STRATA_RPC_GUESS=1")), choice("off", "Off", "", sets("STRATA_RPC_GUESS=0")), sets=True, **PCS),
+    pick("STRATA_RPC_STAGES", "Three PCs at once", "Each PC computes its own chats. From 3 chats on. STRATA_RPC_STAGES. " + NEVER, choice("", "Automatic"),
+         choice("on", "On", "", sets("STRATA_RPC_STAGES=1")), sets=True, **PCS),
 ]
 ANSWERS = [
     own("STRATA_COPRUNE", "Leave out weak experts in guesses", "While guesses are checked. 48 instead of 36 tok/s in one try on an RTX 2060."),

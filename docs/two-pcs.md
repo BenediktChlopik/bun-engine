@@ -146,6 +146,10 @@ bin/bun-engine start rusting --model abliterated
   The window goes over once per long prompt, about 1 s for 30,000 new tokens and 8 s for 256K. A game on a helper works as before: the cluster starts anew without it.
   **That PC (not the helpers) needs the model's files on its own disk and is needed for every answer: a game on it is not watched, stop the cluster before playing.** Not with `--endless`.
   Checked on a simulated card only, **never run on real PCs**.
+- <a id="three-stages"></a>**Every PC works on its own chats** (`--stages`, on the web page "Three PCs at once"; [patch 66](../RUSTING_PATCHES.md)). Without it, while the server computes a step both helpers wait,
+  and only one helper computes at a time. With it a step of the chats, or a piece of a prompt, goes from one PC to the next while the other PCs work on others: `cluster --rusting me@gaming --helper me@laptop --stages --users 3`.
+  It needs a helper (three PCs or more) and three chats that write at once; one chat alone writes as before. Same answers. Not with `--endless` or `--hand-over`. `cluster tune` tries it and keeps it where it is faster.
+  **Expected, not measured:** #101 calculated 1.6 to 1.7 times the writing speed with three chats or more. Checked on a simulated card only, **never run on real PCs**.
 - **What it expects on the laptop:** an SSH server (NixOS: `services.openssh.enable = true;`), this repository in `~/bun-engine` (else `--repo DIR`), the model where its `rusting run` finds it (else `--dir DIR`).
   It must not go to sleep, and it should be plugged in.
 - **Nothing big is stored on the server.** It mounts the laptop's model folder with `sshfs`, read-only, and reads its own layers once, about 5 GB; the first answer waits for that. `--copy DIR` reads a copy from the server's

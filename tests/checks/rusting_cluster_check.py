@@ -178,6 +178,12 @@ with tempfile.TemporaryDirectory() as d:
     lines = {x.split(":")[0].strip(): x for x in out.splitlines() if ":" in x}
     check("rusting: --threads-on and --margin-on reach the engine of that PC only", code == 0 and "--threads 5" in lines.get("here", "") and "--threads 7" in lines.get("there", "")
           and "--vram-margin 256" in lines.get("there", "") and "--threads 7" not in lines.get("here", "") and "--vram-margin" not in lines.get("here", ""), out)
+    code, out, did = run(*q, "--dry-run", "--helper", "me@gaming", "--stages")
+    lines = {x.split(":")[0].strip(): x for x in out.splitlines() if ":" in x}
+    check("rusting: --stages switches the engine of the other PC on, with three PCs", code == 0 and "STRATA_RPC_STAGES=1" in lines.get("there", "") and "STAGES" not in lines.get("helper", ""), out)
+    code, out, did = run(*q, "--dry-run", "--stages")
+    code2, out2, _ = run(*q, "--dry-run", "--helper", "me@gaming", "--stages", "--endless")
+    check("rusting: --stages is refused with two PCs only, and with --endless", code != 0 != code2 and "three PCs or more" in out and "three PCs or more" in out2, out + out2)
     code, out, did = run(*q, "--dry-run", "--endless")
     check("rusting: --endless reaches the engine that has the answers", code == 0 and "--parallel 2 --endless" in out, out)
     code, out, did = run("--rusting", "me@laptop", "--repo", "nowhere")

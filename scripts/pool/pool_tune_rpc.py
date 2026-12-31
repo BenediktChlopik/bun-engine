@@ -3,7 +3,8 @@
 Every try starts the cluster as the pool would (pools_plan.py), gives it the work of pool_tune_load.py through an address of its own and stops it again, which
 ends the engines on all PCs. Tried are settings that change neither the answers nor the window of a chat: the cluster without a helper, which PC computes the
 first layers (only that one computes while the others do), the layers by the speed and memory of the cards, how many chats at once (up to 8), how many tokens of
-a prompt are read at once, the layers by how many experts each card was seen to hold (the engines say it as they load), moving layers from one PC to another, and whether the PC with the files writes alone (--hand-over). The best stand in the model's entry of the pool file as "over_pcs" and hold while "pcs"
+a prompt are read at once, the layers by how many experts each card was seen to hold (the engines say it as they load), moving layers from one PC to another, and then, against idle
+time, a step or a piece of a prompt going on from PC to PC while the others work on others ("--stages", three PCs). The best stand in the model's entry of the pool file as "over_pcs" and hold while "pcs"
 names the same PCs. What was typed by hand ("chats", --split, --first, --chunk in "args") is not tried. A try in which a helper was left out is no measurement.
 A --hand-over try on which that PC has too little RAM free is no measurement either, and the same command tries it again.
 What was best without it is kept beside it, for a start on which the RAM is short.
@@ -33,6 +34,7 @@ from rusting_options import RPC_CHUNK
 from rusting_tune_tries import newest_patch
 
 START = {"users": None, "split": None, "chunk": None, "without": [], "first": None}  # None: as the pool does it by itself
+STAGE_CHATS = 3  # with "stages" every PC has its own chats: one for each at least
 STEP = 8  # percent of the layers that one try moves from one PC to another
 LEAST_SHARE = 5  # no PC is left with fewer
 PAUSE = 10  # seconds between two tries: the other PCs have to let go of their cards and ports
@@ -68,10 +70,11 @@ def may_try(cfg, name):
     fixed = {"chats": bool(entry.get("chats") or cfg.get("chats") or flags & {"--users", "--parallel"}), "split": "--split" in flags,
              "threads": "--threads" in every, "margin": "--vram-margin" in every,
              "first": bool(flags & {"--split", "--first"}), "chunk": "--chunk" in flags,
-             "handover": bool(every & {"--hand-over", "--hand-over-always", "--endless"})}
+             "handover": bool(every & {"--hand-over", "--hand-over-always", "--endless"}),
+             "stages": bool(every & {"--stages", "--endless", "--hand-over", "--hand-over-always"}) or not cfg["pcs"].get("helpers")}
     words = {"threads": "the CPU threads (--threads)", "margin": "the room for experts on the cards (--vram-margin)", "chats": "how many chats at once (\"chats\", --users)", "split": "how the layers are divided, and no helper is left out (--split)",
              "first": "which PC computes the first layers (--split, --first)", "chunk": "the pieces of a prompt (--chunk)",
-             "handover": "one PC writing alone (--hand-over, --endless)"}
+             "handover": "one PC writing alone (--hand-over, --endless)", "stages": "three stages (--stages, --endless or --hand-over typed, or only two PCs)"}
     return {k for k, v in fixed.items() if not v}, ["fixed by the pool file, not tried: " + words[k] for k, v in fixed.items() if v]
 
 
@@ -351,8 +354,27 @@ def tries(t, may, chats):
         by_room(t)
         divide(t)
     each_pc(t, may)
+    if "stages" in may and len(t.names(t.best)) > 2:
+        stages(t, may, chats)
     if "handover" in may:  # last, so that what was found before stays whole for a start on which that PC's RAM is short
-        t.go("%s writes alone, all PCs read a long prompt (--hand-over)" % t.pcs["files"], handover=True, split=None, other_split=t.best.get("other_split") or t.best["split"])
+        off = {"stages": False} if t.best.get("stages") else {}  # one PC writing alone has no stages
+        t.go("%s writes alone, all PCs read a long prompt (--hand-over)" % t.pcs["files"], handover=True, split=None, other_split=t.best.get("other_split") or t.best["split"], **off)
+
+
+def stages(t, may, chats):
+    """on top of the rest: every PC works on its own chats. It needs three chats; the layers then want another split, so that is moved again"""
+    now = t.best["users"] or chats
+    more = {"users": STAGE_CHATS} if now < STAGE_CHATS and "chats" in may else {}
+    if now < STAGE_CHATS and not more:
+        return P.say("note    : three stages need %d chats at once, and \"chats\" is set to %d: not tried" % (STAGE_CHATS, now))
+    if not t.go("three stages: every PC computes a step, or a piece of a prompt, of its own", stages=True, **more):
+        return
+    if "chats" in may:
+        for n in (4, 6, MOST_CHATS):
+            t.go("... with %d chats at once" % n, users=n)
+    if "split" in may:
+        by_room(t)
+        divide(t)
 
 
 def each_pc(t, may):
@@ -418,6 +440,7 @@ def words(t, config, chats):
     """these settings, for a person"""
     layers = t.layers(config)
     each = ["%s %s" % (name, what % n) for key, what in (("threads", "%d threads"), ("margin", "%d MB free")) for name, n in (config.get(key) or {}).items()]
+    each += ["three stages"] if config.get("stages") else []
     alone = ""
     if config.get("handover"):
         alone = ", %s writes alone (with too little RAM free there: as without that, layers %s)" % (t.pcs["files"], config.get("other_split") or "by the speed of the cards")
@@ -488,7 +511,8 @@ def run(a, cfg, name):
                                ("first", "each helper as the first PC" if t.helpers else ""),
                                ("handover", "the PC with the files writing alone (--hand-over)"), ("chats", "chats at once, up to %d" % MOST_CHATS),
                                ("chunk", "pieces of a prompt"), ("split", "the layers by the experts each card was seen to hold"), ("split", "moving layers from PC to PC"), ("threads", "the CPU threads of each PC"),
-                               ("margin", "the room for experts on each card")) if k in may and x]
+                               ("margin", "the room for experts on each card"),
+                               ("stages", "three stages, every PC its own chats")) if k in may and x]
         P.say("would   : start the cluster as below, twice, then try one after the other, a start each, with %d long chats and %d short questions: %s" % (
             a.people, len(load.SHORT_AT), ", ".join(what) or "nothing is left to try"))
         return pools_plan.show([job], [])

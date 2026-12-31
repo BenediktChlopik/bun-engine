@@ -48,6 +48,9 @@ usage: bin/bun-engine cluster --rusting [USER@]OTHER_PC [options]       Qwen4 (t
                      Where its card and free RAM cannot hold the model (all of it has to stay there), this is left off and the start says
                      why: from the drive it wrote 2 to 6 tok/s. "--hand-over-always": as asked for, whatever it holds
        --else-split A,B  the --split of a start where --hand-over is left off ("cluster tune" finds one for each of the two)
+      --stages      with a --helper, three PCs or more: a step of the chats, or a piece of a prompt, goes from one PC to the next while the other
+                     PCs work on others (patch 66). The same answers. Writing gains from 3 chats on. Not with --endless or --hand-over. Never run
+                     on real PCs; "cluster tune" tries it
        --tuned X     off: nothing of what "rusting tune" found. Default: each PC takes the settings of its own card that work with several PCs;
                      those for one chat (drafts, the lent prompt buffer) only with --users 1, on the PC that writes. The start says which are on, and why others not
        --endless     a chat may grow longer than its window: at three quarters each attention layer keeps what was looked at most, on both PCs
@@ -170,6 +173,7 @@ def parser(deepseek):
         ap.add_argument("--hand-over", action="store_const", const="auto")
         ap.add_argument("--hand-over-always", dest="hand_over", action="store_const", const="always")
         ap.add_argument("--else-split")  # the --split where --hand-over is left off ("cluster tune" found both)
+        ap.add_argument("--stages", action="store_true")
         ap.add_argument("--tuned", choices=("on", "off"), default="on")
         ap.add_argument("--trim-loops", choices=("on", "off"))
         ap.add_argument("--chunk", type=piece, default=rusting.RPC_CHUNK)
@@ -373,6 +377,8 @@ def qwen(a, use):
         rusting.die("--split with %d helper(s) is %d numbers: the --first one if given, this PC, the helpers, the other PC" % (len(a.helper), len(a.helper) + 2))
     if a.hand_over and (a.endless or a.split == "lanes"):
         rusting.die("--hand-over does not work with --endless, and \"--split lanes\" is for writing without it")
+    if a.stages and (not a.helper or a.endless or a.hand_over):
+        rusting.die("--stages is for three PCs or more (--helper), and not with --endless or --hand-over")
     others = [helper(a, pc) for pc in a.helper]
     here = os.path.abspath(a.copy) if a.copy else rusting.STATE + "/other-pc"
     rusting.use_model(a.model)
@@ -431,6 +437,7 @@ def qwen(a, use):
     # --dir: the folder may be given from the home folder on; the engine there wants all of it
     first = "RUSTING_MODEL=$(cd %s && pwd)/%s && export RUSTING_MODEL && " % (shlex.quote(a.dir), shlex.quote(name)) if a.dir else ""
     over = ["STRATA_RPC_HANDOVER=" + os.environ.get("STRATA_RPC_HANDOVER", "1")] if a.hand_over else []
+    over += ["STRATA_RPC_STAGES=1"] if a.stages else []
     if a.hand_over:
         print("hand-over: long prompts are read by all PCs, answers are written on %s alone" % a.other, flush=True)
     script = first + there(a, started(run, over))
