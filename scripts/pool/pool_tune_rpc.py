@@ -36,6 +36,7 @@ PAUSE = 10  # seconds between two tries: the other PCs have to let go of their c
 MOST_CHATS = 8  # two steps of 4 chats are on the way at once
 PEOPLE = 6  # long chats of the test load, at least: with the short questions enough for MOST_CHATS
 ALONE = 128  # tokens that one chat writes while nobody else does
+MARGIN = 256  # MB of a card kept free in place of the engine's 512: more experts on it
 LEFT = re.compile(r"warning : without |game    : |\[[^\]]+\] busy: ")  # what rusting_cluster.py says when a helper does not take part
 
 
@@ -55,9 +56,11 @@ def may_try(cfg, name):
     """({"chats", "split", "chunk"} that may be tried, what to say about the others)"""
     entry, args = cfg["pools"][name], cfg["pools"][name].get("args", [])
     flags = {x.split("=")[0] for x in args[:args.index("--") if "--" in args else len(args)]}
+    every = {x.split("=")[0] for x in args}  # also what follows "--" goes to the engine
     fixed = {"chats": bool(entry.get("chats") or cfg.get("chats") or flags & {"--users", "--parallel"}), "split": "--split" in flags,
+             "threads": "--threads" in every, "margin": "--vram-margin" in every,
              "first": bool(flags & {"--split", "--first"}), "chunk": "--chunk" in flags}
-    words = {"chats": "how many chats at once (\"chats\", --users)", "split": "how the layers are divided, and no helper is left out (--split)",
+    words = {"threads": "the CPU threads (--threads)", "margin": "the room for experts on the cards (--vram-margin)", "chats": "how many chats at once (\"chats\", --users)", "split": "how the layers are divided, and no helper is left out (--split)",
              "first": "which PC computes the first layers (--split, --first)", "chunk": "the pieces of a prompt (--chunk)"}
     return {k for k, v in fixed.items() if not v}, ["fixed by the pool file, not tried: " + words[k] for k, v in fixed.items() if v]
 
@@ -232,6 +235,10 @@ class Tuner(P.Tuner):
             return [int(x) for x in config["split"].split(",")]
         return self.saved.data.get("layers", {}).get(kind(config))
 
+    def cores(self, name):
+        """the logical CPUs of a PC, as its counters showed them under a load; 0 if not known"""
+        return next((x["use"][name]["cpus"] for x in self.saved.data.get("seen", {}).values() if x.get("use", {}).get(name, {}).get("cpus")), 0)
+
     def names(self, config):
         """the PCs in the order of their layers"""
         got = ["this PC"] + [h for h in self.helpers if h not in config["without"]] + [self.pcs["files"]]
@@ -299,6 +306,18 @@ def tries(t, may, chats):
             t.go("a prompt is read in pieces of %d tokens" % (RPC_CHUNK // 2), chunk=RPC_CHUNK // 2)
     if "split" in may:
         divide(t)
+    each_pc(t, may)
+
+
+def each_pc(t, may):
+    """the CPU threads and the room for experts on the card, for one PC after the other"""
+    for name in t.names(t.best):
+        cpus = t.cores(name)
+        if "threads" in may and cpus >= 4:  # by itself the engine takes one for each physical core
+            for n in (cpus, cpus // 2 - 1):
+                t.go("%s computes experts with %d CPU threads" % (name, n), threads=dict(t.best.get("threads") or {}, **{name: n}))
+        if "margin" in may:
+            t.go("%s keeps %d MB of its card free: more experts on it" % (name, MARGIN), margin=dict(t.best.get("margin") or {}, **{name: MARGIN}))
 
 
 def divide(t):
@@ -320,10 +339,12 @@ def divide(t):
 def words(t, config, chats):
     """these settings, for a person"""
     layers = t.layers(config)
-    return "%d chat(s) at once, prompts in pieces of %d tokens, layers %s%s%s" % (
+    each = ["%s %s" % (name, what % n) for key, what in (("threads", "%d threads"), ("margin", "%d MB free")) for name, n in (config.get(key) or {}).items()]
+    return "%d chat(s) at once, prompts in pieces of %d tokens, layers %s%s%s%s" % (
         config["users"] or chats, config["chunk"] or RPC_CHUNK,
         ", ".join("%d %% %s" % x for x in zip(layers, t.names(config))) if layers else "by the speed of the cards",
-        ", %s first" % config["first"] if config["first"] else "", ", without %s" % " and ".join(config["without"]) if config["without"] else "")
+        ", %s first" % config["first"] if config["first"] else "", ", without %s" % " and ".join(config["without"]) if config["without"] else "",
+        ", " + ", ".join(each) if each else "")
 
 
 def write(a, name, pcs, best, done):
@@ -384,7 +405,8 @@ def run(a, cfg, name):
     if a.dry_run:
         what = [x for k, x in (("split", "without each helper" if t.helpers else ""), ("split", "the layers by speed and memory of the cards"),
                                ("first", "each helper as the first PC" if t.helpers else ""), ("chats", "chats at once, up to %d" % MOST_CHATS),
-                               ("chunk", "pieces of a prompt"), ("split", "moving layers from PC to PC")) if k in may and x]
+                               ("chunk", "pieces of a prompt"), ("split", "moving layers from PC to PC"), ("threads", "the CPU threads of each PC"),
+                               ("margin", "the room for experts on each card")) if k in may and x]
         P.say("would   : start the cluster as below, twice, then try one after the other, a start each, with %d long chats and %d short questions: %s" % (
             a.people, len(load.SHORT_AT), ", ".join(what) or "nothing is left to try"))
         return pools_plan.show([job], [])

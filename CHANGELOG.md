@@ -4,6 +4,7 @@ One line per change; every single commit is in the [history](https://github.com/
 
 ## 2026-12-31
 
+- - `cluster tune` also tries the CPU threads and the card room for experts of each PC; `cluster --rusting` takes `--threads-on PC=N` and `--margin-on PC=MB` for it. Run with stand-ins only ([#101](https://github.com/BenediktChlopik/bun-engine/issues/101)).
 - - `cluster tune --copies` (`pool tune`) also runs its work on the fastest PC alone and says how much the others add (not run on real PCs, [#101](https://github.com/BenediktChlopik/bun-engine/issues/101)).
 - - `cluster tune` and `pool tune` now say what each PC used under the load of a try: card, processor and busiest core, RAM, swap, disks, network. Run with stand-ins only ([#101](https://github.com/BenediktChlopik/bun-engine/issues/101)).
 - **The pool's log says why a PC got a request** (#101): the expected seconds of each, who already holds the chat, and whose speed is not measured yet ([how it shares](docs/pools.md))

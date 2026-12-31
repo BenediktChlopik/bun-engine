@@ -157,13 +157,15 @@ def over_pcs(pcs, p, part, chats):
             own["--split"] = found["split"]
         if found.get("first") in helpers:
             own.setdefault("--first", found["first"])
+    each = [w for key, flag in (("threads", "--threads-on"), ("margin", "--margin-on")) for pc, n in found.get(key, {}).items()
+            if pc in ("this PC", pcs["files"], *helpers) for w in (flag, "%s=%d" % ("here" if pc == "this PC" else pc, n))]
     if own.get("--chunk") == "dynamic":  # for one PC alone ("pool tune" may have written it); all PCs read pieces of one size
         del own["--chunk"]
     if found.get("chunk"):
         own.setdefault("--chunk", str(found["chunk"]))
     cmd = LAUNCH + ["cluster", "--rusting", pcs["files"]] + [w for h in helpers for w in ("--helper", h)]
     cmd += ["--repo", pcs["repo"]] if pcs.get("repo") else []
-    cmd += ["--main", str(p["gpus"][0])] + [w for flag, value in own.items() for w in ([flag] if value is None else [flag, value])] + ["--port", "{port}"]
+    cmd += ["--main", str(p["gpus"][0])] + [w for flag, value in own.items() for w in ([flag] if value is None else [flag, value])] + each + ["--port", "{port}"]
     cmd += ["--"] + rest + tail if rest or tail else []
     host = "127.0.0.1"
     return dict({"THREADS": str(len(part)), "Q4_HOST": host, "HOST": host, "CUDA_DEVICE_ORDER": "PCI_BUS_ID"}, **env), cmd, chats
@@ -316,7 +318,9 @@ def check_found(name, p):
     """die if "over_pcs" (what "cluster tune" found for a split model) cannot be read"""
     found = p.get("over_pcs", {})
     texts = lambda x: isinstance(x, list) and all(isinstance(y, str) for y in x)
-    ok = {"pcs": texts, "without": texts, "split": lambda x: isinstance(x, str), "first": lambda x: isinstance(x, str), "users": lambda x: number(x) and 0 < x < 9, "chunk": lambda x: number(x) and x >= 64}
+    each = lambda x: isinstance(x, dict) and all(number(v) and v > 0 for v in x.values())  # {PC: threads, or MB of its card kept free}
+    ok = {"pcs": texts, "without": texts, "split": lambda x: isinstance(x, str), "first": lambda x: isinstance(x, str), "users": lambda x: number(x) and 0 < x < 9, "chunk": lambda x: number(x) and x >= 64,
+          "threads": each, "margin": each}
     if not isinstance(found, dict) or not all(k in ok and ok[k](v) for k, v in found.items()):
         die('%s: "over_pcs" is written by "cluster tune" and cannot be read: remove it' % name)
 

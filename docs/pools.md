@@ -492,11 +492,13 @@ neither the answers nor the window of a chat:
 | 1, 3, 4, 6 and 8 chats at once (by itself: 2) | one chat alone drafts; more keep all cards busy, and each takes room from the experts |
 | pieces of 1024, 2048 or 256 tokens of a prompt (by itself: 512) | larger ones read faster and need more room on the cards |
 | 8 % of the layers moved from one PC to another | the network and the real cards are in no formula |
+| each PC with all its logical CPUs, and with one less than half of them (by itself: one thread for each physical core) | the CPU computes the experts that do not fit on the card |
+| each PC with 256 instead of 512 MB of its card kept free | more experts stay on the card; if a long prompt then does not fit, the try fails and nothing is kept |
 
 - **Each try also says** how fast one chat writes alone and how many watts each PC's card drew under the load. Watts, not the 100 % of `nvidia-smi`, show which card waits. Neither is part of the verdict. The same try says for each PC how busy the card, the processor and its busiest core were, how much RAM and swap were in use, and how many MB/s went to or from the disks and the network: this shows what holds a PC back (`pool tune` says it too). The other PCs need no repository for it, only the SSH login.
 - **What counts, and a second run:** as for [copies](#tune-copies).
 - **The result** goes into the model's entry of `runs/pools.json` as `"over_pcs"` (the file before: `.bak`) and holds while `cluster pcs` names the same PCs. Undo: remove `"over_pcs"`. What you typed yourself (`"chats"`, `--split`,
-  `--first`, `--chunk` in `"args"`) is not tried and wins.
+  `--first`, `--chunk`, `--threads`, `--vram-margin` in `"args"`) is not tried and wins.
 - **A game on a helper** (or one that does not answer): that try is no measurement, and the run ends with a message. The same command goes on once all PCs are free.
 - **The web page's** "Tune several PCs together" stops a running cluster for it and starts it again.
 - A setting that does not start is tried once more in the next run, then no more. `--fresh` forgets everything measured.

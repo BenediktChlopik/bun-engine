@@ -131,6 +131,10 @@ with tempfile.TemporaryDirectory() as d:
           code == 0 and "--parallel" not in out and "--split 40,60" in out and "--ctx 32768 --chunk 512" in out and "--kv-host" not in out, out)
     code, out, did = run(*q, "--dry-run", "--chunk", "dynamic")
     check("rusting: --chunk dynamic (as one PC alone uses it) becomes the size all PCs read", code == 0 and "--chunk 512" in out and "read pieces of one size" in out, out)
+    code, out, did = run(*q, "--dry-run", "--threads-on", "here=5", "--margin-on", "me@laptop=256", "--threads-on", "me@laptop=7")
+    lines = {x.split(":")[0].strip(): x for x in out.splitlines() if ":" in x}
+    check("rusting: --threads-on and --margin-on reach the engine of that PC only", code == 0 and "--threads 5" in lines.get("here", "") and "--threads 7" in lines.get("there", "")
+          and "--vram-margin 256" in lines.get("there", "") and "--threads 7" not in lines.get("here", "") and "--vram-margin" not in lines.get("here", ""), out)
     code, out, did = run(*q, "--dry-run", "--endless")
     check("rusting: --endless reaches the engine that has the answers", code == 0 and "--parallel 2 --endless" in out, out)
     code, out, did = run("--rusting", "me@laptop", "--repo", "nowhere")

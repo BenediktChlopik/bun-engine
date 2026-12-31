@@ -58,7 +58,7 @@ def mean(values):
 
 
 def told(looks):
-    """what the looks of one PC say: {"watts", "card", "cpu", "core", "ram", "of", "swap", "read", "wrote", "in", "out"}, only what could be read"""
+    """what the looks of one PC say: {"watts", "card", "cpu", "core", "cpus", "ram", "of", "swap", "read", "wrote", "in", "out"}, only what could be read"""
     out = {}
     for i, key in ((0, "watts"), (1, "card")):
         value = mean([x["gpu"][i] for x in looks if len(x["gpu"]) > i])
@@ -76,6 +76,7 @@ def told(looks):
     busy = {n: (last["cpu"][n][0] - first["cpu"][n][0]) / max(last["cpu"][n][1] - first["cpu"][n][1], 1) for n in last["cpu"] if n in first["cpu"]}
     if "cpu" in busy:
         out["cpu"] = round(100 * busy.pop("cpu"))
+        out["cpus"] = len(busy)
         out["core"] = round(100 * max(busy.values(), default=0))
     for kind, names in (("disk", ("read", "wrote")), ("net", ("in", "out"))):
         for i, name in enumerate(names):

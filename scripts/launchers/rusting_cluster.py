@@ -159,7 +159,31 @@ def parser(deepseek):
         ap.add_argument("--tuned", choices=("on", "off"), default="on")
         ap.add_argument("--trim-loops", choices=("on", "off"))
         ap.add_argument("--chunk", type=piece, default=rusting.RPC_CHUNK)
+        for flag in ("--threads-on", "--margin-on"):  # one PC's CPU threads and MB of its card kept free ("cluster tune" tries them)
+            ap.add_argument(flag, action="append", default=[], type=on_one, metavar="PC=N")
     return ap
+
+
+def on_one(text):
+    """"PC=N" of --threads-on and --margin-on. PC: "here" for this one, else as --helper or the other PC names it"""
+    pc, eq, n = text.rpartition("=")
+    if not (eq and pc and n.isdigit()):
+        raise argparse.ArgumentTypeError("PC=NUMBER, such as me@192.168.1.20=6, not %r" % text)
+    return pc, int(n)
+
+
+def on(a, pc, words):
+    """WORDS of an engine with what --threads-on and --margin-on say for PC: in place of the same option, else added"""
+    out = list(words)
+    for flag, given in (("--threads", a.threads_on), ("--vram-margin", a.margin_on)):
+        value = dict(given).get(pc)
+        if value is None:
+            continue
+        if flag in out:
+            out[out.index(flag) + 1] = str(value)
+        else:
+            out += [flag, str(value)]
+    return out
 
 
 def there(a, line):
@@ -350,10 +374,11 @@ def qwen(a, use):
         set_there = rusting.rpc_settings(a.ctx * a.users, size, ram, a.chunk, [t.get("card", "")], t.get("mib", 0))[1]
         set_there.update(rusting_tuned.switches(tuned[1 + i]))
         line = "exec " + " ".join(map(shlex.quote, ["env", *("%s=%s" % (k, os.environ.get(k, v)) for k, v in set_there.items()),
-                                                  "python3", "scripts/launchers/rusting_cluster.py", "--worker", rusting_stream.MARK + name if x.other in lacking else t.get("model") or "<its model file>", *window]))
+                                                  "python3", "scripts/launchers/rusting_cluster.py", "--worker", rusting_stream.MARK + name if x.other in lacking else t.get("model") or "<its model file>",
+                                                  *on(a, x.other, window)]))
         helpers.append((x.other, tunnel(x.other, PORT + 1 + i, there(x, line), box_address(x.other, a.dry_run) if x.other in DOCKER else "127.0.0.1")))
     worker = [rusting.BIN, "rpc-worker", "--backend", "cuda", "--device", "0", "--addr", "127.0.0.1:%d" % PORT, "--model", here + "/" + name]
-    worker += window
+    worker += on(a, "here", window)
     run = ["bin/bun-engine", "rusting", "run", "--rpc", ",".join("127.0.0.1:%d" % (PORT + i) for i in order[:-1]), "--port", str(a.port), "--ctx", str(a.ctx), "--chunk", str(a.chunk)]
     run += ["--kv", dict(flags)["--kv"]] if "--kv" in dict(flags) else []
     run += ["--parallel", str(a.users)] if a.users > 1 else []
@@ -361,7 +386,7 @@ def qwen(a, use):
     run += ["--endless"] if a.endless else []
     run += ["--trim-loops", a.trim_loops] if a.trim_loops else []
     run += ["--model", a.model] if a.model and not a.dir else []  # with --dir the file is named below
-    run += rusting_tuned.options(tuned[-1]) + a.more
+    run += on(a, a.other, rusting_tuned.options(tuned[-1])) + a.more
     # --dir: the folder may be given from the home folder on; the engine there wants all of it
     first = "RUSTING_MODEL=$(cd %s && pwd)/%s && export RUSTING_MODEL && " % (shlex.quote(a.dir), shlex.quote(name)) if a.dir else ""
     over = ["STRATA_RPC_HANDOVER=" + os.environ.get("STRATA_RPC_HANDOVER", "1")] if a.hand_over else []
