@@ -22,7 +22,7 @@ def fetch(repo, file, folder, version=None):
             hugging_face.fetch_plain("https://huggingface.co/%s/resolve/%s/%s" % (repo, version or "main", file), to)
         return
     if version:
-        call(["aria2c", "-x4", "--console-log-level=error", "--summary-interval=0", "--auto-file-renaming=false", "--allow-overwrite=true",
+        call(["aria2c", "-x4", "--console-log-level=error", "--summary-interval=0", "--auto-file-renaming=false", "--allow-overwrite=true", "--continue=true",
               "-d", folder, "-o", os.path.basename(file), "https://huggingface.co/%s/resolve/%s/%s" % (repo, version, file)])
         return
     call(["bash", BANTAM + "/scripts/dl.sh", repo, file, folder])  # not executed directly: its #!/bin/bash does not exist on NixOS
@@ -137,8 +137,22 @@ def download(args):
         fetch("unsloth/Qwen4-35B-A3B-GGUF", "MTP/" + os.path.basename(dflash_file()), os.path.dirname(dflash_file()))
     elif name in qwen4_files().FILES:  # a file of Qwen4 that is not Unsloth's, with its n-gram table beside it: "start rusting --model NAME"
         qwen4_files().download(name, fetch, say, die, verify_only)
+    elif (name or "UD-IQ3_XXS") in qwen4_files().QUANTS:  # Unsloth's quants, at a fixed revision and checked: not Bantam's script, which takes the newest
+        import hugging_face
+        hugging_face.pinned(name or "UD-IQ3_XXS", verify_only)
+    elif name in ("mixA", "mixB"):  # Bantam splices them from two quants; with those and the table in place its script fetches nothing
+        import hugging_face
+        top = BANTAM + "/models/unsloth"  # the only place where the script looks
+        parts = [hugging_face.pinned(q, verify_only, top) for q in ("UD-IQ2_XXS", "UD-IQ2_M")]
+        if not verify_only:
+            table = top + "/engram/Qwen4-35B-A3B-engram-IQ4_NL.gguf_file"
+            if not os.path.exists(table):
+                os.makedirs(os.path.dirname(table), exist_ok=True)
+                qwen4_files().link(os.path.realpath(parts[0].replace("-00001-of-", "-00002-of-")), table)
+            call(["scripts/setup_models.sh", name], cwd=BANTAM)
     else:
-        call(["scripts/setup_models.sh", name or "UD-IQ3_XXS"], cwd=BANTAM)
+        die("download what? No checksum is kept for \"%s\", only for %s. Another file of Unsloth: bin/bun-engine get %s --file NAME"
+            % (name, ", ".join(qwen4_files().QUANTS), qwen4_files().TABLE[0]))
 
 
 def deepseek_here():

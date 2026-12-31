@@ -4,7 +4,7 @@
 > The first layout of the down matrices was refused by the shipped bitstream. Fixed in simulation, not tested on a real board ([details](muse.md#experts-of-ud-iq3_xxs-on-real-boards)).
 
 ```bash
-bin/bun-engine download UD-IQ3_XXS                    # Bantam's own setup script
+bin/bun-engine download UD-IQ3_XXS                    # a fixed revision of Unsloth's, checked
 CARDS=3 bin/bun-engine layers UD-IQ3_XXS              # which layers can go to the boards
 CARDS=3 bin/bun-engine run --quant UD-IQ3_XXS         # CARDS=0: plain Bantam
 ```

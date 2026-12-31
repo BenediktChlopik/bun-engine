@@ -41,7 +41,8 @@ with tempfile.TemporaryDirectory() as d:
     content = {Q.REPO: model, Q.TABLE[0]: table}
     said, fetched = [], []
 
-    def fetch(repo, file, folder):
+    def fetch(repo, file, folder, version=None):
+        assert repo != Q.TABLE[0] or version == Q.REVISION  # the table comes from the kept revision
         fetched.append(file)
         with open(folder + "/" + os.path.basename(file), "wb") as f:
             f.write(content[repo])

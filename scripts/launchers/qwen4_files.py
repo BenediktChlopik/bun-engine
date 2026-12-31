@@ -23,6 +23,19 @@ FILES = {"abliterated": ("GSQ-RCO-IQ3_XXS-abliterated", 15.54e9, "8c10000e08a4c9
 TABLE = ("unsloth/Qwen4-35B-A3B-GGUF", "UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00002-of-00002.gguf", 11_520_258_240,
          "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4")
 NAME = "Qwen4-35B-A3B-%s-0000%d-of-00002.gguf"
+# Unsloth replaced most of its quants on 28 December 2026 under the same names (issue #114). "download UD-..." and the page's setup take this
+# revision from before, not "main": whether our engines load the newer files is not checked. Size and SHA-256 of each first part at that revision,
+# as third_party/strata records them (terminal/data/qwen4-builds.json). The second part is TABLE, the same bytes before and after
+REVISION = "252c8a4e6592fd0e6e9a603f0230eb55eddcbe5c"
+QUANTS = {"UD-IQ2_XXS": (11_876_524_128, "a3279790ac5ed52479275f9d7877f473f98261620541184d51a46d4414e2cc3b"),
+          "UD-IQ2_S": (14_020_075_616, "b3564a9210e118b22a3062d741ab28a8e1038f6a94ae9b8e0ae3217cb368f8c4"),
+          "UD-IQ2_M": (15_092_736_096, "8d1e8959bfc6d8311ddb67caf71b3334fccff0d74550abccf89b92babd1327cd"),
+          "UD-Q2_K_XL": (16_161_538_144, "f24fad17c2c44302e95b501338790ab60b71da283e91460c4222a420cf01d406"),
+          "UD-IQ3_XXS": (17_214_963_808, "baf836c679dd4613b4a91948a70e9aa7ca7ce4f5195083f9e46b60b6c0cd9f30"),
+          "UD-IQ3_S": (18_288_935_008, "f90fbe8b2910dab37fb5302320f68282c760370834011f3b914f07641f02380b"),
+          "UD-Q3_K_XL": (19_360_743_520, "8f74f0d5a9dda914c5dc2046249002d529cdbb84155559514921779d68b61810"),
+          "UD-IQ4_XS": (20_516_282_464, "9ac1d6d207656af457571f7acd06896f0af1a71c40cd14ea1c99d2c1d2bd1832"),
+          "UD-Q4_K_XL": (24_719_106_144, "df7f699db92f4950ec820c89925eb40d912ea6a4c3f0388610b37ffe8a9421e6")}
 
 
 def quant(name):
@@ -101,7 +114,7 @@ def download(name, fetch, say, die, verify_only=False):
         elif verify_only:
             die("no n-gram table beside it: %s (bin/bun-engine download %s fetches it, 11.5 GB)" % (second, name))
         else:
-            fetch(TABLE[0], TABLE[1], to)
+            fetch(TABLE[0], TABLE[1], to, REVISION)
             got = to + "/" + os.path.basename(TABLE[1])
             if not os.path.isfile(got) or sha256(got) != TABLE[3]:
                 die("wrong checksum: delete %s and download it again" % got)

@@ -68,7 +68,7 @@ def job_start(names, got, extra):
     if kind == "setup":
         import hugging_face
         need_submodule()
-        link, build = (names[1], got.get("file")) if len(names) > 1 else (hugging_face.UNSLOTH, hugging_face.USUAL)
+        link, build = (names[1], got.get("file")) if len(names) > 1 else (hugging_face.PINNED, hugging_face.USUAL)
         hugging_face.parse(link)  # a wrong link ends here, not in the background
         todo = models()["qwen"][2]
         steps = ([["get", link] + (["--file", build] if build else [])] if len(names) > 1 or any(s[0] == "download" for s in todo) else []) + [s for s in todo if s[0] != "download"]

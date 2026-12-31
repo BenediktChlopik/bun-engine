@@ -35,6 +35,7 @@ HOSTS = ("huggingface.co", "www.huggingface.co", "hf.co")
 STORE = os.environ.get("BUN_ENGINE_HF") or ROOT + "/models/hf"
 UNSLOTH = "unsloth/Qwen4-35B-A3B-GGUF"
 USUAL = "UD-IQ3_XXS"  # the build this project is made for
+PINNED = UNSLOTH + "/tree/" + qwen4_files.REVISION  # the link of Unsloth's files as this project keeps them; without "/tree/..." a link takes the newest
 QWEN4 = "qwen4exp"  # how a GGUF file names the architecture of Qwen4-35B-A3B
 NOTE = "bun-engine.json"  # beside the files: where they came from and that they were checked
 PART = re.compile(r"(.+)-(\d{5})-of-(\d{5})\.gguf$")
@@ -299,6 +300,63 @@ def fetch(url, file, size, login=False):
         die("the download stopped (aria2c, code %d). The same command goes on from here" % p.returncode)
 
 
+def verify(file, size, sha, fetched):
+    """ends if FILE has not this size and SHA-256. fetched: by this run, then it is put aside; else it was here before and stays as it is"""
+    real = os.path.getsize(file)
+    if real == size:
+        print("checking: " + os.path.basename(file), flush=True)
+        if qwen4_files.sha256(file) == sha:
+            return print("checksum ok: " + os.path.basename(file), flush=True)
+    wrong = "it has %d bytes instead of %d" % (real, size) if real != size else "wrong checksum (SHA-256)"
+    if fetched:
+        os.replace(file, file + ".wrong")  # so that nothing starts it
+        die("%s: the download is not the expected file, %s. It is now called %s.wrong; delete it and run the command again" % (file, wrong, file))
+    die("%s is not the file that \"download\" keeps: %s. It was not changed. It may be Unsloth's newer or older one, damaged, or changed by \"heads off\" "
+        "(\"heads on\" undoes that). To replace it, move it away and run the command again" % (file, wrong))
+
+
+def pinned(quant, verify_only=False, top=None):
+    """"bun-engine download UD-...": Unsloth's quant at the revision that qwen4_files keeps, checked by size and SHA-256. A file that is here is never written over.
+    top: the folder of the quants' folders, if not the usual one"""
+    size, sha = qwen4_files.QUANTS[quant]
+    folder = "%s/%s" % (top, quant) if top else place(UNSLOTH, quant)
+    first, second = (folder + "/" + qwen4_files.NAME % (quant, n) for n in (1, 2))
+    base = "%s/%s/resolve/%s/" % (SITE, UNSLOTH, qwen4_files.REVISION)
+    _, table_path, table_size, table_sha = qwen4_files.TABLE
+    if os.path.islink(second) and not os.path.exists(second):  # a link to a table that is gone
+        os.remove(second)
+    table = None if os.path.exists(second) else table_here()
+    fetched = not qwen4_files.whole(first)
+    if verify_only:
+        for file in (first, second):
+            if not qwen4_files.whole(file):
+                die("no such file, or only a part of it: %s (bin/bun-engine download %s fetches it)" % (file, quant))
+    else:
+        os.makedirs(folder, exist_ok=True)
+        need = (max(size - written(first), 0) if fetched else 0) + (0 if os.path.exists(second) or table else table_size)
+        if need > free(folder):
+            die("%s needs %.1f GB more in %s, only %.1f GB are free there" % (quant, need / 1e9, folder, free(folder) / 1e9))
+    if fetched:
+        fetch(base + "%s/%s" % (quant, os.path.basename(first)), first, size)
+    verify(first, size, sha, fetched)
+    if os.path.exists(second):
+        own = qwen4_files.BANTAM + "/models/unsloth/engram/Qwen4-35B-A3B-engram-IQ4_NL.gguf_file"  # made by Bantam's script, with another header
+        if not (os.path.exists(own) and os.path.samefile(own, second)):
+            verify(second, table_size, table_sha, False)
+    elif table:
+        qwen4_files.link(table, second)
+        print("n-gram table: the one that is here already, %s" % table, flush=True)
+    else:  # under its own name until it is checked, so that a stopped download is found again
+        got = folder + "/" + os.path.basename(table_path)
+        new = not qwen4_files.whole(got)
+        if new:
+            fetch(base + table_path, got, table_size)
+        verify(got, table_size, table_sha, new)
+        os.replace(got, second)
+    print("ready   : bin/bun-engine start qwen --model %s" % quant)
+    return first
+
+
 def add_part(f, repo, commit, folder, table, new=False, login=False):
     """one part of a build: linked if it is the n-gram table that is here already, else fetched and checked. A whole file of another size is an earlier version:
     it stays, or with NEW the one of today takes its place once it is here and checked. Never goes on writing at its end"""
@@ -332,6 +390,8 @@ def get(link, name="", new=False):
     found = look(link)
     b = pick(found, name)
     repo, (folder, word) = found["repo"], home(found["repo"], b)
+    if repo == UNSLOTH and found["commit"] == qwen4_files.REVISION and b["name"] in qwen4_files.QUANTS:  # the kept files: our numbers count, not the site's
+        b["files"][0]["bytes"], b["files"][0]["sha256"] = qwen4_files.QUANTS[b["name"]]
     if found["login"] and b["files"]:  # its owner wants terms accepted: with the user's own token, or a plain word on what is missing
         if hf_login.origin(SITE) != hf_login.origin(hf_login.SITE):
             die("%s wants your login, and your token goes to huggingface.co only: unset HF_ENDPOINT" % repo)
@@ -355,10 +415,10 @@ def get(link, name="", new=False):
         if not os.path.exists(second):
             table = table_here()
             if not table:  # fetched under its own name, so that a stopped download is found again
-                add_part({"path": path, "bytes": size, "sha256": sha}, source, "main", folder, None)
+                add_part({"path": path, "bytes": size, "sha256": sha}, source, qwen4_files.REVISION, folder, None)
                 os.replace(folder + "/" + os.path.basename(path), second)
             else:
-                add_part({"path": os.path.basename(second), "bytes": size, "sha256": sha}, source, "main", folder, table)
+                add_part({"path": os.path.basename(second), "bytes": size, "sha256": sha}, source, qwen4_files.REVISION, folder, table)
     if found["qwen4"]:
         print("ready   : bin/bun-engine start qwen --model %s" % word)
     else:
@@ -414,7 +474,7 @@ def here():
             if q in known:
                 add(known[q], known[q] if os.path.dirname(first) == qwen4_files.folder(known[q]) else first, first, "SC117", link=qwen4_files.REPO, file=os.path.basename(first))
             else:
-                add(q, q, first, "Unsloth", link=UNSLOTH, file=q)
+                add(q, q, first, "Unsloth", link=PINNED if q in qwen4_files.QUANTS else UNSLOTH, file=q)  # "Go on" must not mix two versions
     for note in sorted(glob.glob(glob.escape(STORE) + "/*/*/" + NOTE)):
         try:
             with open(note) as f:
@@ -429,7 +489,7 @@ def here():
 
 def offers():
     """Qwen4 files that the page offers without a link: [{"name", "model", "bytes" with the n-gram table, "about", "link", "file"}]"""
-    out = [{"name": USUAL, "model": USUAL, "bytes": 17214963808 + qwen4_files.TABLE[2], "about": "Unsloth, made for small cards", "link": UNSLOTH, "file": USUAL}]
+    out = [{"name": USUAL, "model": USUAL, "bytes": qwen4_files.QUANTS[USUAL][0] + qwen4_files.TABLE[2], "about": "Unsloth, made for small cards", "link": PINNED, "file": USUAL}]
     bits = {"abliterated": "3 bits", "abliterated-iq3s": "3 bits, larger", "abliterated-iq2s": "2 bits"}
     return out + [{"name": n, "model": n, "bytes": size + qwen4_files.TABLE[2], "about": "SC117, refuses less, " + bits.get(n, q), "link": qwen4_files.REPO, "file": qwen4_files.NAME % (q, 1)}
                   for n, (q, size, _) in qwen4_files.FILES.items()]

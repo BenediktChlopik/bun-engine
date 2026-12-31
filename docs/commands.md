@@ -155,6 +155,10 @@ bun-engine rusting tune --quick --model UD-IQ2_S
 - **The link** may be the model's page, a folder or a file of it, or just `OWNER/REPO`. Only huggingface.co is asked. Without `--file` it takes UD-IQ3_XXS where there is one.
 - **The n-gram table is fetched once:** 11.5 GB that nearly all builds of Qwen4 share. If it is here already, it is linked; if a repository does not have it, it comes from Unsloth.
 - **Every file is checked** against the SHA-256 of Hugging Face; one with a wrong checksum is put aside as `FILE.wrong`. A stopped download goes on where it was. With `aria2c` it uses 16 connections, without it one.
+- **Unsloth's Qwen4 files are kept at one revision** (`252c8a4e`, from before Unsloth replaced them on 28 December 2026). `bun-engine download UD-IQ3_XXS` (also `UD-IQ2_XXS`,
+  `IQ2_S`, `IQ2_M`, `Q2_K_XL`, `IQ3_S`, `Q3_K_XL`, `IQ4_XS`, `Q4_K_XL`) and the page's setup take it and check size and SHA-256. A file that is here and differs is not
+  overwritten: `download` says so and stops. A link without a revision (`get unsloth/Qwen4-35B-A3B-GGUF`, or a list from a link on the page) takes the newest instead. Whether
+  our engines load the newer files is not checked, and two PCs that compute one model need the same one.
 - **The maker has a newer version of a file that is here?** Then the page shows **Update**. In the terminal: `bun-engine get LINK --file BUILD --new`. The old file stays until the new one is complete and checked; without `--new` it stays altogether. Unsloth did this
   with its Qwen4 files on 28 December 2026: `bin/bun-engine get unsloth/Qwen4-35B-A3B-GGUF --file UD-IQ3_XXS --new` (17.3 GB; the n-gram table is the same).
 - **Is it a Qwen4?** Hugging Face does not say it for every repository (not for SC117's, for example). Then the first 64 KB of the file tell, and if they cannot be read, its name.

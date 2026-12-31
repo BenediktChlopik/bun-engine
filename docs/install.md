@@ -319,7 +319,7 @@ The commands below fetch the files from these Hugging Face pages. Read a model's
 
 | Model | Page | Command |
 |---|---|---|
-| Qwen4-35B-A3B UD-IQ3_XXS (~28 GB) and its `--dflash` draft model | [unsloth/Qwen4-35B-A3B-GGUF](https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF) | `download UD-IQ3_XXS`, `download dflash2` |
+| Qwen4-35B-A3B UD-IQ3_XXS (~28 GB) and its `--dflash` draft model | [unsloth/Qwen4-35B-A3B-GGUF](https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF) | `download UD-IQ3_XXS` ([fixed revision, checked](commands.md#a-model-from-a-hugging-face-link)), `download dflash2` |
 | Muse Glimmer ternary hybrid (11.7 GB, default) | [HCHs/Muse-Glimmer-1.5-30B-INT4-FFN-1.58bit-Hybrid-GGUF](https://huggingface.co/HCHs/Muse-Glimmer-1.5-30B-INT4-FFN-1.58bit-Hybrid-GGUF) | `download muse` |
 | Muse Glimmer pure ternary (8.8 GB) | [HCHs/Muse-Glimmer-1.5-30B-INT4-FFN-1.58bit-GGUF](https://huggingface.co/HCHs/Muse-Glimmer-1.5-30B-INT4-FFN-1.58bit-GGUF) | `download muse-ternary` |
 | Muse Glimmer IQ3_XXS, 3 bit (11.1 GB), for one 12 GB card | [AtomicChat/Muse-Glimmer-1.5-30B-GGUF](https://huggingface.co/AtomicChat/Muse-Glimmer-1.5-30B-GGUF) | `download muse-iq3` |

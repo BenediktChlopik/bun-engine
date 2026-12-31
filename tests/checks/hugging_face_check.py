@@ -73,6 +73,44 @@ def gguf(arch, more=b""):
     return struct.pack("<4sIQQ", b"GGUF", 3, 0, 2) + text(b"general.type") + struct.pack("<I", 8) + text(b"model") + text(b"general.architecture") + struct.pack("<I", 8) + text(arch) + more
 
 
+def pins(d, table, repos, part, asked):
+    """"download UD-..." and the page's offer: one revision, not "main", size and SHA-256 kept here, nothing written over"""
+    real = dict(qwen4_files.QUANTS)
+    check("the kept revision is a whole commit, every quant has a size and 64 hex digits", len(qwen4_files.REVISION) == 40 and "UD-IQ3_XXS" in real
+          and all(size > 1e9 and len(sha) == 64 and set(sha) <= set("0123456789abcdef") for size, sha in real.values()), real)
+    offer = H.offers()[0]
+    check("the page's offer is that revision", H.parse(offer["link"])[:2] == (H.UNSLOTH, qwen4_files.REVISION) and offer["bytes"] == real["UD-IQ3_XXS"][0] + qwen4_files.TABLE[2], offer)
+    good = b"K" * 8000
+    qwen4_files.QUANTS = {"UD-IQ3_XXS": (len(good), hashlib.sha256(good).hexdigest())}
+    qwen4_files.BANTAM = d + "/bantam"
+    repos[H.UNSLOTH][2][part % ("UD-IQ3_XXS", "UD-IQ3_XXS", 1)] = good
+    top = d + "/pinned"
+    first = top + "/UD-IQ3_XXS/" + qwen4_files.NAME % ("UD-IQ3_XXS", 1)
+    second = first.replace("-00001-of-", "-00002-of-")
+    before = len(asked())
+    keep, qwen4_files.tables = qwen4_files.tables, lambda: []
+    check("--verify-only without the files: says so, fetches nothing", "no such file" in ends(H.pinned, "UD-IQ3_XXS", True, top) and len(asked()) == before)
+    _, text = said(H.pinned, "UD-IQ3_XXS", False, top)
+    check("download: both parts from the kept revision, checked", text.count("checksum ok") == 2 and open(first, "rb").read() == good and open(second, "rb").read() == table
+          and all("/resolve/%s/" % qwen4_files.REVISION in u for u in asked()[before:]) and len(asked()) == before + 2, (text, asked()[before:]))
+    for what, data, words in (("another size", b"mine", "4 bytes instead of 8000"), ("the same size", b"Z" * 8000, "wrong checksum (SHA-256)")):
+        with open(first, "wb") as f:
+            f.write(data)
+        why = ends(H.pinned, "UD-IQ3_XXS", False, top)
+        check("a file of yours with %s: it says so and leaves it as it is" % what, words in why and "not changed" in why and open(first, "rb").read() == data and len(asked()) == before + 2
+              and len(os.listdir(os.path.dirname(first))) == 2, why)
+    os.remove(first)
+    repos[H.UNSLOTH][2][part % ("UD-IQ3_XXS", "UD-IQ3_XXS", 1)] = b"Z" * 8000
+    why = ends(H.pinned, "UD-IQ3_XXS", False, top)
+    check("a download with a wrong checksum is put aside", "is not the expected file" in why and not os.path.exists(first) and os.path.exists(first + ".wrong"), why)
+    keep2, qwen4_files.REVISION = qwen4_files.REVISION, "c0ffee"  # the commit that the stand-in names
+    os.environ["Q4_MODELS"], old = d + "/by-link", os.environ["Q4_MODELS"]  # where nothing is yet
+    why = ends(H.get, H.UNSLOTH + "/tree/c0ffee", "UD-IQ3_XXS")
+    os.environ["Q4_MODELS"] = old
+    check("\"get\" of the kept revision counts our SHA-256, not the site's", "wrong checksum" in why, why)
+    qwen4_files.tables, qwen4_files.QUANTS, qwen4_files.REVISION = keep, real, keep2
+
+
 def main():
     links()
     check("the architecture out of a file's first bytes", H.first_value(gguf(b"qwen4exp")) == "qwen4exp" and H.first_value(gguf(b"qwen4exp")[:60]) == H.first_value(b"") == H.first_value(b"x" * 99) == "")
@@ -217,6 +255,7 @@ def main():
               and {m["from"]: m["qwen4"] for m in have[2:]} == {"maker/Llama": False, "maker/Qwen4-half": True}, have)
         open(d + "/models/UD-IQ2_S/Qwen4-35B-A3B-UD-IQ2_S-00001-of-00002.gguf.aria2", "w").close()
         check("... one that was cut off counts as unfinished", [m["whole"] for m in H.here() if m["model"] == "UD-IQ2_S"] == [False])
+        pins(d, table, repos, part, asked)
         site.shutdown()
     print("all passed" if not bad else "%d failed" % bad)
     sys.exit(1 if bad else 0)
