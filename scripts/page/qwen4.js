@@ -98,7 +98,8 @@ function fromWords(words) {
       const same = list => list && list.length && list.every((w, n) => side[i + n] === w);
       const hit = known.map(item => {
         const c = item.choices && (item.id === CARDS ? cardChoices(item) : item.choices).find(x => same(x.words));
-        const pre = item.prefix || "", valued = item.flag === side[i] && side[i + 1] !== undefined && side[i + 1].startsWith(pre);
+        // a second "--helper", or a value this field cannot hold ("--split lanes"), stays as it was typed, behind "Further options"
+        const pre = item.prefix || "", valued = item.flag === side[i] && side[i + 1] !== undefined && side[i + 1].startsWith(pre) && store[item.id] === undefined && (!item.form || new RegExp("^(?:" + item.form + ")$").test(side[i + 1].slice(pre.length)));
         return c ? [item, c.id, c.words.length] : same(item.words) ? [item, true, item.words.length] : valued ? [item, side[i + 1].slice(pre.length), 2] : null;
       }).find(Boolean);
       if (!hit) { rest[behind].push(quote(side[i])); continue; }
@@ -111,7 +112,8 @@ function fromWords(words) {
 
 const lastWords = () => {
   const s = state.services[running()] || spec.qwen4.servers.map(n => state.services[n]).find(x => x && x.typed);
-  return s && s.typed ? s.typed.filter(w => w !== "--no-wait") : null;
+  // a cluster of DeepSeek or llama.cpp is not Qwen4's to take over: its settings are on the page Cluster (clusterstart.js)
+  return s && s.typed && !(s === state.services.cluster && clusterFromWords(s.typed).kind !== "rusting") ? s.typed.filter(w => w !== "--no-wait") : null;
 };
 
 // what was picked in this browser counts until Qwen4 is started with something else, from another device for example

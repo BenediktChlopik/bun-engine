@@ -9,6 +9,7 @@ The parts, in the order in which they build on each other (each one only uses th
   cli_update.py         "update": the new state built beside what runs, and taken only when it works
   cli_engines.py        the table of engines (ENGINES) and the commands made from it
   cli_qwen4.py          Qwen4's features in plain words, for the web page, and what "status" says about its files
+  cli_cluster_start.py  every option of a cluster start, for the web page's card "Start a cluster"
   cli_jepa.py           everything about JEPA here, for "jepa" and the web page
   cli_jspace.py         J-Space: what was built, converting a lens and reading a reply, for "jspace" and the web page
   cli_voice.py          the voice assistant's settings, their file and which parts are here, for the web page "Voice" and "voice save"

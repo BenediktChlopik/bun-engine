@@ -13,6 +13,7 @@ function paint() {
   paintJepa();
   paintJSpace();
   paintMore();
+  paintClusterStart();
   paintAgents();
   paintProfile();
   paintSeveral();
@@ -55,7 +56,7 @@ async function refresh() {
     if (updated(next.version)) return location.reload();
     state = next;
     sample((state.services[running()] || pooled() || {}).live);
-    if (first) { buildQwen(); buildMore(); }
+    if (first) { buildQwen(); buildMore(); buildCluster(); }
     paint();
   } catch (e) {
     problem(e.message.includes("fetch") ? "The web server does not answer. In a terminal: bun-engine web (always there: bun-engine web install)" : e.message);

@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """The web page of bin/bun-engine; start it with "bun-engine web". It shows "status --json" and runs the commands of the tool.
 
-It knows no command of its own: what there is comes from "bun-engine help --json", the tool's table of servers and commands. After an
+It knows no command of its own: what there is comes from "bun-engine help --json", the tool's table of servers and commands (also the settings of a
+cluster's start, "cluster_start", against which every value from the page is checked). After an
 update of the tool the running server reads the table again, an open page loads itself again, and a change of this file restarts the
 server in place.
 
@@ -70,9 +71,11 @@ def voice_port():
         return ports.VOICE
 
 
-def cli(args):
+def cli(args, env=None):
+    """env: variables of the shell that this one command gets on top"""
     try:
-        r = subprocess.run(CLI + args, capture_output=True, text=True, errors="replace", timeout=600, stdin=subprocess.DEVNULL)
+        r = subprocess.run(CLI + args, capture_output=True, text=True, errors="replace", timeout=600, stdin=subprocess.DEVNULL,
+                           env=dict(os.environ, **env) if env else None)
     except subprocess.TimeoutExpired:
         return 1, "bun-engine: no answer after 600 s"
     return r.returncode, r.stdout + r.stderr
@@ -155,6 +158,62 @@ def command(body, known):
     if any(len(d["words"]) > len(words) and argv[:len(d["words"])] == d["words"] for d in known["commands"]):
         return no("this page does not run that")
     return argv, c["reads"], None
+
+
+def checked(f, value):
+    """VALUE of the field F of a cluster start (scripts/cli/cli_cluster_start.py) as the words it holds, or None: not possible"""
+    if f["type"] == "flag":
+        return [] if value is True else None
+    if not isinstance(value, str) or len(value) > 499:
+        return None
+    if f["type"] == "choice":
+        return [value] if value and value in [c["value"] for c in f["choices"]] else None
+    if f["type"] in ("int", "float"):
+        form = r"\d{1,9}" if f["type"] == "int" else r"\d{1,9}(\.\d{1,6})?"
+        return [value] if re.fullmatch(form, value, re.ASCII) and f["low"] <= float(value) <= f["high"] else None
+    words = value.split() if f["many"] else [value]
+    ok = 0 < len(words) <= max(f["many"], 1) and all(re.fullmatch(f["form"], w, re.ASCII) and not w.startswith("-") and not any(c.isspace() for c in w) for w in words)
+    return words if ok else None
+
+
+def cluster_words(kind, values):
+    """(words behind "start cluster", variables of the shell, None) or (None, None, why not). kind: an entry of "cluster_start" of "help --json" """
+    unknown = set(values) - {f["id"] for f in kind["fields"]}
+    if unknown:
+        return None, None, "no such setting of a cluster: " + ", ".join(sorted(unknown))[:200]
+    words, env = [], {}
+    for f in kind["fields"]:
+        if f["id"] not in values:
+            if f.get("required"):
+                return None, None, f["label"] + ": it is needed"
+            words += [f["flag"]] if f.get("always") else []
+            continue
+        got = checked(f, values[f["id"]])
+        if got is None:
+            return None, None, "not a possible value: " + f["label"]
+        if f["type"] == "flag":
+            words += f["words"]
+        elif f.get("env"):
+            env[f["env"]] = got[0]
+        elif f["type"] == "choice":
+            words += next(c["words"] for c in f["choices"] if c["value"] == got[0])
+        else:
+            words += [w for v in got for w in (f["flag"], v)]
+    return kind["lead"] + (words or kind["bare"]), env, None
+
+
+def cluster_command(body, known):
+    """(arguments for the tool, variables of the shell, None) or (None, None, why not): "start cluster" with the settings of the card "Start a cluster".
+    body: {"command": ["start"], "args": ["cluster"], "options": {"dry-run": true} or {}, "cluster": {"kind": id, "values": {field: value}}}"""
+    got = body.get("cluster")
+    kind = next((k for k in known["cluster_start"] if isinstance(got, dict) and k["id"] == got.get("kind")), None)
+    if body.get("command") != ["start"] or body.get("args") != ["cluster"] or body.get("extra") or kind is None or not isinstance(got.get("values"), dict):
+        return None, None, "cluster: only for \"start cluster\", with a kind and its values, and no further options"
+    argv, _, why = command(dict(body, extra=""), known)
+    if why or set(body.get("options", {})) - {"dry-run"}:
+        return None, None, why or "cluster: \"dry-run\" is the only option"
+    words, env, why = cluster_words(kind, got["values"])
+    return (None, None, why) if why else (argv + words, env, None)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -287,8 +346,12 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError
         except ValueError:
             return self.refuse(400, "not a JSON object")
+        env = None
         try:
-            args, reads, why = command(body, table())
+            if "cluster" in body:
+                (args, env, why), reads = cluster_command(body, table()), False
+            else:
+                args, reads, why = command(body, table())
         except (OSError, RuntimeError, ValueError) as e:
             return self.refuse(500, str(e))
         if why:
@@ -296,11 +359,12 @@ class Handler(BaseHTTPRequestHandler):
         if reads:  # a log can be read while another command runs
             return self.ran(args)
         with ONE_AT_A_TIME:  # answered inside, so that a restart after an update cannot swallow the answer
-            self.ran(args)
+            self.ran(args, env)
 
-    def ran(self, args):
-        code, out = cli(args)
-        self.answer(200, {"code": code, "command": "bun-engine " + shlex.join(args), "output": out})
+    def ran(self, args, env=None):
+        code, out = cli(args, env)
+        shown = "".join("%s=%s " % (k, shlex.quote(v)) for k, v in (env or {}).items())
+        self.answer(200, {"code": code, "command": shown + "bun-engine " + shlex.join(args), "output": out})
 
 
 def handler(key, lan=False):
