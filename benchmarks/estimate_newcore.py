@@ -7,6 +7,7 @@ Where the numbers come from
                        The memory model is built to match the 36.47 GB/s that was measured on a real board (reports/m4-gate-g4-onboard.md)
   measured by others   tokens accepted per step with DFlash2 and 8 tokens per step: 1.8 prose (llama.cpp issue 34109), 3.91 code, 5.8 math (RadixArk)
   assumed              everything marked with "assumed"
+  "What if?" only      different experts at 4 tokens as measured by others: 21.9 of 32 on Qwen3.5-35B (8 of 256), arXiv 2610.38981, table 20; not Qwen4
 """
 import os
 import sys
@@ -35,19 +36,20 @@ STATES = 2 * 30 * 32 * 64 * 1024 * 9 / 8                                      # 
 # ---- experts --------------------------------------------------------------------------------------------------------------------------------------------
 EXP = 3 * 2048 * 512                                                         # weights of one expert
 DISTINCT = {1: 1.0, 2: .9, 3: .85, 4: .8, 6: .74, 8: .70}                    # share of the 8 B choices per layer that are different experts, assumed
+PAPER = {1: 1.0, 2: .83, 3: .75, 4: .68, 6: .63, 8: .60}                     # for "What if?": only .68 at 4 tokens is measured (see above), the others are estimated
 FMT = {"ternary": 1.75, "iq3_xxs": 3.09375, "iq3_s": 3.515625, "iq4_xs": 4.5, "q4_k": 4.5}
 # layers, format of gate + up, format of down
 EXPERTS = {"UD-IQ3_XXS": ((24, "iq3_xxs", "iq3_s"), (8, "iq4_xs", "q4_k"), (8, "iq3_s", "iq4_xs")), "all 3 bit": ((40, "iq3_xxs", "iq3_s"),),
            "Q4_K": ((40, "q4_k", "q4_k"),), "ternary": ((40, "ternary", "ternary"),)}
 def expert_bits(e): return sum(n * (2 * FMT[a] + FMT[b]) / 3 for n, a, b in EXPERTS[e]) / 40
-def expert_bytes(e, B): return 40 * 8 * B * DISTINCT[B] * EXP * expert_bits(e) / 8
+def expert_bytes(e, B, share=DISTINCT): return 40 * 8 * B * share[B] * EXP * expert_bits(e) / 8
 
 SIM_BW = 36.3e9                                                              # per board, simulated
 SIM_WAIT = {1: 1.07e-3, 2: .29e-3, 3: .20e-3, 4: .26e-3}                       # waiting that the read-ahead does not hide, per step, exchange 1 us + data (run.sh chain)
 SIM_WAIT_PER_US = .27e-3                                                      # more of it for every us that the exchange takes longer (4 boards, 40 layers x 8 exchanges)
 GPU_BW = 336e9 + 192e9                                                        # RTX 2060 + GTX 1660, data sheet
 
-def step(N, B, trunk="file", experts="UD-IQ3_XXS", ctx=16384, bw=1.0, late=0.0, drafter=4e-3, clk=200e6, gpu=None, serial=False):
+def step(N, B, trunk="file", experts="UD-IQ3_XXS", ctx=16384, bw=1.0, late=0.0, drafter=4e-3, clk=200e6, gpu=None, serial=False, share=DISTINCT):
     """seconds per part of one step of B tokens. bw: share of the simulated DDR4 speed; late: more us per exchange than simulated;
     gpu: share of their memory bandwidth that the GPUs reach on experts, None = GPUs only guess tokens; serial: linear attention not alongside"""
     b, t = SIM_BW * bw * N, TRUNK[trunk]
@@ -55,7 +57,7 @@ def step(N, B, trunk="file", experts="UD-IQ3_XXS", ctx=16384, bw=1.0, late=0.0, 
     p["waiting"] = SIM_WAIT[N] + SIM_WAIT_PER_US * late + (1.8e-3 * 4 / N if serial else 0)
     # sparse attention: no unit yet. 16 heads x 2,048 cells x 256 x (keys + values), 256 8-bit products per cycle and token; the index has 4 heads, a cell for 4 tokens
     p["attention*"] = (10 * 2048 * (1 + .04 * (B - 1)) * 16 * 512 + 10 * ctx / 4 * 128 * 4) / N / (256 * clk)
-    ex, head = expert_bytes(experts, B), W["lm_head"] * t["lm_head"] / 8
+    ex, head = expert_bytes(experts, B, share), W["lm_head"] * t["lm_head"] / 8
     if gpu is None: p["experts"], p["output"] = ex / b, head / b
     else:                                                                    # assumed: hot experts in 8.8 GB of video memory serve 80 % of the choices; 12 us per layer for the way there and back; 20 % lost to uneven shares
         g = GPU_BW * gpu
@@ -100,7 +102,7 @@ if __name__ == "__main__":
     mid = dict(bw=.95, late=1)
     def code(N=4, **k): return tps("code", N, **dict(mid, **k))[0]
     print("\nWhat if? 4 boards, code, middle values: %.0f tok/s" % code())
-    for n, k in (("linear attention after its matrix, not alongside", dict(serial=True)), ("everything but the experts at 4 bit", dict(trunk="4 bit")), ("all experts IQ3_XXS / IQ3_S", dict(experts="all 3 bit")),
+    for n, k in (("different experts: .68 at 4 tokens, rest estimated", dict(share=PAPER)), ("linear attention after its matrix, not alongside", dict(serial=True)), ("everything but the experts at 4 bit", dict(trunk="4 bit")), ("all experts IQ3_XXS / IQ3_S", dict(experts="all 3 bit")),
                  ("experts as Q4_K, without the 3-bit decoder", dict(experts="Q4_K")), ("ternary experts (no decoder in this core)", dict(experts="ternary")), ("exchange 10 us longer", dict(late=10)),
                  ("60 % of the DDR4 speed", dict(bw=.6)), ("guessing in 2 ms", dict(drafter=2e-3)), ("256K window", dict(ctx=262144)), ("GPUs compute hot experts*, half their bandwidth", dict(gpu=.5)),
                  ("the same with 3 boards", dict(gpu=.5, N=3)), ("the same with 2 boards", dict(gpu=.5, N=2))):

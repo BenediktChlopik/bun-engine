@@ -27,7 +27,8 @@ Simulated at 200 MHz, 8 tokens, UD-IQ3_XXS as in the file. The DDR4 model matche
 | Sparse attention, 16K window (calculated, not built) | 1.2 ms | 1.5 ms | 2.3 ms |
 | Guessing on the RTX 2060 (assumed) | 3-5 ms | 3-5 ms | 3-5 ms |
 
-45 different experts for 64 choices is an assumption. tok/s: `python3 benchmarks/estimate_newcore.py`, table [below](#estimates).
+45 different experts for 64 choices is an assumption. One outside measurement is lower: 21.9 different experts for 4 tokens x 8 choices = 0.68, on
+Qwen3.5-35B, not Qwen4 ([2610.38981](https://arxiv.org/abs/2610.38981), table 20); here 4 tokens are assumed to be 0.80. tok/s: `python3 benchmarks/estimate_newcore.py`, table [below](#estimates).
 
 **What the read-ahead is worth:** a layer has about 18,500 cycles of waiting (norms, exchange, linear attention); 92-95 % of them are hidden behind
 reads. An exchange that takes 2 us longer costs 0.5 ms per step on 4 boards, 8 us longer 2.2 ms.
@@ -197,6 +198,7 @@ Code, 4 boards, middle assumptions (94 tok/s):
 | Change | tok/s |
 |---|---:|
 | GPUs also compute hot experts † | 132 |
+| Different experts 0.68 at 4 tokens as measured on Qwen3.5, other token counts estimated from it | 100 |
 | Non-expert weights at 4 bits | 108 |
 | Guessing in 2 ms | 99 |
 | 256K window | 90 |
@@ -204,6 +206,11 @@ Code, 4 boards, middle assumptions (94 tok/s):
 | Only 60 % of the DDR4 speed | 62 |
 
 </details>
+
+**Another open FPGA core, for comparison: [openTPU](https://github.com/FeSens/openTPU)** (Apache 2.0, SystemVerilog). Claimed by its authors, not
+verified: Qwen3.6-35B-A3B at 34.7 tok/s on one VU9P card with DDR4; in a later test 65.1 on two cards against 33.3 on one. It uses a 4-bit format of its
+own, only a few tokens were compared, and one mismatch between one and two cards is listed. Not comparable with the estimates above: other chip (not
+Arria 10) and other files (not IQ3).
 
 <a id="several-users-estimates"></a>
 ### Several users: estimates
