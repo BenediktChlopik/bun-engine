@@ -2,7 +2,7 @@
 """bin/bun-engine cluster tune for one model over all PCs ("cluster pcs"): the real "cluster --rusting" with stand-ins for ssh, sshfs, nvidia-smi and the engine.
 The engine only waits, and is faster with 3 chats, pieces of 1024 tokens and more layers on the third PC (with TEST_FIRST: with the third PC first), so it is
 known what has to come out. No GPU, no model, no network.
-It takes some 180 starts of the cluster: the parts that do not build on each other run at once, each in a folder of its own."""
+It takes some 180 starts of the cluster: the parts that do not build on each other run two at once, each in a folder of its own."""
 import concurrent.futures
 import json
 import os
@@ -390,7 +390,8 @@ def main():
              [writing_alone],
              [helper_busy, lambda d, home, tune, env: interrupted(d, env), lambda d, home, tune, env: by_hand(d, tune, env)],
              [lambda d, home, tune, env: lossy(d, tune, env)]]
-    with concurrent.futures.ThreadPoolExecutor(len(parts)) as pool:
+    # two, not all: the parts measure times of fractions of a second, and with all five at once on two threads each took longer and the check of the third PC first failed
+    with concurrent.futures.ThreadPoolExecutor(2) as pool:
         for done in [pool.submit(part, *steps) for steps in parts]:
             done.result()  # a part that broke off fails the check
     part(lambda d, home, tune, env: the_job(d))  # by itself: it changes the environment of this process
