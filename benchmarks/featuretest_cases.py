@@ -543,6 +543,7 @@ CASES = [
     ("endless", "--endless: a chat longer than its window (patch 47)", 12, endless, False),
     ("rest", "--smooth: chats leave the RAM while nobody asks (patch 51)", 7, rest, False),
     ("loop-guard", "--loop-guard act,note and --count-term (patch 43)", 8, loop_guard, False),
+    ("trim-loops", "--trim-loops on: thinking that went in circles leaves the chat (patch 52)", 5, plain_start("--trim-loops", "on"), True),
     ("several", "--parallel 3: three people at once, nothing gets mixed up (patches 33, 50)", 10, several, False),
     ("diet", "the context diet: long chats, shortened", 10, diet, False),
     ("door", "the front door, #preserve, and tasks for later", 8, door, False),
