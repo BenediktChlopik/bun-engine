@@ -107,6 +107,11 @@ ROWS = [
                      tokens: --set STRATA_IMAGE_MAX_TOKENS=1024 (4096; a 1920x1080 screenshot takes about 2000)
 """,
         opt("--vision off|FILE", qwen=True, metavar="off|FILE")),
+    row("""       --jlens FILE    J-Lens (patches 66, 67): a request with "jlens": {"layers": [20]} also gets the likeliest tokens at those layers
+                     for its reply. FILE is a lens in our format (BEJLENS1). One chat on one card. That reply is slow (computed on the CPU) and
+                     is written without drafts. Never run with a real model or lens; whether a lens fitted elsewhere fits this engine is not verified
+""",
+        opt("--jlens FILE", qwen=True, only="run", metavar="FILE")),
     row("""       --mtp N       draft N tokens a step (1 below 24 GB of video memory, else the engine decides; 0: none)
 """,
         opt("--mtp N", qwen=True, type=int)),

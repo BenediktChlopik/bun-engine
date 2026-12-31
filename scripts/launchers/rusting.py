@@ -124,6 +124,8 @@ def start_refusals(r):
             die("--dflash is for one chat of Qwen4 on one card, and drafts by itself: not with --bridge, --specfit, --draft-min-p, --draft-skip, --fast, --mtp 0, --parallel, --rpc, --boards, --loops, --cards or --split")
     if (bridge or specfit) and (a.mtp == 0 or (a.parallel or 1) > 1):
         die("--bridge and --specfit need the draft head: not with --mtp 0 or --parallel above 1")
+    if getattr(a, "jlens", None) and (a.deepseek or a.rpc or a.split or (a.parallel or 1) > 1 or a.cards and (a.cards == "all" or "," in a.cards)):
+        die("--jlens is for one chat of Qwen4 on one card: not with --parallel, --cards, --split, --rpc or --deepseek")
     looks = any(getattr(a, x, None) for x in ("lookup", "lookup_text", "lookup_session"))
     if looks and (bridge or dflash or skip is not None or (a.parallel or 1) > 1 or a.rpc or a.deepseek):
         die("--lookup, --lookup-text and --lookup-session are for one chat of Qwen4: not with --bridge, --dflash, --draft-skip, --parallel, --rpc or --deepseek")
@@ -246,6 +248,8 @@ def start_command(r):
             del want["--kv-host"]
         if a.loops:
             cmd += ["--loop-adapter", "%s/%d" % (LOOPS, a.loops)]
+        if a.jlens:  # the server starts in another folder
+            cmd += ["--jlens", os.path.abspath(os.path.expanduser(a.jlens))]
         theirs = next((x for x in extra if x.split("=")[0] == "--mmproj"), None)
         reader = None if not qwen or theirs else image_reader(a.vision)
         if reader:
@@ -386,6 +390,8 @@ def start_told(r):
               "          differently from the card: answers can differ a little (without: --no-prefill-cpu)")
     if what == "run" and a.loops:
         print("loops   : the middle layers run %d times: slower, other answers, more RAM for the window (docs/rustingstrata.md)" % a.loops)
+    if what == "run" and a.jlens:
+        print("jlens   : replies can be read at layers of the model (docs/rustingstrata.md); not verified with a real model or lens")
     if what == "run" and muses:
         print("muse    : %d tokens of window, in RAM; the CPU computes its attention and what does not fit the card%s" % (a.ctx, "s" * (len(use) > 1)))
     if what == "run" and r.file:
@@ -441,6 +447,8 @@ def start(argv, what):
         die("the library for the boards is not built: bin/bun-engine rusting build --boards")
     if what == "run" and a.loops and not os.path.isfile("%s/%d/loop_adapter_mlx.safetensors" % (LOOPS, a.loops)):
         die("no loop adapter in %s/%d: bin/bun-engine download loops" % (LOOPS, a.loops))
+    if what == "run" and a.jlens and not os.path.isfile(os.path.expanduser(a.jlens)):
+        die("no lens file at %s" % a.jlens)
     if what == "run" and qwen and reader not in (None, "none") and not os.path.isfile(reader):
         die("no image reader at %s: bin/bun-engine download vision" % reader)
     folder = STATE + ("/pool-" + os.environ["RUSTING_INSTANCE"] if os.environ.get("RUSTING_INSTANCE") else "")  # one for each model of the pool
