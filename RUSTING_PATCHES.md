@@ -12,7 +12,7 @@ without one is [below](#what-was-checked).
 - **Only for [`pool talk`](docs/pools.md#two-qwen4-talk-with-each-other):** 17. It changes nothing else.
 - **Only with FPGA boards:** 25, with `rusting run --boards N` ([how](docs/rustingstrata.md#rusting-boards)).
 - **Only when you ask for loops:** 27, with `rusting run --loops 2` or `3` ([how, and what to expect](docs/rustingstrata.md#rusting-loops)).
-- **Only with a second PC:** 28 for DeepSeek ([`cluster --deepseek`](docs/two-pcs.md#deepseek-v41-flash-on-two-pcs)); 29, 35, 36, 38 and 48 for Qwen4 ([`cluster --rusting`](docs/two-pcs.md#qwen4-as-one-model-on-two-pcs)).
+- **Only with a second PC:** 28 and, for more than two PCs, 61 for DeepSeek ([`cluster --deepseek`](docs/two-pcs.md#deepseek-v41-flash-on-two-pcs)); 29, 35, 36, 38 and 48 for Qwen4 ([`cluster --rusting`](docs/two-pcs.md#qwen4-as-one-model-on-two-pcs)).
 - **No patch is there twice.** Some work on the same problem in two ways: [which ones](#do-any-overlap).
 - **Not a patch, but set by `rusting run` since 29 December,** so that nothing idles ([what was found](https://github.com/BenediktChlopik/bun-engine/issues/83)): below 24 GB the engine's own `--prefill-cpu` (the CPU computes a part of a prompt's
   experts; off: `--no-prefill-cpu`), and one chat takes every free small card of the PC (one card: `--main N`). Not measured on a card.
@@ -170,6 +170,7 @@ It is RustingStrata's pull request 268 (by rislanov), rebuilt after what the mai
 |---|---|---|---|
 | 26 | none, always on | CUDA kernels for Q1_0, the 1-bit type that ISTA-DASLab's IQ1_S build uses for 52 of its 120 expert matrices ([how to run it](docs/rustingstrata.md#deepseek-v41-flash-with-rustingstrata)). Only DeepSeek reaches them; a Qwen model or draft file with Q1_0 is refused on the card as before | as the CPU computes, up to rounding |
 | 28 | `cluster --deepseek [USER@]OTHER_PC` | a second PC computes the first layers ([how to run it](docs/two-pcs.md#deepseek-v41-flash-on-two-pcs)). Only one of them needs the Engram table, and the other can read the model over the network | the same, bit for bit in the tests |
+| 61 | `cluster --deepseek PC --helper PC2` | more PCs compute the first layers, one after the other: all together layers 0-19 at most. More memory, no more speed | the same, bit for bit in the tests |
 
 ## GTX 1660 and RTX 2060
 
@@ -304,6 +305,8 @@ A wrong token is one that the model, asked again without any shortcut, would not
 - **28:** a synthetic DeepSeek model of five layers on two processes, the first one without the Engram table, gives the logits of one process bit for bit: prompts in pieces, single tokens and a second
   conversation, cut at two places, on the CPU and on the simulated GTX 1660. The start command was tried with stand-ins for `ssh`, `sshfs` and the engine ([`rusting_cluster_check.py`](tests/checks/rusting_cluster_check.py)).
   593 of the engine's library tests pass with all 28 patches; those that compile kernels were not repeated, the patch changes none. Two real PCs, a real network and the real model were never tried.
+- **61:** the same synthetic DeepSeek model on three processes (two workers, one after the other) gives the logits of one process bit for bit, on the CPU and on the
+  simulated GTX 1660 SUPER. Three real PCs, a real network and the real model were never tried.
 
 - **29:** the tiny Qwen4 on the simulated GTX 1660, its first layers on a worker ([`run.py test`](tests/standin_cuda/run.py) with the engine's `tests/rpc.rs`): every logit of prompts in several pieces, of chats that go on
   and of drafts that are checked and taken back has the same bits as with the same layers on a second card of one PC, with half of the layers on the worker and with two of eight. Two real PCs and the real model were never tried.

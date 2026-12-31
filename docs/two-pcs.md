@@ -260,4 +260,9 @@ bin/bun-engine cluster --deepseek me@laptop                # check: "ready   : h
 - **Security:** everything goes through SSH, both engines listen on 127.0.0.1 only. `Q4_HOST=0.0.0.0` before the command opens the API on the server to the
   network, without a key: trusted LAN only.
 - **If a PC or the network fails,** everything stops with a message; start it again.
-- Without this command, by hand: the engine's `rpc-worker` and `--rpc`. Qwen4 is divided the same way with [`cluster --rusting`](#qwen4-as-one-model-on-two-pcs).
+- **A third PC** ([our patch 61](../patches/rustingstrata/README.md)): add `--helper me@gaming`, once for each. The layers go this PC, the helpers, the
+  laptop, one after the other: more memory, no more speed. `--split 8,12,20` says how many each computes (`--layers` is for two PCs). The model is
+  cut only before layer 1, 2, 8, 14 or 20, so all PCs before the laptop share layers 0-19 at most and the laptop always computes the other half.
+  A helper has this repository in `~/bun-engine`, built, and lets this PC in without a password; without the five model files in its
+  `models/deepseek` it reads its layers over the network (with `sshfs` there). **Run with stand-ins and a tiny model only, never on three PCs.**
+- Without this command, by hand: the engine's `rpc-worker` and `--rpc` (several: `--rpc A,B`). Qwen4 is divided the same way with [`cluster --rusting`](#qwen4-as-one-model-on-two-pcs).

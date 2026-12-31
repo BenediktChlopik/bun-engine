@@ -143,6 +143,24 @@ with tempfile.TemporaryDirectory() as d:
     check("deepseek, the other PC: the model and the Engram table of its folder, and the worker", "--model %s/models with space/%s" % (home, MODEL) in serve
           and "--ple %s/models with space/" % home in serve and "--rpc 127.0.0.1:50052" in serve, did)
     check("deepseek: Ctrl-C ends both engines and unmounts", code == 0 and not left and "fusermount3 -u" in did, out + did + left)
+    # a third PC computes layers in the middle
+    both = "--rpc 127.0.0.1:50052,127.0.0.1:50053"
+    code, out, did = run(*ds, "--helper", "me@gaming", "--split", "8,12,20", "--dry-run")
+    check("deepseek --helper --dry-run: two workers for the engine, the layers as given, nothing asked", code == 0 and not did and "helper  : ssh" in out
+          and both in out and "--split 8,12,20" in out, out + did)
+    for words, word in ((("--split", "8,32"), "3 numbers"), (("--layers", "8"), "--layers is for two PCs")):
+        code, out, did = run(*ds, "--helper", "me@gaming", *words, "--dry-run")
+        check("deepseek --helper %s is refused" % words[0], code != 0 and word in out, out)
+    files = home + "/ds-gaming"
+    os.makedirs(files)
+    for i in range(5):
+        open(files + "/" + MODEL.replace("00001", "%05d" % (i + 1)), "w").close()
+    for name, folder, path in (("its own files", files, files + "/" + MODEL), ("the network", home + "/nothing", state + "-gaming/stream/" + MODEL)):
+        out, did, left, code = live(*ds, "--helper", "me@gaming", DEEPSEEK_DIR=folder)
+        workers = [x for x in did.splitlines() if x.startswith("rpc-worker")]
+        serve = next((x for x in did.splitlines() if x.startswith("serve")), "")
+        check("deepseek --helper from %s: two workers and the engine run, and Ctrl-C ends all three" % name, len(workers) == 2 and both in serve
+              and any("--model %s card=0" % path in x for x in workers) and "ready   : " in out and code == 0 and not left, out + did + left)
 
     # Qwen4
     q = ("--rusting", "me@laptop")

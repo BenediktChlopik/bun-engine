@@ -63,6 +63,7 @@ Our changes to [RustingStrata](https://github.com/RustingStudio/RustingStrata) 1
 | 58 | `STRATA_HC_BF16=1`: patch 30's fused stream read for BF16 stream matrices (GSQ-RCO files). The same bits. Checked on the simulated card only | ours; idea: Strata's `HC_UPMIX` (MIT) |
 | 59 | `STRATA_PLE_RAW=1`: a prompt's n-gram rows go to the card packed and are unpacked there. The same bits. Checked on the simulated card only | ours; idea: Strata's `PLE_COMPACT` (MIT) |
 | 60 | `STRATA_RPC_HANDOVER=1` (set by `cluster --rusting --hand-over`): with `--rpc` this machine loads all layers, the workers read long prompts with it as a pipeline and send back their state, and it writes alone. Protocol 10: every PC needs the same build. Checked on the simulated card only | ours |
+| 61 | `--rpc A,B` with DeepSeek V4.1 ([`cluster --deepseek`](../../docs/two-pcs.md#deepseek-v41-flash-on-two-pcs) with `--helper PC`): several workers compute the first layers, one after the other; patch 28 takes one. With one nothing changes. Checked with a tiny model only | ours |
 
 \* `rusting run` sets it on a card below 24 GB, \*\* there and with a window of 65,536 tokens or more (14: only with the window in RAM, as on 8 GB or less); \*\*\* with `--parallel` between 8 and 24 GB, or where you give `--mtp`; `--plain` sets none. All others are off: `rusting run --set NAME=VALUE`
 turns one on, `rusting tune` tries them and keeps what is faster. What changes the answers it only reports.

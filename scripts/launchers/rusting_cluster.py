@@ -53,7 +53,12 @@ usage: bin/bun-engine cluster --rusting [USER@]OTHER_PC [options]       Qwen4 (t
                      beside the chat (patch 47, docs/long-chats.md; never run)
        --trim-loops X  off: earlier thinking that looped is shown to the model again as it was (default: left out, as "rusting run" does)
      DeepSeek:
-       --layers N    layers for this PC: 1, 2, 8, 14 or 20 of 40 (default: what fits its RAM and card)
+       --helper [USER@]PC   one more PC that computes layers in the middle, as for Qwen4 (--docker too); give it once for each. Without
+                     the five model files (104 GB) in its models/deepseek it reads its layers over the network, through this PC, with
+                     sshfs there. The PCs compute one after the other, so this adds memory and no speed. Never run on real PCs
+       --layers N    layers for this PC, on two PCs: 1, 2, 8, 14 or 20 of 40 (default: what fits its RAM and card)
+       --split A,B,C  instead: the layers of this PC, of each helper in the order given and of the other PC, such as 8,12,20. The model
+                     can be cut before layers 1, 2, 8, 14 and 20 only; the nearest is taken. Default: by what fits each PC
 Both PCs: the same commit of this repository, "bin/bun-engine rusting build", wired Ethernet. This PC: sshfs, and an SSH key for the
 other one (check: "ssh OTHER_PC true" asks for nothing). Ctrl-C stops both. If one PC or the network fails, everything stops: start again.
 Never run on two real PCs.
@@ -147,11 +152,12 @@ def parser(deepseek):
     ap.add_argument("--port", type=int, default=standard.ENGINE)
     ap.add_argument("--ctx", type=int, default=32768 if deepseek else 262144)
     ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--helper", action="append", default=[], metavar="[USER@]PC")
+    ap.add_argument("--docker", action="append", default=[], metavar="USER@PC=CONTAINER:/REPO")
     if deepseek:
         ap.add_argument("--layers", type=int, choices=(1, 2, 8, 14, 20))
+        ap.add_argument("--split")
     else:
-        ap.add_argument("--helper", action="append", default=[], metavar="[USER@]PC")
-        ap.add_argument("--docker", action="append", default=[], metavar="USER@PC=CONTAINER:/REPO")
         ap.add_argument("--users", type=int, default=2)
         ap.add_argument("--model")
         ap.add_argument("--download", action="store_true")
@@ -225,9 +231,19 @@ def helper(a, pc):
     return argparse.Namespace(**dict(vars(a), other=pc))
 
 
-def ask(a):
-    """what the other PC says about itself: {"commit", "model", "have": the file is there, "card": its name, "mib": of its memory, "ram": GiB}"""
-    line = ("echo commit=$(git rev-parse HEAD); m=$(bin/bun-engine rusting model%s); echo \"model=$m\"; [ -f \"$m\" ] && [ ! -e \"$m.aria2\" ] && echo have=1; " % (" " + shlex.quote(a.model) if getattr(a, "model", None) else "") +
+def deepseek_found():
+    """for ask(): where DeepSeek's first file is on that PC, and have=1 if all five model files are there (a helper needs no Engram table)"""
+    files = [file for file, _, _ in DEEPSEEK_FILES[:-1]]
+    return ("d=${DEEPSEEK_DIR:-$PWD/models/deepseek}; echo \"model=$d/%s\"; h=1; for f in %s; do [ -f \"$d/$f\" ] && [ ! -e \"$d/$f.aria2\" ] || h=; done; "
+            "[ $h ] && echo have=1; " % (files[0], " ".join(files)))
+
+
+def ask(a, found=None):
+    """what the other PC says about itself: {"commit", "model", "have": the file is there, "card": its name, "mib": of its memory, "ram": GiB}.
+    FOUND: the shell words that say "model" and "have" (default: Qwen4's file, as "rusting run" finds it there)"""
+    found = found or ("m=$(bin/bun-engine rusting model%s); echo \"model=$m\"; [ -f \"$m\" ] && [ ! -e \"$m.aria2\" ] && echo have=1; "
+                      % (" " + shlex.quote(a.model) if getattr(a, "model", None) else ""))
+    line = ("echo commit=$(git rev-parse HEAD); " + found +
             "echo card=$(nvidia-smi --query-gpu=name,memory.total --format=csv,noheader,nounits | head -n 1); "
             "python3 scripts/binaries.py here rusting 2>/dev/null; command -v sshfs >/dev/null && echo sshfs=1; python3 scripts/launchers/rusting_tuned.py 2>/dev/null; "
             "echo ram=${RUSTING_RAM_KB:-$(grep MemTotal /proc/meminfo | tr -dc 0-9)}; "
@@ -350,8 +366,7 @@ def qwen(a, use):
     """the plan for Qwen4: {"mount", "here", "file", "worker", "env", "ssh"}"""
     if a.users < 1 or a.chunk < 64:
         rusting.die("--users is 1 or more, --chunk 64 or more")
-    if any(x.startswith("-") for x in a.helper) or len(set(a.helper + [a.other])) != len(a.helper) + 1:
-        rusting.die("--helper names one more PC each, such as me@192.168.1.30: not the other PC, and none twice")
+    named_once(a)
     if a.split and a.split not in NAMED and a.helper and len(a.split.split(",")) != len(a.helper) + 2:
         rusting.die("--split with %d helper(s) is %d numbers: the --first one if given, this PC, the helpers, the other PC" % (len(a.helper), len(a.helper) + 2))
     if a.hand_over and (a.endless or a.split == "lanes"):
@@ -364,9 +379,7 @@ def qwen(a, use):
             fetch_there(x)
     said = {} if a.dry_run else ask(a)
     theirs = [{} if a.dry_run else ask(x) for x in others]  # the helpers
-    for pc, t in [("the other PC", said)] + [(x.other, t) for x, t in zip(others, theirs)]:
-        if t.get("commit") and t["commit"] != commit():
-            print("warning : %s has another commit of this repository (%s, here %s): \"git pull\" and \"rusting build\" on both" % (pc, t["commit"][:7], commit()[:7]), flush=True)
+    other_commit(["the other PC", *a.helper], [said] + theirs)
     for x, t in zip([a] + others, [said] + theirs):
         if t.get("build"):  # the engine is compiled on one of them
             binaries.two("%s:%s" % (x.other, x.repo), binaries.answer("build=" + t["build"]))
@@ -400,10 +413,9 @@ def qwen(a, use):
     for i, (x, t) in enumerate(zip(others, theirs)):  # each worker has the switches for its own card; yours of this PC count there too
         set_there = rusting.rpc_settings(a.ctx * a.users, size, ram, a.chunk, [t.get("card", "")], t.get("mib", 0))[1]
         set_there.update(rusting_tuned.switches(tuned[1 + i]))
-        line = "exec " + " ".join(map(shlex.quote, ["env", *("%s=%s" % (k, os.environ.get(k, v)) for k, v in set_there.items()),
-                                                  "python3", "scripts/launchers/rusting_cluster.py", "--worker", rusting_stream.MARK + name if x.other in lacking else t.get("model") or "<its model file>",
-                                                  *on(a, x.other, window)]))
-        helpers.append((x.other, tunnel(x.other, PORT + 1 + i, there(x, line), box_address(x.other, a.dry_run) if x.other in DOCKER else "127.0.0.1")))
+        helpers.append(helper_tunnel(a, x, i, ["env", *("%s=%s" % (k, os.environ.get(k, v)) for k, v in set_there.items()),
+                                               "python3", "scripts/launchers/rusting_cluster.py", "--worker", rusting_stream.MARK + name if x.other in lacking else t.get("model") or "<its model file>",
+                                               *on(a, x.other, window)]))
     worker = [rusting.BIN, "rpc-worker", "--backend", "cuda", "--device", "0", "--addr", "127.0.0.1:%d" % PORT, "--model", here + "/" + name]
     worker += on(a, "here", window)
     run = ["bin/bun-engine", "rusting", "run", "--rpc", ",".join("127.0.0.1:%d" % (PORT + i) for i in order[:-1]), "--port", str(a.port), "--ctx", str(a.ctx), "--chunk", str(a.chunk)]
@@ -436,20 +448,58 @@ def placed(pcs, cards, split):
         json.dump({"pid": os.getpid(), "parts": [{"pc": p, "card": c, "share": s} for p, c, s in zip(pcs, cards, parts)]}, f)
 
 
+def named_once(a):
+    if any(x.startswith("-") for x in a.helper) or len(set(a.helper + [a.other])) != len(a.helper) + 1:
+        rusting.die("--helper names one more PC each, such as me@192.168.1.30: not the other PC, and none twice")
+
+
+def other_commit(pcs, answers):
+    """PCS: how each is called in the message; ANSWERS: what ask() got from them"""
+    for pc, t in zip(pcs, answers):
+        if t.get("commit") and t["commit"] != commit():
+            print("warning : %s has another commit of this repository (%s, here %s): \"git pull\" and \"rusting build\" on both" % (pc, t["commit"][:7], commit()[:7]), flush=True)
+
+
+def helper_tunnel(a, x, i, words):
+    """(PC, the connection that runs the worker of the I-th helper X there; WORDS: its model file and the window's options)"""
+    line = "exec " + " ".join(map(shlex.quote, words))
+    return x.other, tunnel(x.other, PORT + 1 + i, there(x, line), box_address(x.other, a.dry_run) if x.other in DOCKER else "127.0.0.1")
+
+
 def deepseek(a, use):
+    """the plan for DeepSeek V4.1 Flash, as qwen() gives it: the layers go this PC, the helpers, the other PC"""
+    named_once(a)
+    if a.layers and (a.helper or a.split):
+        rusting.die("--layers is for two PCs: --split says the layers of each, and is not given with it")
+    numbers = a.split.split(",") if a.split else []
+    if a.split and (len(numbers) != len(a.helper) + 2 or not all(x.strip().isdigit() and int(x) > 0 for x in numbers)):
+        rusting.die("--split is %d numbers here, in the order of the layers: this PC, each helper, the other PC" % (len(a.helper) + 2))
     if not a.dry_run:
         binaries.remember("%s:%s" % (a.other, a.repo))
         binaries.refresh("rusting")
+    others = [helper(a, pc) for pc in a.helper]
+    theirs = [{} if a.dry_run else ask(x, deepseek_found()) for x in others]
+    other_commit(a.helper, theirs)
+    for x, t in zip(others, theirs):
+        if t.get("build"):
+            binaries.two("%s:%s" % (x.other, x.repo), binaries.answer("build=" + t["build"]))
     folder = a.dir or a.repo.rstrip("/") + "/models/deepseek"
     here = os.path.abspath(a.copy) if a.copy else rusting.STATE + "/other-pc"
     first = DEEPSEEK_FILES[0][0]
+    lacking = rusting_stream.without_files(others, theirs, first, DOCKER, "deepseek")
+    helpers = [helper_tunnel(a, x, i, ["python3", "scripts/launchers/rusting_cluster.py", "--worker",
+                                       rusting_stream.MARK + first if x.other in lacking else t.get("model") or "<its model file>"])
+               for i, (x, t) in enumerate(zip(others, theirs))]
     worker = [rusting.BIN, "rpc-worker", "--backend", "cuda", "--device", "0", "--addr", "127.0.0.1:%d" % PORT, "--model", here + "/" + first]
-    run = ["bin/bun-engine", "rusting", "run", "--deepseek", "--rpc", "127.0.0.1:%d" % PORT, "--port", str(a.port), "--ctx", str(a.ctx)]
-    run += ["--split", "%d,%d" % (a.layers, 40 - a.layers)] if a.layers else []
+    rpc = ",".join("127.0.0.1:%d" % (PORT + i) for i in range(1 + len(others)))
+    run = ["bin/bun-engine", "rusting", "run", "--deepseek", "--rpc", rpc, "--port", str(a.port), "--ctx", str(a.ctx)]
+    run += ["--split", "%d,%d" % (a.layers, 40 - a.layers)] if a.layers else ["--split", a.split] if a.split else []
     run += a.more
     # the folder may be given from the home folder on; bin/bun-engine wants all of it
     script = "DEEPSEEK_DIR=$(cd %s && pwd) && export DEEPSEEK_DIR && " % shlex.quote(folder) + there(a, started(run))
-    return {"mount": mounting(a, folder, here), "here": here, "file": first, "worker": worker, "env": {}, "ssh": ssh(a, script, True),
+    return {"mount": mounting(a, folder, here), "here": here, "file": first, "worker": worker, "env": {}, "helpers": helpers,
+            "streams": [rusting_stream.commands(a.other, x.other, folder, functools.partial(there, x)) for x in others if x.other in lacking],
+            "ssh": ssh(a, script, True, 1 + len(others)),
             "missing": "no %%s in %s: \"bin/bun-engine download deepseek\" on the other PC, or --dir" % (a.copy or folder)}
 
 
@@ -648,9 +698,9 @@ def one_round(a, ds, use, away, told):
     """the cluster with the helpers that are not away, until it ends. True: a helper left or came back, start it again. TOLD: gets the signals that
     arrive while it stops"""
     b = argparse.Namespace(**vars(a))
+    b.helper = [x for x in a.helper if x not in away]
+    b.split = a.split if not away or a.split in NAMED else None  # its numbers are for all of them
     if not ds:
-        b.helper = [x for x in a.helper if x not in away]
-        b.split = a.split if not away or a.split in NAMED else None  # its numbers are for all of them
         b.first = a.first if a.first in b.helper else None
     p = (deepseek if ds else qwen)(b, use)
     a.download = False  # once is enough

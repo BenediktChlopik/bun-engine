@@ -310,5 +310,5 @@ bin/bun-engine rusting run --deepseek         # every card of the PC; --main N: 
 - **On a GTX 1660 or RTX 2060 (6 GB) with 16 GB of RAM it was not tried.** The figures above are from 12 GB and 32 GB: expect less.
 - **Use it from another PC:** `Q4_HOST=0.0.0.0 bin/bun-engine rusting run --deepseek` on this one, then `http://<its address>:8080/v1` on the other. No key, no encryption: trusted LAN only.
 - **Decoding is greedy,** one chat at a time, without drafts, and only `/v1/chat/completions` (no `/v1/messages`). Tool calls are built in; its authors did not run them with the real model.
-- **On two PCs** together: [next section](two-pcs.md#deepseek-v41-flash-on-two-pcs).
+- **On two or three PCs** together: [next section](two-pcs.md#deepseek-v41-flash-on-two-pcs).
 - None of the patches for Qwen4 does anything here, and the speedups of the [Strata patches](../patches/strata/README.md) add nothing: the engine reads prompts in int8 already, the rest is about Qwen4.

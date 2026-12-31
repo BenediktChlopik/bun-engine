@@ -1,0 +1,560 @@
+bun-engine: DeepSeek V4.1 over more than two machines. Patch 28 takes one --rpc worker. With this patch --rpc HOST:PORT,HOST:PORT names several:
+they compute the first layers one after the other, in the order given, and this machine the rest. What one worker gives goes through the main machine to
+the next (DS_ON), with that worker's n-gram rows, so no worker needs the Engram table. --split then takes one number per machine, workers first. The
+model is cut only where patch 28 cuts it, so a model with the 5 places of V4.1 Flash takes 5 workers at most. Each token goes through every machine in
+turn: more machines hold more of the model and do not make it faster. With several workers all machines need this build; one worker works as before.
+Off unless --rpc lists more than one. Refused with it, as with one: images, control vectors.
+Ours, for RustingStrata 1.9.1 by Vasyl Trefilov (RustingStrata License 1.0: LICENSE-RustingStrata, next to this patch; the patch is under the
+same licence). A synthetic model on three processes gives the logits of one process bit for bit, on the CPU and on the CPU stand-in for a GTX 1660
+(tests/standin_cuda). Never run on a card, with the real model or between real PCs.
+
+diff --git a/docs/RPC.md b/docs/RPC.md
+index 02d66b1..d401c45 100644
+--- a/docs/RPC.md
++++ b/docs/RPC.md
+@@ -91,11 +91,14 @@ MoE models and MTP drafts should work but have not been tested over the network
+ 
+ ### DeepSeek V4.1
+ 
+-It runs over the network too, with one worker and on code of its own (`deepseek/rpc.rs`). What differs:
++It runs over the network too, with one or more workers and on code of its own (`deepseek/rpc.rs`). What differs:
+ 
+-- The worker needs no Engram table (`--ple`); the main machine reads it and sends the rows.
++- A worker needs no Engram table (`--ple`); the main machine reads it and sends the rows.
++- With several workers (`--rpc A,B`) they compute one after the other, the first one the first layers. What one gives
++  goes through the main machine to the next.
+ - The model can be cut only before a layer whose compressed keys are its own: before layer 1, 2, 8, 14 or 20 of the 40
+-  of V4.1 Flash. `--split 8,32` asks for layers 0-7 on the worker; the nearest possible cut is taken.
++  of V4.1 Flash. `--split 8,32` asks for layers 0-7 on the worker; the nearest possible cut is taken. With two workers it takes three
++  numbers, in the order of the layers: `--split 8,12,20`.
+ - Without `--split`, the bytes of the layers follow the RAM of the two machines. A worker whose model file is on a
+   network file system takes only what its RAM and card hold, because every expert it misses crosses the network.
+ - When the worker is lost, the main machine stops.
+diff --git a/src/deepseek/forward.rs b/src/deepseek/forward.rs
+index 12a0346..adb7159 100644
+--- a/src/deepseek/forward.rs
++++ b/src/deepseek/forward.rs
+@@ -109,13 +109,15 @@ pub struct DsModel<'a> {
+     cpu_share: std::cell::Cell<f32>,
+     host: host::Workspace,
+     prefill_chain_enabled: bool,
+-    /// The layers computed here: all, or with a worker (`deepseek::rpc`) the first ones there and the rest on the
++    /// The layers computed here: all, or with workers (`deepseek::rpc`) the first ones there and the rest on the
+     /// main machine.
+     layers_here: std::ops::Range<usize>,
+-    /// On the main machine: the worker with the layers before `layers_here`.
+-    worker: Option<super::rpc::Worker>,
++    /// On the main machine: the workers with the layers before `layers_here`, in the order of their layers.
++    workers: Vec<super::rpc::Worker>,
+     /// On a worker: the Engram rows the main machine sent for the coming forward (`engram_for_worker`).
+     sent_rows: Vec<f32>,
++    /// On a worker that is not the first: what the machine before it gave for the coming forward.
++    sent_state: Vec<f32>,
+     #[cfg(feature = "cvec")]
+     cvec: Option<crate::cvec::CvecHost>,
+     #[cfg(feature = "cvec")]
+@@ -129,15 +131,16 @@ fn act(gate: f32, up: f32, limit: f32) -> f32 {
+ }
+ 
+ impl<'a> DsModel<'a> {
+-    /// The whole model, or with `--rpc` (`rpc::use_worker`) the layers its worker does not take.
++    /// The whole model, or with `--rpc` (`rpc::use_workers`) the layers its workers do not take.
+     pub fn new(g: &'a Gguf) -> Result<Self> {
+         let cfg = DsConfig::from_gguf(g)?;
+-        let Some((addr, split)) = super::rpc::worker() else { return Self::part(g, 0..cfg.n_layer) };
+-        let w = super::rpc::Worker::connect(&addr, split.as_deref(), g, &cfg)?;
+-        let mut m = Self::part(g, w.layers..cfg.n_layer)?;
++        let Some((addrs, split)) = super::rpc::workers() else { return Self::part(g, 0..cfg.n_layer) };
++        let workers = super::rpc::Worker::connect_all(&addrs, split.as_deref(), g, &cfg)?;
++        let here = workers.last().map_or(0, |w| w.layers.end);
++        let mut m = Self::part(g, here..cfg.n_layer)?;
+         #[cfg(feature = "cvec")]
+         anyhow::ensure!(m.cvec.is_none(), "control vectors do not work with --rpc on DeepSeek");
+-        m.worker = Some(w);
++        m.workers = workers;
+         Ok(m)
+     }
+ 
+@@ -203,7 +206,7 @@ impl<'a> DsModel<'a> {
+             cpu_share: std::cell::Cell::new(0.5), gkv, card, host: Default::default(),
+             prefill_chain_enabled: on && host::enabled("STRATA_DS_PREFILL_CHAIN")
+                 && super::mat::dev::get().is_some_and(|g| g.lock().unwrap().chain_enabled()),
+-            layers_here: here.clone(), worker: None, sent_rows: vec![],
++            layers_here: here.clone(), workers: vec![], sent_rows: vec![], sent_state: vec![],
+             #[cfg(feature = "cvec")]
+             cvec: crate::cvec::load_for_own(n, cfg.n_embd, "deepseek41")?,
+             #[cfg(feature = "cvec")]
+@@ -280,32 +283,38 @@ impl<'a> DsModel<'a> {
+         self.cache.iter_mut().for_each(|c| *c = Cache::default());
+         self.gkv_build();
+         self.toks.clear();
+-        if let Some(w) = &mut self.worker { w.reset(); }
++        for w in &mut self.workers { w.reset(); }
+     }
+ 
+-    /// The Engram rows of the worker's layers for `toks` at `p0` (already in `self.toks`): layer after layer, the rows
++    /// The Engram blocks before layer `il`.
++    fn engram_before(&self, il: usize) -> usize { self.cfg.engram.as_ref().map_or(0, |en| en.layers.iter().filter(|&&l| l < il).count()) }
++
++    /// The Engram rows of a worker's `layers` for `toks` at `p0` (already in `self.toks`): layer after layer, the rows
+     /// of every token that is no image.
+-    fn engram_for_worker(&self, toks: &[u32], p0: usize) -> Vec<f32> {
++    fn engram_for_worker(&self, toks: &[u32], p0: usize, layers: std::ops::Range<usize>) -> Vec<f32> {
+         use rayon::prelude::*;
+         let (Some(en), Some(tab)) = (&self.cfg.engram, self.engram_tab) else { return vec![] };
+         let w = (en.ngram - 1) * en.heads_per_ngram * en.head_dim;
+         let text: Vec<usize> = (0..toks.len()).filter(|&i| toks[i] != IMAGE).collect();
+-        let slots = en.layers.iter().filter(|&&il| il < self.layers_here.start).count();
+-        let (mut out, tokens) = (vec![0f32; slots * text.len() * w], &self.toks);
+-        out.par_chunks_mut(w).enumerate().for_each(|(k, r)| Self::engram_rows(en, tab, tokens, k / text.len(), p0 + text[k % text.len()], r));
++        let (first, slots) = (self.engram_before(layers.start), self.engram_before(layers.end));
++        let (mut out, tokens) = (vec![0f32; (slots - first) * text.len() * w], &self.toks);
++        out.par_chunks_mut(w).enumerate().for_each(|(k, r)| Self::engram_rows(en, tab, tokens, first + k / text.len(), p0 + text[k % text.len()], r));
+         out
+     }
+ 
+-    /// On a worker: `toks` at `pos` through the layers here. Returns every token's streams, then every token's
+-    /// collapse weights, which the main machine's layers go on from.
+-    pub(super) fn run_for_main(&mut self, pos: usize, chunk: usize, toks: &[u32], engram: Vec<f32>) -> Result<Vec<f32>> {
++    /// On a worker: `toks` at `pos` through the layers here, from the embeddings or from the `state` of the machine
++    /// before. Returns every token's streams, then every token's collapse weights, which the next layers go on from.
++    pub(super) fn run_for_main(&mut self, pos: usize, chunk: usize, toks: &[u32], engram: Vec<f32>, state: Vec<f32>) -> Result<Vec<f32>> {
+         anyhow::ensure!(pos == self.toks.len(), "position {pos}, but this worker is at {}: start the main machine again", self.toks.len());
+         anyhow::ensure!(chunk > 0 && !toks.is_empty(), "empty message");
+         anyhow::ensure!(toks.iter().all(|&t| (t as usize) < self.cfg.n_vocab), "images do not work with --rpc");
+         let rows: usize = self.layers_here.clone().filter(|&il| self.cfg.engram_index(il).is_some())
+             .map(|il| self.layers[il].engram.as_ref().unwrap().0.cols * toks.len()).sum();
+         anyhow::ensure!(engram.len() == rows, "{} Engram values, expected {rows}", engram.len());
++        let values = if self.layers_here.start > 0 { toks.len() * (4 * self.cfg.n_embd + 4) } else { 0 };
++        anyhow::ensure!(state.len() == values, "{} values of the layers before, expected {values}", state.len());
+         self.sent_rows = engram;
++        self.sent_state = state;
+         if toks.len() == 1 { self.host.finish(); }
+         Ok(self.forward(toks, chunk, false, &mut std::iter::empty(), &mut []))
+     }
+@@ -868,7 +877,7 @@ impl<'a> DsModel<'a> {
+     /// Feed one projection row per IMAGE position, in prompt order, including delimiters and newlines.
+     pub fn prefill_images(&mut self, toks: &[u32], images: &[Vec<f32>]) -> Result<Vec<f32>> {
+         anyhow::ensure!(toks.iter().filter(|&&id| id == IMAGE).count() == images.len(), "image token count mismatch");
+-        anyhow::ensure!(images.is_empty() || self.worker.is_none(), "images do not work with --rpc");
++        anyhow::ensure!(images.is_empty() || self.workers.is_empty(), "images do not work with --rpc");
+         anyhow::ensure!(images.is_empty() || self.supports_images(), "missing DeepSeek vision routing bias");
+         anyhow::ensure!(images.iter().all(|row| row.len() == self.cfg.n_embd), "wrong DeepSeek image embedding width");
+         Ok(self.prefill_rows(toks, images))
+@@ -936,14 +945,19 @@ impl<'a> DsModel<'a> {
+         let mut xs = Vec::with_capacity(nt);
+         // Each token's collapse weights of the previous sublayer.
+         let mut pre = vec![[1.0f32, 0.0, 0.0, 0.0]; nt];
+-        if self.worker.is_some() {
+-            let rows = self.engram_for_worker(toks, p0);
+-            // The sequence is lost with the worker, and the requests after this one would build on it: stop here.
+-            let out = self.worker.as_mut().unwrap().run(p0, chunk, toks, &rows, nt * (4 * n + 4)).unwrap_or_else(|e| {
+-                crate::say!("error: {e:#}. Start the worker and this machine again.");
++        // What the layers before those here gave, from a worker or, on a worker, from the machine before it.
++        let mut state = std::mem::take(&mut self.sent_state);
++        for i in 0..self.workers.len() {
++            let layers = self.workers[i].layers.clone();
++            let rows = self.engram_for_worker(toks, p0, layers);
++            // The sequence is lost with a worker, and the requests after this one would build on it: stop here.
++            state = self.workers[i].run(p0, chunk, toks, &rows, &state, nt * (4 * n + 4)).unwrap_or_else(|e| {
++                crate::say!("error: {e:#}. Start the workers and this machine again.");
+                 std::process::exit(1)
+             });
+-            let (x, p) = out.split_at(nt * 4 * n);
++        }
++        if !state.is_empty() {
++            let (x, p) = state.split_at(nt * 4 * n);
+             xs.extend(x.chunks_exact(4 * n).map(<[f32]>::to_vec));
+             for (a, b) in pre.iter_mut().zip(p.chunks_exact(4)) { a.copy_from_slice(b); }
+         } else { for (i, block) in toks.chunks(chunk).enumerate() {
+@@ -978,11 +992,12 @@ impl<'a> DsModel<'a> {
+                 use rayon::prelude::*;
+                 let kvw = self.layers[il].engram.as_ref().unwrap().0;
+                 let (en, tokens, table, sent) = (self.cfg.engram.as_ref().unwrap(), &self.toks, self.engram_tab, &self.sent_rows);
++                let first = self.engram_before(self.layers_here.start);  // the rows sent start with the first block here
+                 let mut rs = vec![0.0; text.len() * kvw.cols];
+                 // A worker has no table: the main machine sent the rows (no images there, so a row a token).
+                 let fill = |(i, r): (usize, &mut [f32])| match table {
+                     Some(tab) => Self::engram_rows(en, tab, tokens, e, p0 + (text[i] - start), r),
+-                    None => r.copy_from_slice(&sent[(e * all + text[i]) * kvw.cols..][..kvw.cols]),
++                    None => r.copy_from_slice(&sent[((e - first) * all + text[i]) * kvw.cols..][..kvw.cols]),
+                 };
+                 if text.len() == 1 { fill((0, &mut rs[..])); }
+                 else { rs.par_chunks_mut(kvw.cols).enumerate().for_each(fill); }
+diff --git a/src/deepseek/rpc.rs b/src/deepseek/rpc.rs
+index db3c20d..c3df2b0 100644
+--- a/src/deepseek/rpc.rs
++++ b/src/deepseek/rpc.rs
+@@ -1,6 +1,7 @@
+-//! DeepSeek over the network (`--rpc` with one `rpc-worker`): the worker runs the first layers, the main machine the
+-//! rest. The main machine keeps the n-gram (Engram) table and sends the worker the rows its layers need, so the
+-//! worker needs no copy of it. One forward is one round trip: token ids and rows go out, the four hyper-connection
++//! DeepSeek over the network (`--rpc` with one or more `rpc-worker`): the workers run the first layers, one after the
++//! other in the order of `--rpc`, the main machine the rest. The main machine keeps the n-gram (Engram) table and sends
++//! each worker the rows its layers need, so no worker needs a copy of it. One forward is one round trip per worker:
++//! token ids and rows go out (from the second worker on also what the one before it gave), the four hyper-connection
+ //! streams and their weights of every token come back. The arithmetic is that of one machine.
+ //!
+ //! The frames and the HELLO (version and `STRATA_RPC_KEY`) are those of `gpu_model::rpc`.
+@@ -12,6 +13,7 @@ use crate::gpu_model::rpc::{hello_ok, key, read_frame, read_frame_max, write_fra
+ use anyhow::{bail, ensure, Context};
+ use std::io;
+ use std::net::{TcpListener, TcpStream};
++use std::ops::Range;
+ use std::sync::Mutex;
+ use std::time::Duration;
+ 
+@@ -23,23 +25,28 @@ const DS_LOAD: u8 = 16;
+ const DS_LOADED: u8 = 17;
+ const DS_RUN: u8 = 18;
+ const DS_ROWS: u8 = 19;
++/// `DS_RUN` for a worker that is not the first: with what the machine before it gave.
++const DS_ON: u8 = 20;
+ 
+-/// The worker the next `DsModel::new` uses, and `--split` (worker first).
+-static WORKER: Mutex<Option<(String, Option<Vec<f64>>)>> = Mutex::new(None);
++/// The workers' addresses in the order of their layers, and `--split` (the workers first, this machine last).
++type Workers = (Vec<String>, Option<Vec<f64>>);
+ 
+-/// Set from `--rpc`: models loaded from now on give their first layers to the worker at `addr`; None: no worker.
+-pub fn use_worker(worker: Option<(String, Option<Vec<f64>>)>) {
+-    *WORKER.lock().unwrap_or_else(|e| e.into_inner()) = worker;
++/// The workers the next `DsModel::new` uses.
++static WORKERS: Mutex<Option<Workers>> = Mutex::new(None);
++
++/// Set from `--rpc`: models loaded from now on give their first layers to these workers; None: no worker.
++pub fn use_workers(workers: Option<Workers>) {
++    *WORKERS.lock().unwrap_or_else(|e| e.into_inner()) = workers;
+ }
+ 
+-pub(super) fn worker() -> Option<(String, Option<Vec<f64>>)> { WORKER.lock().unwrap_or_else(|e| e.into_inner()).clone() }
++pub(super) fn workers() -> Option<Workers> { WORKERS.lock().unwrap_or_else(|e| e.into_inner()).clone() }
+ 
+ /// The layer before which the model can be cut: a layer that reads another's compressed rows must be on the same side.
+ fn cuts(cfg: &DsConfig) -> Vec<usize> {
+     (1..cfg.n_layer).filter(|&k| (k..cfg.n_layer).all(|il| cfg.kv_src[il] < 0 || cfg.kv_src[il] as usize >= k)).collect()
+ }
+ 
+-/// What the worker takes: so many layers, or so many bytes of them.
++/// What a worker takes: so many layers, or so many bytes of them.
+ enum Share { Layers(f64), Bytes(f64) }
+ 
+ /// The bytes of each layer in the file.
+@@ -52,57 +59,98 @@ fn layer_bytes(g: &Gguf, cfg: &DsConfig) -> Vec<u64> {
+     v
+ }
+ 
+-/// The cut whose first layers come nearest to `share`.
+-fn cut_at(cfg: &DsConfig, bytes: &[u64], share: Share) -> anyhow::Result<usize> {
+-    let off = |k: usize| match share {
+-        Share::Layers(n) => (k as f64 - n).abs(),
+-        Share::Bytes(b) => (bytes[..k].iter().sum::<u64>() as f64 - b).abs(),
+-    };
+-    cuts(cfg).into_iter().min_by(|&a, &b| off(a).total_cmp(&off(b))).context("this model's layers cannot be split between two machines")
++/// Where the model is cut for workers that take `take` each, in the order of their layers (the main machine takes the
++/// rest): for each worker the allowed cut nearest to the sum so far, after the one before, leaving one for every
++/// worker that follows.
++fn cuts_for(cfg: &DsConfig, bytes: &[u64], take: &[Share]) -> anyhow::Result<Vec<usize>> {
++    let all = cuts(cfg);
++    ensure!(all.len() >= take.len(), "this model can be cut only before layers {all:?}: not enough for {} workers", take.len());
++    let (mut layers, mut size) = (0.0, 0.0);
++    let mut out: Vec<usize> = vec![];
++    for (i, share) in take.iter().enumerate() {
++        let after = out.last().copied().unwrap_or(0);
++        let free: Vec<usize> = all.iter().copied().filter(|&k| k > after).collect();
++        let free = &free[..free.len() - (take.len() - 1 - i)];
++        let off: Box<dyn Fn(usize) -> f64> = match share {
++            Share::Layers(n) => { layers += n; Box::new(move |k| (k as f64 - layers).abs()) }
++            Share::Bytes(b) => { size += b; Box::new(move |k| (bytes[..k].iter().sum::<u64>() as f64 - size).abs()) }
++        };
++        out.push(free.iter().copied().min_by(|&a, &b| off(a).total_cmp(&off(b))).context("this model's layers cannot be split")?);
++    }
++    Ok(out)
+ }
+ 
+ fn ram_here() -> u64 { crate::weights::ram_budget().unwrap_or(0) }
+ 
+-/// The main machine's connection to its worker.
++/// A worker that has answered the greeting and not loaded yet, with what it says about itself.
++struct Greeted { r: Remote, ram: u64, vram: u64, remote_files: bool }
++
++fn greet(addr: &str, g: &Gguf) -> anyhow::Result<Greeted> {
++    let mut r = Remote::connect(addr)?;
++    r.send(HELLO, &Body::new().bytes(MAGIC).u32(VERSION).bytes(&key()).0)?;
++    let b = r.startup_reply(HELLO_OK)?;
++    let mut h = Rd(&b);
++    let version = h.u32()?;
++    ensure!(version == VERSION, "worker {addr} speaks another protocol version ({version}, this machine {VERSION}): update RustingStrata on both");
++    let same = (h.u64()?, h.u64()?) == g.header_hash_without_table();
++    let (_layers, vram, arch) = (h.u32()?, h.u64()?, h.str()?);
++    ensure!(same && arch == ARCH, "worker {addr} has a different model file (size or header differs). All machines need the same GGUF.");
++    let (ram, remote_files) = (h.u64()?, h.u32()? != 0);
++    Ok(Greeted { r, ram, vram, remote_files })
++}
++
++/// The main machine's connection to one of its workers.
+ pub(super) struct Worker {
+     r: Remote,
+-    pub(super) layers: usize,
++    /// The layers it computes.
++    pub(super) layers: Range<usize>,
+ }
+ 
+ impl Worker {
+-    /// Connect, agree on the model and load the first layers on the worker.
+-    pub(super) fn connect(addr: &str, split: Option<&[f64]>, g: &Gguf, cfg: &DsConfig) -> anyhow::Result<Worker> {
+-        let mut r = Remote::connect(addr)?;
+-        r.send(HELLO, &Body::new().bytes(MAGIC).u32(VERSION).bytes(&key()).0)?;
+-        let b = r.startup_reply(HELLO_OK)?;
+-        let mut h = Rd(&b);
+-        let version = h.u32()?;
+-        ensure!(version == VERSION, "worker {addr} speaks another protocol version ({version}, this machine {VERSION}): update RustingStrata on both");
+-        let same = (h.u64()?, h.u64()?) == g.header_hash_without_table();
+-        let (_layers, vram, arch) = (h.u32()?, h.u64()?, h.str()?);
+-        ensure!(same && arch == ARCH, "worker {addr} has a different model file (size or header differs). Both machines need the same GGUF.");
+-        let (ram, remote_files) = (h.u64()?, h.u32()? != 0);
++    /// Connect to all, agree on the model and load on each its layers: from the first layer on, in the order given.
++    pub(super) fn connect_all(addrs: &[String], split: Option<&[f64]>, g: &Gguf, cfg: &DsConfig) -> anyhow::Result<Vec<Worker>> {
++        let all = addrs.iter().map(|a| greet(a, g)).collect::<anyhow::Result<Vec<_>>>()?;
+         let bytes = layer_bytes(g, cfg);
+-        let half = bytes.iter().sum::<u64>() as f64 / 2.0;
+-        let layers = cut_at(cfg, &bytes, match split {
+-            Some([w, m]) => Share::Layers(cfg.n_layer as f64 * w / (w + m)),
+-            Some(_) => bail!("--split takes two numbers with DeepSeek: the worker's share and this machine's"),
+-            // A worker that reads its files over the network gets what its memory holds, else every miss crosses the link.
+-            None if remote_files => Share::Bytes((ram + vram) as f64),
+-            None if ram > 0 && ram_here() > 0 => Share::Bytes(2.0 * half * ram as f64 / (ram + ram_here()) as f64),
+-            None => Share::Bytes(half),
+-        })?;
+-        r.send(DS_LOAD, &Body::new().u32(layers as u32).0)?;
+-        r.startup_reply(DS_LOADED)?;
+-        r.patient(3600)?;
+-        crate::say!("worker {addr}: layers 0-{}, this machine: {layers}-{}", layers - 1, cfg.n_layer - 1);
+-        Ok(Worker { r, layers })
++        let total = bytes.iter().sum::<u64>() as f64;
++        let take: Vec<Share> = match split {
++            Some(s) => {
++                ensure!(s.len() == addrs.len() + 1,
++                    "--split takes {} numbers with DeepSeek here: each worker's share in the order of --rpc, then this machine's", addrs.len() + 1);
++                let sum: f64 = s.iter().sum();
++                s[..addrs.len()].iter().map(|w| Share::Layers(cfg.n_layer as f64 * w / sum)).collect()
++            }
++            None => {
++                let ram: u64 = all.iter().map(|w| w.ram).sum::<u64>() + ram_here();
++                let known = ram_here() > 0 && all.iter().all(|w| w.ram > 0);
++                all.iter().map(|w| {
++                    // A worker that reads its files over the network gets what its memory holds, else every miss crosses the link.
++                    if w.remote_files { Share::Bytes((w.ram + w.vram) as f64) }
++                    else if known { Share::Bytes(total * w.ram as f64 / ram as f64) }
++                    else { Share::Bytes(total / (addrs.len() + 1) as f64) }
++                }).collect()
++            }
++        };
++        let ends = cuts_for(cfg, &bytes, &take)?;
++        let mut out = vec![];
++        let mut start = 0;
++        for (mut w, (addr, &end)) in all.into_iter().zip(addrs.iter().zip(&ends)) {
++            w.r.send(DS_LOAD, &Body::new().u32(end as u32).u32(start as u32).0)?;
++            w.r.startup_reply(DS_LOADED)?;
++            w.r.patient(3600)?;
++            crate::say!("worker {addr}: layers {start}-{}", end - 1);
++            out.push(Worker { r: w.r, layers: start..end });
++            start = end;
++        }
++        crate::say!("this machine: layers {start}-{}", cfg.n_layer - 1);
++        Ok(out)
+     }
+ 
+-    /// Run `toks` at `pos` through the worker's layers; `engram` as `DsModel::engram_for_worker` gives it. Returns
+-    /// `len` values: every token's streams, then every token's collapse weights.
+-    pub(super) fn run(&mut self, pos: usize, chunk: usize, toks: &[u32], engram: &[f32], len: usize) -> anyhow::Result<Vec<f32>> {
+-        self.r.send(DS_RUN, &Body::new().u64(pos as u64).u64(chunk as u64).u32s(toks).f32s(engram).0)?;
++    /// Run `toks` at `pos` through the worker's layers; `engram` as `DsModel::engram_for_worker` gives it, `state` what
++    /// the worker before it gave (empty for the first). Returns `len` values: every token's streams, then every token's
++    /// collapse weights.
++    pub(super) fn run(&mut self, pos: usize, chunk: usize, toks: &[u32], engram: &[f32], state: &[f32], len: usize) -> anyhow::Result<Vec<f32>> {
++        let body = Body::new().u64(pos as u64).u64(chunk as u64).u32s(toks).f32s(engram);
++        if state.is_empty() { self.r.send(DS_RUN, &body.0)?; } else { self.r.send(DS_ON, &body.f32s(state).0)?; }
+         let out = Rd(&self.r.recv(DS_ROWS)?).f32s()?;
+         ensure!(out.len() == len, "worker {}: {} values, expected {len}", self.r.addr, out.len());
+         Ok(out)
+@@ -116,7 +164,7 @@ impl Worker {
+ #[derive(Clone, Copy)]
+ pub struct Place { pub vram: u64, pub remote_files: bool }
+ 
+-/// `rpc-worker` for DeepSeek: serve the first layers of the model to one client at a time, forever.
++/// `rpc-worker` for DeepSeek: serve some of the model's first layers to one client at a time, forever.
+ pub fn serve_worker(g: &Gguf, place: Place, listener: TcpListener) -> anyhow::Result<()> {
+     let cfg = DsConfig::from_gguf(g)?;
+     // Kept between clients: loading takes long, and the card's expert cache stays warm.
+@@ -173,23 +221,25 @@ fn handle<'a>(g: &'a Gguf, cfg: &DsConfig, model: &mut Option<DsModel<'a>>, op:
+     let mut r = Rd(b);
+     match op {
+         DS_LOAD => {
+-            let k = r.u32()? as usize;
+-            ensure!(cuts(cfg).contains(&k), "cannot cut this model before layer {k}");
+-            if model.as_ref().is_some_and(|m| m.layers().end != k) {
++            let end = r.u32()? as usize;
++            let start = r.u32().unwrap_or(0) as usize;  // a main machine without this field has one worker
++            ensure!(cuts(cfg).contains(&end) && (start == 0 || start < end && cuts(cfg).contains(&start)), "cannot cut this model into layers {start}-{end}");
++            if model.as_ref().is_some_and(|m| m.layers() != (start..end)) {
+                 *model = None;
+                 super::mat::dev_free();
+             }
+             match model.as_mut() {
+                 Some(m) => m.reset(),
+-                None => *model = Some(DsModel::part(g, 0..k)?),
++                None => *model = Some(DsModel::part(g, start..end)?),
+             }
+-            crate::say!("layers 0-{} loaded", k - 1);
++            crate::say!("layers {start}-{} loaded", end - 1);
+             Ok((DS_LOADED, vec![]))
+         }
+-        DS_RUN => {
++        DS_RUN | DS_ON => {
+             let m = model.as_mut().context("no layers loaded")?;
+             let (pos, chunk, toks, engram) = (r.u64()? as usize, r.u64()? as usize, r.u32s()?, r.f32s()?);
+-            Ok((DS_ROWS, Body::new().f32s(&m.run_for_main(pos, chunk, &toks, engram)?).0))
++            let state = if op == DS_ON { r.f32s()? } else { vec![] };
++            Ok((DS_ROWS, Body::new().f32s(&m.run_for_main(pos, chunk, &toks, engram, state)?).0))
+         }
+         _ => bail!("unknown message {op}"),
+     }
+@@ -207,10 +257,16 @@ mod tests {
+         assert_eq!(cuts(&cfg), [1, 2, 8, 14, 20]);
+         let gb = |n: f64| Share::Bytes(n * 1e9);
+         let bytes = [2_600_000_000; 40];
+-        assert_eq!(cut_at(&cfg, &bytes, Share::Layers(20.0)).unwrap(), 20);
+-        assert_eq!(cut_at(&cfg, &bytes, gb(31.0)).unwrap(), 14);
++        let cut = |take: &[Share]| cuts_for(&cfg, &bytes, take).unwrap();
++        assert_eq!(cut(&[Share::Layers(20.0)]), [20]);
++        assert_eq!(cut(&[gb(31.0)]), [14]);
+         // A GTX 1660 (6 GB) and 16 GB of RAM, some of both taken; then a small machine.
+-        assert_eq!(cut_at(&cfg, &bytes, gb(19.0)).unwrap(), 8);
+-        assert_eq!(cut_at(&cfg, &bytes, gb(6.0)).unwrap(), 2);
++        assert_eq!(cut(&[gb(19.0)]), [8]);
++        assert_eq!(cut(&[gb(6.0)]), [2]);
++        // Two workers: each after the one before, also when the sums would pick the same cut twice.
++        assert_eq!(cut(&[gb(19.0), gb(19.0)]), [8, 14]);
++        assert_eq!(cut(&[Share::Layers(2.0), Share::Layers(0.0)]), [2, 8]);
++        assert_eq!(cut(&[Share::Layers(30.0), Share::Layers(10.0)]), [14, 20]);
++        assert!(cuts_for(&cfg, &bytes, &[gb(1.0), gb(1.0), gb(1.0), gb(1.0), gb(1.0), gb(1.0)]).is_err());
+     }
+ }
+diff --git a/src/main.rs b/src/main.rs
+index c2f02d4..cae4b43 100644
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -842,12 +842,9 @@ impl Engine {
+         }
+         if !self.rpc.is_empty() && g.get("general.architecture").ok().and_then(|v| v.as_str()).is_some_and(|a| rusting_strata::config::OWN_ARCHS.contains(&a)) {
+             anyhow::ensure!(Gguf::arch(path).as_deref() == Some("deepseek41"), "--rpc needs a Qwen-family model or DeepSeek V4.1");
+-            anyhow::ensure!(self.rpc.len() == 1, "DeepSeek takes one --rpc worker");
+         }
+-        rusting_strata::deepseek::rpc::use_worker(match self.rpc.as_slice() {
+-            [a] => Some((a.clone(), split_arg(self.split.as_deref(), 2)?)),
+-            _ => None,
+-        });
++        rusting_strata::deepseek::rpc::use_workers(if self.rpc.is_empty() || Gguf::arch(path).as_deref() != Some("deepseek41") { None }
++            else { Some((self.rpc.clone(), split_arg(self.split.as_deref(), self.rpc.len() + 1)?)) });
+         // A model without an MTP head takes the head file next to it, unless a draft file is given or `--mtp 0`.
+         if self.gpu && self.aux_model_path().is_none() && self.mtp != Some(0) && !model_has_mtp(&g, false)
+             && g.get("general.architecture").ok().and_then(|v| v.as_str()).is_some_and(|a| !rusting_strata::config::OWN_ARCHS.contains(&a))
+diff --git a/tests/deepseek_synthetic.rs b/tests/deepseek_synthetic.rs
+index 31470f4..e1fbb45 100644
+--- a/tests/deepseek_synthetic.rs
++++ b/tests/deepseek_synthetic.rs
+@@ -513,13 +513,42 @@ fn cuda_full_chunks() {
+     std::fs::remove_file(path).unwrap();
+ }
+ 
++/// An `rpc-worker` in a process of its own: it ends when this is dropped, its log goes to the test's.
++struct RpcWorker { child: std::process::Child, addr: String, log: Option<std::thread::JoinHandle<()>> }
++
++impl RpcWorker {
++    fn start(model: &std::path::Path) -> Self {
++        use std::io::{BufRead, BufReader};
++        let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_rustingstrata"))
++            .args(["rpc-worker", "--addr", "127.0.0.1:0", "--model"]).arg(model)
++            .stderr(std::process::Stdio::piped()).stdout(std::process::Stdio::null()).spawn().unwrap();
++        let mut log = BufReader::new(child.stderr.take().unwrap());
++        let (mut addr, mut line) = (String::new(), String::new());
++        while log.read_line(&mut line).unwrap() > 0 {
++            if let Some(a) = line.trim().rsplit_once("listening on ") { addr = a.1.to_string(); break; }
++            eprint!("{line}");
++            line.clear();
++        }
++        let log = std::thread::spawn(move || log.lines().map_while(Result::ok).for_each(|l| eprintln!("worker: {l}")));
++        RpcWorker { child, addr, log: Some(log) }
++    }
++}
++
++impl Drop for RpcWorker {
++    fn drop(&mut self) {
++        let _ = self.child.kill();
++        let _ = self.child.wait();
++        let _ = self.log.take().map(|l| l.join());
++    }
++}
++
+ /// `rpc-worker` in a process of its own computes the first layers, without the Engram table; this process the rest.
+-/// Every logit is bit for bit that of one machine, for prompts in chunks, single tokens and a second conversation.
++/// Then two of them, one after the other. Every logit is bit for bit that of one machine, for prompts in chunks, single
++/// tokens and a second conversation.
+ #[test]
+ fn a_worker_with_the_first_layers_gives_the_logits_of_one_machine() {
+     use common::EnvVar;
+-    use rusting_strata::{deepseek::rpc::use_worker, gguf::MoeOptions};
+-    use std::io::{BufRead, BufReader};
++    use rusting_strata::{deepseek::rpc::use_workers, gguf::MoeOptions};
+     let lock = common::gpu_lock();
+     // STRATA_TEST_RPC_GPU=1: on the card (or a stand-in for one), where the sums may differ in the last bits.
+     let gpu = std::env::var("STRATA_TEST_RPC_GPU").as_deref() == Ok("1");
+@@ -548,33 +577,26 @@ fn a_worker_with_the_first_layers_gives_the_logits_of_one_machine() {
+     let (all, one) = talk();
+     assert_eq!(all, 0..5);
+     assert!(one.iter().flatten().all(|v| v.is_finite()));
+-    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_rustingstrata"))
+-        .args(["rpc-worker", "--addr", "127.0.0.1:0", "--model"]).arg(&model)
+-        .stderr(std::process::Stdio::piped()).stdout(std::process::Stdio::null()).spawn().unwrap();
+-    let mut log = BufReader::new(child.stderr.take().unwrap());
+-    let mut addr = String::new();
+-    let mut line = String::new();
+-    while log.read_line(&mut line).unwrap() > 0 {
+-        if let Some(a) = line.trim().rsplit_once("listening on ") { addr = a.1.to_string(); break; }
+-        eprint!("{line}");
+-        line.clear();
+-    }
+-    let rest = std::thread::spawn(move || log.lines().map_while(Result::ok).for_each(|l| eprintln!("worker: {l}")));
++    let workers = [RpcWorker::start(&model), RpcWorker::start(&model)];
++    let [a, b] = [workers[0].addr.clone(), workers[1].addr.clone()];
+     // The cuts of this model are before layers 1 and 3: one with each Engram layer on either side, one with both there.
+     let result = std::panic::catch_unwind(|| {
+-        assert!(!addr.is_empty(), "the worker did not start");
+-        for (split, first) in [([0.2, 0.8], 1), ([0.6, 0.4], 3), ([0.6, 0.4], 3)] {
+-            use_worker(Some((addr.clone(), Some(split.to_vec()))));
++        assert!(!a.is_empty() && !b.is_empty(), "a worker did not start");
++        // (workers in the order of their layers, --split, the first layer here). The last one gives a worker that had
++        // the middle layers the first ones.
++        let cases = [(vec![a.clone()], vec![0.2, 0.8], 1), (vec![a.clone()], vec![0.6, 0.4], 3), (vec![a.clone()], vec![0.6, 0.4], 3),
++            (vec![a.clone(), b.clone()], vec![0.2, 0.4, 0.4], 3), (vec![a.clone(), b.clone()], vec![0.2, 0.4, 0.4], 3), (vec![b.clone()], vec![0.6, 0.4], 3)];
++        for (workers, split, first) in cases {
++            let n = workers.len();
++            use_workers(Some((workers, Some(split))));
+             let (here, two) = talk();
+             assert_eq!(here, first..5);
+-            eprintln!("cut before layer {first}: max |two machines - one| = {:.2e}", worst(&two, &one));
+-            if gpu { assert!(rel_l2(&two, &one) < 2e-2); } else { assert_eq!(two, one, "cut before layer {first}"); }
++            eprintln!("{n} workers, cut before layer {first}: max |them - one| = {:.2e}", worst(&two, &one));
++            if gpu { assert!(rel_l2(&two, &one) < 2e-2); } else { assert_eq!(two, one, "{n} workers, cut before layer {first}"); }
+         }
+     });
+-    use_worker(None);
+-    let _ = child.kill();
+-    let _ = child.wait();
+-    let _ = rest.join();
++    use_workers(None);
++    drop(workers);
+     mat::dev_free();
+     std::fs::remove_dir_all(dir).unwrap();
+     if let Err(e) = result { std::panic::resume_unwind(e); }

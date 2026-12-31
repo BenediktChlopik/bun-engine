@@ -70,7 +70,7 @@ Servers on port 8080 run one at a time, or give the next one `--port N`.
 | Engines: `rusting`, `llama`, `strata`, `fpga`, `glimmer15` | all with the same words: `ENGINE build`, `run`, `tune`, `check` (`glimmer15`: the first two). `help ENGINE` lists the others. `build ENGINE` works too |
 | Tune | `rusting tune` (`--quick`, `--minutes N`, `--prompt`), `pool tune` (several PCs together), `rusting check`, `strata tune`, `llama tune`, `fpga tune` (a board) |
 | Measure | `bench [URL]`, `measure rusting\|qwen\|muse`, `idletest [cluster]` (what of the hardware stays idle), `rusting load` (how busy card and CPU are), `logs --day` (where a day went), `cpu-speed` |
-| Several PCs as one | `cluster pcs me@laptop` once, then `start cluster` (RustingStrata, the standard); `cluster --rusting me@laptop`, `cluster --deepseek`; llama.cpp: `--llama` |
+| Several PCs as one | `cluster pcs me@laptop` once, then `start cluster` (RustingStrata, the standard); `cluster --rusting me@laptop`, `cluster --deepseek me@laptop` (`--helper PC`: a third one); llama.cpp: `--llama` |
 | Long chats | `start rusting --shelf 8`, `--endless`, `--keep-thinking`, `--drop-thinking`, `--loop-guard act,note`; `start diet`; for one chat while it runs `preserve on\|off\|auto [N]` |
 | Several models | `pool`, `pool add\|load\|unload\|use\|switch\|swap\|remove`, `pool mode\|group\|ungroup\|reload\|example\|plan\|up` |
 | Share with others | `serve --users N`, `users add\|remove\|list`, `worker ADDRESS` |
