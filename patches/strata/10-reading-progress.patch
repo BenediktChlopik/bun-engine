@@ -7,12 +7,12 @@ Only the server's text changes, not the speed and not the engine, so it also wor
 Tested with the server's own tests and no GPU.
 
 diff --git a/terminal/serve/server.py b/terminal/serve/server.py
-index 4275f6c..400d7af 100644
+index 1c14f845a38eda84ddec83fa20ec3c3cc8406dba..f2581305b88f89e5cefed55077956f676789ac9a 100644
 --- a/terminal/serve/server.py
 +++ b/terminal/serve/server.py
-@@ -7645,6 +7645,26 @@ class Service:
-                     s["phase"] = "tool call complete"
-                 s["tail"] = ((s.get("tail") or "") + (ev.text or ""))[-600:]
+@@ -9432,6 +9432,26 @@ class Service:
+             if st is not None and self.live_reqs and list(self.live_reqs.values())[-1][0] is st:
+                 self.status.update(st)
  
 +    def _piece(self, s, pr, now) -> str:
 +        """The engine reports a prompt piece only once all its layers are done; on a small card one takes 30 s and more,
@@ -37,7 +37,7 @@ index 4275f6c..400d7af 100644
      def _progress(self, last_print, every=1.0, st=None):
          """A progress line in the server window every `every` seconds while a request runs."""
          now = time.time()
-@@ -7656,7 +7676,7 @@ class Service:
+@@ -9443,7 +9463,7 @@ class Service:
          if s.get("first_token") is None:
              pr = getattr(self.engine, "progress", None)   # (position reached, prompt tokens): a reused prefix counts
              done = f"{pr[0]:,} of {pr[1]:,}" if pr and pr[1] else f"{s.get('prompt_tokens', 0):,}"   # as read (#29)
@@ -47,10 +47,10 @@ index 4275f6c..400d7af 100644
              rate = s["generated"] / max(RATE_MIN_SPAN_S, now - s["first_token"])
              # #984: while a thinking budget applies, the thinking line shows it, not the request's max_tokens
 diff --git a/terminal/serve/test_server.py b/terminal/serve/test_server.py
-index 9f0fd2a..dca0a4a 100644
+index 65dcf02147a74bd8e1286e4766f7940d770267f0..84f7c95980d1cbb89b96b0e164fd03049d3b71eb 100644
 --- a/terminal/serve/test_server.py
 +++ b/terminal/serve/test_server.py
-@@ -6176,6 +6176,25 @@ class ThinkingBudget(unittest.TestCase):
+@@ -6197,6 +6197,25 @@ class ThinkingBudget(unittest.TestCase):
          self.assertIn("answering: 10 of max 6400 tokens", lines[1])
          self.assertIn("thinking: 10 of max 6400 tokens", lines[2])
  

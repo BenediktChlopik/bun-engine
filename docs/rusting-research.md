@@ -113,6 +113,24 @@ What slows a prompt changes with its length. In pieces of 512 tokens 78-82 % of 
   | `HC_REQ8`, `EXPDEC` | not taken: slower on a 3060 (`HC_REQ8`) or with drafts (`EXPDEC`) |
   | `EMB_REUSE_ACCOUNT` | counts memory in Strata's own planner |
 
+  <a id="strata-0248"></a>**New in Strata 0.2.48** (31 December; read, compared, nothing taken over yet). Most of it is for the RTX 50 (`sm_120`), whose kernels it joins further; its numbers are of an RTX 5090:
+
+  | in Strata | in RustingStrata |
+  |---|---|
+  | `QSA_INDEX_FUSE`: the window search's key and query products, their copy, norm and rotation in one kernel start instead of five | **missing, the best candidate:** each start costs a few µs, in every attention layer of every token |
+  | `ROUTER_FUSE`: which experts a token needs (product, top 8, softmax, plan) in one start | **missing,** but Strata's needs all experts on the card: with UD-IQ3_XXS on 12 GB only where they fit |
+  | `HC_FAST`, `HC_WIDE`: the hyper-connection read in one or two starts, four rows at once | patches 30, 56 and 58; Strata's further step is worth it from 9 tokens at once on |
+  | `EXPERT_FAST`, `EXPERT_WIDE`, `Q8X`, `MMVQ_IL_75_PF` | patches 53, 54 and 56 (the last one is Strata's for a GTX 16 and RTX 20) |
+  | `QSA_ATTN_FUSE`: attention loads K, V and the next piece while it computes | a part: 4 cells of K and V at once, not the next piece ahead |
+  | `COPY_FAST`: no drafts of the draft layer while an answer copies text | `--bridge` does it, with its own rule |
+  | `DRAFT_FUSE`: the draft layer's kernels joined | missing; matters less, one layer against 40 |
+  | `PLE_FAST`, `PLE_DEDUP`: n-gram rows without a system call each, equal ones once | patch 11 asks for all rows at once; equal rows are read again, which costs microseconds |
+  | `SPEC_FIT`, `FILE_CACHE_MIB`, `KV_SSD_SPILL`, `QSA_SELECT_H16` | `--specfit`, `STRATA_RAM_SET` (49), `--shelf`, `STRATA_QSA_F16` (15) |
+  | several chats: a parked chat is no longer dropped as an old copy of another one with the same system prompt | does not have the fault: it drops a parked chat as old only if the new one continues it word for word |
+  | `TP=2`: every layer split over two equal cards | nothing for three different PCs: it needs the cards in one PC |
+
+  **New in llama.cpp:** a faster way to sort a prompt's tokens by expert on the CPU (for llama.cpp's own expert path), a fix for half-precision overflow in attention over long windows (RustingStrata adds up the weights in 32 bits), and drafting for HY4 Flash, which is another model.
+
   **Nothing of this is measured in RustingStrata,** and patches 40, 53, 54 and 56 to 59 never ran on a card. One draft stays the default until somebody has measured it.
 - **Test drafts at your usual temperature.** Those runs always took the most likely word, and then more drafts are right.
 - **Room on the card.** 256 instead of 512 MB kept free took a GTX 1660 SUPER from 50.1 to 54.1 tok/s ([#656](https://github.com/RustingStudio/RustingStrata/issues/656)); `rusting tune` tries it. A desktop on the card takes 0.3 to 1 GB, room for 220 to 720 experts: use another output for the monitor, or no desktop.

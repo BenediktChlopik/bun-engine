@@ -1,5 +1,5 @@
 diff --git a/common/CMakeLists.txt b/common/CMakeLists.txt
-index 592758d21..1108f0afc 100644
+index 592758d211353b974c040190703e199e5226919e..1108f0afcd29e3a6731fda427d70c126d5ad309c 100644
 --- a/common/CMakeLists.txt
 +++ b/common/CMakeLists.txt
 @@ -101,6 +101,8 @@ add_library(${TARGET}
@@ -12,10 +12,10 @@ index 592758d21..1108f0afc 100644
      peg-parser.h
      preset.cpp
 diff --git a/common/arg.cpp b/common/arg.cpp
-index 3b6be6617..8285ea2b3 100644
+index 73d63456fbffdb1eb73452257ed5ce234940f731..c93ef9c5b928634da684f385ef835dd0fd09fef1 100644
 --- a/common/arg.cpp
 +++ b/common/arg.cpp
-@@ -4548,6 +4548,34 @@ common_params_context common_params_parser_init(common_params & params, llama_ex
+@@ -4600,6 +4600,34 @@ common_params_context common_params_parser_init(common_params & params, llama_ex
              params.speculative.types.insert(params.speculative.types.end(), types.begin(), types.end());
          }
      ).set_spec().set_examples({LLAMA_EXAMPLE_SPECULATIVE, LLAMA_EXAMPLE_SERVER, LLAMA_EXAMPLE_CLI}).set_env("LLAMA_ARG_SPEC_TYPE"));
@@ -51,10 +51,10 @@ index 3b6be6617..8285ea2b3 100644
          {"--spec-ngram-mod-n-min"}, "N",
          string_format("minimum number of ngram tokens to use for ngram-based speculative decoding (default: %d)", params.speculative.ngram_mod.n_min),
 diff --git a/common/common.h b/common/common.h
-index 782244c22..df7a2545f 100644
+index f05830af08500f2164e1d9f31585263b0a4d9a4a..5c7d599e5a4db745dfb81112d98e17c56d2ac46c 100644
 --- a/common/common.h
 +++ b/common/common.h
-@@ -191,6 +191,7 @@ enum common_speculative_type {
+@@ -192,6 +192,7 @@ enum common_speculative_type {
      COMMON_SPECULATIVE_TYPE_NGRAM_MAP_K,    // self-speculative decoding with n-gram keys only
      COMMON_SPECULATIVE_TYPE_NGRAM_MAP_K4V,  // self-speculative decoding with n-gram keys and 4 m-gram values
      COMMON_SPECULATIVE_TYPE_NGRAM_MOD,
@@ -62,7 +62,7 @@ index 782244c22..df7a2545f 100644
      COMMON_SPECULATIVE_TYPE_NGRAM_CACHE,    // self-speculative decoding with 3-level n-gram cache
      COMMON_SPECULATIVE_TYPE_COUNT           // number of types, unknown type
  };
-@@ -390,6 +391,16 @@ struct common_params_speculative_ngram_mod {
+@@ -392,6 +393,16 @@ struct common_params_speculative_ngram_mod {
      int32_t n_min = 48;
  };
  
@@ -79,7 +79,7 @@ index 782244c22..df7a2545f 100644
  struct common_params_speculative_ngram_map {
      uint16_t size_n   = 12; // ngram size for lookup
      uint16_t size_m   = 48; // mgram size for speculative tokens
-@@ -411,6 +422,7 @@ struct common_params_speculative {
+@@ -413,6 +424,7 @@ struct common_params_speculative {
      common_params_speculative_draft draft;
  
      common_params_speculative_ngram_mod ngram_mod;
@@ -89,7 +89,7 @@ index 782244c22..df7a2545f 100644
      common_params_speculative_ngram_map ngram_map_k4v;
 diff --git a/common/draft-store.cpp b/common/draft-store.cpp
 new file mode 100644
-index 000000000..2cb09098b
+index 0000000000000000000000000000000000000000..2cb09098b8815e5453b003b19c310f0a2758f777
 --- /dev/null
 +++ b/common/draft-store.cpp
 @@ -0,0 +1,409 @@
@@ -504,7 +504,7 @@ index 000000000..2cb09098b
 +}
 diff --git a/common/draft-store.h b/common/draft-store.h
 new file mode 100644
-index 000000000..29aab48c1
+index 0000000000000000000000000000000000000000..29aab48c1b4c3361169cc062a0c822033d442b11
 --- /dev/null
 +++ b/common/draft-store.h
 @@ -0,0 +1,99 @@
@@ -608,7 +608,7 @@ index 000000000..29aab48c1
 +    int muted_ = 0;                                   // proposals to sit out
 +};
 diff --git a/common/speculative.cpp b/common/speculative.cpp
-index f0efb267d..f0d0d459e 100644
+index 0bee06838b0b6137e09c41bdf0114ced62f31019..c3682eaf3570d5fe1a40897b3048ad7a05fedc78 100644
 --- a/common/speculative.cpp
 +++ b/common/speculative.cpp
 @@ -9,6 +9,7 @@
@@ -619,7 +619,7 @@ index f0efb267d..f0d0d459e 100644
  #include "sampling.h"
  
  #include <algorithm>
-@@ -83,6 +84,7 @@ const std::map<std::string, common_speculative_type> common_speculative_type_fro
+@@ -84,6 +85,7 @@ const std::map<std::string, common_speculative_type> common_speculative_type_fro
      {"ngram-map-k",    COMMON_SPECULATIVE_TYPE_NGRAM_MAP_K},
      {"ngram-map-k4v",  COMMON_SPECULATIVE_TYPE_NGRAM_MAP_K4V},
      {"ngram-mod",      COMMON_SPECULATIVE_TYPE_NGRAM_MOD},
@@ -627,7 +627,7 @@ index f0efb267d..f0d0d459e 100644
      {"ngram-cache",    COMMON_SPECULATIVE_TYPE_NGRAM_CACHE}
  };
  
-@@ -2849,6 +2851,105 @@ struct common_speculative_impl_ngram_mod : public common_speculative_impl {
+@@ -2905,6 +2907,105 @@ struct common_speculative_impl_ngram_mod : public common_speculative_impl {
      }
  };
  
@@ -733,7 +733,7 @@ index f0efb267d..f0d0d459e 100644
  struct common_speculative_impl_ngram_cache : public common_speculative_impl {
      common_params_speculative_ngram_cache params;
  
-@@ -3066,6 +3167,7 @@ std::string common_speculative_type_to_str(common_speculative_type type) {
+@@ -3123,6 +3224,7 @@ std::string common_speculative_type_to_str(common_speculative_type type) {
          case COMMON_SPECULATIVE_TYPE_NGRAM_MAP_K:    return "ngram-map-k";
          case COMMON_SPECULATIVE_TYPE_NGRAM_MAP_K4V:  return "ngram-map-k4v";
          case COMMON_SPECULATIVE_TYPE_NGRAM_MOD:      return "ngram-mod";
@@ -741,7 +741,7 @@ index f0efb267d..f0d0d459e 100644
          case COMMON_SPECULATIVE_TYPE_NGRAM_CACHE:    return "ngram-cache";
          default:                                     return "unknown";
      }
-@@ -3164,6 +3266,9 @@ int32_t common_speculative_n_max(const common_params_speculative * spec) {
+@@ -3226,6 +3328,9 @@ int32_t common_speculative_n_max(const common_params_speculative * spec) {
              case COMMON_SPECULATIVE_TYPE_NGRAM_MAP_K4V:
                  n_max = std::max(n_max, (int32_t) spec->ngram_map_k4v.size_m);
                  break;
@@ -751,16 +751,16 @@ index f0efb267d..f0d0d459e 100644
              case COMMON_SPECULATIVE_TYPE_NGRAM_MOD:
                  n_max = std::max(n_max, std::max(0, spec->ngram_mod.n_max));
                  break;
-@@ -3465,7 +3570,7 @@ common_speculative * common_speculative_init(common_params_speculative & params,
+@@ -3538,7 +3643,7 @@ common_speculative * common_speculative_init(common_params_speculative & params,
          };
  
          // when adding a new type - update here the logic above
--        static_assert(COMMON_SPECULATIVE_TYPE_COUNT == 13);
-+        static_assert(COMMON_SPECULATIVE_TYPE_COUNT == 14);
+-        static_assert(COMMON_SPECULATIVE_TYPE_COUNT == 14);
++        static_assert(COMMON_SPECULATIVE_TYPE_COUNT == 15);
  
          // this list here defines the priority of the speculators
          // the one with highest priority are listed first
-@@ -3474,6 +3579,7 @@ common_speculative * common_speculative_init(common_params_speculative & params,
+@@ -3547,6 +3652,7 @@ common_speculative * common_speculative_init(common_params_speculative & params,
          add_config_if_enabled(COMMON_SPECULATIVE_TYPE_NGRAM_MAP_K4V);
          add_config_if_enabled(COMMON_SPECULATIVE_TYPE_NGRAM_MOD);
          add_config_if_enabled(COMMON_SPECULATIVE_TYPE_NGRAM_CACHE);
@@ -768,7 +768,7 @@ index f0efb267d..f0d0d459e 100644
  
          add_config_if_enabled(COMMON_SPECULATIVE_TYPE_DRAFT_SIMPLE);
          add_config_if_enabled(COMMON_SPECULATIVE_TYPE_DRAFT_EAGLE3,   params.draft.ctx_dft != nullptr);
-@@ -3571,6 +3677,10 @@ common_speculative * common_speculative_init(common_params_speculative & params,
+@@ -3649,6 +3755,10 @@ common_speculative * common_speculative_init(common_params_speculative & params,
                              get_common_ngram_map(config.type, config.params.ngram_map_k4v), n_seq));
                  break;
              }
@@ -780,10 +780,10 @@ index f0efb267d..f0d0d459e 100644
                  impls.push_back(
                          std::make_unique<common_speculative_impl_ngram_mod>(config.params, n_seq));
 diff --git a/tools/server/server-context.cpp b/tools/server/server-context.cpp
-index bede8722b..6adb15bdb 100644
+index 8434ca9fbc424498b4bf5d7b755bc57401a2c0f4..b1f7b532e07c4ed7aa30a1391f6fcb3ae7546d3c 100644
 --- a/tools/server/server-context.cpp
 +++ b/tools/server/server-context.cpp
-@@ -1628,6 +1628,7 @@ private:
+@@ -1644,6 +1644,7 @@ private:
          // try speculative decoding
          if (ctx_tgt_seq_rm_type != COMMON_CONTEXT_SEQ_RM_TYPE_NO) {
              try {
