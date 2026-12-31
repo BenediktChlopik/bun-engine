@@ -74,6 +74,7 @@ Plan, start and tune an engine.
 | [`rusting_tune_tries.py`](launchers/rusting_tune_tries.py) | its part: the settings a run starts from, the start files, the class that measures and keeps the best |
 | [`rusting_tune_steps.py`](launchers/rusting_tune_steps.py) | its part: single steps, the report to send back, the questions of mathematics |
 | [`rusting_cluster.py`](launchers/rusting_cluster.py) | `cluster --rusting` and `cluster --deepseek`: one model on two PCs with RustingStrata, started through SSH from the PC without the model files |
+| [`rusting_stream.py`](launchers/rusting_stream.py) | a helper of `cluster --rusting` without the model's files: reads them over the network from the PC that has them, through the starting PC |
 | [`strata.py`](launchers/strata.py) | set up, run and tune Strata |
 | [`strata_tune.py`](launchers/strata_tune.py) | `strata tune` and `strata check` |
 | [`strata_lookup.py`](launchers/strata_lookup.py) | drafts from project files and earlier requests ([`docs/lookup.md`](../docs/lookup.md)) |

@@ -16,7 +16,9 @@ usage: bin/bun-engine cluster --rusting [USER@]OTHER_PC [options]       Qwen4 (t
      Qwen4:
        --docker USER@PC=CONTAINER:/REPO   a PC whose engine runs only in a Docker container (an Unraid host): its worker then runs through "docker exec"; remembered in runs/cluster-docker.json, so "cluster tune" and the night shift use it too
        --helper [USER@]PC   one more PC that computes layers in the middle, between this PC's and the other one's; give it once for each.
-                     It needs this repository in --repo and the model's files on its own disk (--download fetches them there, after asking).
+                     It needs this repository in --repo. Without the model's files it reads its layers over the network, once, as this PC does:
+                     through this PC, with sshfs there; nothing is stored on its disk, and it needs no SSH key for the other PC. With the files
+                     on its own disk it reads those (--download fetches them there, after asking, if they fit). A PC of --docker needs them.
                      Never run: not on real PCs, and the engine itself with two workers and Qwen4 is untested. Only the first worker,
                      this PC, computes while the other PC does; the helpers compute one after the other while both wait. With helpers,
                      one chat does not compute a guessed token ahead (patch 38). Measure with and without.
@@ -53,6 +55,7 @@ other one (check: "ssh OTHER_PC true" asks for nothing). Ctrl-C stops both. If o
 Never run on two real PCs.
 """
 import argparse
+import functools
 import json
 import os
 import shlex
@@ -71,6 +74,7 @@ import ports as standard  # every standard port, in one place (scripts/tools/por
 import binaries
 import qwen4_files
 import rusting
+import rusting_stream
 from launchlib import DEEPSEEK_FILES, gpu_speed
 
 PORT = standard.WORKER  # of the worker, on 127.0.0.1 of both PCs
@@ -181,9 +185,9 @@ def helper(a, pc):
 
 def ask(a):
     """what the other PC says about itself: {"commit", "model", "have": the file is there, "card": its name, "mib": of its memory, "ram": GiB}"""
-    line = ("echo commit=$(git rev-parse HEAD); m=$(bin/bun-engine rusting model%s); echo \"model=$m\"; [ -f \"$m\" ] && echo have=1; " % (" " + shlex.quote(a.model) if getattr(a, "model", None) else "") +
+    line = ("echo commit=$(git rev-parse HEAD); m=$(bin/bun-engine rusting model%s); echo \"model=$m\"; [ -f \"$m\" ] && [ ! -e \"$m.aria2\" ] && echo have=1; " % (" " + shlex.quote(a.model) if getattr(a, "model", None) else "") +
             "echo card=$(nvidia-smi --query-gpu=name,memory.total --format=csv,noheader,nounits | head -n 1); "
-            "python3 scripts/binaries.py here rusting 2>/dev/null; "
+            "python3 scripts/binaries.py here rusting 2>/dev/null; command -v sshfs >/dev/null && echo sshfs=1; "
             "echo ram=${RUSTING_RAM_KB:-$(grep MemTotal /proc/meminfo | tr -dc 0-9)}")
     try:
         r = subprocess.run(ssh(a, there(a, line), False), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, text=True, timeout=600)
@@ -217,6 +221,8 @@ def fetch_there(a):
         if input("          fetch it there, if it is not there yet? [y/N] ").strip().lower() not in ("y", "yes"):
             rusting.die("nothing fetched")
     if subprocess.call(ssh(a, there(a, line), False), stdin=subprocess.DEVNULL):
+        if a.other in a.helper:  # its disk is too full, for example
+            return print("warning : the download on %s failed (above)" % a.other, flush=True)
         rusting.die("the download on the other PC failed (above): nothing was started")
 
 
@@ -305,10 +311,7 @@ def qwen(a, use):
         if t.get("build"):  # the engine is compiled on one of them
             binaries.two("%s:%s" % (x.other, x.repo), binaries.answer("build=" + t["build"]))
     name = os.path.basename(said.get("model") or rusting.model())
-    for x, t in zip(others, theirs):
-        if t and (not t.get("have") or os.path.basename(t["model"]) != name):
-            rusting.die("no %s on %s: \"bin/bun-engine download %s\" there, or --download here"
-                        % (name, x.other, a.model or qwen4_files.asked_as(os.environ.get("QUANT_NAME", "UD-IQ3_XXS"))))
+    lacking = rusting_stream.without_files(others, theirs, name, DOCKER, a.model or qwen4_files.asked_as(os.environ.get("QUANT_NAME", "UD-IQ3_XXS")))
     folder = a.dir or (os.path.dirname(said["model"]) if said.get("model") else "<its model folder>")
     # the PCs in the order of their layers: 0 is this one, then the helpers, the last is the one with the files; --first puts a helper in front
     names = ["this PC", *a.helper, a.other]
@@ -333,7 +336,7 @@ def qwen(a, use):
     for i, (x, t) in enumerate(zip(others, theirs)):  # each worker has the switches for its own card; yours of this PC count there too
         set_there = rusting.rpc_settings(a.ctx * a.users, size, ram, a.chunk, [t.get("card", "")], t.get("mib", 0))[1]
         line = "exec " + " ".join(map(shlex.quote, ["env", *("%s=%s" % (k, os.environ.get(k, v)) for k, v in set_there.items()),
-                                                  "python3", "scripts/launchers/rusting_cluster.py", "--worker", t.get("model") or "<its model file>", *window]))
+                                                  "python3", "scripts/launchers/rusting_cluster.py", "--worker", rusting_stream.MARK + name if x.other in lacking else t.get("model") or "<its model file>", *window]))
         helpers.append((x.other, tunnel(x.other, PORT + 1 + i, there(x, line), box_address(x.other, a.dry_run) if x.other in DOCKER else "127.0.0.1")))
     worker = [rusting.BIN, "rpc-worker", "--backend", "cuda", "--device", "0", "--addr", "127.0.0.1:%d" % PORT, "--model", here + "/" + name]
     worker += window
@@ -352,6 +355,7 @@ def qwen(a, use):
         print("hand-over: long prompts are read by all PCs, answers are written on %s alone" % a.other, flush=True)
     script = first + there(a, started(run, over))
     return {"mount": mounting(a, folder, here), "here": here, "file": name, "worker": worker, "env": env, "helpers": helpers,
+            "streams": [rusting_stream.commands(a.other, x.other, folder, functools.partial(there, x)) for x in others if x.other in lacking],
             "ssh": ssh(a, script, True, 1 + len(others)),
             "missing": "no %%s in %s: is the model on the other PC (\"bin/bun-engine download %s\" there, or --download here), or --dir right?"
                        % (a.copy or folder, a.model or qwen4_files.asked_as(os.environ.get("QUANT_NAME", "UD-IQ3_XXS")))}
@@ -390,8 +394,8 @@ def commit():
         return ""
 
 
-def listening(worker, messages, pc="here ", busy=None):
-    """pass the worker's messages on; true once it waits for the other PC"""
+def listening(worker, messages, pc="here ", busy=None, word="listening on "):
+    """pass the worker's messages on; true once it waits for the other PC (says WORD)"""
     ready = threading.Event()
 
     def read():
@@ -399,7 +403,7 @@ def listening(worker, messages, pc="here ", busy=None):
             print("[%s] %s" % (pc, line.rstrip()), flush=True)
             if busy is not None and line.startswith("busy: "):
                 busy[pc] = line[6:].strip()
-            if "listening on " in line:
+            if word in line:
                 ready.set()
 
     threading.Thread(target=read, daemon=True).start()
@@ -485,6 +489,8 @@ def idle(port):
 def serve_as_helper(argv):
     """on a helper, run through the connection of tunnel(): MODEL_FILE and the window's options. Runs the worker, and ends it when a game starts"""
     file, window = argv[0], argv[1:]
+    if file.startswith(rusting_stream.MARK):
+        file = rusting_stream.HERE + "/" + file[len(rusting_stream.MARK):]
     use = rusting.picked(argparse.Namespace(main=None, cards=None), rusting.cards())
     os.path.isfile(rusting.BIN) or rusting.die("not built yet: bin/bun-engine rusting build")
     os.path.isfile(file) or rusting.die("no file " + file)
@@ -586,14 +592,15 @@ def one_round(a, ds, use, away, told):
     if p["env"]:
         print("env     : %s" % " ".join("%s=%s" % (k, shlex.quote(v)) for k, v in p["env"].items()))
     helpers = p.get("helpers", [])
-    for name, cmd in (("mount  ", p["mount"]), ("here   ", p["worker"]), *(("helper ", cmd) for _, cmd in helpers), ("there  ", p["ssh"])):
+    streams = p.get("streams", [])
+    for name, cmd in (("mount  ", p["mount"]), ("here   ", p["worker"]), *(("network", cmd) for _, *both in streams for cmd in both), *(("helper ", cmd) for _, cmd in helpers), ("there  ", p["ssh"])):
         if cmd:
             print("%s : %s" % (name, " ".join(map(shlex.quote, cmd))), flush=True)
     if a.dry_run:
         return False
     os.path.isfile(rusting.BIN) or rusting.die("not built yet: bin/bun-engine rusting build")
     mounted = False
-    children, busy = [], {}
+    children, flows, busy = [], [], {}  # flows: the connections through which helpers read the model
 
     def left(n):
         """the helper that ended because of a game, if one did"""
@@ -610,6 +617,7 @@ def one_round(a, ds, use, away, told):
         # in a session of their own: Ctrl-C reaches this script alone, which then ends them in order
         children.append(subprocess.Popen(p["worker"], env=env, stderr=subprocess.PIPE, text=True, errors="replace", start_new_session=True))
         listening(children[0], children[0].stderr) or rusting.die("the worker on this PC did not start")
+        rusting_stream.start(streams, flows, listening)
         for pc, cmd in helpers:
             children.append(subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", start_new_session=True))
             if not listening(children[-1], children[-1].stdout, pc, busy):
@@ -619,7 +627,7 @@ def one_round(a, ds, use, away, told):
                 rusting.die("the worker on %s did not start" % pc)
         children.append(subprocess.Popen(p["ssh"], stdin=subprocess.DEVNULL))
         threading.Thread(target=tell_ready, args=("http://127.0.0.1:%d/v1" % a.port, children[-1]), daemon=True).start()
-        if watched(a, away, children, busy):
+        if watched(a, away, children + flows, busy):
             return True
         time.sleep(2)  # a game: the engine may fail before the helper's word is here
         if left(len(helpers)):
@@ -627,6 +635,8 @@ def one_round(a, ds, use, away, told):
         for c, (pc, _) in zip(children[1:-1], helpers):
             if c.poll() is not None:
                 rusting.die("the worker on %s or the connection to it ended" % pc)
+        if any(c.poll() is not None for c in flows):
+            rusting.die("the connection through which a helper reads the model ended")
         rusting.die("the worker on this PC ended" if children[0].poll() is not None else
                     "the other PC ended the engine or the connection (at once: is port %d or %d taken there, by an engine of an earlier run?)" % (PORT, a.port))
     except KeyboardInterrupt:
@@ -635,14 +645,7 @@ def one_round(a, ds, use, away, told):
     finally:
         # Ctrl-C or "stop" again must not leave workers behind (a killed parent sends its SIGTERM once for each of its threads)
         was = [(s, signal.signal(s, lambda *_: told.append(1))) for s in (signal.SIGINT, signal.SIGTERM)]
-        for c in reversed(children):
-            if c.poll() is None:
-                c.terminate()
-                try:
-                    c.wait(20)
-                except subprocess.TimeoutExpired:
-                    c.kill()
-                    c.wait()
+        rusting_stream.stop(children[::-1] + flows[::-1])
         if mounted:
             unmount(p["here"])
         for s, handler in was:

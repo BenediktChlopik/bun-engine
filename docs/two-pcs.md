@@ -118,7 +118,12 @@ bin/bun-engine start rusting --model abliterated
   `--helper` once for each further PC; `--split` then takes one number for each, in the order server, helpers, laptop (by itself: by the speed of the cards, about 22,41,37 for a GTX 1660, an RTX 3060 and an RTX 2060).
   `--first me@gaming` puts that helper in front: it computes the first layers and runs beside the two others, which compute one after the other. `--split lanes` gives the first PC as many layers as it computes while
   all others do, within the memory of each card (RTX 3060 first, then GTX 1660 and RTX 2060: 58,15,27). Both are calculated from the cards, **not measured**; [`cluster tune`](pools.md#tune-one-model) tries them.
-  It needs Linux, this repository (`--repo`), the engine and the model's files on its own disk (`--download` fetches them there, after asking). The server connects to it through SSH, like to the laptop, and all data between the
+  It needs Linux, this repository (`--repo`) and the engine.
+  <a id="helper-without-files"></a>**It needs no model files** ([#113](https://github.com/BenediktChlopik/bun-engine/issues/113)): without them it reads its layers once from the laptop, as the server does, and stores nothing on its disk. It needs `sshfs` for that (Ubuntu: `sudo apt install sshfs`; NixOS: `shell-rusting.nix` brings it),
+  but no SSH key for the laptop: the server joins its two connections, read-only, so each start sends the helper's share through the server's cable (about 40 to 50 s for 5 GB with gigabit, calculated; the laptop sends both shares).
+  If the files are on its own disk it reads those. `--download` fetches them there, after asking; if they do not fit, it reads over the network. A helper in a Docker container (`--docker`, Unraid) needs the files: `sshfs` does not work in it.
+  Tried with the real `sshfs` on one PC, with a made-up file and a stand-in for the engine, **never between real PCs**.
+  The server connects to it through SSH, like to the laptop, and all data between the
   other two PCs goes through the server, so it travels the server's cable twice. Only the server computes while the laptop does; the helpers compute one after the other while both wait, and with a helper one chat guesses no token ahead.
   **A third PC can make it slower:** measure with and without. **Never run:** not on real PCs, and the engine itself is untested with Qwen4 and two workers. 
   **A game on a helper:** it is left out. The helper is watched as by [`share`](pools.md) (a game of Steam, Lutris or umu, `share play` or `share pause` there, a program with 1.5 GB of video memory); the cluster then starts anew
@@ -130,7 +135,7 @@ bin/bun-engine start rusting --model abliterated
   **Expected, not measured:** reading at most the sum of the cards, about 1,600 tok/s from figures of one card each (RTX 3060 about 1,000 by its owner, GTX 1660 and RTX 2060 about 300 each); writing as on that PC alone
   (others report 64 to 72 tok/s for an RTX 3060, with 29 GB of RAM). **Gigabit Ethernet caps it** (calculated): a piece of 512 tokens is 16 MB, two of them pass the server's cable each way with three PCs, about 1,800 tok/s.
   The window goes over once per long prompt, about 1 s for 30,000 new tokens and 8 s for 256K. A game on a helper works as before: the cluster starts anew without it.
-  **That PC needs the model's files on its own disk and is needed for every answer: a game on it is not watched, stop the cluster before playing.** Not with `--endless`.
+  **That PC (not the helpers) needs the model's files on its own disk and is needed for every answer: a game on it is not watched, stop the cluster before playing.** Not with `--endless`.
   Checked on a simulated card only, **never run on real PCs**.
 - **What it expects on the laptop:** an SSH server (NixOS: `services.openssh.enable = true;`), this repository in `~/bun-engine` (else `--repo DIR`), the model where its `rusting run` finds it (else `--dir DIR`).
   It must not go to sleep, and it should be plugged in.

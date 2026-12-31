@@ -66,8 +66,8 @@ with tempfile.TemporaryDirectory() as d:
     script(d + "/bin/nvidia-smi", "#!/bin/sh\nif [ \"$THERE\" = gaming ]; then card='NVIDIA GeForce RTX 3060, 12288'; elif [ -n \"$THERE\" ]; then card='NVIDIA GeForce RTX 2060, 6144'; else card=${CARD_HERE:-NVIDIA GeForce GTX 1660, 6144}; fi\n"
            "case \"$*\" in *index*) echo \"0, $card\";; *) echo \"$card\";; esac\n")
     # the other PC is this one, seen from its home folder; ssh hands its last argument to a shell there
-    script(d + "/bin/ssh", '#!/bin/sh\necho "ssh $*" >> "$LOG"\nfor last; do :; done\ncase "$*" in *me@gaming*) there=gaming; export SHARE_DIR="$HOME/share-gaming"; [ -n "$GAMING_EMPTY" ] && export RUSTING_MODEL="/nowhere/${RUSTING_MODEL##*/}";; *) there=1;; esac\ncd "$HOME" && THERE=$there RUSTING_RAM_KB=${RAM_THERE_KB:-16000000} exec sh -c "$last"\n')
-    script(d + "/bin/sshfs", '#!/bin/sh\necho "sshfs $*" >> "$LOG"\ncase "$1" in *missing*) exit 1;; esac\ncd "$HOME" && cp "${1#*:}"/* "$2"\n')
+    script(d + "/bin/ssh", '#!/bin/sh\necho "ssh $*" >> "$LOG"\nfor last; do :; done\ncase "$last" in *sftp-server*) exec cat;; *"bun-engine download"*) [ -n "$FULL_DISK" ] && case "$*" in *me@gaming*) exit 1;; *) exit 0;; esac;; esac\ncase "$*" in *me@gaming*) there=gaming; export SHARE_DIR="$HOME/share-gaming"; export RUSTING_DIR="$RUSTING_DIR-gaming"; [ -n "$GAMING_EMPTY" ] && export RUSTING_MODEL="/nowhere/${RUSTING_MODEL##*/}";; *) there=1;; esac\ncd "$HOME" && THERE=$there RUSTING_RAM_KB=${RAM_THERE_KB:-16000000} exec sh -c "$last"\n')
+    script(d + "/bin/sshfs", '#!/bin/sh\necho "sshfs $*" >> "$LOG"\ncase "$1" in *missing*) exit 1;; esac\n[ -n "$NO_READING" ] && [ "$THERE" = gaming ] && exit 1\ncd "$HOME" && cp "${1#*:}"/* "$2"\n# "passive": it stays until the connection ends\ncase "$*" in *passive*) trap "rm -f \\"$2\\"/*; exit 0" TERM; exec 3<&0; cat <&3 > /dev/null & wait; rm -f "$2"/*;; esac\n')
     script(d + "/bin/fusermount3", '#!/bin/sh\necho "fusermount3 $*" >> "$LOG"\nrm -f "$2"/*\n')
     env = dict(os.environ, PATH=d + "/bin:" + os.environ["PATH"], HOME=home, RUSTING_DIR=state, RUSTING_BIN=d + "/engine", LOG=log, IN_NIX_SHELL="1", BUN_ENGINE_FREE_GIB="60", POOL_PCS=d + "/pcs.json",
                RUSTING_MODEL=home + "/q4/" + QWEN, RUSTING_RAM_GIB="16")
@@ -151,7 +151,7 @@ with tempfile.TemporaryDirectory() as d:
     check("rusting: Ctrl-C ends both engines and unmounts", code == 0 and not left and "fusermount3 -u" in did, out + did + left)
     out, did, left, code = live(*q, "--copy", home + "/q4")
     worker = next((x for x in did.splitlines() if x.startswith("rpc-worker")), "")
-    check("rusting --copy: no mount, the worker reads the copy", "sshfs" not in did and "--model %s/q4/%s" % (home, QWEN) in worker and not left, out + did)
+    check("rusting --copy: no mount, the worker reads the copy", "\nsshfs " not in did and "--model %s/q4/%s" % (home, QWEN) in worker and not left, out + did)
     code, out, did = run(*q, "--copy", home + "/q4", "--dry-run", CARD_HERE="NVIDIA GeForce RTX 3060, 12288")
     check("rusting --dry-run with a 12 GB card here: nothing is known of the other PC, so the window as for 12 GB", code == 0 and "--kv q8" in out and "--kv-host" not in out, out)
     out, did, left, code = live(*q, "--copy", home + "/q4", CARD_HERE="NVIDIA GeForce RTX 3060, 12288")
@@ -184,8 +184,27 @@ with tempfile.TemporaryDirectory() as d:
     check("rusting --helper: the engine reaches both workers, through this PC", "--rpc 127.0.0.1:50052,127.0.0.1:50053" in serve
           and "-R 127.0.0.1:50053:127.0.0.1:50053" in did and "-L 127.0.0.1:50053:127.0.0.1:50052" in did, did)
     check("rusting --helper: Ctrl-C ends all three", code == 0 and not left, out + did + left)
-    code, out, did = run(*three, GAMING_EMPTY="1")
-    check("rusting --helper: a helper without the model is named, and nothing starts", code != 0 and "on me@gaming" in out and "rpc-worker" not in did and "serve" not in did, out + did)
+    # without the files there it reads them over the network, through this PC (#113)
+    out, did, left, code = live(*three, GAMING_EMPTY="1")
+    began = did.partition("\nafter Ctrl-C:")[0]
+    stream = state + "-gaming/stream"
+    check("rusting --helper: a helper without the model reads its layers over the network", "network : me@gaming has no " + QWEN in out and "ready   : " in out
+          and any("--model %s/%s --kv" % (stream, QWEN) in x for x in began.splitlines() if x.startswith("rpc-worker")), out + did)
+    check("... from the PC with the files, read-only, without a key on the helper", "sshfs cluster:%s/q4 %s -f -o passive,ro," % (home, stream) in began
+          and any("me@laptop s=" in x and "sftp-server -R" not in x for x in began.splitlines()) and '"$x" -R' in began, did)
+    check("... and Ctrl-C ends all of it, with nothing left on the helper", code == 0 and not left and not os.listdir(stream)
+          and not subprocess.run(["pgrep", "-f", "sshfs cluster:" + home], stdout=subprocess.PIPE, text=True).stdout, out + did + left)
+    code, out, did = run(*three, GAMING_EMPTY="1", NO_READING="1")
+    check("rusting --helper: one that cannot read over the network either is named, and no engine starts there", code != 0
+          and "me@gaming cannot read the model over the network" in out and len([x for x in did.splitlines() if x.startswith(("rpc-worker", "serve"))]) == 1, out + did)
+    code, out, did = run(*three, "--download", "--yes", GAMING_EMPTY="1", FULL_DISK="1", NO_READING="1")
+    check("rusting --helper --download: a disk that is too full there is no end, it goes on over the network", "the download on me@gaming failed" in out
+          and "network : me@gaming has no" in out, out)
+    ask = "import sys, types; sys.path[:0] = [%r, %r]; import rusting_stream as r; r.without_files([types.SimpleNamespace(other='pc')], [{'model': '/x/m', 'sshfs': %%r}], 'm', %%r, 'NAME')" % (
+        ROOT + "/scripts", ROOT + "/scripts/launchers")
+    for name, sshfs, docker, word in (("in a container", "1", {"pc": 1}, "Docker container"), ("without sshfs", None, {}, "apt install sshfs")):
+        r = subprocess.run([sys.executable, "-c", ask % (sshfs, docker)], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        check("rusting --helper %s and without the model: it says what to do" % name, r.returncode != 0 and word in r.stdout and "download NAME" in r.stdout, r.stdout)
     code, out, did = run(*three, "--split", "40,60", "--dry-run")
     check("rusting --helper: --split needs one number for each PC", code != 0 and "3 numbers" in out, out)
     code, out, did = run(*q, "--helper", "me@laptop", "--dry-run")
