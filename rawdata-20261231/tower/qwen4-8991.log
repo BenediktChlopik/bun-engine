@@ -1,0 +1,23 @@
+/work/repo/runs/rusting/target/release/rustingstrata: /lib/x86_64-linux-gnu/libc.so.6: weak version `GLIBC_2.39' not found (required by /work/repo/runs/rusting/target/release/rustingstrata)
+[19:02:32] listening on http://0.0.0.0:8991/ (models folder: /root/.local/share/rusting_strata/models)
+[19:02:32] loading /models/bantam/models/unsloth/UD-IQ3_XXS/Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf
+[19:02:33] cuda device 0: NVIDIA GeForce GTX 1660, sm_75 (Turing, CUDA-core FMA)
+[19:02:33] compiling CUDA kernels for sm_75 with NVRTC 12.4 (first run only)
+[19:08:11] sampling defaults from the GGUF: temp=1 top_k=20 top_p=0.95
+[19:08:12] cuda device 0: NVIDIA GeForce GTX 1660, sm_75 (Turing, CUDA-core FMA)
+[19:08:12] note: using defaults. In the same shell as serve (same PATH and STRATA_NVRTC), run `rustingstrata calibrate --model "/models/bantam/models/unsloth/UD-IQ3_XXS/Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf" --backend cuda --device 0`
+[19:08:22] expert profile: /root/.cache/rusting_strata/profile-qwen4exp-40x256-912.f32
+[19:08:24] --chunk dynamic: arena 252 MB of VRAM (expert pool 180 MB; 2304 MB kept outside it for the attention buffers of a deep pass), host cache 119 MB of RAM reserved; VRAM 2387 MB free
+[19:08:24] GPU memory: 3652 MB for weights and state (KV 2720 MB for 262144 tokens, prefill 147 MB); plus 136 of 10496 experts on the GPU in 180 MB
+[19:08:24] prefill host cache: 119 MB of RAM reserved, page-locked (0.0 s)
+[19:08:24] prefill chunk: dynamic, 256 tokens at rest and up to 719 for a prompt (STRATA_CHUNK_MIN/MAX bound it)
+[19:08:24] settings: ctx 262144, kv q8, chunk 256 (flag), mtp 2 (flag), short 32 (default), threads 6 (default), cache-ram 4096 MB
+[19:08:24] expert slots for the prefill buffer: 42 out (the slab is covered) at 12.9 GB/s, 0 back (the pool strip is full) at 0.0 GB/s; 62 of 119 MB of host copies in use; pools end 1 MB below the slab
+[19:08:24] prefill buffer: 512 tokens, 132 MB at 0x3c5db9420; expert slots 94; VRAM 2003 MB free (7 ms)
+[19:09:06] expert slots for the prefill buffer: 0 out (the slab is covered) at 0.0 GB/s, 42 back (the pool strip is full) at 1.5 GB/s; 0 of 119 MB of host copies in use; pools end 5 MB below the slab
+[19:09:06] prefill buffer: 256 tokens, 66 MB at 0x3c9ffa420; expert slots 136; VRAM 1996 MB free (47 ms)
+[19:09:11] warm-up: 512 tokens in 47.4 s
+[19:09:11] reading 16417 MB of Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf into the page cache in the background (deferred)
+[19:09:11] loaded qwen4
+[20:50:34] stopped
+[20:50:35] expert hit rate 2.8% (2488 misses), cache swaps 2

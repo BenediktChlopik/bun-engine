@@ -1,0 +1,3 @@
+root@192.168.2.100:/mnt/cache/strata/bun-neu/repo asks for another version; after "git pull" there its build takes this one
+me@laptop:bun-engine does not answer through SSH, or has no repository as new as this one
+built   : /home/gredo11/src/bun-engine/runs/rusting/target/release/rustingstrata

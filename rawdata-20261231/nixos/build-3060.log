@@ -1,0 +1,4 @@
+engines: patching third_party/rustingstrata anew (5090dc56fc)
+   Compiling rusting_strata v1.9.1 (/home/gredo11/src/bun-engine/runs/rusting/src)
+    Finished `release` profile [optimized + debuginfo] target(s) in 8m 01s
+built   : /home/gredo11/src/bun-engine/runs/rusting/target/release/rustingstrata

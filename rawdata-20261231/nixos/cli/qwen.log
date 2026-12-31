@@ -1,0 +1,57 @@
+card    : 0 (NVIDIA GeForce RTX 3060)
+prompts : the CPU computes a part of the experts that are not on the card, so that it does not idle while a prompt is read. It rounds
+          differently from the card: answers can differ a little (without: --no-prefill-cpu)
+pictures: off (bin/bun-engine download vision, 614 MB)
+env     : STRATA_SAVED_HOST=1 STRATA_IQ3_FAST=1 STRATA_ROW_PF=1568 STRATA_HC_FUSE=1 STRATA_KEEP_TURNS=1 STRATA_SSD_ASK=1 STRATA_KEEP_LONG=2048 STRATA_KV_STEPS=1 STRATA_MTP_WINDOW=32768 STRATA_PF_LEND=1 STRATA_PF_PARK_MB=0 STRATA_CHUNK_MAX=4096 STRATA_PARALLEL_DRAFTS=1 STRATA_KEEP_THINKING=1 STRATA_READ_AHEAD=1 STRATA_LOOP_GUARD=log STRATA_TRIM_LOOPS=1 STRATA_WARM=1 STRATA_QUEUE=1 STRATA_DROP_GONE=1 STRATA_CPU_STATS=1
+command : /home/gredo11/src/bun-engine/runs/rusting/target/release/rustingstrata serve --gpu --backend cuda --device 0 --model /mnt/steamlib/bantam/models/unsloth/GSQ-RCO-IQ3_XXS-abliterated/Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-abliterated-00001-of-00002.gguf --ctx 262144 --addr 127.0.0.1:8080 --no-webui --alias qwen4 --max-body 64 --parallel 2 --prefill-cpu --chunk dynamic --mtp 1 --kv q4 --kv-host all --cache-ram 2048
+[01:30:45] listening on http://127.0.0.1:8080/ (models folder: /home/gredo11/.local/share/rusting_strata/models)
+[01:30:45] loading /mnt/steamlib/bantam/models/unsloth/GSQ-RCO-IQ3_XXS-abliterated/Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-abliterated-00001-of-00002.gguf
+[01:30:46] cuda device 0: NVIDIA GeForce RTX 3060, sm_86
+[01:30:46] sampling defaults from the GGUF: temp=1 top_k=20 top_p=0.95
+[01:30:55] cuda device 0: NVIDIA GeForce RTX 3060, sm_86
+[01:30:56] note: using defaults. In the same shell as serve (same PATH and STRATA_NVRTC), run `rustingstrata calibrate --model "/mnt/steamlib/bantam/models/unsloth/GSQ-RCO-IQ3_XXS-abliterated/Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-abliterated-00001-of-00002.gguf" --backend cuda --device 0`
+[01:31:41] expert profile: /home/gredo11/.cache/rusting_strata/profile-qwen4exp-40x256-912.f32
+[01:33:35] --chunk dynamic: arena 6171 MB of VRAM (expert pool 6095 MB; 711 MB kept outside it for the attention buffers of a deep pass), host cache 0 MB of RAM reserved; VRAM 807 MB free
+[01:33:35] K/V in host memory: 180 MB of RAM for the first 16384 tokens of 2 slot(s), up to 1440 MB each as a chat grows
+[01:33:35] GPU memory: 9075 MB for weights and state (KV 1440 MB for 262144 tokens in each of 2 slots, prefill 147 MB); plus 5340 of 10496 experts on the GPU in 6095 MB
+[01:33:35] prefill chunk: dynamic, 256 tokens at rest and up to 4096 for a prompt (STRATA_CHUNK_MIN/MAX bound it)
+[01:33:35] settings: ctx 262144, kv q4, chunk 256 (flag), mtp 1 (flag), short 32 (default), threads 8 (default), cache-ram 2048 MB
+[01:33:35] expert slots for the prefill buffer: 35 out (the slab is covered) at 125.9 GB/s, 0 back (the pool strip is full) at 0.0 GB/s; 0 of 0 MB of host copies in use; pools end 0 MB below the slab
+[01:33:35] prefill buffer: 512 tokens, 132 MB at 0x52940a400; expert slots 5305; VRAM 643 MB free (6 ms)
+[01:34:27] expert slots for the prefill buffer: 0 out (the slab is covered) at 0.0 GB/s, 35 back (the pool strip is full, 35 of them read from the model) at 0.1 GB/s; 0 of 0 MB of host copies in use; pools end 7 MB below the slab
+[01:34:27] prefill buffer: 256 tokens, 66 MB at 0x52d64b400; expert slots 5340; VRAM 624 MB free (485 ms)
+[01:35:05] warm-up: 512 tokens in 90.1 s
+[01:35:05] loaded qwen4
+[01:36:40] warm: 4520 MB of experts read into the RAM in 94 s while nobody asked
+[01:42:02] warm: 1458 MB of experts read into the RAM in 21 s while nobody asked
+[01:47:06] warm: 503 MB of experts read into the RAM in 5 s while nobody asked
+[02:02:11] warm: 158 MB of experts read into the RAM in 4 s while nobody asked
+[02:08:20] warm: 3063 MB of experts read into the RAM in 69 s while nobody asked
+[02:12:15] request 556: POST /v1/chat/completions key=open model=qwen4 prompt=279 tok stream=false tools=0
+[02:12:15] sampling: temp=1 think_temp=None answer_temp=None top_k=20 top_p=0.95 min_p=0 presence=0 frequency=0 repeat=1/64 dry=0/1.75/2
+[02:12:45] request 556: done: key=open model=qwen4 prompt=279 tok (0 cached) -> 0 tok in 29.77 s, decode 0.0 tok/s, prefill 0.0 tok/s, finish=client_gone
+[02:14:28] warm: 3275 MB of experts read into the RAM in 68 s while nobody asked
+[02:20:26] warm: 2609 MB of experts read into the RAM in 58 s while nobody asked
+[02:23:25] request 691: POST /v1/chat/completions key=open model=qwen4 prompt=284 tok stream=false tools=0
+[02:23:25] sampling: temp=1 think_temp=None answer_temp=None top_k=20 top_p=0.95 min_p=0 presence=0 frequency=0 repeat=1/64 dry=0/1.75/2
+[02:23:35] prefill: 2.5 tok/s, 25 tok
+[02:23:37] decode: 0.5 tok/s, 1 tok
+[02:23:39] decode: 1.0 tok/s, 3 tok
+[02:23:41] decode: 1.5 tok/s, 6 tok
+[02:23:43] decode: 0.5 tok/s, 7 tok
+[02:23:45] decode: 1.0 tok/s, 9 tok
+[02:23:47] decode: 2.5 tok/s, 14 tok
+[02:23:49] decode: 1.0 tok/s, 16 tok
+[02:23:51] decode: 0.5 tok/s, 17 tok
+[02:23:53] request 691: done: key=open model=qwen4 prompt=284 tok (254 cached) -> 17 tok in 16.14 s, decode 1.1 tok/s, prefill 2.5 tok/s, finish=stop
+[02:24:17] warm: 1253 MB of experts read into the RAM in 23 s while nobody asked
+[02:27:38] request 742: POST /v1/chat/completions key=open model=qwen4 prompt=265 tok stream=false tools=0
+[02:27:38] sampling: temp=1 think_temp=None answer_temp=None top_k=20 top_p=0.95 min_p=0 presence=0 frequency=0 repeat=1/64 dry=0/1.75/2
+[02:27:45] decode: 0.5 tok/s, 1 tok
+[02:27:47] decode: 1.0 tok/s, 3 tok
+[02:27:49] decode: 1.0 tok/s, 5 tok
+[02:27:51] decode: 0.5 tok/s, 6 tok
+[02:27:53] decode: 0.5 tok/s, 7 tok
+[02:27:55] decode: 0.5 tok/s, 8 tok
+[02:27:55] request 742: done: key=open model=qwen4 prompt=265 tok (254 cached) -> 8 tok in 11.40 s, decode 0.7 tok/s, prefill 2.3 tok/s, finish=stop
+[02:28:40] warm: 1856 MB of experts read into the RAM in 45 s while nobody asked

@@ -1,0 +1,6 @@
+me@laptop:bun-engine does not answer through SSH, or has no repository as new as this one
+    Blocking waiting for file lock on build directory
+    Finished `release` profile [optimized + debuginfo] target(s) in 2m 49s
+built   : /home/gredo11/src/bun-engine/runs/rusting/target/release/rustingstrata
+root@192.168.2.100:/mnt/cache/strata/bun-neu/repo got it; a server that runs there takes it at its next start
+gredo11@192.168.2.133:src/bun-engine got it; a server that runs there takes it at its next start

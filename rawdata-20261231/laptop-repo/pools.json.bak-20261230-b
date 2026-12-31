@@ -1,0 +1,49 @@
+{
+  "port": 8000,
+  "pools": {
+    "qwen4-2060": {
+      "engine": "rusting",
+      "gpus": [
+        0
+      ],
+      "chats": 8,
+      "env": {
+        "QUANT_NAME": "GSQ-RCO-IQ3_XXS-abliterated",
+        "Q4_MODELS": "/home/gredo11/bantam/models/unsloth"
+      },
+      "args": [
+        "--ctx",
+        "262144",
+        "--max-body",
+        "64",
+        "--mmproj",
+        "/home/gredo11/src/bun-engine/models/vision/mmproj-Qwen4-35B-A3B-Q8_0.gguf",
+        "--prefill-cpu",
+        "--chunk",
+        "dynamic",
+        "--kv",
+        "q4",
+        "--kv-host",
+        "all",
+        "--cache-ram",
+        "768"
+      ]
+    },
+    "qwen4-1660": {
+      "url": "http://192.168.2.100:8991",
+      "model": "qwen4"
+    },
+    "qwen4-3060": {
+      "url": "http://127.0.0.1:8992",
+      "model": "qwen4"
+    },
+    "qwen4-all": {
+      "among": [
+        "qwen4-2060",
+        "qwen4-1660",
+        "qwen4-3060"
+      ]
+    }
+  },
+  "gpu_pools": {}
+}

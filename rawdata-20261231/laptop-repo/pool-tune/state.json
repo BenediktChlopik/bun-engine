@@ -1,0 +1,50 @@
+{
+ "about": [
+  [
+   "qwen",
+   null,
+   "NVIDIA GeForce RTX 2060",
+   [
+    "--set",
+    "STRATA_QSA_TC=1"
+   ],
+   60
+  ],
+  [
+   "3060",
+   "gredo11@192.168.2.133",
+   "NVIDIA GeForce RTX 3060",
+   [
+    "--mtp",
+    "0",
+    "--set",
+    "STRATA_RAM_SET=1"
+   ],
+   60
+  ],
+  [
+   "1660",
+   "root@192.168.2.100",
+   "NVIDIA GeForce GTX 1660",
+   [
+    "--chunk",
+    "dynamic",
+    "--set",
+    "STRATA_CHUNK_MAX=4096",
+    "--set",
+    "STRATA_KV_BLOCK_CACHE=85"
+   ],
+   60
+  ],
+  4,
+  6000
+ ],
+ "speeds": {},
+ "tries": {
+  "{\"chats\": {\"1660\": 1, \"3060\": 1, \"qwen\": 1}, \"pair\": null, \"rule\": \"usual\", \"without\": []}": [
+   {
+    "error": "3060: \u001b[2m[01:16:47]\u001b[0m \u001b[1;31merror\u001b[0m: loading the model onto the GPU failed (if VRAM ran out: lower --ctx, add --kv q8, or close programs using VRAM): DriverError(CUDA_ERROR_OUT_OF_MEMORY, \"out of memo   (/home/gredo11/src/bun-engine/runs/pool-tune/3060.log)"
+   }
+  ]
+ }
+}

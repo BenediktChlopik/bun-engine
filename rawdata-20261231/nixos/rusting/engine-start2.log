@@ -1,0 +1,27 @@
+card    : 0 (NVIDIA GeForce RTX 3060)
+prompts : the CPU computes a part of the experts that are not on the card, so that it does not idle while a prompt is read. It rounds
+          differently from the card: answers can differ a little (without: --no-prefill-cpu)
+pictures: off (bin/bun-engine download vision, 614 MB)
+env     : STRATA_SAVED_HOST=1 STRATA_IQ3_FAST=1 STRATA_ROW_PF=1568 STRATA_HC_FUSE=1 STRATA_KEEP_TURNS=1 STRATA_SSD_ASK=1 STRATA_KEEP_LONG=2048 STRATA_MTP_WINDOW=32768 STRATA_PF_LEND=1 STRATA_PF_PARK_MB=0 STRATA_CHUNK_MAX=4096 STRATA_CUDA_QSA_GATHER=65536 STRATA_KEEP_THINKING=1 STRATA_READ_AHEAD=1 STRATA_LOOP_GUARD=log STRATA_TRIM_LOOPS=1 STRATA_WARM=1 STRATA_DROP_GONE=1 STRATA_CPU_STATS=1 STRATA_RAM_SET=1
+command : /home/gredo11/src/bun-engine/runs/rusting/target/release/rustingstrata serve --gpu --backend cuda --device 0 --model /mnt/steamlib/bantam/models/unsloth/UD-IQ3_XXS/Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf --ctx 262144 --addr 127.0.0.1:8080 --no-webui --alias qwen4 --max-body 64 --mtp 0 --prefill-cpu --kv q8 --chunk dynamic --cache-ram 2048
+[22:10:54] listening on http://127.0.0.1:8080/ (models folder: /home/gredo11/.local/share/rusting_strata/models)
+[22:10:54] loading /mnt/steamlib/bantam/models/unsloth/UD-IQ3_XXS/Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf
+[22:10:54] cuda device 0: NVIDIA GeForce RTX 3060, sm_86
+[22:10:55] sampling defaults from the GGUF: temp=1 top_k=20 top_p=0.95
+[22:10:56] cuda device 0: NVIDIA GeForce RTX 3060, sm_86
+[22:10:57] note: using defaults. In the same shell as serve (same PATH and STRATA_NVRTC), run `rustingstrata calibrate --model "/mnt/steamlib/bantam/models/unsloth/UD-IQ3_XXS/Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf" --backend cuda --device 0`
+[22:11:14] expert profile: /home/gredo11/.cache/rusting_strata/profile-qwen4exp-40x256-912.f32
+[22:11:38] --chunk dynamic: arena 3716 MB of VRAM (expert pool 3644 MB; 706 MB kept outside it for the attention buffers of a deep pass), host cache 0 MB of RAM reserved; VRAM 820 MB free
+[22:11:38] GPU memory: 9135 MB for weights and state (KV 2720 MB for 262144 tokens, prefill 147 MB); plus 2760 of 10240 experts on the GPU in 3644 MB
+[22:11:38] prefill chunk: dynamic, 256 tokens at rest and up to 4096 for a prompt (STRATA_CHUNK_MIN/MAX bound it)
+[22:11:38] settings: ctx 262144, kv q8, chunk 256 (flag), mtp 0 (flag), short 32 (default), threads 8 (default), cache-ram 2048 MB
+[22:11:38] expert slots for the prefill buffer: 44 out (the slab is covered) at 345.0 GB/s, 0 back (the pool strip is full) at 0.0 GB/s; 0 of 0 MB of host copies in use; pools end 1 MB below the slab
+[22:11:38] prefill buffer: 512 tokens, 132 MB at 0x52c844460; expert slots 2716; VRAM 658 MB free (5 ms)
+[22:12:25] expert slots for the prefill buffer: 0 out (the slab is covered) at 0.0 GB/s, 44 back (the pool strip is full, 44 of them read from the model) at 2.1 GB/s; 0 of 0 MB of host copies in use; pools end 6 MB below the slab
+[22:12:25] prefill buffer: 256 tokens, 66 MB at 0x530a85460; expert slots 2760; VRAM 633 MB free (36 ms)
+[22:12:27] warm-up: 512 tokens in 49.2 s
+[22:12:27] loaded qwen4
+[22:13:39] warm: 8243 MB of experts read into the RAM in 70 s while nobody asked
+[22:19:50] warm: 9550 MB of experts read into the RAM in 71 s while nobody asked
+[22:22:02] stopped
+[22:22:02] expert hit rate 99.1% (24 misses), cache swaps 119

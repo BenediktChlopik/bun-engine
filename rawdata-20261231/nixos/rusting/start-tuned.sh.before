@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+# written by bin/bun-engine rusting tune: writes 31.6, reads 824, writes 29.3 behind the long prompt, reads the long prompt at 1070 tok/s   (card: NVIDIA GeForce RTX 3060)   (patches up to 53)
+Q4_MODELS=/mnt/steamlib/bantam/models/unsloth exec /home/gredo11/src/bun-engine/bin/bun-engine rusting run --mtp 0 --set STRATA_RAM_SET=1 "$@"

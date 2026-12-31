@@ -1,0 +1,34 @@
+channel 2: open failed: connect failed: Connection refused
+channel 2: open failed: connect failed: Connection refused
+channel 2: open failed: connect failed: Connection refused
+channel 2: open failed: connect failed: Connection refused
+channel 2: open failed: connect failed: Connection refused
+channel 2: open failed: connect failed: Connection refused
+channel 2: open failed: connect failed: Connection refused
+channel 2: open failed: connect failed: Connection refused
+start   : /home/gredo11/src/bun-engine/bin/bun-engine rusting run --mtp 0 --set STRATA_RAM_SET=1 --port 54851
+channel 2: open failed: connect failed: Connection refused
+note    : the short form is now: bun-engine start qwen
+card    : 0 (NVIDIA GeForce RTX 3060)
+prompts : the CPU computes a part of the experts that are not on the card, so that it does not idle while a prompt is read. It rounds
+          differently from the card: answers can differ a little (without: --no-prefill-cpu)
+pictures: off (bin/bun-engine download vision, 614 MB)
+env     : STRATA_SAVED_HOST=1 STRATA_IQ3_FAST=1 STRATA_ROW_PF=1568 STRATA_HC_FUSE=1 STRATA_KEEP_TURNS=1 STRATA_SSD_ASK=1 STRATA_KEEP_LONG=2048 STRATA_MTP_WINDOW=32768 STRATA_PF_LEND=1 STRATA_PF_PARK_MB=0 STRATA_CHUNK_MAX=4096 STRATA_CUDA_QSA_GATHER=65536 STRATA_KEEP_THINKING=1 STRATA_READ_AHEAD=1 STRATA_LOOP_GUARD=log STRATA_TRIM_LOOPS=1 STRATA_WARM=1 STRATA_DROP_GONE=1 STRATA_CPU_STATS=1 STRATA_RAM_SET=1
+command : /home/gredo11/src/bun-engine/runs/rusting/target/release/rustingstrata serve --gpu --backend cuda --device 0 --model /mnt/steamlib/bantam/models/unsloth/UD-IQ3_XXS/Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf --ctx 262144 --addr 127.0.0.1:54851 --no-webui --alias qwen4 --max-body 64 --mtp 0 --prefill-cpu --kv q8 --chunk dynamic --cache-ram 1024
+[2m[01:16:44][0m [2mlistening on [0;1mhttp://127.0.0.1:54851/[0;2m (models folder: /home/gredo11/.local/share/rusting_strata/models)[0m
+[2m[01:16:44][0m [2mloading /mnt/steamlib/bantam/models/unsloth/UD-IQ3_XXS/Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf[0m
+[2m[01:16:44][0m [2mRustingStrata v1.9.3 is out (this is 1.9.1): run `rustingstrata update` to install it[0m
+[2m[01:16:44][0m [2mcuda device 0: NVIDIA GeForce RTX 3060, sm_86[0m
+[2m[01:16:45][0m [2msampling defaults from the GGUF: temp=1 top_k=20 top_p=0.95[0m
+[2m[01:16:45][0m [2mcuda device 0: NVIDIA GeForce RTX 3060, sm_86[0m
+[2m[01:16:45][0m [2mnote: using defaults. In the same shell as serve (same PATH and STRATA_NVRTC), run `rustingstrata calibrate --model "/mnt/steamlib/bantam/models/unsloth/UD-IQ3_XXS/Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf" --backend cuda --device 0`[0m
+[2m[01:16:45][0m [2mprefill buffer for 4096 tokens leaves too little VRAM, loading again with 2048 (STRATA_CHUNK_MAX bounds it): DriverError(CUDA_ERROR_OUT_OF_MEMORY, "out of memory")[0m
+[2m[01:16:45][0m [2mcuda device 0: NVIDIA GeForce RTX 3060, sm_86[0m
+[2m[01:16:46][0m [2mprefill buffer for 2048 tokens leaves too little VRAM, loading again with 1024 (STRATA_CHUNK_MAX bounds it): DriverError(CUDA_ERROR_OUT_OF_MEMORY, "out of memory")[0m
+[2m[01:16:46][0m [2mcuda device 0: NVIDIA GeForce RTX 3060, sm_86[0m
+[2m[01:16:46][0m [2mprefill buffer for 1024 tokens leaves too little VRAM, loading again with 512 (STRATA_CHUNK_MAX bounds it): DriverError(CUDA_ERROR_OUT_OF_MEMORY, "out of memory")[0m
+[2m[01:16:46][0m [2mcuda device 0: NVIDIA GeForce RTX 3060, sm_86[0m
+[2m[01:16:47][0m [2mprefill buffer for 512 tokens leaves too little VRAM, loading again with 256 (STRATA_CHUNK_MAX bounds it): DriverError(CUDA_ERROR_OUT_OF_MEMORY, "out of memory")[0m
+[2m[01:16:47][0m [2mcuda device 0: NVIDIA GeForce RTX 3060, sm_86[0m
+[2m[01:16:47][0m [1;31merror[0m: loading the model onto the GPU failed (if VRAM ran out: lower --ctx, add --kv q8, or close programs using VRAM): DriverError(CUDA_ERROR_OUT_OF_MEMORY, "out of memory")
+Connection to 192.168.2.133 closed.

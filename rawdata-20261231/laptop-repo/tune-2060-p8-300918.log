@@ -1,0 +1,125 @@
+card    : 0 (NVIDIA GeForce RTX 2060)
+tries   : about 72, each loads the model again; a gain is measured twice. Ctrl-C stops, the same command goes on
+          Settings that mostly change nothing are tried 5 in one start ("+"), and alone only if that start differs: more starts then. --each: all alone
+note    : 4.6 GiB of swap are in use: speeds will jump. Close other programs, or empty it (sudo swapoff -a && sudo swapon -a)
+note    : GPU 0000:01:00.0: its slot gives x8 of x16. Data moves 2x slower; use a slot with more lanes.
+note    : The IOMMU translates every copy to a card (DMA-FQ). On another PC prompts were read about 30 % faster with iommu=pt on the kernel command line; that changes the system, so ask its owner first.
+[1/72] as set up, to fill the file cache              writes 36.5 tok/s, not counted
+[2/72, about 126 min left] as set up                                      writes 38.8, reads 625 tok/s, waits for the SSD 64459 times   <- best
+noise   : the same setting twice differs by 10.0 %; smaller gains do not count
+warning : that hides what most patches bring. Close other programs, empty the swap (sudo swapoff -a && sudo swapon -a) and start again with --fresh
+[3/72, about 113 min left] prompts: up to 1024 tokens at once             writes 34.8, reads 504 tok/s, waits for the SSD 130154 times
+[4/72, about 112 min left] prompts: up to 2048 tokens at once             writes 37.8, reads 582 tok/s, waits for the SSD 49966 times
+[5/72, about 109 min left] prompts: 512 tokens at once, in a buffer of their own (patches 03, 10 instead of 16) failed: [09:26:48] error: loading the model onto the GPU failed (if VRAM ran out: lower --ctx, add --kv q8, or close programs using VRAM): the model, KV cache and prefill scratch leave 317 MB of VRAM free, un
+[6/72, about 92 min left] prompts: 1024 tokens at once, in a buffer of their own (patches 03, 10 instead of 16) failed: [09:26:52] error: loading the model onto the GPU failed (if VRAM ran out: lower --ctx, add --kv q8, or close programs using VRAM): the model, KV cache and prefill scratch leave 177 MB of VRAM free, un
+[7/72, about 79 min left] prompts: 2048 tokens at once, in a buffer of their own (patches 03, 10 instead of 16) failed: [09:26:56] error: loading the model onto the GPU failed (if VRAM ran out: lower --ctx, add --kv q8, or close programs using VRAM): the model, KV cache and prefill scratch leave 39 MB of VRAM free, und
+[8/72, about 68 min left] experts: 256 instead of 512 MB kept free       writes 37.5, reads 669 tok/s, waits for the SSD 82412 times
+[9/72, about 71 min left] CPU: 7 threads                                 writes 38.0, reads 655 tok/s, waits for the SSD 42235 times
+[10/72, about 72 min left] CPU: 16 threads                                writes 31.8, reads 593 tok/s, waits for the SSD 75990 times
+[11/72, about 73 min left] CPU: threads pinned to cores                   writes 31.7, reads 618 tok/s, waits for the SSD 53924 times
+[12/72, about 74 min left] the n-gram table always from the SSD           writes 36.8, reads 511 tok/s, waits for the SSD 71505 times
+          + experts: hint the next layer's to the card's cache
+          + experts: change places four times as often
+          + experts: more of them at once
+          + SSD: a reader outside the pinned CPU threads (patch 04)
+          + SSD: compute the experts in RAM while others load (patch 05)
+[13/72, about 75 min left] these 5 at once                                writes 34.7, reads 433 tok/s   (no difference: none of them is tried alone)
+          + experts: change places half as often
+          + SSD: all rows of the n-gram table at once (patch 11)
+          + experts: what is needed most counted per token, not per change (patch 49)
+          + experts: change places beside the next token (patch 11)
+          + prompts: experts placed freely after each
+[14/72, about 76 min left] these 5 at once                                writes 36.5, reads 647 tok/s   (no difference: none of them is tried alone)
+          + prompts: experts placed after every second piece
+          + prompts: 96 experts copied ahead of each layer
+          + prompts: the n-gram input in slices of 1024 tokens
+          + prompts: n-gram rows read when needed, not ahead
+          + prompts: a smaller buffer at rest (128 tokens)
+[15/72, about 76 min left] these 5 at once                                writes 35.7, reads 569 tok/s   (no difference: none of them is tried alone)
+          + prompts: 192 experts copied ahead, fewer for short ones
+          + prompts: a larger buffer at rest (512 tokens)
+          + SSD: the n-gram table with read-ahead
+          + RAM: the model file not read in at the start
+          + card: the CPU sleeps while it waits for it
+[16/72, about 75 min left] these 5 at once                                writes 25.4, reads 522 tok/s   (a difference: now in two halves)
+          + prompts: 192 experts copied ahead, fewer for short ones
+          + prompts: a larger buffer at rest (512 tokens)
+          + SSD: the n-gram table with read-ahead
+[17/72, about 80 min left] these 3 at once                                writes 38.1, reads 598 tok/s   (no difference: none of them is tried alone)
+          + RAM: the model file not read in at the start
+          + card: the CPU sleeps while it waits for it
+[18/72, about 81 min left] these 2 at once                                writes 37.7, reads 607 tok/s   (no difference: none of them is tried alone)
+          + card: the CPU waits awake for a moment, then sleeps
+          + kernels: wider loads
+          + kernels: 512 threads a block
+          + kernels: 4 expert rows a warp
+          + kernels: 2 rows a warp for the other layers
+[19/72, about 80 min left] these 5 at once                                writes 38.0, reads 596 tok/s   (no difference: none of them is tried alone)
+          + kernels: prompts in blocks of 32
+          + kernels: at least 2 blocks at once on a core
+          + kernels: attention for long chats from the first token
+[20/72, about 78 min left] these 3 at once                                writes 36.1, reads 550 tok/s   (no difference: none of them is tried alone)
+[21/72, about 78 min left] kernels: attention for long chats from 8192 tokens writes 38.5, reads 593 tok/s, waits for the SSD 73942 times
+          + kernels: long rows split over 4 warps
+          + kernels: no sums split over blocks
+          + kernels: prompts in half floats
+          + short messages: experts on the CPU below 128 tokens (Ostinato, patch 23)
+          + short messages: word by word below 128 tokens
+[22/72, about 76 min left] these 5 at once                                writes 36.7, reads 620 tok/s   (no difference: none of them is tried alone)
+[23/72, about 75 min left] short messages: experts on the CPU below 512 tokens (Ostinato, patch 23) writes 38.7, reads 647 tok/s, waits for the SSD 72611 times
+[24/72, about 73 min left] window in RAM: its CPU part on 8 threads       writes 37.4, reads 629 tok/s, waits for the SSD 78698 times
+[25/72, about 72 min left] without a window that takes its RAM bit by bit (patch 14) writes 27.4, reads 253 tok/s, waits for the SSD 191729 times
+          + without the experts' rows fetched ahead (patch 12)
+          + without the faster way to unpack IQ3 (patch 12)
+          + without the saved copy of the state in RAM (patch 02)
+          + without the SSD asked early for a prompt's experts (patch 49)
+          + without the kernels with fewer launches a step (patch 30)
+[26/72, about 72 min left] these 5 at once                                writes 34.5, reads 507 tok/s   (no difference: none of them is tried alone)
+[27/72, about 72 min left] prompts on int8 tensor cores (patch 06)        writes 36.8, reads 646 tok/s, waits for the SSD 76706 times
+[28/72, about 70 min left] prompts with integers, without tensor cores    writes 38.5, reads 539 tok/s, waits for the SSD 73603 times
+[29/72, about 68 min left] weak experts of a check left out (LuckySpec, patch 07) writes 52.9, reads 595 tok/s, waits for the SSD 82539 times   (faster, but changes the answers: your choice)
+[30/72, about 66 min left] experts on the card preferred (CECAR, PSR, patch 08) writes 42.3, reads 665 tok/s, waits for the SSD 66980 times   (faster, but changes the answers: your choice)
+[31/72, about 64 min left] experts on the card preferred, the model's two strongest stay (cache prior, patch 42) writes 42.8, reads 641 tok/s, waits for the SSD 46924 times   (faster, but changes the answers: your choice)
+[32/72, about 62 min left] CPU experts of rank 6 and lower left out (--tail-skip) writes 30.9, reads 593 tok/s, waits for the SSD 74826 times
+now behind a prompt of about 22500 tokens
+[33/72, about 61 min left] the best so far                                writes 31.6, reads 667, writes 31.2 behind the long prompt, reads the long prompt at 747 tok/s
+[34/72, about 65 min left] prompts: up to 1024 tokens at once             writes 38.2, reads 507, writes 33.1 behind the long prompt, reads the long prompt at 531 tok/s, waits for the SSD 92624 times
+[35/72, about 67 min left] prompts: up to 2048 tokens at once             writes 39.2, reads 615, writes 30.8 behind the long prompt, reads the long prompt at 652 tok/s, waits for the SSD 139779 times
+[36/72, about 68 min left] prompts: 512 tokens at once, in a buffer of their own (patches 03, 10 instead of 16) failed: [10:34:57] error: loading the model onto the GPU failed (if VRAM ran out: lower --ctx, add --kv q8, or close programs using VRAM): the model, KV cache and prefill scratch leave 317 MB of VRAM free, un
+[37/72, about 64 min left] prompts: 1024 tokens at once, in a buffer of their own (patches 03, 10 instead of 16) failed: [10:35:01] error: loading the model onto the GPU failed (if VRAM ran out: lower --ctx, add --kv q8, or close programs using VRAM): the model, KV cache and prefill scratch leave 177 MB of VRAM free, un
+[38/72, about 61 min left] prompts: 2048 tokens at once, in a buffer of their own (patches 03, 10 instead of 16) failed: [10:35:04] error: loading the model onto the GPU failed (if VRAM ran out: lower --ctx, add --kv q8, or close programs using VRAM): the model, KV cache and prefill scratch leave 39 MB of VRAM free, und
+[39/72, about 58 min left] prompts: layer by layer, 8192 tokens at once (patch 20) writes 37.1, reads 394, writes 28.9 behind the long prompt, reads the long prompt at 599 tok/s, waits for the SSD 190490 times
+[40/72, about 59 min left] prompts: layer by layer, 4096 tokens at once (patch 20) writes 38.3, reads 621, writes 33.1 behind the long prompt, reads the long prompt at 743 tok/s, waits for the SSD 158090 times
+[41/72, about 59 min left] prompts: layer by layer, 16384 tokens and all experts (patch 20) writes 38.5, reads 379, writes 30.0 behind the long prompt, reads the long prompt at 475 tok/s, waits for the SSD 119195 times
+[42/72, about 59 min left] RAM: the experts needed most stay there while a prompt is read (patch 49) writes 39.4, reads 613, writes 32.8 behind the long prompt, reads the long prompt at 743 tok/s, waits for the SSD 130524 times
+[43/72, about 59 min left] window search on tensor cores, from 8192 tokens on (patch 32) writes 38.6, reads 539, writes 32.5 behind the long prompt, reads the long prompt at 819 tok/s, waits for the SSD 120407 times   <- best
+          + window search: 8 rows at once
+          + window in RAM: its CPU part waits on a thread of its own
+          + window in RAM: prompts read it over PCIe, no copy
+          + window search: with the whole card while writing (patch 30)
+[44/72, about 59 min left] these 4 at once                                writes 35.8, reads 681, writes 33.6 behind the long prompt, reads the long prompt at 826 tok/s   (no difference: none of them is tried alone)
+[45/72, about 59 min left] window search: 24 rows at once                 writes 37.0, reads 521, writes 32.0 behind the long prompt, reads the long prompt at 582 tok/s, waits for the SSD 170219 times
+[46/72, about 58 min left] window in RAM: a faster CPU part (AVX2)        writes 37.4, reads 574, writes 33.8 behind the long prompt, reads the long prompt at 828 tok/s, waits for the SSD 123725 times
+[47/72, about 57 min left] window in RAM: 85 MB of it on the card (patch 09) writes 38.2, reads 631, writes 33.9 behind the long prompt, reads the long prompt at 778 tok/s, waits for the SSD 122957 times
+[48/72, about 57 min left] window in RAM: 43 MB of it on the card (patch 09) writes 33.2, reads 670, writes 33.5 behind the long prompt, reads the long prompt at 832 tok/s, waits for the SSD 119576 times
+[49/72, about 56 min left] window in RAM: 170 MB of it on the card (patch 09) writes 38.9, reads 617, writes 30.7 behind the long prompt, reads the long prompt at 810 tok/s, waits for the SSD 170475 times
+[50/72, about 54 min left] experts: more of them, the window search in half floats (patch 15) writes 35.8, reads 568, writes 29.3 behind the long prompt, reads the long prompt at 781 tok/s, waits for the SSD 188766 times
+[51/72, about 54 min left] prompts: the card alone, the CPU only copies (--no-prefill-cpu) writes 36.2, reads 618, writes 31.9 behind the long prompt, reads the long prompt at 806 tok/s, waits for the SSD 117641 times
+[52/72, about 52 min left] the window in 8 bits (--kv q8)                 writes 34.5, reads 638, writes 32.2 behind the long prompt, reads the long prompt at 823 tok/s, waits for the SSD 174122 times
+[53/72, about 51 min left] once more: as set up                           writes 34.9, reads 609 tok/s
+[54/72, about 48 min left] once more: the best                            writes 36.1, reads 691 tok/s
+[55/72, about 45 min left] the best as a running server: a new prompt, then the next turn done
+  new prompt : 16355 tokens read at 835 tok/s, first word after 20 s, then 30.8 tok/s
+  next turn  : 2782 new tokens read at 724 tok/s, 16611 came from the cache, first word after 4 s, then 38.2 tok/s
+[56/72, about 43 min left] where the time goes while it reads             done
+  reading    : the card computes experts 24 %, between the pieces 18 %, the recurrent layers 17 %, experts are copied to the card 15 %, the rest 14 %, attention 9 %, experts are chosen and sorted 3 %, the search of the window 1 %
+best    : writes 38.6, reads 539, writes 32.5 behind the long prompt, reads the long prompt at 819 tok/s (as set up: writes 38.8, reads 625)
+goal    : 30 tok/s writing and 300 reading: reached
+start it: bin/bun-engine start rusting   (/home/gredo11/src/bun-engine/runs/rusting/start-tuned.sh)
+then    : bin/bun-engine rusting check
+all     : /home/gredo11/src/bun-engine/runs/rusting/tune.json
+more    : 15 further starts, behind a prompt of 120000 tokens and with several chats at once. The settings above are written, so Ctrl-C from here on loses nothing
+now behind a prompt of about 120000 tokens; each reads for minutes
+[57/72, about 40 min left] the best so far                                
+stopped : the results so far are kept. The same command goes on from here: bin/bun-engine rusting tune --parallel 8   (--fresh starts over)
+          "bin/bun-engine start rusting" uses the best so far (/home/gredo11/src/bun-engine/runs/rusting/start-tuned.sh); the settings of the run before are in /home/gredo11/src/bun-engine/runs/rusting/start-tuned.sh.before

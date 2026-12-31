@@ -1,0 +1,78 @@
+[18:05:56] stop qwen4 strata fuer tune
+[18:06:04] VRAM nach stop:
+1 MiB, 6144 MiB
+[18:06:04] TUNE 1660 --quick
+card    : 0 (NVIDIA GeForce GTX 1660)
+tries   : about 25, each loads the model again; a gain is measured twice. Ctrl-C stops, the same command goes on
+going on: 54 results of the run before are used again
+note    : 5.7 GiB of swap are in use: speeds will jump. Close other programs, or empty it (sudo swapoff -a && sudo swapon -a)
+[1/25] as set up, to fill the file cache              writes 29.0 tok/s, not counted
+[2/25] as set up                                      writes 34.9, reads 315 tok/s, waits for the SSD 20259 times   <- best
+noise   : the same setting twice differs by 7.0 %; smaller gains do not count
+warning : that hides what most patches bring. Close other programs, empty the swap (sudo swapoff -a && sudo swapon -a) and start again with --fresh
+[3/25] prompts: pieces as big as each prompt needs    writes 28.2, reads 435 tok/s, waits for the SSD 127813 times
+[4/25] prompts: up to 4096 tokens at once             writes 33.2, reads 498 tok/s, waits for the SSD 16210 times   <- best
+[5/25] prompts: 512 tokens at once, in a buffer of their own (patches 03, 10 instead of 16) writes 34.0, reads 312 tok/s, waits for the SSD 12678 times
+[6/25] prompts: 2048 tokens at once, in a buffer of their own (patches 03, 10 instead of 16) writes 34.9, reads 458 tok/s, waits for the SSD 12225 times
+[7/25] experts: 256 instead of 512 MB kept free       writes 33.4, reads 492 tok/s, waits for the SSD 21541 times
+[8/25] drafts: none                                   writes 29.9, reads 501 tok/s, waits for the SSD 12227 times
+[9/25] drafts: up to 2 at once                        writes 34.3, reads 500 tok/s, waits for the SSD 10126 times   <- best: as fast, and the PC waits for the SSD 10126 times instead of 16210 (more RAM left)
+[10/25] drafts: up to 3, the next only if the last was 50 % sure (Strata's rule, patch 40) writes 31.8, reads 490 tok/s, waits for the SSD 12622 times
+[11/25] drafts: from the text too (DraftBridge, patch 01) writes 32.0, reads 472 tok/s, waits for the SSD 8566 times
+[12/25] drafts: one, checked only if it is likely (SpecFit, patches 01, 08) writes 32.5, reads 477 tok/s, waits for the SSD 9033 times
+[13/25] experts: change places beside the next token (patch 11) writes 29.5, reads 503 tok/s, waits for the SSD 51460 times
+now behind a prompt of about 22500 tokens
+[14/25, about 58 min left] the best so far                                writes 33.5, reads 497, writes 26.5 behind the long prompt, reads the long prompt at 465 tok/s
+[15/25, about 48 min left] prompts: 512 tokens at once, in a buffer of their own (patches 03, 10 instead of 16) writes 32.9, reads 308, writes 26.3 behind the long prompt, reads the long prompt at 286 tok/s, waits for the SSD 126795 times
+[16/25, about 45 min left] prompts: 2048 tokens at once, in a buffer of their own (patches 03, 10 instead of 16) writes 34.9, reads 455, writes 28.4 behind the long prompt, reads the long prompt at 415 tok/s, waits for the SSD 79976 times
+[17/25, about 39 min left] prompts: layer by layer, 8192 tokens at once (patch 20) writes 34.8, reads 293, writes 27.4 behind the long prompt, reads the long prompt at 391 tok/s, waits for the SSD 53830 times
+[18/25, about 34 min left] window in RAM: 85 MB of it on the card (patch 09) writes 34.6, reads 502, writes 26.9 behind the long prompt, reads the long prompt at 467 tok/s, waits for the SSD 66365 times
+[19/25, about 36 min left] experts: more of them, the window search in half floats (patch 15) writes 32.3, reads 507, writes 26.0 behind the long prompt, reads the long prompt at 459 tok/s, waits for the SSD 51916 times
+[20/25, about 34 min left] prompts: the card alone, the CPU only copies (--no-prefill-cpu) writes 34.8, reads 502, writes 29.3 behind the long prompt, reads the long prompt at 465 tok/s, waits for the SSD 53002 times
+[21/25, about 27 min left] the best as a running server: a new prompt, then the next turn done
+  new prompt : 16355 tokens read at 471 tok/s, first word after 35 s, then 19.1 tok/s
+  next turn  : 2782 new tokens read at 372 tok/s, 16611 came from the cache, first word after 7 s, then 29.4 tok/s
+  to compare : Strata, tuned, on a user's GTX 1660 (issue #39): 16023 new tokens at 154 and 28.3 tok/s; next turn 2830 at 310 and 33.1
+best    : writes 33.5, reads 497, writes 26.5 behind the long prompt, reads the long prompt at 465 tok/s (as set up: writes 34.9, reads 315)
+goal    : 30 tok/s writing and 300 reading: missing 4 tok/s in writing
+start it: bin/bun-engine start rusting   (/work/repo/runs/rusting/start-tuned.sh)
+then    : bin/bun-engine rusting check
+all     : /work/repo/runs/rusting/tune.json
+patches : stays on: 16; no gain: 01 03 08 09 10 11 15 20 40; always on: 13 18 31 34 39 41 43 44 50 51; only for "pool talk": 17; only with --boards: 25; only with --loops: 27; only for DeepSeek: 26 28; only on two PCs: 29; only with --shelf: 37; not tried here: 02 04 05 06 07 12 14 19 21 22 23 24 30 32 33 35 36 38 42 46 47 48 49   (patches/rustingstrata)
+2 steps, about 2 minutes. Ctrl-C stops; the same command goes on from there.
+
+[1/2] pc: what this PC is and what holds it down (about 1 min)
+$ bin/bun-engine hardware
+mainboard : ASUSTeK COMPUTER INC. PRIME B350M-A (BIOS 5220 09/12/2019)
+CPU       : AMD Ryzen 5 2600 Six-Core Processor, 6 cores, 12 threads, governor performance
+RAM       : 31 GiB, swap 16 GiB; modules: unknown (udevadm says nothing)
+NUMA      : 1 node(s)
+IOMMU     : passes it through
+GPU       : 0000:08:00.0 NVIDIA GeForce GTX 1660, 6144 MiB, 75 C; now gen3 x16, 15.8 GB/s, at best gen3 x16, 15.8 GB/s
+sensors   : k10temp 67 C
+free disk : 84 GiB
+
+no limit found (a GPU's link slows down while it idles; that is normal)
+
+[2/2] day: where a day of your server went, from its log (about 1 min)
+$ bin/bun-engine logs qwen --day
+requests : 13, 9 min of work: 69 % reading prompts, 31 % writing answers
+tokens   : 189,516 sent, 63.0 % of them known already; 51,181 read, 1,396 written; answers of 200 tokens and more at 28.7 tok/s
+reading  : by how much a request had to read
+           under 256 tokens            5 requests    3.7 % of the reading     9 tok/s
+           256 to 1,024                5 requests   34.5 % of the reading   148 tok/s
+           16,384 to 65,536            2 requests   61.7 % of the reading   101 tok/s
+long     : 2 reads of 20 s and more took 93 % of the reading, 65 % of all the time
+           nothing known    2 reads, 6 min   (a new chat, a restart, or a chat that the engine had dropped)
+           a part known     0 reads, 0 s   (the chat came back changed, or its last try was ended early)
+free     : 1.5 of 1.6 h, 2 pauses over 30 min (76 min), 8 shorter ones (13 min)
+ended    : 1 requests were ended by their program while the prompt was read: 0 s and 3,840 tokens read for them.
+           A time limit in the program that is shorter than a long read does this; so does a new message while it reads
+$ bin/bun-engine logs rusting --day
+bun-engine: no log yet: nothing was started as rusting
+
+report  : runs/fieldtest/REPORT.md (send this file back; look through it first)
+          with more in it, about 40 minutes: bin/bun-engine rusting tune --report
+[19:02:32] TUNE 1660 ende rc=0
+[19:02:32] restart qwen4 auf :8991 (bewaehrtes original-kommando)
+[19:02:34] FERTIG rc_tune=0 restart-pid=141732

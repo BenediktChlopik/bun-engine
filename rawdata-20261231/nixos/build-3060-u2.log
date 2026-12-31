@@ -1,0 +1,4 @@
+    Blocking waiting for file lock on artifact directory
+   Compiling rusting_strata v1.9.1 (/home/gredo11/src/bun-engine/runs/rusting/src)
+    Finished `release` profile [optimized + debuginfo] target(s) in 19m 44s
+built   : /home/gredo11/src/bun-engine/runs/rusting/target/release/rustingstrata

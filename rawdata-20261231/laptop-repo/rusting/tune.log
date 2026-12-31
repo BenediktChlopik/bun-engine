@@ -1,0 +1,121 @@
+card    : 0 (NVIDIA GeForce RTX 2060)
+prompts : the CPU computes a part of the experts that are not on the card, so that it does not idle while a prompt is read. It rounds
+          differently from the card: answers can differ a little (without: --no-prefill-cpu)
+pictures: on, /home/gredo11/src/bun-engine/models/vision/mmproj-Qwen4-35B-A3B-Q8_0.gguf
+ram     : about 12.2 GiB of the model and its window stay in RAM, and only 0.3 GiB are left: close other programs before a long chat; chats put aside get 256 instead of 2048 MB of RAM, so that the model keeps its own (yours wins: -- --cache-ram MB)
+env     : STRATA_SAVED_HOST=1 STRATA_IQ3_FAST=1 STRATA_ROW_PF=1568 STRATA_HC_FUSE=1 STRATA_KEEP_TURNS=1 STRATA_SSD_ASK=1 STRATA_KEEP_LONG=2048 STRATA_KV_STEPS=1 STRATA_MTP_WINDOW=32768 STRATA_PF_LEND=1 STRATA_PF_PARK_MB=0 STRATA_CHUNK_MAX=4096 STRATA_KEEP_THINKING=1 STRATA_READ_AHEAD=1 STRATA_LOOP_GUARD=log STRATA_TRIM_LOOPS=1 STRATA_WARM=1 STRATA_DROP_GONE=1 STRATA_CPU_STATS=1 STRATA_QSA_TC=1
+command : /home/gredo11/src/bun-engine/runs/rusting/target/release/rustingstrata serve --gpu --backend cuda --device 0 --model /home/gredo11/src/bun-engine/third_party/bantam/models/unsloth/UD-IQ3_XXS/Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf --ctx 262144 --addr 127.0.0.1:59785 --no-webui --alias qwen4 --max-body 64 --mmproj /home/gredo11/src/bun-engine/models/vision/mmproj-Qwen4-35B-A3B-Q8_0.gguf --prefill-cpu --kv q4 --kv-host all --chunk dynamic --mtp 1 --cache-ram 256
+[01:14:04] listening on http://127.0.0.1:59785/ (models folder: /home/gredo11/.local/share/rusting_strata/models)
+[01:14:04] loading /home/gredo11/src/bun-engine/third_party/bantam/models/unsloth/UD-IQ3_XXS/Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf
+[01:14:04] cuda device 0: NVIDIA GeForce RTX 2060, sm_75 (Turing, m16n8k8)
+[01:14:04] RustingStrata v1.9.3 is out (this is 1.9.1): run `rustingstrata update` to install it
+[01:14:05] cuda device 0: the window is searched on tensor cores (STRATA_QSA_TC)
+[01:14:05] sampling defaults from the GGUF: temp=1 top_k=20 top_p=0.95
+[01:14:09] cuda device 0: NVIDIA GeForce RTX 2060, sm_75 (Turing, m16n8k8)
+[01:14:09] cuda device 0: the window is searched on tensor cores (STRATA_QSA_TC)
+[01:14:09] note: using defaults. In the same shell as serve (same PATH and STRATA_NVRTC), run `rustingstrata calibrate --model "/home/gredo11/src/bun-engine/third_party/bantam/models/unsloth/UD-IQ3_XXS/Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf" --backend cuda --device 0`
+[01:14:18] expert profile: /home/gredo11/src/bun-engine/runs/rusting/tune-cache/rusting_strata/profile-qwen4exp-40x256-912.f32
+[01:14:19] --chunk dynamic: arena 2305 MB of VRAM (expert pool 2230 MB; 706 MB kept outside it for the attention buffers of a deep pass), host cache 0 MB of RAM reserved; VRAM 787 MB free
+[01:14:20] K/V in host memory: 90 MB of RAM for the first 16384 tokens of 1 slot(s), up to 1440 MB each as a chat grows
+[01:14:20] GPU memory: 5016 MB for weights and state (KV 1440 MB for 262144 tokens, prefill 147 MB); plus 1657 of 10496 experts on the GPU in 2230 MB
+[01:14:20] prefill chunk: dynamic, 256 tokens at rest and up to 4096 for a prompt (STRATA_CHUNK_MIN/MAX bound it)
+[01:14:20] settings: ctx 262144, kv q4, chunk 256 (flag), mtp 1 (flag), short 32 (default), threads 8 (default), cache-ram 256 MB
+[01:14:20] expert slots for the prefill buffer: 35 out (the slab is covered) at 3450.4 GB/s, 0 back (the pool strip is full) at 0.0 GB/s; 0 of 0 MB of host copies in use; pools end 0 MB below the slab
+[01:14:20] prefill buffer: 512 tokens, 132 MB at 0x428eda400; expert slots 1622; VRAM 625 MB free (2 ms)
+[01:14:31] expert slots for the prefill buffer: 0 out (the slab is covered) at 0.0 GB/s, 35 back (the pool strip is full, 35 of them read from the model) at 0.8 GB/s; 0 of 0 MB of host copies in use; pools end 7 MB below the slab
+[01:14:31] prefill buffer: 256 tokens, 66 MB at 0x42d11b400; expert slots 1657; VRAM 625 MB free (74 ms)
+[01:14:31] warm-up: 512 tokens in 11.6 s
+[01:14:31] loaded qwen4
+[01:14:31] request 135: POST /v1/chat/completions key=open model=qwen4 prompt=35 tok stream=false tools=0
+[01:14:31] sampling: temp=0 think_temp=None answer_temp=None top_k=20 top_p=0.95 min_p=0 presence=0 frequency=0 repeat=1/64 dry=0/1.75/2
+[01:14:33] decode: 4.5 tok/s, 9 tok
+[01:14:35] decode: 21.0 tok/s, 51 tok
+[01:14:37] decode: 23.0 tok/s, 97 tok
+[01:14:39] decode: 30.5 tok/s, 158 tok
+[01:14:41] decode: 30.5 tok/s, 219 tok
+[01:14:43] request 135: done: key=open model=qwen4 prompt=35 tok (0 cached) -> 256 tok in 10.08 s, decode 25.4 tok/s, prefill 20.3 tok/s, expert hit rate 54.7%, MTP drafts accepted 102/153 (66.7%), finish=length
+[01:14:43] request 136: POST /v1/chat/completions key=open model=qwen4 prompt=45 tok stream=false tools=0
+[01:14:43] sampling: temp=0 think_temp=None answer_temp=None top_k=20 top_p=0.95 min_p=0 presence=0 frequency=0 repeat=1/64 dry=0/1.75/2
+[01:14:53] decode: 17.5 tok/s, 35 tok
+[01:14:55] decode: 24.0 tok/s, 83 tok
+[01:14:57] decode: 29.0 tok/s, 141 tok
+[01:14:59] decode: 37.5 tok/s, 216 tok
+[01:15:00] request 136: done: key=open model=qwen4 prompt=45 tok (13 cached) -> 256 tok in 8.28 s, decode 30.9 tok/s, prefill 3.5 tok/s, expert hit rate 51.7%, MTP drafts accepted 112/144 (77.8%), finish=length
+[01:15:00] request 137: POST /v1/chat/completions key=open model=qwen4 prompt=66 tok stream=false tools=0
+[01:15:00] sampling: temp=0 think_temp=None answer_temp=None top_k=20 top_p=0.95 min_p=0 presence=0 frequency=0 repeat=1/64 dry=0/1.75/2
+[01:15:05] decode: 9.0 tok/s, 18 tok
+[01:15:07] decode: 43.5 tok/s, 105 tok
+[01:15:09] decode: 38.5 tok/s, 182 tok
+[01:15:11] decode: 35.0 tok/s, 252 tok
+[01:15:12] request 137: done: key=open model=qwen4 prompt=66 tok (13 cached) -> 256 tok in 6.60 s, decode 38.8 tok/s, prefill 11.5 tok/s, expert hit rate 53.5%, MTP drafts accepted 123/133 (92.5%), finish=length
+[01:15:12] request 138: POST /v1/chat/completions key=open model=qwen4 prompt=35 tok stream=false tools=0
+[01:15:12] sampling: temp=0 think_temp=None answer_temp=None top_k=20 top_p=0.95 min_p=0 presence=0 frequency=0 repeat=1/64 dry=0/1.75/2
+[01:15:13] decode: 16.7 tok/s, 30 tok
+[01:15:15] decode: 42.5 tok/s, 115 tok
+[01:15:17] decode: 40.5 tok/s, 196 tok
+[01:15:19] request 138: done: key=open model=qwen4 prompt=35 tok (13 cached) -> 256 tok in 6.12 s, decode 41.8 tok/s, prefill 19.6 tok/s, expert hit rate 59.5%, MTP drafts accepted 99/157 (63.1%), finish=length
+[01:15:19] request 139: POST /v1/chat/completions key=open model=qwen4 prompt=45 tok stream=false tools=0
+[01:15:19] sampling: temp=0 think_temp=None answer_temp=None top_k=20 top_p=0.95 min_p=0 presence=0 frequency=0 repeat=1/64 dry=0/1.75/2
+[01:15:21] decode: 33.0 tok/s, 66 tok
+[01:15:23] decode: 45.0 tok/s, 156 tok
+[01:15:25] decode: 46.5 tok/s, 249 tok
+[01:15:26] request 139: done: key=open model=qwen4 prompt=45 tok (13 cached) -> 256 tok in 5.60 s, decode 45.7 tok/s, prefill 26.3 tok/s, expert hit rate 56.5%, MTP drafts accepted 114/141 (80.9%), finish=length
+[01:15:26] request 140: POST /v1/chat/completions key=open model=qwen4 prompt=66 tok stream=false tools=0
+[01:15:26] sampling: temp=0 think_temp=None answer_temp=None top_k=20 top_p=0.95 min_p=0 presence=0 frequency=0 repeat=1/64 dry=0/1.75/2
+[01:15:27] decode: 22.8 tok/s, 41 tok
+[01:15:29] decode: 45.5 tok/s, 132 tok
+[01:15:31] decode: 49.5 tok/s, 231 tok
+[01:15:32] request 140: done: key=open model=qwen4 prompt=66 tok (13 cached) -> 256 tok in 5.37 s, decode 47.7 tok/s, prefill 50.8 tok/s, expert hit rate 60.6%, MTP drafts accepted 116/139 (83.5%), finish=length
+[01:15:32] request 141: POST /v1/chat/completions key=open model=qwen4 prompt=4403 tok stream=false tools=0
+[01:15:32] sampling: temp=0 think_temp=None answer_temp=None top_k=20 top_p=0.95 min_p=0 presence=0 frequency=0 repeat=1/64 dry=0/1.75/2
+[01:15:33] expert slots for the prefill buffer: 393 out (the slab is covered) at 82.4 GB/s, 0 back (the pool strip is full) at 0.0 GB/s; 0 of 0 MB of host copies in use; pools end 0 MB below the slab
+[01:15:33] prefill buffer: 2304 tokens, 596 MB at 0x40bcd3400; expert slots 1264; VRAM 532 MB free (474 ms)
+[01:15:40] prefill: 311.0 tok/s, 2304 tok
+[01:15:43] expert slots for the prefill buffer: 0 out (the slab is covered) at 0.0 GB/s, 393 back (the pool strip is full, 393 of them read from the model) at 3.1 GB/s; 0 of 0 MB of host copies in use; pools end 5 MB below the slab
+[01:15:43] prefill buffer: 256 tokens, 66 MB at 0x42cedb400; expert slots 1657; VRAM 532 MB free (181 ms)
+[01:15:43] request 141: done: key=open model=qwen4 prompt=4403 tok (13 cached) -> 1 tok in 0.06 s, decode 15.9 tok/s, prefill 416.1 tok/s, expert hit rate 31.4%, finish=length
+[01:15:43] request 142: POST /v1/chat/completions key=open model=qwen4 prompt=4405 tok stream=false tools=0
+[01:15:43] sampling: temp=0 think_temp=None answer_temp=None top_k=20 top_p=0.95 min_p=0 presence=0 frequency=0 repeat=1/64 dry=0/1.75/2
+[01:15:43] expert slots for the prefill buffer: 393 out (the slab is covered) at 212.9 GB/s, 0 back (the pool strip is full) at 0.0 GB/s; 0 of 0 MB of host copies in use; pools end 0 MB below the slab
+[01:15:43] prefill buffer: 2304 tokens, 596 MB at 0x40bcd3400; expert slots 1264; VRAM 532 MB free (13 ms)
+[01:15:48] prefill: 479.5 tok/s, 2304 tok
+[01:15:50] expert slots for the prefill buffer: 0 out (the slab is covered) at 0.0 GB/s, 393 back (the pool strip is full, 393 of them read from the model) at 6.2 GB/s; 0 of 0 MB of host copies in use; pools end 5 MB below the slab
+[01:15:50] prefill buffer: 256 tokens, 66 MB at 0x42cedb400; expert slots 1657; VRAM 532 MB free (92 ms)
+[01:15:50] decode: 0.5 tok/s, 1 tok
+[01:15:50] request 142: done: key=open model=qwen4 prompt=4405 tok (13 cached) -> 4 tok in 0.12 s, decode 32.1 tok/s, prefill 650.4 tok/s, expert hit rate 40.8%, MTP drafts accepted 2/2 (100.0%), finish=length
+[01:15:50] request 143: POST /v1/chat/completions key=open model=qwen4 prompt=3503 tok stream=false tools=0
+[01:15:50] sampling: temp=0 think_temp=None answer_temp=None top_k=20 top_p=0.95 min_p=0 presence=0 frequency=0 repeat=1/64 dry=0/1.75/2
+[01:15:50] expert slots for the prefill buffer: 629 out (the slab is covered) at 146.2 GB/s, 0 back (the pool strip is full) at 0.0 GB/s; 0 of 0 MB of host copies in use; pools end 0 MB below the slab
+[01:15:50] prefill buffer: 3584 tokens, 927 MB at 0x3f73ce400; expert slots 1028; VRAM 532 MB free (23 ms)
+[01:15:55] expert slots for the prefill buffer: 0 out (the slab is covered) at 0.0 GB/s, 629 back (the pool strip is full, 629 of them read from the model) at 4.9 GB/s; 0 of 0 MB of host copies in use; pools end 7 MB below the slab
+[01:15:55] prefill buffer: 256 tokens, 66 MB at 0x42d11b400; expert slots 1657; VRAM 532 MB free (186 ms)
+[01:15:55] request 143: done: key=open model=qwen4 prompt=3503 tok (13 cached) -> 1 tok in 0.10 s, decode 9.9 tok/s, prefill 660.9 tok/s, expert hit rate 31.2%, finish=length
+[01:15:55] request 144: POST /v1/chat/completions key=open model=qwen4 prompt=16355 tok stream=false tools=0
+[01:15:55] sampling: temp=0 think_temp=None answer_temp=None top_k=20 top_p=0.95 min_p=0 presence=0 frequency=0 repeat=1/64 dry=0/1.75/2
+[01:15:56] expert slots for the prefill buffer: 727 out (the slab is covered) at 148.7 GB/s, 0 back (the pool strip is full) at 0.0 GB/s; 0 of 0 MB of host copies in use; pools end 0 MB below the slab
+[01:15:56] prefill buffer: 4096 tokens, 1060 MB at 0x3ee88c400; expert slots 930; VRAM 531 MB free (19 ms)
+[01:15:56] prefill: 21.6 tok/s, 13 tok
+[01:16:02] prefill: 621.4 tok/s, 4109 tok
+[01:16:08] prefill: 650.2 tok/s, 8205 tok
+[01:16:12] prefill: 739.9 tok/s, 12301 tok
+[01:16:16] prefill: 792.6 tok/s, 16350 tok
+[01:16:16] expert slots for the prefill buffer: 0 out (the slab is covered) at 0.0 GB/s, 727 back (the pool strip is full, 727 of them read from the model) at 4.6 GB/s; 0 of 0 MB of host copies in use; pools end 0 MB below the slab
+[01:16:16] prefill buffer: 256 tokens, 66 MB at 0x42ca5b400; expert slots 1657; VRAM 532 MB free (233 ms)
+[01:16:18] decode: 22.5 tok/s, 45 tok
+[01:16:20] decode: 35.0 tok/s, 115 tok
+[01:16:22] decode: 37.0 tok/s, 189 tok
+[01:16:23] request 144: done: key=open model=qwen4 prompt=16355 tok (0 cached) -> 256 tok in 7.38 s, decode 34.7 tok/s, prefill 782.0 tok/s, expert hit rate 54.5%, MTP drafts accepted 105/150 (70.0%), finish=length
+[01:16:23] request 145: POST /v1/chat/completions key=open model=qwen4 prompt=19393 tok stream=false tools=0
+[01:16:23] sampling: temp=0 think_temp=None answer_temp=None top_k=20 top_p=0.95 min_p=0 presence=0 frequency=0 repeat=1/64 dry=0/1.75/2
+[01:16:23] expert slots for the prefill buffer: 493 out (the slab is covered) at 103.9 GB/s, 0 back (the pool strip is full) at 0.0 GB/s; 0 of 0 MB of host copies in use; pools end 0 MB below the slab
+[01:16:23] prefill buffer: 2816 tokens, 728 MB at 0x403191400; expert slots 1164; VRAM 532 MB free (24 ms)
+[01:16:28] prefill: 630.5 tok/s, 2777 tok
+[01:16:28] expert slots for the prefill buffer: 0 out (the slab is covered) at 0.0 GB/s, 492 back (the pool strip is full, 492 of them read from the model) at 4.2 GB/s; 0 of 0 MB of host copies in use; pools end 0 MB below the slab
+[01:16:28] prefill buffer: 256 tokens, 66 MB at 0x42c81b400; expert slots 1656; VRAM 532 MB free (169 ms)
+[01:16:30] decode: 29.5 tok/s, 59 tok
+[01:16:32] decode: 35.5 tok/s, 130 tok
+[01:16:34] decode: 36.0 tok/s, 202 tok
+[01:16:35] request 145: done: key=open model=qwen4 prompt=19393 tok (16611 cached) -> 256 tok in 7.02 s, decode 36.5 tok/s, prefill 583.4 tok/s, expert hit rate 72.1%, MTP drafts accepted 109/146 (74.7%), finish=length
+[01:16:35] stopped
+[01:16:35] MTP drafts accepted 882/1165 (75.7%)
+[01:16:35] expert hit rate 57.5% (345226 misses), cache swaps 4818

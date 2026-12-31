@@ -1,0 +1,107 @@
+qwen    : NVIDIA GeForce RTX 2060, 15.0 GiB of RAM, tuned alone
+3060    : NVIDIA GeForce RTX 3060, 23.3 GiB of RAM, tuned before the newest patches
+1660    : NVIDIA GeForce GTX 1660, 31.3 GiB of RAM, tuned before the newest patches
+alone   : 3060, 1660: "rusting tune --quick" on each, at the same time. About 45 minutes. It goes on where it was stopped
+[1660] card    : 0 (NVIDIA GeForce GTX 1660)
+[1660] tries   : about 25, each loads the model again; a gain is measured twice. Ctrl-C stops, the same command goes on
+[1660] note    : 6.0 GiB of swap are in use: speeds will jump. Close other programs, or empty it (sudo swapoff -a && sudo swapon -a)
+[3060] card    : 0 (NVIDIA GeForce RTX 3060)
+[3060] tries   : about 21, each loads the model again; a gain is measured twice. Ctrl-C stops, the same command goes on
+[3060] going on: 5 results of the run before are used again
+[3060] note    : GPU 0000:09:00.0: the slot is gen3, the card gen4.
+[3060] note    : The IOMMU translates every copy to a card (DMA-FQ). On another PC prompts were read about 30 % faster with iommu=pt on the kernel command line; that changes the system, so ask its owner first.
+[3060] [1/21] as set up, to fill the file cache              writes 10.1 tok/s, not counted
+[3060] [2/21] as set up                                      writes 12.0, reads 796 tok/s, waits for the SSD 11538 times   <- best
+[3060] noise   : the same setting twice differs by 10.0 %; smaller gains do not count
+[3060] warning : that hides what most patches bring. Close other programs, empty the swap (sudo swapoff -a && sudo swapon -a) and start again with --fresh
+[3060] [3/21] prompts: up to 2048 tokens at once             writes 17.4, reads 701 tok/s, waits for the SSD 8064 times   (not kept: slower elsewhere)
+[3060] [4/21] prompts: 512 tokens at once, in a buffer of their own (patches 03, 10 instead of 16) writes 22.4, reads 405 tok/s, waits for the SSD 6390 times   (not kept: slower elsewhere)
+[3060] [5/21, about 34 min left] prompts: 2048 tokens at once, in a buffer of their own (patches 03, 10 instead of 16) writes 36.1, reads 695 tok/s, waits for the SSD 4214 times   (not kept: slower elsewhere)
+[3060] [6/21, about 28 min left] drafts: none                                   writes 28.4, reads 829 tok/s, waits for the SSD 3385 times   <- best
+[1660] [1/25] as set up, to fill the file cache              writes 33.3 tok/s, not counted
+[3060] [7/21, about 25 min left] drafts: up to 2 at once                        writes 25.1, reads 802 tok/s, waits for the SSD 4119 times
+[1660] [2/25, about 236 min left] as set up                                      writes 34.9, reads 311 tok/s, waits for the SSD 9462 times   <- best
+[1660] noise   : the same setting twice differs by 0.2 %; smaller gains do not count
+[3060] [8/21, about 23 min left] drafts: up to 3, the next only if the last was 50 % sure (Strata's rule, patch 40) writes 28.9, reads 796 tok/s, waits for the SSD 5913 times
+[3060] [9/21, about 22 min left] drafts: from the text too (DraftBridge, patch 01) failed: rusting: --bridge and --specfit need the draft head: not with --mtp 0 or --parallel above 1
+[3060] [10/21, about 18 min left] drafts: one, checked only if it is likely (SpecFit, patches 01, 08) writes 20.4, reads 805 tok/s, waits for the SSD 3733 times
+[1660] [3/25, about 98 min left] prompts: pieces as big as each prompt needs    writes 36.1, reads 458 tok/s, waits for the SSD 7061 times   <- best
+[3060] [11/21, about 16 min left] experts: change places beside the next token (patch 11) writes 17.4, reads 835 tok/s, waits for the SSD 3929 times
+[1660] [4/25, about 68 min left] prompts: up to 4096 tokens at once             writes 35.4, reads 505 tok/s, waits for the SSD 6683 times   <- best
+[3060] [12/21, about 15 min left] experts: change places four times as often     writes 26.9, reads 822 tok/s, waits for the SSD 2838 times
+[3060] now behind a prompt of about 22500 tokens
+[1660] [5/25, about 54 min left] prompts: 512 tokens at once, in a buffer of their own (patches 03, 10 instead of 16) writes 36.8, reads 316 tok/s, waits for the SSD 5060 times
+[1660] [6/25, about 49 min left] prompts: 2048 tokens at once, in a buffer of their own (patches 03, 10 instead of 16) writes 37.4, reads 461 tok/s, waits for the SSD 4715 times
+[1660] [7/25, about 44 min left] experts: 256 instead of 512 MB kept free       writes 36.9, reads 503 tok/s, waits for the SSD 5007 times
+[1660] [8/25, about 40 min left] drafts: none                                   writes 31.4, reads 511 tok/s, waits for the SSD 4985 times
+[3060] [13/21, about 13 min left] the best so far                                writes 27.5, reads 825, writes 16.8 behind the long prompt, reads the long prompt at 779 tok/s
+[1660] [9/25, about 36 min left] drafts: up to 2 at once                        writes 36.6, reads 501 tok/s, waits for the SSD 5286 times   <- best
+[1660] [10/25, about 32 min left] drafts: up to 3, the next only if the last was 50 % sure (Strata's rule, patch 40) writes 35.2, reads 504 tok/s, waits for the SSD 4999 times
+[1660] [11/25, about 29 min left] drafts: from the text too (DraftBridge, patch 01) writes 31.4, reads 492 tok/s, waits for the SSD 5519 times
+[3060] [14/21, about 14 min left] the window in RAM (--kv-host all)              writes 24.0, reads 958, writes 15.6 behind the long prompt, reads the long prompt at 1170 tok/s, waits for the SSD 7227 times
+[1660] [12/25, about 27 min left] drafts: one, checked only if it is likely (SpecFit, patches 01, 08) writes 32.5, reads 498 tok/s, waits for the SSD 2414 times
+[1660] [13/25, about 25 min left] experts: change places beside the next token (patch 11) writes 36.9, reads 500 tok/s, waits for the SSD 4450 times
+[1660] now behind a prompt of about 22500 tokens
+[3060] [15/21, about 13 min left] prompts: up to 2048 tokens at once             writes 24.3, reads 719, writes 27.9 behind the long prompt, reads the long prompt at 849 tok/s, waits for the SSD 5376 times
+[3060] [16/21, about 12 min left] prompts: 512 tokens at once, in a buffer of their own (patches 03, 10 instead of 16) writes 24.3, reads 425, writes 20.3 behind the long prompt, reads the long prompt at 450 tok/s, waits for the SSD 5193 times
+[1660] [14/25, about 22 min left] the best so far                                writes 36.4, reads 502, writes 32.2 behind the long prompt, reads the long prompt at 462 tok/s
+[3060] [17/21, about 10 min left] prompts: 2048 tokens at once, in a buffer of their own (patches 03, 10 instead of 16) writes 38.6, reads 717, writes 28.4 behind the long prompt, reads the long prompt at 854 tok/s, waits for the SSD 4111 times
+[1660] [15/25, about 23 min left] prompts: 512 tokens at once, in a buffer of their own (patches 03, 10 instead of 16) writes 38.5, reads 313, writes 32.8 behind the long prompt, reads the long prompt at 289 tok/s, waits for the SSD 7300 times
+[3060] [18/21, about 9 min left] prompts: layer by layer, 8192 tokens at once (patch 20) writes 36.8, reads 487, writes 23.3 behind the long prompt, reads the long prompt at 959 tok/s, waits for the SSD 5151 times
+[1660] [16/25, about 22 min left] prompts: 2048 tokens at once, in a buffer of their own (patches 03, 10 instead of 16) writes 36.7, reads 462, writes 33.0 behind the long prompt, reads the long prompt at 416 tok/s, waits for the SSD 6945 times
+[3060] [19/21, about 7 min left] RAM: the experts needed most stay there while a prompt is read (patch 49) writes 31.6, reads 824, writes 29.3 behind the long prompt, reads the long prompt at 1070 tok/s, waits for the SSD 4268 times   <- best
+[1660] [17/25, about 20 min left] prompts: layer by layer, 8192 tokens at once (patch 20) writes 35.7, reads 297, writes 32.0 behind the long prompt, reads the long prompt at 381 tok/s, waits for the SSD 5351 times
+[3060] [20/21, about 5 min left] prompts: the card alone, the CPU only copies (--no-prefill-cpu) writes 41.2, reads 786, writes 29.4 behind the long prompt, reads the long prompt at 1064 tok/s, waits for the SSD 3807 times
+[3060] [21/21, about 3 min left] the best as a running server: a new prompt, then the next turn done
+[3060]   new prompt : 16355 tokens read at 1037 tok/s, first word after 16 s, then 6.3 tok/s
+[3060]   next turn  : 2782 new tokens read at 627 tok/s, 16611 came from the cache, first word after 4 s, then 9.1 tok/s
+[3060] best    : writes 31.6, reads 824, writes 29.3 behind the long prompt, reads the long prompt at 1070 tok/s (as set up: writes 12.0, reads 796)
+[3060] goal    : 30 tok/s writing and 300 reading: missing 1 tok/s in writing
+[3060] start it: bin/bun-engine start rusting   (/home/gredo11/src/bun-engine/runs/rusting/start-tuned.sh)
+[3060] then    : bin/bun-engine rusting check
+[3060] all     : /home/gredo11/src/bun-engine/runs/rusting/tune.json
+[3060] patches : turned on: 49; stays on: 16; slower elsewhere: 03 10; no gain: 01 08 11 20 40; always on: 13 18 31 34 39 41 43 44 50 51 52; only for "pool talk": 17; only with --boards: 25; only with --loops: 27; only for DeepSeek: 26 28; only on two PCs: 29; only with --shelf: 37; not tried here: 02 04 05 06 07 09 12 14 15 19 21 22 23 24 30 32 33 35 36 38 42 46 47 48 53   (patches/rustingstrata)
+[3060] Connection to 192.168.2.133 closed.
+[1660] [18/25, about 19 min left] window in RAM: 85 MB of it on the card (patch 09) writes 36.8, reads 521, writes 30.6 behind the long prompt, reads the long prompt at 470 tok/s, waits for the SSD 4290 times
+[1660] [19/25, about 18 min left] experts: more of them, the window search in half floats (patch 15) writes 36.7, reads 513, writes 33.9 behind the long prompt, reads the long prompt at 468 tok/s, waits for the SSD 5501 times   (faster, but changes the answers a little: your choice)
+[1660] [20/25, about 18 min left] prompts: the card alone, the CPU only copies (--no-prefill-cpu) writes 35.3, reads 509, writes 31.5 behind the long prompt, reads the long prompt at 466 tok/s, waits for the SSD 5720 times
+[1660] [21/25, about 15 min left] the best as a running server: a new prompt, then the next turn done
+[1660]   new prompt : 16355 tokens read at 504 tok/s, first word after 32 s, then 26.1 tok/s
+[1660]   next turn  : 2782 new tokens read at 371 tok/s, 16611 came from the cache, first word after 8 s, then 34.1 tok/s
+[1660]   to compare : Strata, tuned, on a user's GTX 1660 (issue #39): 16023 new tokens at 154 and 28.3 tok/s; next turn 2830 at 310 and 33.1
+[1660] best    : writes 36.4, reads 502, writes 32.2 behind the long prompt, reads the long prompt at 462 tok/s (as set up: writes 34.9, reads 311)
+[1660] goal    : 30 tok/s writing and 300 reading: reached
+[1660] start it: bin/bun-engine start rusting   (/work/repo/runs/rusting/start-tuned.sh)
+[1660] then    : bin/bun-engine rusting check
+[1660] all     : /work/repo/runs/rusting/tune.json
+[1660] patches : stays on: 16; faster, your choice: 15; no gain: 01 03 08 09 10 11 20 40; always on: 13 18 31 34 39 41 43 44 50 51 52; only for "pool talk": 17; only with --boards: 25; only with --loops: 27; only for DeepSeek: 26 28; only on two PCs: 29; only with --shelf: 37; not tried here: 02 04 05 06 07 12 14 19 21 22 23 24 30 32 33 35 36 38 42 46 47 48 49 53   (patches/rustingstrata)
+[1660] Connection to 192.168.2.100 closed.
+together: 4 long chats and 4 short questions in every try
+start   : every PC one chat at a time, requests shared out as usual. Twice
+          an answer is complete after 21.9 s, 23.7 tok/s together, a short question waits 7.1 s
+          two equal runs differ by 11 %
+try 1   : requests go where they will be done first, counted with what each PC still has to read
+          no gain: an answer is complete after 17.4 s, 33.3 tok/s together, a short question waits 16.5 s
+try 2   : 1660 (NVIDIA GeForce GTX 1660) takes 2 chats at once
+          no gain: an answer is complete after 25.5 s, 22.0 tok/s together, a short question waits 6.9 s
+try 3   : qwen (NVIDIA GeForce RTX 2060) takes 2 chats at once
+          no gain: an answer is complete after 27.5 s, 22.2 tok/s together, a short question waits 12.8 s
+try 4   : 3060 (NVIDIA GeForce RTX 3060) takes 2 chats at once
+          no gain: an answer is complete after 25.6 s, 22.7 tok/s together, a short question waits 7.2 s
+try 5   : without 3060, the slowest: it may hold up more than it helps
+          no gain: an answer is complete after 23.8 s, 22.9 tok/s together, a short question waits 6.8 s
+
+best    : an answer is complete after 21.9 s, 23.7 tok/s together, a short question waits 7.1 s
+          at the start: an answer is complete after 21.9 s, 23.7 tok/s together, a short question waits 7.1 s
+          qwen     NVIDIA GeForce RTX 2060      one chat at a time
+          3060     NVIDIA GeForce RTX 3060      one chat at a time
+          1660     NVIDIA GeForce GTX 1660      one chat at a time
+          requests: as usual
+note    : the pool file does not know qwen, 3060, 1660 yet, so nothing was written into it. Add them, then this command again (it measures nothing twice):
+          bin/bun-engine pool add qwen --engine rusting
+          bin/bun-engine pool add 3060 --url http://192.168.2.133:8080
+          bin/bun-engine pool add 1660 --url http://192.168.2.100:8080
+          bin/bun-engine pool add all --among qwen,3060,1660   (if there is no such name yet)
+on 3060  : start its server as before
+on 1660  : start its server as before
+then    : bin/bun-engine start pool

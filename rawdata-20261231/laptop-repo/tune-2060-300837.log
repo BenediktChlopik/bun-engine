@@ -1,0 +1,13 @@
+card    : 0 (NVIDIA GeForce RTX 2060)
+tries   : about 88, each loads the model again; a gain is measured twice. Ctrl-C stops, the same command goes on
+          Settings that mostly change nothing are tried 5 in one start ("+"), and alone only if that start differs: more starts then. --each: all alone
+note    : 4.5 GiB of swap are in use: speeds will jump. Close other programs, or empty it (sudo swapoff -a && sudo swapon -a)
+note    : GPU 0000:01:00.0: its slot gives x8 of x16. Data moves 2x slower; use a slot with more lanes.
+note    : The IOMMU translates every copy to a card (DMA-FQ). On another PC prompts were read about 30 % faster with iommu=pt on the kernel command line; that changes the system, so ask its owner first.
+note    : about 12.2 GiB of the model and its window stay in RAM, and only 0.6 GiB are left: close other programs before a long chat
+[1/88] as set up, to fill the file cache              writes 43.1 tok/s, not counted
+[2/88, about 154 min left] as set up                                      writes 41.5, reads 547 tok/s, waits for the SSD 122772 times   <- best
+noise   : the same setting twice differs by 2.2 %; smaller gains do not count
+[3/88, about 144 min left] prompts: up to 1024 tokens at once             writes 33.2, reads 478 tok/s, waits for the SSD 97446 times
+[4/88, about 148 min left] prompts: up to 2048 tokens at once             
+stopped : the results so far are kept. The same command goes on from here: bin/bun-engine rusting tune   (--fresh starts over)

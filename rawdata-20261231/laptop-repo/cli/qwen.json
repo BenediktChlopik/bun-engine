@@ -1,0 +1,25 @@
+{
+ "pid": 3475458,
+ "start": 144159367,
+ "boot": "095b25a7-7afe-4a86-b97d-34b2c2b9c656",
+ "port": 8080,
+ "url": "http://127.0.0.1:8080",
+ "time": 1798713966.034789,
+ "command": "bash /home/gredo11/src/bun-engine/runs/rusting/start-tuned-users.sh --port 8080 --parallel 8 --model abliterated-iq3s -- --kv q4 --kv-host all --cache-ram 768",
+ "engine": null,
+ "typed": [
+  "--users",
+  "8",
+  "--model",
+  "abliterated-iq3s",
+  "--port",
+  "8080",
+  "--",
+  "--kv",
+  "q4",
+  "--kv-host",
+  "all",
+  "--cache-ram",
+  "768"
+ ]
+}

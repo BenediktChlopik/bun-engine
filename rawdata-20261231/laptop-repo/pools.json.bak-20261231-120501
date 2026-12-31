@@ -1,0 +1,109 @@
+{
+  "port": 8000,
+  "pools": {
+    "qwen4-2060": {
+      "engine": "rusting",
+      "gpus": [
+        0
+      ],
+      "env": {
+        "QUANT_NAME": "GSQ-RCO-IQ3_XXS-abliterated",
+        "Q4_MODELS": "/home/gredo11/bantam/models/unsloth"
+      },
+      "args": [
+        "--ctx",
+        "262144",
+        "--prefill-cpu",
+        "--chunk",
+        "dynamic",
+        "--kv",
+        "q4",
+        "--kv-host",
+        "all",
+        "--",
+        "--cache-ram",
+        "768"
+      ]
+    },
+    "qwen4-1660": {
+      "url": "http://192.168.2.100:8991",
+      "model": "qwen4"
+    },
+    "qwen4-3060": {
+      "url": "http://127.0.0.1:8992",
+      "model": "qwen4"
+    },
+    "qwen4-all": {
+      "among": [
+        "qwen4-2060",
+        "qwen4-1660",
+        "qwen4-3060"
+      ]
+    }
+  },
+  "gpu_pools": {},
+  "agents": {
+    "bene's_code": {
+      "about": "Writes and reviews code, thinks first",
+      "model": "qwen4-all",
+      "system": "You are a careful software developer. Read what is there before you change it, keep changes small, and say what you did not test.",
+      "thinking": "high",
+      "temperature": 0.6,
+      "top_p": 0.95,
+      "top_k": 20,
+      "start": {
+        "chosen": {
+          "window": "32768",
+          "effort": "high",
+          "guard": "redraw",
+          "trim": "off",
+          "endless": true,
+          "smooth": true
+        },
+        "model": "abliterated-iq3s",
+        "further": "--port 8080 -- --kv q4 --kv-host all --cache-ram 768"
+      }
+    },
+    "bene's": {
+      "about": "Answers questions, without thinking first",
+      "model": "qwen4-all",
+      "system": "You are a helpful assistant. Answer in the language of the question, clearly and briefly. Say so when you are not sure.",
+      "thinking": "high",
+      "preserve": "on",
+      "temperature": 0.7,
+      "top_p": 0.8,
+      "top_k": 20,
+      "start": {
+        "chosen": {
+          "window": "32768",
+          "endless": true,
+          "smooth": true,
+          "kvhost": "none",
+          "trim": "off",
+          "guard": "redraw",
+          "effort": "medium",
+          "lookupsession": true,
+          "fast": true
+        },
+        "model": "abliterated-iq3s",
+        "further": "--port 8080 -- --kv q4 --kv-host all --cache-ram 768"
+      }
+    },
+    "Hermes-Worker": {
+      "model": "qwen4-all",
+      "user": "gredo11",
+      "thinking": "high",
+      "preserve": "on"
+    }
+  },
+  "auto": {
+    "idle": 60,
+    "wait": 600
+  },
+  "pcs": {
+    "files": "gredo11@192.168.2.133",
+    "helpers": [
+      "root@192.168.2.100"
+    ]
+  }
+}

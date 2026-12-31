@@ -1,0 +1,11 @@
+$ bun-engine stop qwen
+qwen   stopped
+$ bun-engine pool tune
+qwen    : NVIDIA GeForce RTX 2060, 15.0 GiB of RAM, tuned before the newest patches
+3060    : LEFT OUT: Connection to 192.168.2.133 closed.   (does "ssh gredo11@192.168.2.133 true" ask for nothing, and is this version of the repository in bun-engine there?)
+1660    : LEFT OUT: its card is in use (254 of 6144 MiB free): stop the server (bin/bun-engine stop) or the game there
+pool tune: this is for two PCs or more. For one alone: bin/bun-engine rusting tune
+$ bun-engine start qwen --no-wait --users 8 --model abliterated -- --kv q4 --kv-host all --cache-ram 768
+qwen    : with the settings of runs/rusting/start-tuned-users.sh
+note    : they were found by an older version, and an old size of the prompt's pieces or an old number of drafts stays in force. New ones, about an hour with --quick: bin/bun-engine rusting tune --quick.   Without them: remove runs/rusting/start-tuned-users.sh
+starting: qwen. See: bun-engine status, bun-engine logs qwen -f

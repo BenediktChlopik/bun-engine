@@ -1,0 +1,4 @@
+engines: patching third_party/rustingstrata anew (5090dc56fc)
+   Compiling rusting_strata v1.9.1 (/work/repo/runs/rusting/src)
+    Finished `release` profile [optimized + debuginfo] target(s) in 6m 35s
+built   : /work/repo/runs/rusting/target/release/rustingstrata

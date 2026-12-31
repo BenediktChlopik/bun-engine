@@ -1,0 +1,23 @@
+{
+ "pid": 82009,
+ "start": 4970359,
+ "boot": "945f9773-4d2e-4ab7-8c41-55035265a3ab",
+ "port": 8080,
+ "url": "http://127.0.0.1:8080",
+ "time": 1798590645.279577,
+ "command": "/etc/profiles/per-user/gredo11/bin/python3 /home/gredo11/src/bun-engine/bin/bun-engine rusting run --port 8080 --parallel 2 --model abliterated -- --kv q4 --kv-host all --cache-ram 2048",
+ "engine": null,
+ "typed": [
+  "--model",
+  "abliterated",
+  "--users",
+  "2",
+  "--",
+  "--kv",
+  "q4",
+  "--kv-host",
+  "all",
+  "--cache-ram",
+  "2048"
+ ]
+}

@@ -1,0 +1,37 @@
+warning : without root@192.168.2.100: rustingstrata
+warning : the other PC has another commit of this repository (c60fc8c, here 949a867): "git pull" and "rusting build" on both
+layers  : 52 % here (NVIDIA GeForce RTX 3060), the rest there (NVIDIA GeForce RTX 2060); --split A,B sets it
+card    : 0 (NVIDIA GeForce RTX 3060)
+env     : STRATA_SAVED_HOST=1 STRATA_IQ3_FAST=1 STRATA_ROW_PF=1568 STRATA_HC_FUSE=1 STRATA_SSD_ASK=1 STRATA_KEEP_LONG=2048 STRATA_KV_STEPS=1 STRATA_MTP_WINDOW=32768
+mount   : sshfs gredo11@192.168.2.218:/home/gredo11/src/bun-engine/models/qwen4-abliterated /home/gredo11/src/bun-engine/runs/rusting/other-pc -o ro,reconnect,kernel_cache,follow_symlinks,ServerAliveInterval=15
+here    : /home/gredo11/src/bun-engine/runs/rusting/target/release/rustingstrata rpc-worker --backend cuda --device 0 --addr 127.0.0.1:50052 --model /home/gredo11/src/bun-engine/runs/rusting/other-pc/Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-abliterated-00001-of-00002.gguf --kv q4 --kv-host all
+there   : ssh -tt -o ExitOnForwardFailure=yes -R 127.0.0.1:50052:127.0.0.1:50052 -L 127.0.0.1:8080:127.0.0.1:8080 -o ServerAliveInterval=15 gredo11@192.168.2.218 'cd src/bun-engine && if [ -e /etc/NIXOS ] && [ -z "$IN_NIX_SHELL" ]; then exec nix-shell shell-rusting.nix --run '"'"'exec bin/bun-engine rusting run --rpc 127.0.0.1:50052 --port 8080 --ctx 262144 --chunk 512 --kv q4 --parallel 2 --split 52,48 --model abliterated'"'"'; else exec bin/bun-engine rusting run --rpc 127.0.0.1:50052 --port 8080 --ctx 262144 --chunk 512 --kv q4 --parallel 2 --split 52,48 --model abliterated; fi'
+[here ] [12:25:19] cuda device 0: NVIDIA GeForce RTX 3060, sm_86
+[here ] [12:25:20] listening on 127.0.0.1:50052
+note    : the short form is now: bun-engine start qwen
+card    : 0 (NVIDIA GeForce RTX 2060)
+pictures: on, /home/gredo11/src/bun-engine/models/vision/mmproj-Qwen4-35B-A3B-Q8_0.gguf
+env     : STRATA_SAVED_HOST=1 STRATA_IQ3_FAST=1 STRATA_ROW_PF=1568 STRATA_HC_FUSE=1 STRATA_SSD_ASK=1 STRATA_KEEP_LONG=2048 STRATA_KV_STEPS=1 STRATA_MTP_WINDOW=32768 STRATA_RPC_AHEAD=1 STRATA_RPC_EXIT=1 STRATA_RPC_HISTORY=1 STRATA_RPC_PARK=1 STRATA_KEEP_THINKING=1 STRATA_LOOP_GUARD=log STRATA_TRIM_LOOPS=1 STRATA_WARM=1 STRATA_DROP_GONE=1 STRATA_CPU_STATS=1
+command : /home/gredo11/src/bun-engine/runs/rusting/target/release/rustingstrata serve --gpu --backend cuda --device 0 --model /home/gredo11/src/bun-engine/models/qwen4-abliterated/Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-abliterated-00001-of-00002.gguf --ctx 262144 --addr 127.0.0.1:8080 --no-webui --alias qwen4 --max-body 64 --parallel 2 --rpc 127.0.0.1:50052 --mmproj /home/gredo11/src/bun-engine/models/vision/mmproj-Qwen4-35B-A3B-Q8_0.gguf --kv q4 --kv-host all --chunk 512 --split 52,48
+[2m[12:25:20][0m [2mlistening on [0;1mhttp://127.0.0.1:8080/[0;2m (models folder: /home/gredo11/.local/share/rusting_strata/models)[0m
+[2m[12:25:20][0m [2mloading /home/gredo11/src/bun-engine/models/qwen4-abliterated/Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-abliterated-00001-of-00002.gguf[0m
+[2m[12:25:20][0m [2mRustingStrata v1.9.3 is out (this is 1.9.1): run `rustingstrata update` to install it[0m
+[2m[12:25:20][0m [2mcuda device 0: NVIDIA GeForce RTX 2060, sm_75 (Turing, m16n8k8)[0m
+[2m[12:25:21][0m [2msampling defaults from the GGUF: temp=1 top_k=20 top_p=0.95[0m
+[2m[12:25:21][0m [2mcuda device 0: NVIDIA GeForce RTX 2060, sm_75 (Turing, m16n8k8)[0m
+[2m[12:25:21][0m [2mnote: using defaults. In the same shell as serve (same PATH and STRATA_NVRTC), run `rustingstrata calibrate --model "/home/gredo11/src/bun-engine/models/qwen4-abliterated/Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-abliterated-00001-of-00002.gguf" --backend cuda --device 0`[0m
+[2m[12:25:21][0m [2mwaiting for worker 127.0.0.1:50052 to open its GPU (first-run kernel compilation can take several minutes)[0m
+[here ] [12:25:21] client 127.0.0.1:38748 connected
+[here ] [12:25:21] cuda device 0: NVIDIA GeForce RTX 3060, sm_86
+ready   : http://127.0.0.1:8080/v1
+[here ] [12:26:13] K/V in host memory: 90 MB of RAM for the first 16384 tokens of 2 slot(s), up to 720 MB each as a chat grows
+[here ] [12:26:13] GPU memory: 1584 MB for weights and state (KV 720 MB for 262144 tokens in each of 2 slots, prefill 214 MB); plus 5376 of 5376 experts on the GPU in 5662 MB
+[here ] [12:26:13] layers 0-20 loaded
+[2m[12:26:13][0m [2mexpert profile: /home/gredo11/.cache/rusting_strata/profile-qwen4exp-40x256-912.f32[0m
+[2m[12:26:18][0m [2mK/V in host memory: 90 MB of RAM for the first 16384 tokens of 2 slot(s), up to 720 MB each as a chat grows[0m
+[2m[12:26:18][0m [2mGPU memory: 1848 MB for weights and state (KV 720 MB for 262144 tokens in each of 2 slots, prefill 214 MB); plus 2705 of 4864 experts on the GPU in 3274 MB[0m
+[2m[12:26:18][0m [2mlayers 0-20 on 127.0.0.1:50052, 21-39 on this machine[0m
+[2m[12:26:18][0m [2msettings: ctx 262144, kv q4, chunk 512 (flag), mtp 0 (default), short 32 (default), threads 8 (default), cache-ram 4096 MB[0m
+[2m[12:26:19][0m [2mwarm-up: 512 tokens in 1.2 s[0m
+[2m[12:26:19][0m [2mloaded qwen4[0m
+Connection to 192.168.2.218 closed.

@@ -1,0 +1,36 @@
+qwen    : NVIDIA GeForce RTX 2060, 15.0 GiB of RAM, tuned before the newest patches
+3060    : NVIDIA GeForce RTX 3060, 23.3 GiB of RAM, tuned before the newest patches
+alone   : qwen, 3060: "rusting tune --quick" on each, at the same time. About 45 minutes. It goes on where it was stopped
+[qwen] card    : 0 (NVIDIA GeForce RTX 2060)
+[qwen] tries   : about 24, each loads the model again; a gain is measured twice. Ctrl-C stops, the same command goes on
+[qwen] note    : 5.0 GiB of swap are in use: speeds will jump. Close other programs, or empty it (sudo swapoff -a && sudo swapon -a)
+[qwen] note    : GPU 0000:01:00.0: its slot gives x8 of x16. Data moves 2x slower; use a slot with more lanes.
+[qwen] note    : The IOMMU translates every copy to a card (DMA-FQ). On another PC prompts were read about 30 % faster with iommu=pt on the kernel command line; that changes the system, so ask its owner first.
+[qwen] note    : about 12.2 GiB of the model and its window stay in RAM, and only 0.5 GiB are left: close other programs before a long chat
+[3060] card    : 0 (NVIDIA GeForce RTX 3060)
+[3060] tries   : about 21, each loads the model again; a gain is measured twice. Ctrl-C stops, the same command goes on
+[3060] note    : GPU 0000:09:00.0: the slot is gen3, the card gen4.
+[3060] note    : The IOMMU translates every copy to a card (DMA-FQ). On another PC prompts were read about 30 % faster with iommu=pt on the kernel command line; that changes the system, so ask its owner first.
+[qwen] [1/24] as set up, to fill the file cache              writes 44.1 tok/s, not counted
+[qwen] [2/24, about 96 min left] as set up                                      writes 39.8, reads 510 tok/s, waits for the SSD 92709 times   <- best
+[qwen] noise   : the same setting twice differs by 3.8 %; smaller gains do not count
+[qwen] [3/24, about 57 min left] prompts: up to 2048 tokens at once             writes 37.6, reads 515 tok/s, waits for the SSD 78668 times
+[qwen] [4/24, about 49 min left] prompts: 512 tokens at once, in a buffer of their own (patches 03, 10 instead of 16) writes 44.0, reads 357 tok/s, waits for the SSD 82568 times
+[qwen] [5/24, about 44 min left] prompts: 2048 tokens at once, in a buffer of their own (patches 03, 10 instead of 16) writes 41.2, reads 498 tok/s, waits for the SSD 84501 times
+[3060] [1/21] as set up, to fill the file cache              writes 10.1 tok/s, not counted
+[qwen] [6/24, about 40 min left] experts: 256 instead of 512 MB kept free       writes 44.1, reads 568 tok/s, waits for the SSD 87453 times   <- best
+[3060] [2/21, about 283 min left] as set up                                      writes 12.0, reads 796 tok/s, waits for the SSD 11538 times   <- best
+[qwen] [7/24, about 36 min left] drafts: none                                   writes 25.7, reads 650 tok/s, waits for the SSD 58358 times
+[3060] noise   : the same setting twice differs by 10.0 %; smaller gains do not count
+[3060] warning : that hides what most patches bring. Close other programs, empty the swap (sudo swapoff -a && sudo swapon -a) and start again with --fresh
+[qwen] [8/24, about 34 min left] drafts: up to 2 at once                        writes 40.3, reads 483 tok/s, waits for the SSD 72872 times
+[qwen] [9/24, about 31 min left] drafts: up to 3, the next only if the last was 50 % sure (Strata's rule, patch 40) writes 36.9, reads 563 tok/s, waits for the SSD 73839 times
+[qwen] [10/24, about 29 min left] drafts: from the text too (DraftBridge, patch 01) writes 35.9, reads 484 tok/s, waits for the SSD 100358 times
+[3060] [3/21, about 121 min left] prompts: up to 2048 tokens at once             writes 17.4, reads 701 tok/s, waits for the SSD 8064 times   (not kept: slower elsewhere)
+[3060] [4/21, about 84 min left] prompts: 512 tokens at once, in a buffer of their own (patches 03, 10 instead of 16) Connection to 192.168.2.133 closed.
+note    : tuning 3060 alone did not finish; it goes on with what is there
+[qwen] [11/24, about 27 min left] drafts: one, checked only if it is likely (SpecFit, patches 01, 08) writes 43.5, reads 466 tok/s, waits for the SSD 68491 times
+
+stopped. The same command goes on from here; the best so far is in /home/gredo11/src/bun-engine/runs/pool-tune/best.json
+[qwen] [12/24, about 25 min left] experts: change places beside the next token (patch 11)
+note    : tuning qwen alone did not finish; it goes on with what is there

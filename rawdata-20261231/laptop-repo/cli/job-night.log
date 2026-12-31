@@ -1,0 +1,11 @@
+$ bun-engine night --server qwen
+night   : after 30 quiet minutes: stop qwen, "rusting tune --minutes 20", then bin/bun-engine start qwen --port 8080 --parallel 8 --model abliterated -- --kv q4 --kv-host all --cache-ram 768
+night   : 04:56: nobody has asked for 30 minutes. The tuning begins (/home/gredo11/src/bun-engine/runs/cli/night.log)
+night   : 05:17: the server runs again; the tuning goes on after 30 quiet minutes
+night   : 05:47: nobody has asked for 198 minutes. The tuning begins (/home/gredo11/src/bun-engine/runs/cli/night.log)
+night   : 06:08: the server runs again; the tuning goes on after 30 quiet minutes
+night   : 06:39: nobody has asked for 249 minutes. The tuning begins (/home/gredo11/src/bun-engine/runs/cli/night.log)
+night   : 06:59: the server runs again; the tuning goes on after 30 quiet minutes
+night   : 07:29: nobody has asked for 300 minutes. The tuning begins (/home/gredo11/src/bun-engine/runs/cli/night.log)
+night   : 07:52: the server runs again; the tuning goes on after 30 quiet minutes
+night   : stopped. The server DOES NOT RUN: bin/bun-engine start qwen --port 8080 --parallel 8 --model abliterated -- --kv q4 --kv-host all --cache-ram 768

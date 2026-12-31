@@ -1,0 +1,6 @@
+engines: patching third_party/rustingstrata anew (5090dc56fc)
+root@192.168.2.100:/mnt/cache/strata/bun-neu/repo asks for another version; after "git pull" there its build takes this one
+me@laptop:bun-engine does not answer through SSH, or has no repository as new as this one
+   Compiling rusting_strata v1.9.1 (/home/gredo11/src/bun-engine/runs/rusting/src)
+    Finished `release` profile [optimized + debuginfo] target(s) in 4m 57s
+built   : /home/gredo11/src/bun-engine/runs/rusting/target/release/rustingstrata

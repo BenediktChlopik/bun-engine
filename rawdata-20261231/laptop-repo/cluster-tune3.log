@@ -1,0 +1,9 @@
+first tune ended 01:17
+pcs     : gredo11@100.80.19.73 has the model files, root@192.168.2.100 helps. "ssh PC true" has to work without a question; on each: this repository, "rusting build" and the model files
+saved   : runs/pools.json. Start the pool with: bun-engine start pool
+qwen    : NVIDIA GeForce RTX 2060, 15.0 GiB of RAM, tuned alone
+3060    : LEFT OUT: its card is in use (408 of 12288 MiB free): stop the server (bin/bun-engine stop) or the game there
+1660    : LEFT OUT: its card is in use (592 of 6144 MiB free): stop the server (bin/bun-engine stop) or the game there
+pool tune: this is for two PCs or more. For one alone: bin/bun-engine rusting tune
+NOT run: see above
+pools.json restored (3060 first again) 01:17

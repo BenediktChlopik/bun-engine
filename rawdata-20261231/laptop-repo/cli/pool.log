@@ -1,0 +1,82 @@
+note    : qwen4-1660 is reached without encryption (http): the chats can be read by whoever is in that network. Outside a network you trust, use https, or an SSH tunnel: ssh -N -L 8991:127.0.0.1:8991 192.168.2.100, and "url": "http://127.0.0.1:8991"
+address : http://127.0.0.1:8000/v1, models: qwen4-1660, qwen4-3060, qwen4-all
+asked   : qwen4-2060 is started
+pools: qwen4-2060 ended (exit code 2); the others keep running
+qwen4-2060: rusting over all PCs (RPC), GPU 0, board -, 8 core(s), up to 2 chats at once
+          THREADS=8 Q4_HOST=127.0.0.1 HOST=127.0.0.1 CUDA_DEVICE_ORDER=PCI_BUS_ID QUANT_NAME=GSQ-RCO-IQ3_XXS-abliterated Q4_MODELS=/home/gredo11/bantam/models/unsloth RUSTING_INSTANCE=qwen4-2060 taskset -c 0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15 /home/gredo11/src/bun-engine/bin/bun-engine cluster --rusting gredo11@192.168.2.133 --helper root@192.168.2.100 --main 0 --ctx 262144 --chunk dynamic --kv q4 --model abliterated --users 2 --port '{port}' -- --prefill-cpu --kv-host all -- --cache-ram 768
+stopping: qwen4-2060
+pools: qwen4-2060 ended (exit code 2); the others keep running
+qwen4-2060: rusting over all PCs (RPC), GPU 0, board -, 8 core(s), up to 2 chats at once
+          THREADS=8 Q4_HOST=127.0.0.1 HOST=127.0.0.1 CUDA_DEVICE_ORDER=PCI_BUS_ID QUANT_NAME=GSQ-RCO-IQ3_XXS-abliterated Q4_MODELS=/home/gredo11/bantam/models/unsloth RUSTING_INSTANCE=qwen4-2060 taskset -c 0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15 /home/gredo11/src/bun-engine/bin/bun-engine cluster --rusting gredo11@192.168.2.133 --helper root@192.168.2.100 --main 0 --ctx 262144 --chunk 512 --kv q4 --model abliterated --users 2 --port '{port}' -- --prefill-cpu --kv-host all -- --cache-ram 768
+stopping: qwen4-2060
+pools: qwen4-2060 ended (exit code 1); the others keep running
+qwen4-2060: rusting over all PCs (RPC), GPU 0, board -, 8 core(s), up to 2 chats at once
+          THREADS=8 Q4_HOST=127.0.0.1 HOST=127.0.0.1 CUDA_DEVICE_ORDER=PCI_BUS_ID QUANT_NAME=GSQ-RCO-IQ3_XXS-abliterated Q4_MODELS=/home/gredo11/bantam/models/unsloth RUSTING_INSTANCE=qwen4-2060 taskset -c 0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15 /home/gredo11/src/bun-engine/bin/bun-engine cluster --rusting gredo11@192.168.2.133 --helper root@192.168.2.100 --main 0 --ctx 262144 --chunk 512 --kv q4 --model abliterated --users 2 --port '{port}' -- --prefill-cpu --kv-host all -- --cache-ram 768
+stopping: qwen4-2060
+pools: qwen4-2060 ended (exit code 1); the others keep running
+ready   : qwen4-3060 on 127.0.0.1:8992
+away    : qwen4-3060 on 127.0.0.1:8992
+ready   : qwen4-3060 on 127.0.0.1:8992
+away    : qwen4-3060 on 127.0.0.1:8992
+ready   : qwen4-3060 on 127.0.0.1:8992
+2026-12-31 12:36:42 #1 qwen4-3060: POST /v1/chat/completions, model qwen4-all, stream, 2 messages, 53 tools, 107 KB
+2026-12-31 12:42:50 #1 qwen4-3060: done: 368.2 s in total
+away    : qwen4-3060 on 127.0.0.1:8992
+asked   : qwen4-2060 is started
+waiting : qwen4-2060, it is loading
+pools: qwen4-2060 ended (exit code 1); the others keep running
+2026-12-31 12:42:54 #2 qwen4-all: not answered: qwen4-2060 was not started: it ended while it was loading (exit code 1). See: bin/bun-engine logs pool
+2026-12-31 12:42:54 #3 qwen4-all: not answered: qwen4-2060 was not started: it ended while it was loading (exit code 1). See: bin/bun-engine logs pool
+2026-12-31 12:42:57 #4 qwen4-all: not answered: qwen4-2060 was not started: it ended while it was loading (exit code 1). See: bin/bun-engine logs pool
+2026-12-31 12:43:03 #5 qwen4-all: not answered: qwen4-2060 was not started: it ended while it was loading (exit code 1). See: bin/bun-engine logs pool
+2026-12-31 12:43:21 #6 qwen4-all: not answered: qwen4-2060 was not started: it ended while it was loading (exit code 1). See: bin/bun-engine logs pool
+2026-12-31 12:43:24 #7 qwen4-all: not answered: qwen4-2060 was not started: it ended while it was loading (exit code 1). See: bin/bun-engine logs pool
+2026-12-31 12:43:28 #8 qwen4-all: not answered: qwen4-2060 was not started: it ended while it was loading (exit code 1). See: bin/bun-engine logs pool
+asked   : qwen4-2060 is started
+waiting : qwen4-2060, it is loading
+pools: qwen4-2060 ended (exit code 1); the others keep running
+2026-12-31 12:44:05 #9 qwen4-all: not answered: qwen4-2060 was not started: it ended while it was loading (exit code 1). See: bin/bun-engine logs pool
+2026-12-31 12:44:05 #10 qwen4-all: not answered: qwen4-2060 was not started: it ended while it was loading (exit code 1). See: bin/bun-engine logs pool
+2026-12-31 12:44:08 #11 qwen4-all: not answered: qwen4-2060 was not started: it ended while it was loading (exit code 1). See: bin/bun-engine logs pool
+2026-12-31 12:44:13 #12 qwen4-all: not answered: qwen4-2060 was not started: it ended while it was loading (exit code 1). See: bin/bun-engine logs pool
+ready   : qwen4-3060 on 127.0.0.1:8992
+2026-12-31 12:45:22 #13 qwen4-3060: POST /v1/chat/completions, model qwen4-all, stream, 2 messages, 53 tools, 107 KB
+2026-12-31 12:45:58 #14 qwen4-3060: POST /v1/chat/completions, model qwen4-all, in one piece, 2 messages, 2 KB; 1 more at work there
+2026-12-31 12:46:00 #13 qwen4-3060: stopped, the client left: 38.1 s in total
+2026-12-31 12:46:02 #14 qwen4-3060: done: input 651 tok (0 cached, 651 read) at 398.8 tok/s | output 16 tok at 33.6 tok/s | 4.7 s in total | window 667 | finish stop
+2026-12-31 12:46:06 #15 qwen4-3060: POST /v1/chat/completions, model qwen4-all, stream, 4 messages, 53 tools, 114 KB
+2026-12-31 12:46:17 #15 qwen4-3060: done: input 31,379 tok (29,233 cached, 2,146 read) at 562.8 tok/s | output 268 tok at 42.5 tok/s | first word 3.9 s, 10.2 s in total | window 31,647 | finish tool_calls
+2026-12-31 12:46:17 #16 qwen4-3060: POST /v1/chat/completions, model qwen4-all, stream, 9 messages, 53 tools, 125 KB
+2026-12-31 12:46:30 #16 qwen4-3060: done: input 34,512 tok (31,375 cached, 3,137 read) at 642.6 tok/s | output 324 tok at 41.5 tok/s | first word 5.0 s, 12.8 s in total | window 34,836 | finish tool_calls
+2026-12-31 12:46:32 #17 qwen4-3060: POST /v1/chat/completions, model qwen4-all, stream, 11 messages, 53 tools, 127 KB
+2026-12-31 12:46:47 #17 qwen4-3060: done: input 35,001 tok (34,508 cached, 493 read) at 380.8 tok/s | output 595 tok at 42.0 tok/s | first word 1.4 s, 15.6 s in total | window 35,596 | finish tool_calls
+2026-12-31 12:46:48 #18 qwen4-3060: POST /v1/chat/completions, model qwen4-all, stream, 13 messages, 53 tools, 132 KB
+2026-12-31 12:47:01 #18 qwen4-3060: done: input 35,985 tok (34,997 cached, 988 read) at 536.7 tok/s | output 510 tok at 45.4 tok/s | first word 2.0 s, 13.2 s in total | window 36,495 | finish tool_calls
+2026-12-31 12:47:01 #19 qwen4-3060: POST /v1/chat/completions, model qwen4-all, stream, 15 messages, 53 tools, 135 KB
+2026-12-31 12:47:24 #19 qwen4-3060: done: input 36,872 tok (35,981 cached, 891 read) at 501.1 tok/s | output 959 tok at 44.6 tok/s | first word 1.9 s, 23.4 s in total | window 37,831 | finish tool_calls
+2026-12-31 12:47:26 #20 qwen4-3060: POST /v1/chat/completions, model qwen4-all, stream, 17 messages, 53 tools, 142 KB
+2026-12-31 12:47:58 #20 qwen4-3060: done: input 38,338 tok (36,868 cached, 1,470 read) at 601.8 tok/s | output 1,271 tok at 43.4 tok/s | first word 2.6 s, 31.9 s in total | window 39,609 | finish tool_calls
+2026-12-31 12:48:01 #21 qwen4-3060: POST /v1/chat/completions, model qwen4-all, stream, 20 messages, 53 tools, 157 KB
+2026-12-31 12:48:56 #21 qwen4-3060: done: input 42,679 tok (38,334 cached, 4,345 read) at 659.6 tok/s | output 2,155 tok at 44.1 tok/s | first word 6.7 s, 55.6 s in total | window 44,834 | finish tool_calls
+2026-12-31 12:48:59 #22 qwen4-3060: POST /v1/chat/completions, model qwen4-all, stream, 23 messages, 53 tools, 172 KB
+2026-12-31 12:50:01 #22 qwen4-3060: done: input 46,101 tok (42,675 cached, 3,426 read) at 668.2 tok/s | output 2,522 tok at 44.8 tok/s | first word 5.2 s, 61.5 s in total | window 48,623 | finish tool_calls
+2026-12-31 12:50:06 #23 qwen4-3060: POST /v1/chat/completions, model qwen4-all, stream, 25 messages, 53 tools, 194 KB
+2026-12-31 12:50:57 #23 qwen4-3060: done: input 51,978 tok (46,097 cached, 5,881 read) at 679.4 tok/s | output 1,885 tok at 44.6 tok/s | first word 8.8 s, 51.0 s in total | window 53,863 | finish tool_calls
+2026-12-31 12:50:59 #24 qwen4-3060: POST /v1/chat/completions, model qwen4-all, stream, 27 messages, 53 tools, 245 KB
+2026-12-31 12:53:09 #24 qwen4-3060: done: input 67,460 tok (51,974 cached, 15,486 read) at 618.9 tok/s | output 4,727 tok at 44.8 tok/s | first word 25.2 s, 130.8 s in total | window 72,187 | finish tool_calls
+2026-12-31 12:53:10 #25 qwen4-3060: POST /v1/chat/completions, model qwen4-all, stream, 29 messages, 53 tools, 274 KB
+2026-12-31 12:54:38 #25 qwen4-3060: done: input 72,671 tok (67,456 cached, 5,215 read) at 688.0 tok/s | output 3,541 tok at 44.4 tok/s | first word 7.8 s, 87.6 s in total | window 76,212 | finish tool_calls
+2026-12-31 12:54:39 #26 qwen4-3060: POST /v1/chat/completions, model qwen4-all, stream, 32 messages, 53 tools, 292 KB
+2026-12-31 12:55:11 #26 qwen4-3060: done: input 76,600 tok (72,667 cached, 3,933 read) at 634.7 tok/s | output 1,122 tok at 44.2 tok/s | first word 6.3 s, 31.8 s in total | window 77,722 | finish tool_calls
+2026-12-31 12:56:42 #27 qwen4-3060: POST /v1/chat/completions, model qwen4-all, stream, 34 messages, 53 tools, 297 KB
+2026-12-31 12:57:00 #27 qwen4-3060: done: input 77,917 tok (76,596 cached, 1,321 read) at 506.3 tok/s | output 710 tok at 45.5 tok/s | first word 2.7 s, 18.3 s in total | window 78,627 | finish tool_calls
+2026-12-31 12:57:01 #28 qwen4-3060: POST /v1/chat/completions, model qwen4-all, stream, 36 messages, 53 tools, 299 KB
+2026-12-31 12:57:30 #28 qwen4-3060: done: input 78,847 tok (77,913 cached, 934 read) at 436.2 tok/s | output 1,156 tok at 43.8 tok/s | first word 2.3 s, 28.7 s in total | window 80,003 | finish tool_calls
+2026-12-31 12:57:30 #29 qwen4-3060: POST /v1/chat/completions, model qwen4-all, stream, 38 messages, 53 tools, 305 KB
+2026-12-31 12:57:36 #29 qwen4-3060: done: input 80,117 tok (78,843 cached, 1,274 read) at 510.6 tok/s | output 124 tok at 40.3 tok/s | first word 2.7 s, 5.7 s in total | window 80,241 | finish tool_calls
+2026-12-31 13:00:37 #30 qwen4-3060: POST /v1/chat/completions, model qwen4-all, stream, 40 messages, 53 tools, 306 KB
+2026-12-31 13:00:47 #30 qwen4-3060: done: input 80,322 tok (80,113 cached, 209 read) at 181.3 tok/s | output 322 tok at 38.6 tok/s | first word 1.3 s, 9.6 s in total | window 80,644 | finish tool_calls
+2026-12-31 13:01:03 #31 qwen4-3060: POST /v1/chat/completions, model qwen4-all, stream, 42 messages, 53 tools, 308 KB
+2026-12-31 13:01:14 #31 qwen4-3060: done: input 80,985 tok (80,318 cached, 667 read) at 351.6 tok/s | output 233 tok at 27.1 tok/s | first word 2.1 s, 10.7 s in total | window 81,218 | finish tool_calls
+2026-12-31 13:01:22 #32 qwen4-3060: POST /v1/chat/completions, model qwen4-all, stream, 44 messages, 53 tools, 313 KB
+2026-12-31 13:01:43 #32 qwen4-3060: done: input 82,774 tok (80,981 cached, 1,793 read) at 470.1 tok/s | output 443 tok at 26.5 tok/s | first word 4.0 s, 20.7 s in total | window 83,217 | finish tool_calls

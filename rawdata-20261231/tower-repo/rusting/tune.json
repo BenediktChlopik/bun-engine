@@ -1,0 +1,591 @@
+[
+ {
+  "gen": 33.630948052049455,
+  "prompt": 306.4819373687758,
+  "load": 13.518229961395264,
+  "graph": false,
+  "misses": false,
+  "waits": 20590,
+  "label": "as set up",
+  "config": {
+   "args": {
+    "--chunk": "512"
+   },
+   "set": {},
+   "extra": []
+  },
+  "fill": 0,
+  "turn": 161.1828751080012
+ },
+ {
+  "gen": 32.322912297348374,
+  "prompt": 310.53549532707996,
+  "load": 5.840139627456665,
+  "graph": false,
+  "misses": false,
+  "waits": 14261,
+  "label": "as set up",
+  "config": {
+   "args": {
+    "--chunk": "512"
+   },
+   "set": {},
+   "extra": []
+  },
+  "fill": 0,
+  "turn": 158.730840072601
+ },
+ {
+  "gen": 34.881975571732966,
+  "prompt": 454.87275009230115,
+  "load": 7.458146810531616,
+  "graph": false,
+  "misses": false,
+  "waits": 15352,
+  "label": "prompts: pieces as big as each prompt needs",
+  "config": {
+   "args": {
+    "--chunk": "dynamic"
+   },
+   "set": {},
+   "extra": []
+  },
+  "fill": 0,
+  "turn": 194.57172023733926
+ },
+ {
+  "gen": 35.09286765014014,
+  "prompt": 453.30861374030536,
+  "load": 5.841944217681885,
+  "graph": false,
+  "misses": false,
+  "waits": 14023,
+  "label": "prompts: pieces as big as each prompt needs",
+  "config": {
+   "args": {
+    "--chunk": "dynamic"
+   },
+   "set": {},
+   "extra": []
+  },
+  "fill": 0,
+  "turn": 195.04228513123664
+ },
+ {
+  "gen": 33.64207019020353,
+  "prompt": 501.7019811344223,
+  "load": 5.236713647842407,
+  "graph": false,
+  "misses": false,
+  "waits": 13232,
+  "label": "prompts: up to 4096 tokens at once",
+  "config": {
+   "args": {
+    "--chunk": "dynamic"
+   },
+   "set": {
+    "STRATA_CHUNK_MAX": "4096"
+   },
+   "extra": []
+  },
+  "fill": 0,
+  "turn": 197.0641463406634
+ },
+ {
+  "gen": 35.7494827685956,
+  "prompt": 496.647963451671,
+  "load": 5.23000431060791,
+  "graph": false,
+  "misses": false,
+  "waits": 9389,
+  "label": "prompts: up to 4096 tokens at once",
+  "config": {
+   "args": {
+    "--chunk": "dynamic"
+   },
+   "set": {
+    "STRATA_CHUNK_MAX": "4096"
+   },
+   "extra": []
+  },
+  "fill": 0,
+  "turn": 204.17227489231152
+ },
+ {
+  "gen": 38.04621064303422,
+  "prompt": 308.78644645236704,
+  "load": 7.71736478805542,
+  "graph": false,
+  "misses": false,
+  "waits": 16445,
+  "label": "prompts: 512 tokens at once, in a buffer of their own (patches 03, 10 instead of 16)",
+  "config": {
+   "args": {
+    "--chunk": "512"
+   },
+   "set": {
+    "STRATA_PF_LEND": "0",
+    "STRATA_LEND_PREFILL": "1",
+    "STRATA_CARD_KV_GROW": "1"
+   },
+   "extra": []
+  },
+  "fill": 0,
+  "turn": 172.44121394275254
+ },
+ {
+  "gen": 37.184023851219074,
+  "prompt": 451.29239738842637,
+  "load": 5.839777946472168,
+  "graph": false,
+  "misses": false,
+  "waits": 11861,
+  "label": "prompts: 2048 tokens at once, in a buffer of their own (patches 03, 10 instead of 16)",
+  "config": {
+   "args": {
+    "--chunk": "2048"
+   },
+   "set": {
+    "STRATA_PF_LEND": "0",
+    "STRATA_LEND_PREFILL": "1",
+    "STRATA_CARD_KV_GROW": "1"
+   },
+   "extra": []
+  },
+  "fill": 0,
+  "turn": 201.70265500765444
+ },
+ {
+  "gen": 34.12851315738068,
+  "prompt": 496.415545203066,
+  "load": 5.6424925327301025,
+  "graph": false,
+  "misses": false,
+  "waits": 54309,
+  "label": "experts: 256 instead of 512 MB kept free",
+  "config": {
+   "args": {
+    "--chunk": "dynamic",
+    "--vram-margin": 256
+   },
+   "set": {
+    "STRATA_CHUNK_MAX": "4096"
+   },
+   "extra": []
+  },
+  "fill": 0,
+  "turn": 198.1656747733842
+ },
+ {
+  "gen": 29.587980266798212,
+  "prompt": 495.21098750289565,
+  "load": 7.041560649871826,
+  "graph": false,
+  "misses": false,
+  "waits": 6930,
+  "label": "drafts: none",
+  "config": {
+   "args": {
+    "--chunk": "dynamic",
+    "--mtp": 0
+   },
+   "set": {
+    "STRATA_CHUNK_MAX": "4096"
+   },
+   "extra": []
+  },
+  "fill": 0,
+  "turn": 180.1721060913437
+ },
+ {
+  "gen": 30.19756549263362,
+  "prompt": 482.36727507563575,
+  "load": 6.874544620513916,
+  "graph": false,
+  "misses": false,
+  "waits": 21666,
+  "label": "drafts: up to 2 at once",
+  "config": {
+   "args": {
+    "--chunk": "dynamic",
+    "--mtp": 2
+   },
+   "set": {
+    "STRATA_CHUNK_MAX": "4096"
+   },
+   "extra": []
+  },
+  "fill": 0,
+  "turn": 181.0860625634315
+ },
+ {
+  "gen": 32.162646058663015,
+  "prompt": 498.40880441540645,
+  "load": 6.44201397895813,
+  "graph": false,
+  "misses": false,
+  "waits": 20262,
+  "label": "drafts: up to 3, the next only if the last was 50 % sure (Strata's rule, patch 40)",
+  "config": {
+   "args": {
+    "--chunk": "dynamic",
+    "--mtp": 3
+   },
+   "set": {
+    "STRATA_CHUNK_MAX": "4096",
+    "STRATA_DRAFT_MIN_P": "0.5"
+   },
+   "extra": []
+  },
+  "fill": 0,
+  "turn": 190.90830992965707
+ },
+ {
+  "gen": 31.004231685439578,
+  "prompt": 492.4026773843984,
+  "load": 8.45259976387024,
+  "graph": false,
+  "misses": false,
+  "waits": 14722,
+  "label": "drafts: from the text too (DraftBridge, patch 01)",
+  "config": {
+   "args": {
+    "--chunk": "dynamic",
+    "--bridge": true
+   },
+   "set": {
+    "STRATA_CHUNK_MAX": "4096"
+   },
+   "extra": []
+  },
+  "fill": 0,
+  "turn": 185.56499375895888
+ },
+ {
+  "gen": 32.42524307220504,
+  "prompt": 495.0403869366954,
+  "load": 5.442075967788696,
+  "graph": false,
+  "misses": false,
+  "waits": 19603,
+  "label": "drafts: one, checked only if it is likely (SpecFit, patches 01, 08)",
+  "config": {
+   "args": {
+    "--chunk": "dynamic",
+    "--specfit": true,
+    "--mtp": 1
+   },
+   "set": {
+    "STRATA_CHUNK_MAX": "4096"
+   },
+   "extra": []
+  },
+  "fill": 0,
+  "turn": 191.487457501027
+ },
+ {
+  "gen": 34.89108287588048,
+  "prompt": 490.64278987341504,
+  "load": 5.839452505111694,
+  "graph": false,
+  "misses": false,
+  "waits": 11291,
+  "label": "experts: change places beside the next token (patch 11)",
+  "config": {
+   "args": {
+    "--chunk": "dynamic"
+   },
+   "set": {
+    "STRATA_CHUNK_MAX": "4096",
+    "STRATA_SWAP_DEFER": "1"
+   },
+   "extra": []
+  },
+  "fill": 0,
+  "turn": 200.1522966574148
+ },
+ {
+  "filled": 29.685591511324215,
+  "long_read": [
+   22972,
+   461.57020769425577
+  ],
+  "gen": 34.56441114008782,
+  "prompt": 492.838472976308,
+  "load": 5.43288516998291,
+  "graph": false,
+  "misses": false,
+  "waits": 50667,
+  "read": 461.57020769425577,
+  "label": "the best so far",
+  "config": {
+   "args": {
+    "--chunk": "dynamic"
+   },
+   "set": {
+    "STRATA_CHUNK_MAX": "4096"
+   },
+   "extra": []
+  },
+  "fill": 22500,
+  "turn": 199.2737957536937
+ },
+ {
+  "filled": 23.469609879258133,
+  "long_read": [
+   22972,
+   454.4167261699706
+  ],
+  "gen": 32.69110879509108,
+  "prompt": 470.0868353264508,
+  "load": 13.673027038574219,
+  "graph": false,
+  "misses": false,
+  "waits": 72380,
+  "read": 454.4167261699706,
+  "label": "the best so far",
+  "config": {
+   "args": {
+    "--chunk": "dynamic"
+   },
+   "set": {
+    "STRATA_CHUNK_MAX": "4096"
+   },
+   "extra": []
+  },
+  "fill": 22500,
+  "turn": 189.04588545056612
+ },
+ {
+  "filled": 29.27793208547207,
+  "long_read": [
+   22972,
+   283.3744976438363
+  ],
+  "gen": 36.7280176057644,
+  "prompt": 312.0974916108434,
+  "load": 15.41260290145874,
+  "graph": false,
+  "misses": false,
+  "waits": 88367,
+  "read": 283.3744976438363,
+  "label": "prompts: 512 tokens at once, in a buffer of their own (patches 03, 10 instead of 16)",
+  "config": {
+   "args": {
+    "--chunk": "512"
+   },
+   "set": {
+    "STRATA_PF_LEND": "0",
+    "STRATA_LEND_PREFILL": "1",
+    "STRATA_CARD_KV_GROW": "1"
+   },
+   "extra": []
+  },
+  "fill": 22500,
+  "turn": 170.2604659963348
+ },
+ {
+  "filled": 18.519189868906683,
+  "long_read": [
+   22972,
+   408.811667650897
+  ],
+  "gen": 33.193941151126175,
+  "prompt": 451.43370501977716,
+  "load": 8.04646921157837,
+  "graph": false,
+  "misses": false,
+  "waits": 238628,
+  "read": 408.811667650897,
+  "label": "prompts: 2048 tokens at once, in a buffer of their own (patches 03, 10 instead of 16)",
+  "config": {
+   "args": {
+    "--chunk": "2048"
+   },
+   "set": {
+    "STRATA_PF_LEND": "0",
+    "STRATA_LEND_PREFILL": "1",
+    "STRATA_CARD_KV_GROW": "1"
+   },
+   "extra": []
+  },
+  "fill": 22500,
+  "turn": 188.09839882911402
+ },
+ {
+  "filled": 27.543345969915304,
+  "long_read": [
+   22972,
+   415.2706947440538
+  ],
+  "gen": 33.76321015308943,
+  "prompt": 304.9937092929447,
+  "load": 11.673682689666748,
+  "graph": false,
+  "misses": false,
+  "waits": 66262,
+  "read": 415.2706947440538,
+  "label": "prompts: layer by layer, 8192 tokens at once (patch 20)",
+  "config": {
+   "args": {
+    "--chunk": "dynamic"
+   },
+   "set": {
+    "STRATA_CHUNK_MAX": "4096",
+    "STRATA_PF_LEND": "1",
+    "STRATA_PF_PARK_MB": "0",
+    "STRATA_PF_WAVE": "8192"
+   },
+   "extra": []
+  },
+  "fill": 22500,
+  "turn": 161.15144938100164
+ },
+ {
+  "filled": 29.493645428898926,
+  "long_read": [
+   22972,
+   469.83266145803464
+  ],
+  "gen": 35.114482516875306,
+  "prompt": 515.5641254437987,
+  "load": 334.65743827819824,
+  "graph": false,
+  "misses": false,
+  "waits": 30202,
+  "read": 469.83266145803464,
+  "label": "window in RAM: 85 MB of it on the card (patch 09)",
+  "config": {
+   "args": {
+    "--chunk": "dynamic"
+   },
+   "set": {
+    "STRATA_CHUNK_MAX": "4096",
+    "STRATA_KV_BLOCK_CACHE": "85"
+   },
+   "extra": []
+  },
+  "fill": 22500,
+  "turn": 204.56748464886473
+ },
+ {
+  "filled": 28.503546121270375,
+  "long_read": [
+   22972,
+   466.05375568557594
+  ],
+  "gen": 34.72901670761258,
+  "prompt": 503.78892128719264,
+  "load": 5.444431781768799,
+  "graph": false,
+  "misses": false,
+  "waits": 20013,
+  "read": 466.05375568557594,
+  "label": "window in RAM: 85 MB of it on the card (patch 09)",
+  "config": {
+   "args": {
+    "--chunk": "dynamic"
+   },
+   "set": {
+    "STRATA_CHUNK_MAX": "4096",
+    "STRATA_KV_BLOCK_CACHE": "85"
+   },
+   "extra": []
+  },
+  "fill": 22500,
+  "turn": 201.45931814860643
+ },
+ {
+  "filled": 28.563661761221695,
+  "long_read": [
+   22972,
+   467.5425874166046
+  ],
+  "gen": 16.94427924337471,
+  "prompt": 511.4937593207182,
+  "load": 385.02765917778015,
+  "graph": false,
+  "misses": false,
+  "waits": 61129,
+  "read": 467.5425874166046,
+  "label": "experts: more of them, the window search in half floats (patch 15)",
+  "config": {
+   "args": {
+    "--chunk": "dynamic"
+   },
+   "set": {
+    "STRATA_CHUNK_MAX": "4096",
+    "STRATA_KV_BLOCK_CACHE": "85",
+    "STRATA_QSA_F16": "1"
+   },
+   "extra": []
+  },
+  "fill": 22500,
+  "turn": 120.55062161407614
+ },
+ {
+  "filled": 26.9964796877309,
+  "long_read": [
+   22972,
+   463.58398403873514
+  ],
+  "gen": 34.15268252264837,
+  "prompt": 504.0693493900734,
+  "load": 10.864882469177246,
+  "graph": false,
+  "misses": false,
+  "waits": 38245,
+  "read": 463.58398403873514,
+  "label": "prompts: the card alone, the CPU only copies (--no-prefill-cpu)",
+  "config": {
+   "args": {
+    "--chunk": "dynamic",
+    "--no-prefill-cpu": true
+   },
+   "set": {
+    "STRATA_CHUNK_MAX": "4096",
+    "STRATA_KV_BLOCK_CACHE": "85"
+   },
+   "extra": []
+  },
+  "fill": 22500,
+  "turn": 199.33065234299477
+ },
+ {
+  "live": [
+   [
+    16355,
+    0,
+    494.7798283853663,
+    22.507568508183805,
+    33.055106659
+   ],
+   [
+    2782,
+    16611,
+    370.51758375339284,
+    28.88495144701262,
+    7.508415584
+   ]
+  ],
+  "gen": 34.66909836373667,
+  "prompt": 492.3215904420283,
+  "load": 6.640064477920532,
+  "graph": false,
+  "misses": false,
+  "waits": 52688,
+  "label": "the best as a running server: a new prompt, then the next turn",
+  "config": {
+   "args": {
+    "--chunk": "dynamic"
+   },
+   "set": {
+    "STRATA_CHUNK_MAX": "4096",
+    "STRATA_KV_BLOCK_CACHE": "85"
+   },
+   "extra": []
+  },
+  "fill": 0,
+  "turn": 199.58454553099344
+ }
+]

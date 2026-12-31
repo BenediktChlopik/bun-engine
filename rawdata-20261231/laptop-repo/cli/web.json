@@ -1,0 +1,11 @@
+{
+ "pid": 3259556,
+ "start": 138976051,
+ "boot": "095b25a7-7afe-4a86-b97d-34b2c2b9c656",
+ "port": 8090,
+ "url": "http://127.0.0.1:8090",
+ "time": 1798665272.8022115,
+ "command": "/home/gredo11/src/bun-engine/scripts/web.py --port 8090 --key-file /home/gredo11/src/bun-engine/runs/cli/web.key --state /home/gredo11/src/bun-engine/runs/cli/web.json --lan",
+ "engine": null,
+ "service": true
+}
