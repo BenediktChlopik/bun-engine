@@ -302,6 +302,9 @@ def by_hand(d, tune, env):
     code, out = tune("--dry-run")
     check("... and the tuner does not try them", code == 0 and "not tried: how many chats" in out and "not tried: how the layers" in out and "pieces of a prompt" in out
           and "without each helper" not in out and "chats at once," not in out, out)
+    pool_file(d, chats=4)
+    code, out = tune("--dry-run")
+    check("\"chats\": 4: every try has 4 long chats, as many as are answered at once", code == 0 and "with 4 long chats" in out, out)
     pool_file(d, over_pcs=dict(found, handover=True, other_split="20,40,40"))
     code, out = plan()
     check("a result with writing alone starts so, with the other split beside it", code == 0 and "--hand-over" in out and "--else-split 20,40,40" in out, out)

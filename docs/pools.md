@@ -481,7 +481,7 @@ bin/bun-engine cluster tune                # one to two hours (not measured); "-
 bin/bun-engine start cluster
 ```
 
-Every try starts the model on all PCs as the pool would, gives it long chats (6, or one more than there are PCs if that is more) and short questions in between, and stops it. Tried, one after the other, is only what changes
+Every try starts the model on all PCs as the pool would, gives it long chats (6, or one more than there are PCs if that is more; with a number of chats typed by hand, so many) and short questions in between, and stops it. Tried, one after the other, is only what changes
 neither the answers nor the window of a chat:
 
 | It tries | Because |
@@ -498,6 +498,8 @@ neither the answers nor the window of a chat:
 | each PC with all its logical CPUs, and with one less than half of them (by itself: one thread for each physical core) | the CPU computes the experts that do not fit on the card |
 | each PC with 256 instead of 512 MB of its card kept free | more experts stay on the card; if a long prompt then does not fit, the try fails and nothing is kept |
 
+- <a id="tune-for-4"></a>**For 4 chats at once:** `bin/bun-engine cluster chats 4`, then `cluster tune`. Every try then has 4 chats at work, and the pool starts the model for 4 (without it: 2, so a third chat waits).
+  Each chat takes room on the cards from the experts (calculated for a 256K window: about 0.4 GB a chat, all cards together), so one chat alone may get slower. **Not measured.**
 - **Each try also says** how fast one chat writes alone and how many watts each PC's card drew under the load. Watts, not the 100 % of `nvidia-smi`, show which card waits. Neither is part of the verdict. The same try says for each PC how busy the card, the processor and its busiest core were, how much RAM and swap were in use, and how many MB/s went to or from the disks and the network: this shows what holds a PC back (`pool tune` says it too). The other PCs need no repository for it, only the SSH login.
 - **What counts, and a second run:** as for [copies](#tune-copies).
 - **The result** goes into the model's entry of `runs/pools.json` as `"over_pcs"` (the file before: `.bak`) and holds while `cluster pcs` names the same PCs. Undo: remove `"over_pcs"`. What you typed yourself (`"chats"`, `--split`,

@@ -39,7 +39,7 @@ STEP = 8  # percent of the layers that one try moves from one PC to another
 LEAST_SHARE = 5  # no PC is left with fewer
 PAUSE = 10  # seconds between two tries: the other PCs have to let go of their cards and ports
 MOST_CHATS = 8  # two steps of 4 chats are on the way at once
-PEOPLE = 6  # long chats of the test load, at least: with the short questions enough for MOST_CHATS
+PEOPLE = 6  # long chats of the test load, at least: with the short questions enough for MOST_CHATS (a number of chats typed by hand: so many)
 ALONE = 128  # tokens that one chat writes while nobody else does
 MARGIN = 256  # MB of a card kept free in place of the engine's 512: more experts on it
 LEFT = re.compile(r"warning : without |game    : |\[[^\]]+\] busy: ")  # what rusting_cluster.py says when a helper does not take part
@@ -493,10 +493,11 @@ def prepared(a, cfg, name):
     if others:
         P.die("%s: for copies, each PC with its own model: add --copies. The PCs of the one model are those of \"cluster pcs\"" % ", ".join(others))
     pcs = cfg["pcs"]
-    a.people = a.people or max(len(pcs.get("helpers", [])) + 3, PEOPLE)
     t = Tuner(a, cfg, name)
     may, notes = may_try(cfg, name)
     job = t.job(START)
+    # with the number typed ("cluster chats 4") the settings are chosen for that many at work, not for a crowd that waits for a place
+    a.people = a.people or (max(len(pcs.get("helpers", [])) + 3, PEOPLE) if "chats" in may else job["chats"])
     P.say("cluster : %s as one model over this PC, %s%s (model files)" % (name, "".join(x + " (helper), " for x in t.helpers), pcs["files"]))
     for note in notes:
         P.say("note    : " + note)
