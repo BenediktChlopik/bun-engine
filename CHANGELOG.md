@@ -4,6 +4,7 @@ One line per change; every single commit is in the [history](https://github.com/
 
 ## 2026-12-31
 
+- **The web page "J-Space"** lists what was built of it and what is missing ([#120](https://github.com/BenediktChlopik/bun-engine/issues/120)); `jspace convert` and `jspace read` run from there as jobs. Tried with a stand-in server and made-up files only
 - **[J-Lens in RustingStrata](docs/rustingstrata.md#rusting-jlens)** (`rusting run --jlens FILE`, patches 68 and 69, off; [#120](https://github.com/BenediktChlopik/bun-engine/issues/120)): a request with `"jlens"` also gets the likeliest tokens at chosen layers. Tried with a tiny model and a made-up lens on the CPU and a simulated card only; whether a lens fitted elsewhere fits is not verified
 - **A J-Lens can be converted** (`scripts/tools/jlens_convert.py`, [#120](https://github.com/BenediktChlopik/bun-engine/issues/120)): the `.pt` file becomes one flat file, without torch and without running code from it. Tested with made-up files only, never with a real lens; `rusting run --jlens` reads the flat file
 - **[`bin/bun-engine cardtest`](docs/quiet-hours.md#tests-that-need-a-graphics-card):** the open points that need a graphics card, as tests; the night shift runs them after `featuretest`. A game or a server, job or measurement that you start now ends a run of the night shift. Not run with a card.

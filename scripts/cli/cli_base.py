@@ -10,6 +10,7 @@ The parts, in the order in which they build on each other (each one only uses th
   cli_engines.py        the table of engines (ENGINES) and the commands made from it
   cli_qwen4.py          Qwen4's features in plain words, for the web page, and what "status" says about its files
   cli_jepa.py           everything about JEPA here, for "jepa" and the web page
+  cli_jspace.py         J-Space: what was built, converting a lens and reading a reply, for "jspace" and the web page
   cli_voice.py          the voice assistant's settings, their file and which parts are here, for the web page "Voice" and "voice save"
   cli_table.py          the table of commands (@command), the parser, "help --json" for the web page
   cli_start.py          a server in the background, and the web page's own start
@@ -23,7 +24,7 @@ The parts, in the order in which they build on each other (each one only uses th
   cli_commands.py       start, stop, status, autostart, hardware, logs, web
   cli_agents.py         pool agent, pool agents
   cli_pool_commands.py  pool, pool add | load | use | swap | remote | talk | ...
-  cli_job_commands.py   job start | stop | log, hf LINK, jepa
+  cli_job_commands.py   job start | stop | log, hf LINK, jepa, jspace
   cli_terminal.py       the commands that run in this terminal: rusting, llama, strata, fpga, muse, download, ...
   cli_short.py          get, bench, and what start, stop and logs understand in place of a server's name
   cli_help.py           the help texts

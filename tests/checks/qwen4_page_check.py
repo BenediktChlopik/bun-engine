@@ -14,6 +14,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspa
 import script_folders  # noqa: E402,F401
 
 import cli_jepa as J  # noqa: E402
+import cli_jspace as S  # noqa: E402
 import cli_qwen4 as Q  # noqa: E402
 import rusting  # noqa: E402
 from cli_table import COMMANDS  # noqa: E402
@@ -128,8 +129,10 @@ def main():
         check("JEPA: every chapter is found in its document", False, e)
     check("JEPA: each button starts a job that exists, and each part knows its state", all(a["job"] in JOBS and ("ask" not in a or JOBS[a["job"]].get("name")) for p in J.PARTS for a in p["actions"])
           and set(J.jepa_info()) == {p["id"] for p in J.PARTS})
-    mine = [c for c in COMMANDS if c["words"][0] in ("job", "hf", "jepa")]
-    check("the commands behind the page's own buttons are marked as such", all(c["own"] for c in mine if c["web"]) and {" ".join(c["words"]) for c in mine if c["web"]} == {"job start", "job stop", "job log", "hf", "jepa"})
+    check("J-Space: each button starts a job that takes its text, and each part knows its state", all(JOBS[a["job"]].get("name") for p in S.PARTS for a in p.get("actions", []))
+          and set(S.jspace_info()) == {p["id"] for p in S.PARTS})
+    mine = [c for c in COMMANDS if c["words"][0] in ("job", "hf", "jepa", "jspace") and c["words"][:2] not in (["jspace", "convert"], ["jspace", "read"])]
+    check("the commands behind the page's own buttons are marked as such", all(c["own"] for c in mine if c["web"]) and {" ".join(c["words"]) for c in mine if c["web"]} == {"job start", "job stop", "job log", "hf", "jepa", "jspace"})
     print("all passed" if not bad else "%d failed" % bad)
     sys.exit(1 if bad else 0)
 

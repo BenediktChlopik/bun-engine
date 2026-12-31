@@ -1,5 +1,5 @@
 """bin/bun-engine: the commands "job ..." (work in the background, cli_jobs.py), "hf LINK" (what a link of Hugging Face holds),
-"hf login | check | logout" (the user's token, scripts/tools/hf_login.py) and "jepa"."""
+"hf login | check | logout" (the user's token, scripts/tools/hf_login.py), "jepa" and "jspace"."""
 
 import getpass
 import shlex
@@ -13,6 +13,7 @@ from cli_build import need_submodule
 from cli_fetch import models
 from cli_jobs import job_info, job_name, job_words, JOBS, LANES, last_lines, night_gives_way, nightshift_on, nightshift_runs, run_job, start_job, start_nightshift, steps_of, stop_job, switch_nightshift
 from cli_jepa import jepa_overview
+from cli_jspace import jspace_convert, jspace_overview, jspace_read
 from cli_qwen4 import EXTRAS
 from cli_table import arg, command, opt
 
@@ -216,3 +217,19 @@ def job_log(names, got, extra):
          reads=True, own=True)
 def jepa(names, got, extra):
     jepa_overview("json" in got)
+
+
+@command("jspace", "J-Space (the J-Lens): what was built, what is there on this PC, what is missing", options=[opt("json", label="as JSON")], reads=True, own=True)
+def jspace(names, got, extra):
+    jspace_overview("json" in got)
+
+
+@command("jspace convert", "a J-Lens of torch (.pt) as our flat file in runs/jlens", args=[arg("LENS.pt")], web=False)
+def jspace_converted(names, got, extra):
+    jspace_convert(names[0])
+
+
+@command("jspace read", "ask the running Qwen4 (started with --jlens) and print what the lens read", args=[arg("TEXT")],
+         options=[opt("layers", "N,N", "the layers to read"), opt("port", "N", "where the server listens")], web=False)
+def jspace_reading(names, got, extra):
+    jspace_read(names[0], got.get("layers"), got.get("port"))

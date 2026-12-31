@@ -11,6 +11,7 @@ function paint() {
   paintPcs();
   paintQwen();
   paintJepa();
+  paintJSpace();
   paintMore();
   paintAgents();
   paintProfile();

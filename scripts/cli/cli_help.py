@@ -183,6 +183,7 @@ SHORT = """  bun-engine status               what runs, what is installed, what 
   bun-engine cluster tune         the fastest settings for the one model over all PCs; copies: cluster tune NAME=USER@PC ...
   bun-engine cluster talk TOPIC      two Qwen4 talk with each other, JEPA listens in between
   bun-engine jepa                 everything about JEPA here
+  bun-engine jspace               J-Space (the J-Lens): what is there; also jspace convert LENS.pt, jspace read TEXT
 
 MODEL: qwen, muse, deepseek, embed, speak, voice, aitherzeal or a GGUF file.
 start: --ctx N, --port N, --fast (muse), --gpu N, --users N, --keys FILE, --lora FILE (qwen), --engine NAME, --foreground, --dry-run,

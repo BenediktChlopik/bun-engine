@@ -35,6 +35,8 @@ JOBS = {
     "formula": {"lane": "work", "title": "Integrating {0}", "words": ["math", "integrate", "{name}"], "name": True},
     "jepasteps": {"lane": "work", "title": "Comparing thinking in vectors with written thinking", "words": ["rusting", "tune", "--jepa"]},
     "arm": {"lane": "work", "title": "Running the simulated arm", "words": ["research_notes/jepa_vla/jepa_vla.py", "all", "--out", "runs/jepa_vla"]},
+    "jlensconvert": {"lane": "work", "title": "Converting the lens {0}", "words": ["jspace", "convert", "{name}"], "name": True},
+    "jlensread": {"lane": "work", "title": "Reading a reply with the J-Lens", "words": ["jspace", "read", "{name}"], "name": True, "needs": "server"},
     "talk": {"lane": "talk", "title": "Two models talk: {0}", "words": ["pool", "talk", "{name}"], "name": True, "options": True},
     "talkcheck": {"lane": "talk", "title": "Checking whether the vectors are understood", "words": ["pool", "talk", "--check"]},
     "night": {"lane": "night", "title": "Tuning and testing while nobody asks", "words": ["night", "--tests", "--server", "{server}", "--door", "http://127.0.0.1:{door}"], "needs": "door"},

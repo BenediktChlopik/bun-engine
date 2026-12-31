@@ -217,6 +217,7 @@ bin/bun-engine measure qwen --only =strata --fill 22500
   - **Whether a lens made elsewhere fits is not verified.** This engine reads the state after layer `id` (from 0), the four hyper-connection streams one after the other, stream 0 first. For [pacomc999/qwen_jspace](https://github.com/pacomc999/qwen_jspace) the point and the order it was fitted at have not been checked here,
     and neither has any lens on the quantised UD-IQ3_XXS file. Before you conclude anything from a readout, compare it with a scrambled lens and with the model's own output.
   - Not with `--parallel`, `--cards`, `--split`, `--rpc`, `--deepseek` or `--muse`.
+  - **Web page "J-Space"** (also `bin/bun-engine jspace`): the parts, what is missing, converting a lens (`jspace convert LENS.pt`) and reading a short reply (`jspace read TEXT [--layers 20,30]`, from the running Qwen4, without a key). Both tried with stand-ins and made-up files only.
 - <a id="rusting-addons"></a>**Add-ons for Qwen4-35B-A3B,** small files that go with the model you have (searched on 28 December 2026):
 
   | Add-on | What for | Size | Here |
