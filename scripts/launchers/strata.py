@@ -127,6 +127,12 @@ PROMPT_GTX16 = [("BF16 matrices through FP32", {"STRATA_BF16_F32": "1"}, True),
                 ("experts: tiles of 48 rows", {"STRATA_I8_TM": "3"}, False),
                 ("experts: tiles of 32 rows", {"STRATA_I8_TM": "2"}, False),
                 ("without the newer Turing kernels", {"STRATA_SM75_PERF": "0"}, False)]
+# "tune --prompt" on an RTX 20: Strata has two switches for these cards' prompts that its own table of defaults leaves out (nv_defaults.cpp): in
+# pieces below 6144 instead of 3072 tokens, the CPU also takes experts of up to 32 instead of 8 tokens. The CPU rounds differently: offered, never taken
+PROMPT_RTX20_OFFERS = [("RTX 20: more prompt experts on the CPU", {"STRATA_PREFILL_CPU_SHARE_MAX": "6144", "STRATA_PREFILL_CPU_SHARE_NT": "32"})]
+# Strata's prompt lookup, the drafts copied out of the text so far: 16 tokens a window is the most its help names. Its own default is 12 where less
+# than 3/4 of the experts are on the card (generate.cpp, "E9 wide-lookup fallback"). Another window is another batch for the check: offered, never taken
+LOOKUP_OFFER = ("drafts: copies of up to 16 tokens", ["--lookup-max-t", "16"])
 PROMPT_CHUNKS = (2048, 4096, 8192)  # tokens read at once: bigger means the experts are loaded less often, and less video memory for them
 # Kernels out of Strata forks (patches/strata): only the engine of "strata build" has them, and only when named. Their authors call them exact
 # and measured them on an RTX 3090; nobody has on the smaller RTX 30 cards, so "tune --own" tries them there.
@@ -160,6 +166,11 @@ def cards():
 
 def gtx16(name):
     return "GTX 16" in name.upper() and "RTX" not in name.upper()
+
+
+def rtx20(name):
+    """a GeForce RTX 2060 to 2080 (not the RTX 2050, which is an RTX 30 chip, nor the RTX 2000 Ada)"""
+    return re.search(r"RTX 20[678]0", name.upper()) is not None
 
 
 def ram_gib():

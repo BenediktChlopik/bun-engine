@@ -95,11 +95,11 @@ class PromptSearch:
             die("--prompt wants a prompt of at least 512 tokens (--fill)")
         main, _, _ = S.helpers(a, gpus)
         self.name, self.small = next((g[1], g[2] <= S.SMALL_CARD) for g in gpus if g[0] == main)
-        self.gtx16 = S.gtx16(self.name)
+        self.gtx16, self.rtx20 = S.gtx16(self.name), S.rtx20(self.name)
         self.own = os.path.isfile(S.STATE + "/own/build/strata")
         self.results, self.best = [], None
         about = ["strata --prompt", stamp(S.base_config(a.label).get("exe")), stamp(S.STATE + "/own/build/strata"), S.quant(), [g[:3] for g in gpus], first, a.tokens, a.fill]
-        self.saved = Saved(S.STATE + "/tune-prompt-state.json", about, a.fresh, 5 + self.own + self.small + len(S.PROMPT_CHUNKS) + (len(S.PROMPT_GTX16) if self.gtx16 else 0))
+        self.saved = Saved(S.STATE + "/tune-prompt-state.json", about, a.fresh, 5 + self.own + self.small + len(S.PROMPT_CHUNKS) + (len(S.PROMPT_GTX16) if self.gtx16 else 0) + (len(S.PROMPT_RTX20_OFFERS) if self.rtx20 else 0))
         self.a, self.first, self.gpus, self.main = a, first, gpus, main
 
     def read(self, url):
@@ -137,8 +137,8 @@ class PromptSearch:
             json.dump(self.results, f, indent=1)
         return r
 
-    def go(self, label, args=None, env=None):
-        """keeps a change that reads at least 2 % faster and writes answers at most 3 % slower"""
+    def go(self, label, args=None, env=None, offer=False):
+        """keeps a change that reads at least 2 % faster and writes answers at most 3 % slower. offer: only tells, never keeps"""
         if self.best and self.best["read"] >= self.a.goal:
             return
         old = self.best["config"] if self.best else self.first
@@ -154,8 +154,12 @@ class PromptSearch:
             r = mean(r, again) if "error" not in again else r
         faster = not self.best or r["read"] > self.best["read"] * 1.02
         slow = bool(self.best) and r["gen"] < self.best["gen"] * 0.97
-        say("reads %5.0f tok/s, writes %5.1f%s" % (r["read"], r["gen"], "   (not kept: writes slower)" if faster and slow else "   <- best" if faster else ""))
-        if faster and not slow:
+        better = faster and not slow
+        note = "   (not kept: writes slower)" if faster and slow else "" if not better else "   (faster, but changes the answers a little: your choice)" if offer else "   <- best"
+        say("reads %5.0f tok/s, writes %5.1f%s" % (r["read"], r["gen"], note))
+        if better and offer:
+            say("  not taken. To take it: bin/bun-engine strata tune --prompt %s" % " ".join("--set %s=%s" % x for x in env.items()))
+        elif better:
             self.best = r
 
     def where(self, c):
@@ -203,6 +207,8 @@ def tune_prompt(argv):
     s.go("small-card way of reading off", env={"STRATA_PF_SMALL": "0"})
     if a.ctx >= S.LONG and (s.best["config"]["args"].get("--kv-resident") or S.resident(a, gpus, main)) > 8192:
         s.go("8192 tokens of the window on the card", {"--kv-resident": 8192})
+    for label, env in S.PROMPT_RTX20_OFFERS if s.rtx20 else []:  # last: against the best of the above
+        s.go(label, env=env, offer=True)
     if s.best is not start:
         s.where(s.best["config"])
     done = s.best["read"] >= a.goal
@@ -268,11 +274,11 @@ class Search:
             json.dump(self.results, f, indent=1)
         return r
 
-    def go(self, label, args=None, env=None, key="gen", margin=1.015, offer=False, reading=False):
+    def go(self, label, args=None, env=None, key="gen", margin=1.015, offer=False, reading=False, extra=()):
         """tries a change of the best config; keeps it if `key` gets better by the margin. offer: only tells, never keeps
-        reading: an exact switch, also kept when it reads prompts clearly faster and the answers do not get slower"""
+        reading: an exact switch, also kept when it reads prompts clearly faster and the answers do not get slower. extra: more engine options"""
         old = self.best["config"] if self.best else self.first
-        c = {"args": dict(old["args"], **(args or {})), "set": dict(old["set"], **(env or {})), "extra": old["extra"]}
+        c = {"args": dict(old["args"], **(args or {})), "set": dict(old["set"], **(env or {})), "extra": old["extra"] + list(extra)}
         c["args"] = {k: v for k, v in c["args"].items() if v is not None and v is not False}
         if any(r["config"] == c and (key in r or "error" in r) for r in self.results):
             return False
@@ -355,6 +361,17 @@ def draft_tries(s):
         s.go("drafts: word table in 4 bits", {"--draft-q4": True})
 
 
+def copy_tries(s):
+    """a longer prompt-lookup window, where Strata takes one (not for a layer split, several chats or DFlash2) and nothing was said about it"""
+    label, extra = S.LOOKUP_OFFER
+    best = s.best["config"]
+    said = extra[0] in best["extra"] or "STRATA_LOOKUP_MAX_T" in best["set"]
+    if said or s.a.quick or s.on("--split") or int(s.on("--parallel") or 1) > 1 or str(s.on("--draft") or "").startswith("dflash2"):
+        return
+    if s.go(label, offer=True, extra=extra):
+        s.tell("  not taken. To take it: bin/bun-engine strata tune -- %s" % " ".join(extra))
+
+
 def switch_tries(s):
     """the experts in RAM and the engine's switches, one by one. Gives (the name of the main card, what is only offered for it)"""
     a, gpus, main = s.a, s.gpus, s.main
@@ -415,6 +432,7 @@ def tries(argv, total=None):
     card_tries(s)
     draft_tries(s)
     name, offers = switch_tries(s)
+    copy_tries(s)
     if s.long:
         long_tries(s, name, offers)
     if s.counting:
@@ -450,6 +468,10 @@ def check(argv):
     tuned = tuned_options()
     a, c = start_config(joined(tuned, argv))
     ours = {k for _, env in S.SWITCHES + S.LONG_SWITCHES + S.GTX16_SWITCHES + S.GTX16_OFFERS + S.OWN_GTX16_OFFERS + S.FORK_SWITCHES + S.OWN_SWITCHES for k in env} | {k for _, env, _ in S.PROMPT_GTX16 for k in env}
+    unseen = [k for _, env in S.PROMPT_RTX20_OFFERS for k in env if k in c["set"]]
+    unseen += [x for x in c["extra"] if x == S.LOOKUP_OFFER[1][0]]
+    if unseen:  # STRATA_DETERMINISTIC=1 below turns the CPU's prompt share off and cuts lookup windows to 8 tokens
+        say("note    : %s not compared: the repeatable mode of \"check\" switches that off or cuts it down. It can change answers a little" % ", ".join(unseen))
     if not ours & set(c["set"]):
         say("start-tuned.sh uses no speed switch: nothing to check")
         return

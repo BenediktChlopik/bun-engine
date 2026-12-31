@@ -69,6 +69,19 @@ bin/bun-engine start qwen --engine strata                 # from now on: uses ru
 - It warns if swap is in use or the disk is nearly full: both make the numbers jump.
 - Stop it with Ctrl-C, or from another shell with `pkill -f "strata[.]py tune"`. Without the brackets `pkill -f` also hits the shell that runs it.
 
+#### An RTX 20: more prompt experts on the CPU
+
+`strata tune --prompt` also tries `STRATA_PREFILL_CPU_SHARE_MAX=6144` with `STRATA_PREFILL_CPU_SHARE_NT=32`: in pieces below 6144 instead of 3072 tokens,
+the CPU also takes experts that up to 32 instead of 8 tokens go to. Answers can change a little, so it only **offers** them and prints the `--set` flags to take them.
+`strata check` cannot compare them (its repeatable mode computes no prompt expert on the CPU). **Not run on a card by us.**
+
+#### Longer copies (`--lookup-max-t 16`)
+
+Where Strata copies its drafts out of the text so far (a file written again, an agent's edits), Strata's own window holds up to 12 tokens when less than three quarters of the experts are on the card.
+`strata tune` also tries 16 (not with `--quick`, `--split`, `--parallel` or DFlash2). Answers can change a little, so it only **offers** it; `strata check` cannot compare it.
+Strata's `docs/DETAILS.md` reports 1 to 3 points more than 12 on file rewrites and 3 to 4 % less on some prose; each size also needs about 20 to 35 MiB of video memory.
+Only one of the tuner's three test texts copies, so it sees only part of such a gain. **Not run on a card by us.**
+
 #### A GTX 1660 computes the model
 
 6 GB, no tensor cores. Same commands as above. A user [runs it this way](results.md#11-qwen4-35b-a3b-on-a-gtx-1660-27-and-28-december) with 31 GiB of RAM.

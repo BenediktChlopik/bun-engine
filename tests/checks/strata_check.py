@@ -15,7 +15,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 SMI = """#!/bin/sh
 case "$*" in
-  *index,name,memory.total,memory.used*) if [ "$BIG" ]; then printf '0, NVIDIA GeForce RTX 3060, 12288, 5\\n'; elif [ "$ALONE" ]; then printf '0, NVIDIA GeForce GTX 1660, 6144, 5\\n'; else
+  *index,name,memory.total,memory.used*) if [ "$RTX20" ]; then printf '0, NVIDIA GeForce RTX 2060, 6144, 5\\n'; elif [ "$BIG" ]; then printf '0, NVIDIA GeForce RTX 3060, 12288, 5\\n'; elif [ "$ALONE" ]; then printf '0, NVIDIA GeForce GTX 1660, 6144, 5\\n'; else
     printf '0, NVIDIA GeForce GTX 1660, 6144, 5\\n1, NVIDIA GeForce RTX 2060, 6144, 412\\n'; fi ;;
   *driver_version*) echo ${DRIVER:-590.48.01} ;;
   *) echo 7.5 ;;
@@ -42,6 +42,7 @@ def serve(argv):
     gen += 6 * (env.get("STRATA_EXP_MODE") == "8") - 20 * (env.get("STRATA_SIDE_MIXER") == "2") + 0.1 * (env.get("STRATA_L3_PF") == "1")
     if os.environ.get("TIGHT") and value("--kv-resident") == "8192":  # a card on which the usual window does not fit
         sys.exit("strata: error: not enough video memory")
+    gen += 2 * (value("--lookup-max-t") == "16")
     rows = 5 * (env.get("STRATA_SELECT_LONG") == "1") + 9 * (value("--kv") == "q4_0") + {
         "4096": -5, "8192": 8 if os.environ.get("LITTLE") else -1, "16384": 6, "32768": 0, "65536": 6, "131072": 2, None: 0}[value("--kv-resident")]
     gen += 3 * (env.get("STRATA_Q8_V70") == "1") + 2 * (env.get("STRATA_HC_Q8_UP32") == "1")
@@ -52,6 +53,8 @@ def serve(argv):
         reads += 15 * (env.get("STRATA_PROMPT_ATTN_OLD") == "1") + 25 * (value("--prefill") == "8192")
         gen -= 9 * (env.get("STRATA_PROMPT_ATTN_OLD") == "1")  # reads faster but writes slower: must not be kept
         reads -= 40 * (env.get("STRATA_PREFILL_LAYER_MAJOR") == "1")  # layer by layer, as the GTX 1660 of issue 48: slower
+    if env.get("STRATA_PREFILL_CPU_SHARE_MAX") == "6144" and env.get("STRATA_PREFILL_CPU_SHARE_NT") == "32":
+        reads += 100  # more of the prompt's experts on the CPU
     if os.environ.get("WALK_SLOW") and env.get("STRATA_PREFILL_LAYER_MAJOR") != "0":  # another small card that reads long prompts faster piece by piece
         reads /= 2
     if env.get("STRATA_PREFILL_TIMING"):
@@ -398,6 +401,28 @@ def main():
         check("tune --prompt without our engine: says so, no try that needs it, the goal is missed honestly", r.returncode == 0 and "tries that need it are left out" in r.stdout
               and "through FP32" not in r.stdout and "STRATA_BF16_TC=1" in tuned() and "--own" not in tuned() and "NOT reached" in r.stdout, tuned() + r.stdout + r.stderr)
         os.rename(d + "/strata/own-away", d + "/strata/own")
+        os.remove(d + "/strata/start-tuned.sh")
+        r = strata("tune", "--prompt", "--tokens", "8", "--goal", "5000", ALONE="1", RTX20="1")
+        offer = "--set STRATA_PREFILL_CPU_SHARE_MAX=6144 --set STRATA_PREFILL_CPU_SHARE_NT=32"
+        check("tune --prompt, RTX 2060: tries the CPU share switches, offers them, never takes them", r.returncode == 0 and "RTX 20: more prompt experts" in r.stdout
+              and "your choice" in r.stdout and offer in r.stdout and "CPU_SHARE" not in tuned(), tuned() + r.stdout + r.stderr)
+        r = strata("tune", "--prompt", "--tokens", "8", "--goal", "5000", *offer.split(), ALONE="1", RTX20="1")
+        check("tune --prompt: taken by hand, they stay and are not offered again", r.returncode == 0 and "CPU_SHARE_MAX=6144" in tuned()
+              and "CPU_SHARE_NT=32" in tuned() and "RTX 20: more" not in r.stdout, tuned() + r.stdout + r.stderr)
+        r = strata("check", ALONE="1", RTX20="1")
+        check("check: says that it cannot compare the CPU share switches", r.returncode == 0 and "STRATA_PREFILL_CPU_SHARE_NT not compared" in r.stdout, r.stdout + r.stderr)
+        os.remove(d + "/strata/start-tuned.sh")
+        r = strata("tune", "--prompt", "--tokens", "8", ALONE="1")
+        check("tune --prompt, GTX 1660: no RTX 20 try", r.returncode == 0 and "RTX 20:" not in r.stdout, r.stdout + r.stderr)
+        r = strata("tune", "--tokens", "8", "--fill", "0", ALONE="1")
+        check("tune: tries lookup windows of 16 tokens, offers them, never takes them", r.returncode == 0 and "drafts: copies of up to 16" in r.stdout
+              and "strata tune -- --lookup-max-t 16" in r.stdout and "lookup-max-t" not in tuned(), tuned() + r.stdout + r.stderr)
+        r = strata("tune", "--tokens", "8", "--fill", "0", "--", "--lookup-max-t", "16", ALONE="1")
+        check("tune: a lookup window of your own stays and is not tried", r.returncode == 0 and "-- --lookup-max-t 16" in tuned()
+              and "copies of up to" not in r.stdout, tuned() + r.stdout + r.stderr)
+        r = strata("check", ALONE="1")
+        check("check: says that it cannot compare a longer lookup window", r.returncode == 0 and "--lookup-max-t not compared" in r.stdout, r.stdout + r.stderr)
+        os.remove(d + "/strata/start-tuned.sh")
         c, a = config("--prefill", "2048")
         check("--prefill replaces what the setup chose", opt(a, "--prefill") == "2048" and a.count("--prefill") == 1, a)
         c, _ = config("--prefill", "lots")
