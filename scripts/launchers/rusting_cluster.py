@@ -45,6 +45,8 @@ usage: bin/bun-engine cluster --rusting [USER@]OTHER_PC [options]       Qwen4 (t
                      part of the window goes to the other PC once (patch 60). Make the other PC the one with the fastest card. It holds
                      the whole model then, so a game there stops answers, and it is not watched for one. Not with --endless. Never run on
                      real PCs
+       --tuned X     off: nothing of what "rusting tune" found. Default: each PC takes the settings of its own card that work with several PCs;
+                     those for one chat (drafts, the lent prompt buffer) only with --users 1, on the PC that writes. The start says which are on, and why others not
        --endless     a chat may grow longer than its window: at three quarters each attention layer keeps what was looked at most, on both PCs
                      beside the chat (patch 47, docs/long-chats.md; never run)
        --trim-loops X  off: earlier thinking that looped is shown to the model again as it was (default: left out, as "rusting run" does)
@@ -75,6 +77,7 @@ import binaries
 import qwen4_files
 import rusting
 import rusting_stream
+import rusting_tuned
 from launchlib import DEEPSEEK_FILES, gpu_speed
 
 PORT = standard.WORKER  # of the worker, on 127.0.0.1 of both PCs
@@ -145,6 +148,7 @@ def parser(deepseek):
         ap.add_argument("--first", metavar="[USER@]PC")
         ap.add_argument("--endless", action="store_true")
         ap.add_argument("--hand-over", action="store_true")
+        ap.add_argument("--tuned", choices=("on", "off"), default="on")
         ap.add_argument("--trim-loops", choices=("on", "off"))
         ap.add_argument("--chunk", type=int, default=rusting.RPC_CHUNK)
     return ap
@@ -187,7 +191,7 @@ def ask(a):
     """what the other PC says about itself: {"commit", "model", "have": the file is there, "card": its name, "mib": of its memory, "ram": GiB}"""
     line = ("echo commit=$(git rev-parse HEAD); m=$(bin/bun-engine rusting model%s); echo \"model=$m\"; [ -f \"$m\" ] && [ ! -e \"$m.aria2\" ] && echo have=1; " % (" " + shlex.quote(a.model) if getattr(a, "model", None) else "") +
             "echo card=$(nvidia-smi --query-gpu=name,memory.total --format=csv,noheader,nounits | head -n 1); "
-            "python3 scripts/binaries.py here rusting 2>/dev/null; command -v sshfs >/dev/null && echo sshfs=1; "
+            "python3 scripts/binaries.py here rusting 2>/dev/null; command -v sshfs >/dev/null && echo sshfs=1; python3 scripts/launchers/rusting_tuned.py 2>/dev/null; "
             "echo ram=${RUSTING_RAM_KB:-$(grep MemTotal /proc/meminfo | tr -dc 0-9)}")
     try:
         r = subprocess.run(ssh(a, there(a, line), False), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, text=True, timeout=600)
@@ -330,11 +334,13 @@ def qwen(a, use):
     size, ram = least(own, *(t.get("mib") for t in theirs + [said])), least(rusting.ram_gib(), *(t.get("ram") for t in theirs + [said]))
     flags, switches = rusting.rpc_settings(a.ctx * a.users, size, ram, a.chunk, [c[1] for c in use], own)
     flags = [(f, a.kv if f == "--kv" and a.kv else v) for f, v in flags] + ([("--kv", a.kv)] if a.kv and "--kv" not in dict(flags) else [])
-    env = {k: v for k, v in switches.items() if k not in os.environ}
+    tuned = rusting_tuned.plan(a, names, [rusting_tuned.of_card(cards[0])] + [rusting_tuned.answer(t.get("tuned", "")) for t in theirs + [said]])
+    env = {k: v for k, v in dict(switches, **rusting_tuned.switches(tuned[0])).items() if k not in os.environ}
     window = [x for flag, value in flags if flag != "--chunk" for x in (flag, value)]
     helpers = []
     for i, (x, t) in enumerate(zip(others, theirs)):  # each worker has the switches for its own card; yours of this PC count there too
         set_there = rusting.rpc_settings(a.ctx * a.users, size, ram, a.chunk, [t.get("card", "")], t.get("mib", 0))[1]
+        set_there.update(rusting_tuned.switches(tuned[1 + i]))
         line = "exec " + " ".join(map(shlex.quote, ["env", *("%s=%s" % (k, os.environ.get(k, v)) for k, v in set_there.items()),
                                                   "python3", "scripts/launchers/rusting_cluster.py", "--worker", rusting_stream.MARK + name if x.other in lacking else t.get("model") or "<its model file>", *window]))
         helpers.append((x.other, tunnel(x.other, PORT + 1 + i, there(x, line), box_address(x.other, a.dry_run) if x.other in DOCKER else "127.0.0.1")))
@@ -347,7 +353,7 @@ def qwen(a, use):
     run += ["--endless"] if a.endless else []
     run += ["--trim-loops", a.trim_loops] if a.trim_loops else []
     run += ["--model", a.model] if a.model and not a.dir else []  # with --dir the file is named below
-    run += a.more
+    run += rusting_tuned.options(tuned[-1]) + a.more
     # --dir: the folder may be given from the home folder on; the engine there wants all of it
     first = "RUSTING_MODEL=$(cd %s && pwd)/%s && export RUSTING_MODEL && " % (shlex.quote(a.dir), shlex.quote(name)) if a.dir else ""
     over = ["STRATA_RPC_HANDOVER=" + os.environ.get("STRATA_RPC_HANDOVER", "1")] if a.hand_over else []
