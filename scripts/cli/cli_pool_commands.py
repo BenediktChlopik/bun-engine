@@ -339,7 +339,7 @@ def pool_auto(names, got, extra):
     apply(cfg, waits=False)
 
 
-@command("pool chats", "how many chats each Qwen4 of the pool answers at once: auto (2 on a card of 8 GB or less, up to 4 above, as many as fit), or 1 to 8. With a NAME only that model. "
+@command("pool chats", "how many chats each Qwen4 of the pool answers at once: auto (2 on a card of 8 GB or less, up to 4 above, as many as fit; one model over several PCs: 4), or 1 to 8. With a NAME only that model. "
          "Without a word: what holds", args=[arg("NUMBER", hint="auto", required=False), arg("NAME", "models", required=False)], options=[NO_WAIT], own=True)
 def pool_chats(names, got, extra):
     cfg = config()

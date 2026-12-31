@@ -490,7 +490,7 @@ neither the answers nor the window of a chat:
 | the layers by speed and memory of the cards (`--split lanes`) | only the first PC computes while the others do; by speed alone it gets fewer layers than it has time for |
 | the layers by speed, none more than its card holds (`--split memory`) | experts that do not fit on a card are computed by the CPU, which is slower, while another card has room |
 | each helper as the first PC (`--first`) | the fastest card with the most memory gains the most in that place |
-| 1, 3, 4, 6 and 8 chats at once (by itself: 2) | one chat alone drafts; more keep all cards busy, and each takes room from the experts |
+| 1, 2, 3, 5, 6 and 8 chats at once (by itself: 4) | one chat alone drafts; more keep all cards busy, and each takes room from the experts |
 | pieces of 1024, 2048 or 256 tokens of a prompt (by itself: 512) | larger ones read faster and need more room on the cards |
 | the layers by how many experts each card was seen to hold: by speed as far as they fit, and every card equally full | the engines say it as they load; `--split memory` only calculates it from the size of the card |
 | three stages (`--stages`), with 3, 4, 6 and 8 chats; then the layers again | every PC computes chats of its own, so none waits |
@@ -498,7 +498,7 @@ neither the answers nor the window of a chat:
 | each PC with all its logical CPUs, and with one less than half of them (by itself: one thread for each physical core) | the CPU computes the experts that do not fit on the card |
 | each PC with 256 instead of 512 MB of its card kept free | more experts stay on the card; if a long prompt then does not fit, the try fails and nothing is kept |
 
-- <a id="tune-for-4"></a>**For 4 chats at once:** `bin/bun-engine cluster chats 4`, then `cluster tune`. Every try then has 4 chats at work, and the pool starts the model for 4 (without it: 2, so a third chat waits).
+- <a id="tune-for-4"></a>**For 4 chats at once:** the model is started for 4 without any setting (3 or 2 where by an estimate the memory does not suffice: the log says `chats   :`). `bin/bun-engine cluster chats 4` before `cluster tune` also gives every try exactly 4 chats at work.
   Each chat takes room on the cards from the experts (calculated for a 256K window: about 0.4 GB a chat, all cards together), so one chat alone may get slower. **Not measured.**
 - **Each try also says** how fast one chat writes alone and how many watts each PC's card drew under the load. Watts, not the 100 % of `nvidia-smi`, show which card waits. Neither is part of the verdict. The same try says for each PC how busy the card, the processor and its busiest core were, how much RAM and swap were in use, and how many MB/s went to or from the disks and the network: this shows what holds a PC back (`pool tune` says it too). The other PCs need no repository for it, only the SSH login.
 - **What counts, and a second run:** as for [copies](#tune-copies).

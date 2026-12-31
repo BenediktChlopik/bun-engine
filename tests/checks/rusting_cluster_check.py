@@ -165,10 +165,14 @@ with tempfile.TemporaryDirectory() as d:
     # Qwen4
     q = ("--rusting", "me@laptop")
     code, out, did = run(*q, "--dry-run")
-    check("rusting --dry-run: shows the commands, starts nothing and asks the other PC nothing", code == 0 and not did and "<its model folder>" in out and "--parallel 2" in out
+    check("rusting --dry-run: shows the commands, starts nothing and asks the other PC nothing", code == 0 and not did and "<its model folder>" in out and "--parallel 4" in out
           and "--kv q4 --kv-host all" in out and "STRATA_KV_STEPS=1" in out and "STRATA_PF_LEND" not in out, out + did)
+    code, out, did = run(*q, "--dry-run", RUSTING_RAM_GIB="7.5")
+    code2, out2, _ = run(*q, "--dry-run", "--users", "4", RUSTING_RAM_GIB="7.5")
+    check("rusting: with too little RAM for four chats fewer are taken, and it is said; a typed number wins", code == 0 == code2 and "--parallel 3" in out
+          and "chats   : 3 at once, not 4" in out and "--parallel 4" in out2 and "chats   :" not in out2, out + out2)
     code, out, did = run(*q, "--dry-run", "--", "--set", "STRATA_RPC_HISTORY=0", "--threads", "6")
-    check("rusting: what follows \"--\" goes to \"rusting run\" on the other PC", code == 0 and "--parallel 2 --set STRATA_RPC_HISTORY=0 --threads 6" in out, out)
+    check("rusting: what follows \"--\" goes to \"rusting run\" on the other PC", code == 0 and "--parallel 4 --set STRATA_RPC_HISTORY=0 --threads 6" in out, out)
     code, out, did = run(*q, "--dry-run", "--users", "1", "--split", "40,60", "--ctx", "32768", "--chunk", "512")
     check("rusting: --users 1 leaves the drafts on, --split, --ctx and --chunk reach the other PC; a short window stays on the card",
           code == 0 and "--parallel" not in out and "--split 40,60" in out and "--ctx 32768 --chunk 512" in out and "--kv-host" not in out, out)
@@ -185,7 +189,7 @@ with tempfile.TemporaryDirectory() as d:
     code2, out2, _ = run(*q, "--dry-run", "--helper", "me@gaming", "--stages", "--endless")
     check("rusting: --stages is refused with two PCs only, and with --endless", code != 0 != code2 and "three PCs or more" in out and "three PCs or more" in out2, out + out2)
     code, out, did = run(*q, "--dry-run", "--endless")
-    check("rusting: --endless reaches the engine that has the answers", code == 0 and "--parallel 2 --endless" in out, out)
+    check("rusting: --endless reaches the engine that has the answers", code == 0 and "--parallel 4 --endless" in out, out)
     code, out, did = run("--rusting", "me@laptop", "--repo", "nowhere")
     check("rusting: an other PC that does not answer is named, and nothing starts", code != 0 and "does not answer as expected" in out and "rpc-worker" not in did, out + did)
     out, did, left, code = live(*q)
@@ -199,8 +203,8 @@ with tempfile.TemporaryDirectory() as d:
     check("rusting, this PC: a worker with the mounted model and the window in RAM", "--addr 127.0.0.1:50052 --model %s/other-pc/%s --kv q4 --kv-host all card=0" % (state, QWEN) in worker, did)
     check("rusting, this PC: the worker has our switches for a small card, and none that is the main engine's", "STRATA_SAVED_HOST=1" in worker and "STRATA_KV_STEPS=1" in worker
           and not any(x in worker for x in ("STRATA_RPC_AHEAD", "STRATA_PF_LEND", "STRATA_KEEP_TURNS")), did)
-    check("rusting, the other PC: its own file, the worker, two chats, fixed pieces, the window in RAM", "--model %s/q4/%s" % (home, QWEN) in serve and "--rpc 127.0.0.1:50052" in serve
-          and "--parallel 2" in serve and "--chunk 512" in serve and "--kv q4" in serve and "--kv-host all" in serve and "--cache-ram" not in serve and "--mtp" not in serve, did)
+    check("rusting, the other PC: its own file, the worker, four chats, fixed pieces, the window in RAM", "--model %s/q4/%s" % (home, QWEN) in serve and "--rpc 127.0.0.1:50052" in serve
+          and "--parallel 4" in serve and "--chunk 512" in serve and "--kv q4" in serve and "--kv-host all" in serve and "--cache-ram" not in serve and "--mtp" not in serve, did)
     check("rusting, the other PC: the next piece of a prompt goes to this PC ahead, and its engine ends when this PC is lost", "STRATA_RPC_AHEAD=1" in serve and "STRATA_RPC_EXIT=1" in serve
           and "STRATA_RPC_HISTORY=1" in serve and not any(x in serve for x in ("STRATA_PF_LEND", "STRATA_PARALLEL_DRAFTS", "STRATA_KEEP_TURNS")), did)
     check("rusting: Ctrl-C ends both engines and unmounts", code == 0 and not left and "fusermount3 -u" in did, out + did + left)

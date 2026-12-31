@@ -50,7 +50,7 @@ muse-fast        for the most tok/s on one 12 GB card: a smaller IQ3_XXS (12.6 G
     "cluster run": """bun-engine cluster run [--users N] [--dry-run]    the standard once "cluster pcs" names other PCs: Qwen4 over them with RustingStrata
     ("start cluster" does the same while the pool file has no model)
 bun-engine cluster --rusting [USER@]OTHER_PC [--users N] [--dry-run]    the same with a PC named here: each computes a part of the layers,
-    with two chats or more both at the same time. The model is on the other PC, everything goes through SSH
+    with two chats or more (by itself 4) both at the same time. The model is on the other PC, everything goes through SSH
 bun-engine cluster run --llama [--rpc HOST:PORT] [--ctx N] [--mtp] [--dflash] [--dry-run]   llama.cpp: several GPUs + the boards for one model,
     e.g. RTX 2060 + GTX 1660 + 1 FPGA; QUANT_NAME picks the quant (default UD-IQ3_XXS), CLUSTER_MODEL another file. Also what runs without "cluster pcs"
 bun-engine cluster --deepseek [USER@]OTHER_PC [--dir DIR] [--dry-run]   DeepSeek V4.1 Flash the same way ("bun-engine cluster --rusting --help")""",
@@ -178,7 +178,7 @@ SHORT = """  bun-engine status               what runs, what is installed, what 
   bun-engine cluster pcs me@laptop me@gaming   one Qwen4 over several PCs, its layers divided (RPC); the first has the model files
   bun-engine cluster auto on          a request for a model that does not run starts it, as soon as there is room
   bun-engine cluster agent NAME [--model M] [--user PERSON] [--system TEXT] ...   a name with settings of its own; cluster agents --for anna,ben: two for each
-  bun-engine cluster chats auto|N     how many chats each Qwen4 of the pool answers at once (auto: 2, up to 4 on a card above 8 GB)
+  bun-engine cluster chats auto|N     how many chats each Qwen4 of the pool answers at once (auto: 2, up to 4 on a card above 8 GB; one model over PCs: 4)
   bun-engine cluster remote qwen URL another PC's card answers first while nobody plays there (there: bun-engine start share)
   bun-engine cluster tune         the fastest settings for the one model over all PCs; copies: cluster tune NAME=USER@PC ...
   bun-engine cluster talk TOPIC      two Qwen4 talk with each other, JEPA listens in between

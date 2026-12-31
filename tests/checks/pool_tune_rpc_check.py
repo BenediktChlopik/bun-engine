@@ -294,7 +294,7 @@ def by_hand(d, tune, env):
     check("... also without a helper", code == 0 and "--helper" not in out and "--split 40,60" in out, out)
     pool_file(d, over_pcs=dict(found, pcs=["me@laptop"]))
     code, out = plan()
-    check("a result found with other PCs does not count", code == 0 and "--users 2" in out and "--split" not in out and "--helper me@gaming" in out, out)
+    check("a result found with other PCs does not count", code == 0 and "--users" not in out and "up to 4 chats" in out and "--split" not in out and "--helper me@gaming" in out, out)
     pool_file(d, chats=2, args=["--split", "30,40,30"], over_pcs=dict(found, without=["me@gaming"]))
     code, out = plan()
     check("\"chats\" and --split typed by hand win over what was found", code == 0 and "--split 30,40,30" in out and "--helper me@gaming" in out and "--users 2" in out

@@ -17,6 +17,7 @@ import pools_chats
 import qwen4_files
 import ram
 import remote
+from rusting_options import CLUSTER_CHATS
 
 LAUNCH = shlex.split(os.environ.get("POOLS_LAUNCH", "")) or [ROOT + "/bin/bun-engine"]  # the tests replace these two
 BOARD = shlex.split(os.environ.get("POOLS_BOARD_LAUNCH", "")) or [ROOT + "/scripts/start_server.sh"]
@@ -149,7 +150,8 @@ def over_pcs(pcs, p, part, chats):
     if "QUANT_NAME" in env and "--model" not in own:  # the other PCs do not see this PC's variables
         own["--model"] = qwen4_files.asked_as(env["QUANT_NAME"])
     chats = int(own["--users"]) if str(own.get("--users", "")).isdigit() else chats
-    own["--users"] = str(chats)
+    if chats:  # None: nobody says a number, "cluster --rusting" takes CLUSTER_CHATS, fewer where the memory does not suffice
+        own["--users"] = str(chats)
     found, helpers = found_for(pcs, p), pcs.get("helpers", [])
     typed = own.keys() & {"--split", "--endless"} or {"--hand-over", "--hand-over-always"} & set(rest)
     alone = bool(found.get("handover")) and not typed  # the PC with the files writes alone; where it cannot hold the model then, the other split
@@ -176,7 +178,7 @@ def over_pcs(pcs, p, part, chats):
     cmd += ["--main", str(p["gpus"][0])] + [w for flag, value in own.items() for w in ([flag] if value is None else [flag, value])] + each + ["--port", "{port}"]
     cmd += ["--"] + rest + tail if rest or tail else []
     host = "127.0.0.1"
-    return dict({"THREADS": str(len(part)), "Q4_HOST": host, "HOST": host, "CUDA_DEVICE_ORDER": "PCI_BUS_ID"}, **env), cmd, chats
+    return dict({"THREADS": str(len(part)), "Q4_HOST": host, "HOST": host, "CUDA_DEVICE_ORDER": "PCI_BUS_ID"}, **env), cmd, chats or CLUSTER_CHATS
 
 
 def keeps_copy(args):
@@ -517,7 +519,7 @@ def plan(cfg, gpus, boards, phys):
         part, cards, many = parts[name], p.get("boards", 0), len(copies.get(name, []))
         alone = sum(q["engine"] not in SMALL for q in pools.values()) < 2
         if name in together:
-            env, cmd, chats = over_pcs(cfg["pcs"], p, part, p.get("chats") or cfg.get("chats") or found_for(cfg["pcs"], p).get("users") or 2)
+            env, cmd, chats = over_pcs(cfg["pcs"], p, part, p.get("chats") or cfg.get("chats") or found_for(cfg["pcs"], p).get("users"))
             env["RUSTING_INSTANCE"] = name
         else:
             env, cmd, chats = launch(name, p, part, board, many, len(pools) > 1, lambda args: pools_chats.chats_of(cfg, p, args, gpus, alone, ram_gib()))

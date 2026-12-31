@@ -89,7 +89,7 @@ from rusting_options import (
 # what others take from this file by its name
 from rusting_lookup import lookup  # noqa: F401
 from rusting_files import build, build_any, build_boards, native_build, ROOT, say  # noqa: F401
-from rusting_options import LONG, rpc_settings  # noqa: F401
+from rusting_options import LONG, cluster_chats, rpc_settings  # noqa: F401
 from rusting_table import help_text
 
 __doc__ = __doc__.replace("@OPTIONS@", help_text())  # the part of -h about the options of "run"

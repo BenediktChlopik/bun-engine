@@ -28,7 +28,7 @@ usage: bin/bun-engine cluster --rusting [USER@]OTHER_PC [options]       Qwen4 (t
                      refuses less, by SC117: a GSQ-RCO IQ3_XXS file of 15.5 GB, which leaves both PCs more RAM)
        --download    fetch that file on the other PC first if it is not there ("bin/bun-engine download NAME" through SSH; it asks before,
                      --yes: it does not). The files go to the other PC's disk, none to this one's. Not with --dir
-       --users N     chats at once (2), each with the whole window. While two or more write, both PCs compute all the time: one works
+       --users N     chats at once (4; 3 or 2 where the memory seems too small for more), each with the whole window. While two or more write, both PCs compute all the time: one works
                      on the step of some chats, the other on the step of the rest. A chat that writes alone goes through one PC after
                      the other, without drafts; with --users 1 it drafts (MTP)
        --first PC    that helper computes the first layers instead of this PC: only the first one works while the others do, so it is best
@@ -162,7 +162,7 @@ def parser(deepseek):
         ap.add_argument("--layers", type=int, choices=(1, 2, 8, 14, 20))
         ap.add_argument("--split")
     else:
-        ap.add_argument("--users", type=int, default=2)
+        ap.add_argument("--users", type=int)
         ap.add_argument("--model")
         ap.add_argument("--download", action="store_true")
         ap.add_argument("--yes", action="store_true")
@@ -370,7 +370,7 @@ def shares(a, use, said, order, cards, memory):
 
 def qwen(a, use):
     """the plan for Qwen4: {"mount", "here", "file", "worker", "env", "ssh"}"""
-    if a.users < 1 or a.chunk < 64:
+    if a.users is not None and a.users < 1 or a.chunk < 64:
         rusting.die("--users is 1 or more, --chunk 64 or more")
     named_once(a)
     if a.split and a.split not in NAMED and a.helper and len(a.split.split(",")) != len(a.helper) + 2:
@@ -407,6 +407,7 @@ def qwen(a, use):
     own = min((c[2] for c in use), default=0)
     least = lambda *x: min((v for v in x if v), default=0)
     size, ram = least(own, *(t.get("mib") for t in theirs + [said])), least(rusting.ram_gib(), *(t.get("ram") for t in theirs + [said]))
+    a.users = a.users or rusting.cluster_chats(a.ctx, a.kv, size, ram, len(names), said.get("size", 0))
     flags, switches = rusting.rpc_settings(a.ctx * a.users, size, ram, a.chunk, [c[1] for c in use], own)
     flags = [(f, a.kv if f == "--kv" and a.kv else v) for f, v in flags] + ([("--kv", a.kv)] if a.kv and "--kv" not in dict(flags) else [])
     if a.hand_over:

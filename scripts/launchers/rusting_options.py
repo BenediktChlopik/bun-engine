@@ -236,6 +236,30 @@ def our_switches(size, names, window, host):
     return out
 
 
+CLUSTER_CHATS = 4  # at once on a model over several PCs where nobody says a number
+
+
+def cluster_chats(ctx, kv, size, ram, pcs, file=0):
+    """CLUSTER_CHATS, or 3 or 2 where by this estimate the memory does not suffice for more; says so then. ctx: tokens of one chat, kv: --kv as typed,
+    size: MiB of the smallest card, ram: GiB of the smallest RAM, pcs: how many, file: bytes of the model file (0: not known, 16 GiB)"""
+    for n in range(CLUSTER_CHATS, 2, -1):
+        flags = dict(long_window(ctx * n, size, ram=ram))
+        each, host = kv or flags.get("--kv", "f16"), "--kv-host" in flags
+        # A window on a card: a worker there takes fewer chats than asked without a word, and the engine then ends at the first one too many.
+        # So the smallest card has to take all of them by the rule for a whole model
+        if not host and size and chats_fit(size, ctx, each) < n:
+            continue
+        window = n * ctx * KV_BYTES[each] / 2**30 if host else 0
+        if ram and (file / 2**30 or 16.0) + window > pcs * (ram - SYSTEM_RAM + max(size / 1024 - CARD_REST, 0)):
+            continue
+        break
+    else:
+        n = 2
+    if n < CLUSTER_CHATS:
+        print("chats   : %d at once, not %d: by an estimate the memory of the PCs does not suffice for more (--users N: as typed)" % (n, CLUSTER_CHATS), flush=True)
+    return n
+
+
 def slot_drafts(size, many, window, plain=False):
     """several chats: does one that writes alone draft by itself? The draft layer takes room from the experts: simulated 1412 instead of 1567 stay on a
     6 GB card (two chats), 3968 instead of 4240 on 12 GB (four)"""

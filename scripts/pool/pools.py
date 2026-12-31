@@ -27,7 +27,7 @@ FILE (default runs/pools.json):
                       "cores": 4,         physical CPU cores (default: an equal part of what is left)
                       "args": [],         further options of that engine
                       "off": false,       true: in the file, but not loaded (it takes no GPU, board or core)
-                      "chats": 2,         a Qwen4 on RustingStrata: so many chats at once, 1 to 8. Without it 2 on a card of 8 GB or less and up to 4 above, as
+                      "chats": 2,         a Qwen4 on RustingStrata: so many chats at once, 1 to 8. Without it (one model over several PCs: 4) 2 on a card of 8 GB or less and up to 4 above, as
                                           many as fit ("bin/bun-engine cluster chats", scripts/pool/pools_chats.py). Beside "pools": for all of them
                       "wanted": false,    true, with "off": it is started as soon as there is room, without taking any away ("pool load NAME --when-free")
                       "keep": false,      true: it never makes room for another model that somebody asks for ("auto")

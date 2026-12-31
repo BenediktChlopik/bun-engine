@@ -82,7 +82,7 @@ PICTURES = [
          choice("", "On, once the reader is here", needs="vision"), choice("off", "Off", "", ["--vision", "off"])),
 ]
 PEOPLE = [
-    pick("users", "Chats at the same time", "They share the speed, and nobody waits for the end of another answer. Each chat has the whole window, so long chats need more RAM.",
+    pick("users", "Chats at the same time", "They share the speed, and nobody waits for the end of another answer. Each chat has the whole window, so long chats need more RAM. With a second PC \"One\" leaves the cluster's own number, 4.",
          choice("", "One"), *(choice(n, n, "", ["--users", n]) for n in ("2", "4", "8")), pc=True, every=True),
 ]
 CARDS = [

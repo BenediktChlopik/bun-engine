@@ -30,7 +30,7 @@ import pools_chats
 import pools_plan
 import rusting_handover
 import share
-from rusting_options import RPC_CHUNK
+from rusting_options import CLUSTER_CHATS, RPC_CHUNK
 from rusting_tune_tries import newest_patch
 
 START = {"users": None, "split": None, "chunk": None, "without": [], "first": None}  # None: as the pool does it by itself
@@ -342,8 +342,8 @@ def tries(t, may, chats):
     if "chats" in may:
         if chats != 1:
             t.go("one chat at a time: it drafts, the others wait", users=1)
-        for n in sorted({min(chats + 1, MOST_CHATS), 4, 6, MOST_CHATS}):
-            if n > chats:
+        for n in sorted({2, 3, min(chats + 1, MOST_CHATS), 4, 6, MOST_CHATS}):
+            if n != chats:
                 t.go("%d chats at once" % n, users=n)
     if "chunk" in may:
         if t.go("a prompt is read in pieces of %d tokens" % (2 * RPC_CHUNK), chunk=2 * RPC_CHUNK):
@@ -519,7 +519,7 @@ def run(a, cfg, name):
         return pools_plan.show([job], [])
     gpus = pools.this_pc()[0]
     about = [name, {k: v for k, v in cfg["pools"][name].items() if k != "over_pcs"}, cfg["pcs"], cfg.get("chats"), [[g, m] for g, m in sorted((gpus or {}).items())],
-             newest_patch(), a.people, a.fill]
+             newest_patch(), a.people, a.fill, CLUSTER_CHATS]
     t.saved = P.Saved(about, a.fresh, "rpc-state.json")
     signal.signal(signal.SIGTERM, lambda *_: (_ for _ in ()).throw(KeyboardInterrupt()))
     away = None
