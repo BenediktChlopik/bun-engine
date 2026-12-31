@@ -1,8 +1,8 @@
 # The patches for RustingStrata
 
-State: 31 December 2026, RustingStrata 1.9.3 by Vasyl Trefilov, 65 patches in [`patches/rustingstrata`](patches/rustingstrata/README.md). They are made for a
+State: 31 December 2026, RustingStrata 1.9.3 by Vasyl Trefilov, 68 patches in [`patches/rustingstrata`](patches/rustingstrata/README.md). They are made for a
 GTX 1660 or an RTX 2060 with 6 GB, 16 GB of RAM and a window of 256K. **01 to 24 have run on a user's RTX 2060, with 1.9.1** ([numbers](docs/results.md#rtx-2060-measured)): 36 tok/s writing and 275 reading at 256K; 02, 12, 14 and 16 stayed on, the
-others were not kept by the tuner of that day, though 01 (SpecFit), 07 (LuckySpec) and 20 were clearly faster in single tries ([list](docs/results.md#rtx-2060-tries)). **25 to 66 have not run on a real card.** **With 1.9.3 no patch has run on one:**
+others were not kept by the tuner of that day, though 01 (SpecFit), 07 (LuckySpec) and 20 were clearly faster in single tries ([list](docs/results.md#rtx-2060-tries)). **25 to 69 have not run on a real card.** **With 1.9.3 no patch has run on one:**
 the port was tested only with a simulated card (64 and 65, ported later, were only compiled with `cargo check`, not tested), the speed is not measured, and every PC needs `rusting build` again. What was checked without a card is [below](#what-was-checked).
 
 - **Set by themselves** on a card below 24 GB: 02, 12, 15 (its first switch), 16, 30 (its first switch), 31 and 49 (its first two switches); with the window in RAM, as on both 6 GB cards, also 14; with `--parallel` between 8 and 24 GB also 33. On every card: 34 and 39; with Qwen4 also 41, which only tells more in the server's statistics, 44, which only works where earlier thinking leaves a chat, and the first switch of 51, which only works where the model does not fit in RAM. On every card also 43, which by itself only reports.
@@ -78,6 +78,7 @@ bin/bun-engine rusting tune                                       # tries them a
 | 63 | `STRATA_QSA_INDEX_FUSE=1` (off, tried by `rusting tune`) | writing: a sparse layer's search is prepared in one launch instead of three. After Strata's `QSA_INDEX_FUSE`. Estimate: 0.1 to 0.3 % | the same |
 | 64 | `STRATA_TOOL_CHECK=1` (off; `rusting run --tool-check`) | agents: a tool call names a tool of the request and that tool's parameters. With patch 67 such a request is drafted until `<tool_call>` and again behind the call. Unit test and simulated card (MTP drafts, temperature 0), never run with a real model | only calls change |
 | 65 | `STRATA_SHELF_APART=32768` with `--shelf` (off: 16,384) | [the SSD holds more chats](docs/long-chats.md#chats-on-the-ssd): the states kept inside a chat are further apart. A chat changed far back reads up to that many tokens again. About 14 % less room for a 160K chat, calculated | the same bits; `shelf.rs` by itself (with 1.9.1; with 1.9.3 only compiled), never on a real card |
+| 68, 69 | `--jlens FILE` (off; `rusting run --jlens`), then `"jlens"` in a request | [a look into the model](docs/rustingstrata.md#rusting-jlens): a reply also gets the likeliest tokens at chosen layers (J-Lens, #120). 68 reads the lens file, 69 copies the states and computes the readout on the CPU; slow, no drafts for that reply. Unit tests, and a tiny random model on the CPU and on a simulated card: same text, same top tokens. Never run with a real model or lens; whether a lens fitted elsewhere reads the same point and stream order is not verified | the same |
 
 **Drafts**
 

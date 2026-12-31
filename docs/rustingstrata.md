@@ -7,7 +7,7 @@ on a GTX 1660, and with patches 25 to 65, it has not run yet.** Those runs were 
 
 | In this section | |
 |---|---|
-| Use | [boards](#rusting-boards) · [loops](#rusting-loops) · [Muse](#rusting-muse) · [pictures](#rusting-vision) · [add-ons](#rusting-addons) · [DFlash2](rusting-research.md#rusting-dflash) · [abliterated file](two-pcs.md#abliterated) |
+| Use | [boards](#rusting-boards) · [loops](#rusting-loops) · [Muse](#rusting-muse) · [pictures](#rusting-vision) · [J-Lens](#rusting-jlens) · [add-ons](#rusting-addons) · [DFlash2](rusting-research.md#rusting-dflash) · [abliterated file](two-pcs.md#abliterated) |
 | Several cards or PCs | [two cards](#rusting-two-cards) · [three cards](#rusting-three-cards) · [two PCs, one address](two-pcs.md#rusting-two-pcs) · [three PCs](two-pcs.md#rusting-three-pcs) · [one model on two PCs](two-pcs.md#qwen4-as-one-model-on-two-pcs) |
 | Long chats | [preserved thinking](long-chats.md#preserved-thinking) · [thinking that leaves](long-chats.md#dropped-thinking) · [on the SSD](long-chats.md#chats-on-the-ssd) · [without an end](long-chats.md#chats-without-an-end) · [replies](long-chats.md#replies-that-go-in-circles) and [agents](long-chats.md#agents-in-circles) in circles · [hang-ups](long-chats.md#a-program-hangs-up) |
 | Background | [our patches on 6 GB](#rusting-patches) · [three cards researched](rusting-research.md#all-three-cards-best-settings-several-users-window) · [several users](rusting-research.md#several-users-at-once-and-faster-prompts-the-switches) · [bottlenecks](speed.md#bottlenecks) |
@@ -202,6 +202,21 @@ bin/bun-engine measure qwen --only =strata --fill 22500
   - **A chat with a picture writes without MTP drafts,** so a little slower. The first text chat after it is read from the start.
   - **Off:** `--vision off`. Another file: `--vision FILE`. Not with `cluster --deepseek`.
   - Checked on a simulated GTX 1660 with a tiny model and drawn pictures ([how](../RUSTING_PATCHES.md#what-was-checked)), **never with the real reader or on a real card.**
+- <a id="rusting-jlens"></a>**J-Lens: a look into the model** ([#120](https://github.com/BenediktChlopik/bun-engine/issues/120), patches 66 and 67). A lens reads the hidden state after a layer as a ranked list of tokens:
+  `lm_head(J_l h)`, with no norm in between ([paper](https://arxiv.org/abs/2607.15495)). It only reads; the reply is not steered. **Off without `--jlens`. Never run on a real card, nor with a real model or lens.**
+
+  ```bash
+  bin/bun-engine start rusting --jlens /path/lens.bejlens      # one chat on one card; other free cards stay out
+  curl -s http://127.0.0.1:8080/v1/chat/completions -H "Content-Type: application/json" \
+    -d '{"messages":[{"role":"user","content":"Hi"}],"max_tokens":20,"jlens":{"layers":[20,30],"top":5}}'
+  ```
+
+  - The reply's message then has `jlens` (streaming: the last chunk): for each token picked, the `top` likeliest tokens (1 to 50, 8 unless set) at each of the `layers` (up to 8), with their logits. The first token of a reply has none, because the prompt is not read.
+  - **Slow:** the readout is computed on the CPU for every token and layer, and that reply is written without drafts. How slow with Qwen4 is not measured. Other requests are not changed.
+  - **The file** is in a format of our own, little endian: `BEJLENS1`; u32 `n_layers`, `d_out`, `d_in`; `n_layers` u32 layer ids; then per layer a `d_out` x `d_in` f32 matrix, row by row. For Qwen4-35B-A3B that is 2,048 x 8,192 a layer (64 MiB; 2.5 GiB for 40 layers). It is mapped, so only the layers asked for are read from the disk.
+  - **Whether a lens made elsewhere fits is not verified.** This engine reads the state after layer `id` (from 0), the four hyper-connection streams one after the other, stream 0 first. For [pacomc999/qwen_jspace](https://github.com/pacomc999/qwen_jspace) the point and the order it was fitted at have not been checked here,
+    and neither has any lens on the quantised UD-IQ3_XXS file. Before you conclude anything from a readout, compare it with a scrambled lens and with the model's own output.
+  - Not with `--parallel`, `--cards`, `--split`, `--rpc`, `--deepseek` or `--muse`.
 - <a id="rusting-addons"></a>**Add-ons for Qwen4-35B-A3B,** small files that go with the model you have (searched on 28 December 2026):
 
   | Add-on | What for | Size | Here |
