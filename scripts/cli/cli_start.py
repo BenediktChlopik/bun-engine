@@ -5,6 +5,7 @@ import os
 import re
 import secrets
 import shlex
+import shutil
 import signal
 import subprocess
 import sys
@@ -13,7 +14,7 @@ import time
 import ports
 from cli_base import (
     address, alive, boot, die, forget, health, LAUNCH, load, MARK, ON_GPU, one_at_a_time, path, POOLS, port_words, read_json, READY_WAIT, rel, ROOT, RUSTING,
-    say, server_runs, SERVERS, service_module, signal_server, stat, STATE, STRATA, tail, taken, write_state)
+    say, server_runs, SERVERS, service_module, signal_server, stat, STATE, STRATA, tail, taken, TOOL, write_state)
 
 GRACE = float(os.environ.get("BUN_ENGINE_GRACE", 3))  # seconds "--no-wait" watches that the server does not die at once
 PICKED = {}  # {server: (words, engine)} where "start" does not take the usual engine (choose_engine)
@@ -105,9 +106,38 @@ def spawn(name, cmd, port, url=None, **env):
     with open(path(name, "log"), "w") as log:
         p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True, env=env)
     s = {"pid": p.pid, "start": stat(p.pid)[2], "boot": boot(), "port": port, "url": url or url_of_server(name, port), "time": time.time(), "command": shlex.join(cmd),
-         "engine": PICKED.get(name, (None, None))[1], "typed": TYPED.get(name), "mark": mark}
+         "engine": PICKED.get(name, (None, None))[1], "typed": TYPED.get(name), "mark": mark, "environment": environment_note(env)}
     write_state(name, s)
+    if name != "web":  # the page's server asks for updates itself
+        keep_updating()
     return p, s
+
+
+def environment_note(env):
+    """what a restart by "autoupdate" has to know: the names of the variables and the folder, and values only of settings that are never keys (an engine's
+    launcher may rewrite those). All other values stay in the running process"""
+    import night
+    plain = set(night.CARRY) | set(service_module().SETTINGS) | {"Q4_BIN", "Q4_DISPLAY_MIB"}
+    return {"names": sorted(env), "kept": {k: env[k] for k in plain - {"HF_TOKEN"} if k in env}, "cwd": os.getcwd()}
+
+
+def keep_updating():
+    """starts "autoupdate watch" beside a server, so that a PC without the web page updates by itself, too. A further one ends at once"""
+    if os.environ.get("BUN_ENGINE_AUTOUPDATE") == "0":
+        return
+    cmd = [sys.executable, TOOL, "autoupdate", "watch"]
+    try:
+        with open("/proc/self/cgroup") as f:
+            in_service = f.read().strip().endswith(".service")
+    except OSError:
+        in_service = False
+    if in_service and shutil.which("systemd-run") and os.environ.get("XDG_RUNTIME_DIR"):  # apart from that service, or stopping it would end the update
+        cmd = ["systemd-run", "--user", "--scope", "--quiet", "--collect"] + cmd
+    env = dict({k: v for k, v in os.environ.items() if k not in (MARK, "BUN_ENGINE_JOB")}, BUN_ENGINE_INTERNAL="1")
+    try:
+        subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True, env=env)
+    except OSError as error:
+        say("note    : updates by themselves are not watched for here: %s" % error)
 
 
 # ---- a server that somebody runs in a terminal: written down as one of "start", so that "status", "stop" and the web page see it
@@ -171,6 +201,7 @@ def note_server(argv, name=None, refuse=None):
                 log.write("%s runs in a terminal (process %d): its output is there\n" % (name, os.getpid()))
             write_state(name, {"pid": os.getpid(), "start": stat(os.getpid())[2], "boot": boot(), "port": port, "url": url_of_server(name, port), "time": time.time(),
                                "command": shlex.join(["bun-engine"] + argv), "engine": "strata" if argv[0] == "strata" else None, "typed": None, "mark": mark, "terminal": True})
+            keep_updating()
     except OSError as error:  # a state folder that cannot be written must not stop the server
         say("note    : \"status\" and the web page will not see this server: %s" % error)
 

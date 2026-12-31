@@ -37,6 +37,7 @@ The code of [`../bin/bun-engine`](../bin/bun-engine), in the order in which the 
 | [`cli_build.py`](cli/cli_build.py) | where llama.cpp and the boards' files are, running a program, building |
 | [`cli_run.py`](cli/cli_run.py) | the servers that run in this terminal: `run`, `cluster`, `muse`, `embed`, `worker`, `fpga run` |
 | [`cli_fetch.py`](cli/cli_fetch.py) | `download`, and the models that `get` and `status` know |
+| [`cli_update.py`](cli/cli_update.py) | `update`: the new state built beside what runs, and code and programs moved only when it works |
 | [`cli_engines.py`](cli/cli_engines.py) | the table of engines (`ENGINES`) and the commands made from it: `ENGINE build | run | tune | check`; the words that went |
 | [`cli_catalog.py`](cli/cli_catalog.py) | the models beside Qwen4 on the web page's "Models", and what "Tools" says about each server |
 | [`cli_qwen4.py`](cli/cli_qwen4.py) | Qwen4's features in plain words, for the web page. A new option of `rusting run` shows up there without a row; a row gives it better words and a place |
@@ -51,6 +52,8 @@ The code of [`../bin/bun-engine`](../bin/bun-engine), in the order in which the 
 | [`cli_cluster.py`](cli/cli_cluster.py) | the pool as a whole for `status` and the page: which PC works, how fast, also if it was started elsewhere |
 | [`cli_logs.py`](cli/cli_logs.py) | the output of all models in one: `logs all`, and the terminal on the web page |
 | [`cli_jobs.py`](cli/cli_jobs.py) | work in the background: downloads, building, tuning, measuring (`JOBS`) |
+| [`cli_idle.py`](cli/cli_idle.py) | may this PC be updated now: which running servers are unused and can be started again |
+| [`cli_autoupdate.py`](cli/cli_autoupdate.py) | `autoupdate`: updates by themselves while this PC is unused; unused servers are restarted |
 | [`cli_commands.py`](cli/cli_commands.py) | `start`, `stop`, `status`, `autostart`, `hardware`, `logs`, `web` |
 | [`cli_agents.py`](cli/cli_agents.py) | `pool agent`, `pool agents` |
 | [`cli_pool_commands.py`](cli/cli_pool_commands.py) | `pool` and `pool add | load | use | unload | switch | swap | remote | remove | mode | group | talk` |
@@ -150,6 +153,7 @@ What the others share, and what does a job of its own.
 | [`heads.py`](tools/heads.py) | `heads`: two attention heads of Qwen4's last layer off and on in the model file ([guide](../docs/long-chats.md#layer-39-two-heads-off-for-very-long-chats)) |
 | [`ports.py`](tools/ports.py) | every standard port (engine 8080, embed 8081, speak 8082, voice 8083, diet 8088, web 8090, ahead 8091, door 8092, thoughts 8093, share 8100, pool 8000, worker 50052) |
 | [`shelf_entropy.py`](tools/shelf_entropy.py) | how much smaller the chats on the SSD (`--shelf`) could get without losing a bit; reads only, prints no text ([guide](../docs/long-chats.md#chats-on-the-ssd)) |
+| [`releases.py`](tools/releases.py) | `releases`: RustingStrata from this repository's GitHub release, through `gh` ([updates](../docs/install.md#updates)) |
 | [`ram.py`](tools/ram.py) | the RAM of this PC; in a container its limit counts |
 | [`hardware.py`](tools/hardware.py) | `hardware`: what limits this PC (PCIe, NUMA, RAM speed, IOMMU, video memory, temperatures, free disk); changes nothing |
 | [`hugging_face.py`](tools/hugging_face.py) | a model from a link: what is there, fetching it with checksums (`hf`, `get LINK`) |

@@ -205,6 +205,32 @@ def check_plugin(quiet=False, binary=None, plugin=PLUGIN):
     return True
 
 
+# the cmake switches that compile_llama sets itself
+OUR_SWITCHES = ("GGML_CUDA", "GGML_CUDA_FORCE_MMQ", "GGML_RPC", "LLAMA_BUILD_TESTS", "CMAKE_CUDA_ARCHITECTURES", "CMAKE_BUILD_TYPE",
+                "CMAKE_BUILD_RPATH_USE_ORIGIN")
+
+
+def own_cmake_options():
+    """the switches of your own in the CMakeCache of the usual llama.cpp build, which cmake keeps there: those that differ from the default that
+    llama.cpp writes as plain ON or OFF, and those that nothing declares. A build in another folder would not have them"""
+    def text(file):
+        try:
+            with open(file, errors="replace") as f:
+                return f.read()
+        except OSError:
+            return ""
+    cache = text(LLAMA + "/build/CMakeCache.txt")
+    sources = text(LLAMA + "/CMakeLists.txt") + "\n" + text(LLAMA + "/ggml/CMakeLists.txt")
+    default = dict(re.findall(r'(?m)^\s*option\s*\(\s*(\w+)\s+"[^"]*"\s+(ON|OFF)\s*\)', sources))
+    ours = OUR_SWITCHES + (("GGML_NATIVE",) if "CMAKE_BUILD_RPATH_USE_ORIGIN:" in cache else ())  # a build for every CPU has both
+    own = []
+    for name, kind, value in re.findall(r"(?m)^([A-Za-z]\w*):(\w+)=(.*)$", cache):
+        on = value.strip().upper() in ("ON", "1", "TRUE", "YES", "Y")
+        if name not in ours and (kind == "UNINITIALIZED" or kind == "BOOL" and name in default and on != (default[name] == "ON")):
+            own.append(name)
+    return own
+
+
 def compile_llama(args, any_cpu=False, sm75=False):
     """any_cpu: also for the CPUs of other PCs (scripts/binaries.py). sm75: sm_75 code for an RTX 20 in place of the Pascal code (--rtx20, the cards
     already checked). A GTX 16 needs the Pascal code: without it, it reads far slower"""
@@ -217,13 +243,15 @@ def compile_llama(args, any_cpu=False, sm75=False):
     # FORCE_MMQ and 61: the Pascal code for a GTX 16. 80: RTX 30 and newer
     cuda = [] if cpu_only else ["-DGGML_CUDA=ON", "-DGGML_CUDA_FORCE_MMQ=ON", "-DCMAKE_CUDA_ARCHITECTURES=%d-virtual;80-virtual" % (75 if sm75 else 61)]
     binaries.drop_note("llama.cpp")
-    call(["cmake", "-B", LLAMA + "/build", "-S", LLAMA, "-DCMAKE_BUILD_TYPE=Release", "-DGGML_RPC=ON", "-DLLAMA_BUILD_TESTS=OFF", *cuda,
-          *(binaries.ANY_CPU_CMAKE if any_cpu else []), *args])
-    call(["cmake", "--build", LLAMA + "/build", "-j", cpus(), "--target",
-          "llama-server", "tandem-server", "llama-cli", "llama-fit-params", "llama-quantize", "ggml-rpc-server"])
+    movable = ["-DCMAKE_BUILD_RPATH_USE_ORIGIN=ON"] if env("BUN_ENGINE_STAGED") else []  # "update" builds beside and moves build/bin
+    with binaries.timed("llama.cpp", LLAMA + "/build/bin/llama-server", args + (["every CPU"] if any_cpu else [])):
+        call(["cmake", "-B", LLAMA + "/build", "-S", LLAMA, "-DCMAKE_BUILD_TYPE=Release", "-DGGML_RPC=ON", "-DLLAMA_BUILD_TESTS=OFF", *cuda,
+              *movable, *(binaries.ANY_CPU_CMAKE if any_cpu else []), *args])
+        call(["cmake", "--build", LLAMA + "/build", "-j", cpus(), "--target",
+              "llama-server", "tandem-server", "llama-cli", "llama-fit-params", "llama-quantize", "ggml-rpc-server"])
     call([LLAMA + "/build/bin/llama-server", "--list-devices"])
-    if any_cpu:  # only such a build runs in another folder and on another CPU
-        binaries.write_note("llama.cpp", True, sm75)
+    # always noted: "autoupdate" has to know what it was made of. Only an any-CPU build runs elsewhere and goes to other PCs (binaries.movable)
+    binaries.write_note("llama.cpp", any_cpu, sm75)
 
 
 def build(args):

@@ -17,7 +17,7 @@ from cli_base import alive, boot, die, forget, groups, LAUNCH, load, ON_GPU, pat
 from cli_logs import plain
 from cli_pool import gone
 
-LANES = ("download", "work", "talk", "night", "later")
+LANES = ("download", "work", "talk", "night", "later", "update")
 # KIND: lane, what it says while it runs, the words of this tool ({0}: the name it was given), and what it needs: "card" = no model may run
 # beside it, "server" = Qwen4 has to run, "door" = the front door too. "options": words behind "--" are passed on; "name": it takes one word or text ({name} in the words)
 JOBS = {
@@ -39,6 +39,7 @@ JOBS = {
     "talkcheck": {"lane": "talk", "title": "Checking whether the vectors are understood", "words": ["pool", "talk", "--check"]},
     "night": {"lane": "night", "title": "Tuning and testing while nobody asks", "words": ["night", "--tests", "--server", "{server}", "--door", "http://127.0.0.1:{door}"], "needs": "door"},
     "later": {"lane": "later", "title": "Doing the tasks for later", "words": ["later", "run", "--stay"], "needs": "door"},
+    "autoupdate": {"lane": "update", "title": "Updating bun-engine", "words": ["autoupdate", "run"]},
 }
 QWEN = ("qwen", "rusting")  # the servers that are Qwen4 on RustingStrata
 # "[12/75, about 40 min left] ..." of the tuner, "[3.10/17.21 GB, about 9 min left] FILE" of a download

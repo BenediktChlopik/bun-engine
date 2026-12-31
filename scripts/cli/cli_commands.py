@@ -9,6 +9,7 @@ import subprocess
 import sys
 import time
 
+import cli_autoupdate
 import cli_voice
 import ports
 from cli_base import (
@@ -143,6 +144,12 @@ def ended(name, s, seconds):
     return True
 
 
+def releases_info():
+    """for "status" and the page"""
+    import releases
+    return {"on": releases.on(), "note": ""}
+
+
 @command("status", "what runs, where, since when", options=[opt("json", label="as JSON")], web=False)
 def status(names, got, extra):
     services = {name: info for name in SERVERS if (info := service_info(name))}
@@ -155,7 +162,7 @@ def status(names, got, extra):
         chats = chats_now(services, cluster)
         far = cli_cards.shown(STATE + "/cards.json", other_pcs(services), every=cli_cards.BUSY_EVERY if chats else cli_cards.EVERY)
         return say(json.dumps({"version": version(), "services": services, "pool": pool_info(), "cards": with_games(cards), "pc_cards": far, "cluster": cluster, "chats": chats, "loaded": loaded_info(services, cards, cluster), "foreign": foreign, "autostart": autostart_info(),
-                               "jobs": job_info(), "nightshift": nightshift_on(), "qwen4": qwen4_info(),
+                               "jobs": job_info(), "nightshift": nightshift_on(), "autoupdate": cli_autoupdate.info(), "releases": releases_info(), "qwen4": qwen4_info(),
                                "voice": cli_voice.info(load("voice")["time"] if alive("voice") else None)}))
     for name, i in services.items():
         if i["state"] == "broken":

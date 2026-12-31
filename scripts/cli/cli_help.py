@@ -145,7 +145,15 @@ computes its attention. An option that only llama.cpp's Muse has (--vram, --boar
     "dual": """bun-engine dual [cluster options]   two independent servers: the GPUs on port 8080, CARDS boards with AitherZeal on 8081;
 for two requests at a time, one chat does not get faster (scripts/launchers/dual.py)""",
     "cpu-speed": """GB/s of Q4_K weights that the CPU works through: how much of the boards' work it can share.""",
-    "update": """"git pull", then "ENGINE build" for every engine that is built on this PC, or for those you name. A GitHub job offers new versions of RustingStrata as a pull request (scripts/update_engine.py).""",
+    "update": """"git pull", then "ENGINE build" for every engine that is built on this PC, or for those you name. RustingStrata and llama.cpp are built beside
+what runs, and code and programs move only if every one of those builds works and starts (a PC with changes of its own: in place, as before).
+It asks nothing. Another version of an engine is taken only with --new-engine, else it changes nothing and ends with 3.
+A GitHub job offers new versions of RustingStrata as a pull request (scripts/update_engine.py).""",
+    "autoupdate": """bun-engine autoupdate [on | off | auto | run | watch]   updates that come by themselves: on until you say off. The web page's server, or a
+small process beside every server started here, looks once an hour and, at most once a day, takes the newest release that passed the checks, if nothing is in
+use: no request, job, game or load on the card. Unused servers are started again afterwards. Never another version of an engine (docs/install.md)""",
+    "releases": """bun-engine releases [on | off]   RustingStrata from this repository's GitHub release instead of compiling it: off unless you say on. It needs "gh" with
+your login on one PC, which hands the program to your others through SSH; bun-engine keeps no token (docs/install.md)""",
 }
 ENVIRONMENT = """Variables: MODEL (AitherZeal GGUF), CARDS (boards; default: all bound to vfio-pci, 0 = experts on the CPU), HOTNESS,
 CPU_EXPERTS (AitherZeal, one board: at least so many of the 8 experts per layer on the CPU, default 4), CPU_SHARE (UD quants: how much

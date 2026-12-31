@@ -6,6 +6,7 @@ The parts, in the order in which they build on each other (each one only uses th
   cli_build.py          where llama.cpp and the boards' files are, running a program, building
   cli_run.py            the servers that run in this terminal: run, cluster, muse, embed, worker, fpga run
   cli_fetch.py          download, and the list of models of "get" and "status"
+  cli_update.py         "update": the new state built beside what runs, and taken only when it works
   cli_engines.py        the table of engines (ENGINES) and the commands made from it
   cli_qwen4.py          Qwen4's features in plain words, for the web page, and what "status" says about its files
   cli_jepa.py           everything about JEPA here, for "jepa" and the web page
@@ -17,6 +18,8 @@ The parts, in the order in which they build on each other (each one only uses th
   cli_cluster.py        the pool as a whole: which PC or card works, and how fast, also if it was started elsewhere
   cli_logs.py           the output of all models in one
   cli_jobs.py           work in the background: downloads, building, tuning, measuring
+  cli_idle.py           whether this PC may be updated now: which servers are unused
+  cli_autoupdate.py     updates by themselves while this PC is unused
   cli_commands.py       start, stop, status, autostart, hardware, logs, web
   cli_agents.py         pool agent, pool agents
   cli_pool_commands.py  pool, pool add | load | use | swap | remote | talk | ...

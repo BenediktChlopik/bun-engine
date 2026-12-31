@@ -109,6 +109,51 @@ git restore --source=THAT_COMMIT --staged --worktree -- patches third_party/llam
 bin/bun-engine llama build && bin/bun-engine strata setup
 ```
 
+While such changes are in your checkout, nothing updates by itself.
+
+### Updates
+
+`bin/bun-engine update` pulls and builds. RustingStrata and llama.cpp are built beside what runs (a git worktree in `runs/update/tree`, RustingStrata
+into `runs/rusting/next/`), and code and programs move over together, only once every one of those builds has worked and starts (`--version`: not tried
+with a model or on a card). A build that fails changes nothing. The first such update compiles everything once more, and the second build folder takes
+disk space (neither measured). Built in place as before: Strata, `fpga`, `glimmer15`, a PC with `RUSTING_BIN`, `RUSTING_SRC` or `Q4_BIN`, a
+llama.cpp whose CMakeCache has switches of your own, and a
+checkout with changes or files of its own. How long each compile of RustingStrata or llama.cpp took is in `runs/build-times.jsonl` (`kind` says what
+it could build on: `first`, `new source`, `unchanged`, `other settings`, `unknown`).
+
+`update` asks no questions. It ends with 0 when it is done and with another number when not. Where it would bring another version of an engine (the
+recorded commit of llama.cpp, Strata, RustingStrata or TritFabric), it changes nothing and ends with 3; `bin/bun-engine update --new-engine` takes it.
+
+**Ready-made programs**, off unless you say `bin/bun-engine releases on` (or on the web page): RustingStrata then comes from a GitHub release of this
+repository instead of being compiled. One PC needs `gh` with your login (`gh auth login`); bun-engine keeps no token. That PC hands the program to
+your other PCs through SSH, once their code is as new. Taken is only a release of the workflow, after all checks, of a commit on main with the same
+engine commit and patches, whose SHA256 fits, and that starts here. The checksum comes from the same release: it finds a broken download, not a
+changed one. The program is for x86-64-v3, not for your CPU (speed against your own build: not measured). Built under Debian: on NixOS and Unraid it
+is not tried, and where it does not start it is compiled.
+
+**Updates by themselves are on** unless you say `bin/bun-engine autoupdate off` (or on the web page). With them, code from main runs on your PC with
+your rights without anybody there looking at it; the checks are what stands between. There is no service or timer beside what you have: the web page's
+server asks every minute, and so does a small process (`autoupdate watch`) that runs beside every server started here, also a share, a front door or one
+that started with the PC. A PC on which nothing of bun-engine runs does not update. It looks once an hour and updates at most once a day, only to the
+commit of the newest release that passed the checks (known through `gh` here or on a PC you named; without either, nothing happens).
+
+**A server that runs does not stand in the way while it is unused:** no connection to it, an engine says it is idle, the front door has no request, and
+none of that for 15 minutes (`pool`, `share`, the front door and RustingStrata say when they were last asked; a short request to `embed`, `diet`,
+`thoughts`, `speak` or `voice` between two looks can be missed, and what `diet` holds in RAM is then gone). It goes on while the new state is built beside it (building needs RAM and CPU next to a loaded model: not measured) and
+switched, and is then started again with the same options, folder and environment variables (their values are read from the running server and are not
+written down, except for settings that are never keys); loading a model takes its usual time then, and chats it held in RAM are read anew. If one does
+not come up, the old code and programs come back. Where the settings cannot all be restored, it waits and says why; a server that was started before you
+have this version waits like that until you stop and start it once. It waits, however long, while: a request or any connection is open (also an editor that keeps
+one), `harness` runs, an engine does not say what it does (with a key), a server runs in a terminal (a `share` that systemd runs as your service, as
+`share unit` makes it, is restarted through systemd), this PC serves as another one's worker (`cluster --rpc`, `worker`), a job or command of
+bun-engine runs (also `job start later`), a game of Steam, Lutris or umu runs, or another program holds 1.5 GB of a card or uses 15 % of it (a browser
+can be that). A request or a game that comes while it compiles ends the build. If an update is killed while it starts the servers again, `autoupdate` names the
+ones that are down; it does not start them without your settings.
+
+Another version of an engine is never taken by itself: `update --new-engine` takes it. Nor is anything while the program here is not made of the code
+here (after a `git pull` without a build; a llama.cpp that was built before this version has no note: it waits for one `llama build`). Strata, `fpga` and `glimmer15` are not built by
+themselves. Tried with stand-ins only (`tests/checks/update_check.py`), not on a PC with a card.
+
 ## Qwen4 on a GTX 1660 (16 GB RAM, 256K window)
 
 The main path: a GTX 1660 (6 GB, no tensor cores), with Qwen4 first and then [a pool with Qwen4 and Muse](#pool-qwen-muse). With an RTX 2060 in the PC too, or instead, see [With the RTX 2060](#with-the-rtx-2060).

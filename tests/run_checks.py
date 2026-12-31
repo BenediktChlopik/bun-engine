@@ -20,6 +20,9 @@ SLOW = ("math", "rusting", "rusting_kernels", "strata", "strata_drafts")  # 2 to
 LIMIT = 900  # seconds for one check
 
 
+os.environ["BUN_ENGINE_AUTOUPDATE"] = "0"  # a check that starts the web page's server must not update this checkout
+
+
 def run(name):
     start = time.time()
     try:

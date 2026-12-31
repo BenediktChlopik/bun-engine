@@ -16,8 +16,12 @@ that is only an address in the pool file is asked and can be given a build, but 
 llama.cpp with sm_75 code (the tensor cores of an RTX 20, in place of the Pascal code) is compiled only with "llama build --rtx20", and only if
 this PC and every PC that answers has an RTX 20 or newer and one of them an RTX 20. No PC with another card takes such a build.
 
-Used through SSH on the other PC:  binaries.py here ENGINE | give ENGINE | take ENGINE
+With "bin/bun-engine releases on" RustingStrata also comes from a GitHub release of this repository before it is compiled (scripts/tools/releases.py).
+Every compile writes how long it took to runs/build-times.jsonl.
+
+Used through SSH on the other PC:  binaries.py here ENGINE | give ENGINE | take ENGINE | released
 """
+import contextlib
 import gzip
 import hashlib
 import json
@@ -29,6 +33,7 @@ import signal
 import subprocess
 import sys
 import tarfile
+import time
 import urllib.parse
 import zlib
 
@@ -39,6 +44,7 @@ ROOT = engines.ROOT
 PCS = os.environ.get("POOL_PCS") or ROOT + "/runs/pool-pcs.json"  # ["me@laptop:DIR", ...]
 POOLS = os.environ.get("BUN_ENGINE_POOLS") or ROOT + "/runs/pools.json"
 NOTE = "bun-engine-build.json"  # beside the program: what it was made of
+TIMES = os.environ.get("BUN_ENGINE_BUILD_TIMES") or ROOT + "/runs/build-times.jsonl"  # one line per compile on this PC
 START = b"bun-engine: the files follow\n"  # nix-shell may print something before
 # source: the folder in third_party/ and patches/. whole: everything in the folder belongs to the build. shell: for NixOS
 ENGINES = {
@@ -109,6 +115,12 @@ def wanted(name):
     return hashlib.sha256(("%s %s" % (engines.pin(source), engines.digest(source))).encode()).hexdigest()
 
 
+def key_at(name, commit):
+    """wanted() of this repository as it is at COMMIT"""
+    source = ENGINES[name]["source"]
+    return hashlib.sha256(("%s %s" % (engines.pin_at(source, commit), engines.digest_at(source, commit))).encode()).hexdigest()
+
+
 def program(name):
     return ENGINES[name]["folder"] + "/" + ENGINES[name]["program"]
 
@@ -147,6 +159,57 @@ def write_note(name, any_cpu, sm75=False):
     note = {"engine": name, "key": wanted(name), "arch": platform.machine(), "cpu": needs, "any": bool(any_cpu), "by": platform.node(), "sha": sha(program(name))}
     with open(ENGINES[name]["folder"] + "/" + NOTE, "w") as f:
         json.dump(note, f)
+
+
+# ---- how long a compile takes
+
+def last_compile(built):
+    """the newest line of TIMES about a compile of that program which worked; None without one"""
+    found = None
+    try:
+        with open(TIMES) as f:
+            for line in f:
+                try:
+                    entry = json.loads(line)
+                    found = entry if entry["program"] == built and entry["ok"] else found
+                except (ValueError, KeyError, TypeError):
+                    pass  # a line that was cut off
+    except OSError:
+        pass
+    return found
+
+
+def kind_of(built, key, settings):
+    """what the compile has to build on: the figure means nothing without it"""
+    if not os.path.isfile(built):
+        return "first"
+    last = last_compile(built)
+    if not last:
+        return "unknown"
+    if last.get("key") != key:
+        return "new source"
+    return "unchanged" if last.get("settings") == settings else "other settings"
+
+
+@contextlib.contextmanager
+def timed(name, built, settings=()):
+    """around a compile of the program BUILT: how long it took goes into TIMES, also if it failed (then "ok" is false)"""
+    key, settings = wanted(name), list(settings)
+    kind, start, ok = kind_of(built, key, settings), time.monotonic(), False
+    try:
+        yield
+        ok = True
+    finally:
+        seconds = round(time.monotonic() - start, 1)
+        entry = {"time": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "engine": name, "program": built, "kind": kind, "seconds": seconds, "ok": ok,
+                 "key": key, "settings": settings, "pc": platform.node(), "threads": os.cpu_count()}
+        try:
+            os.makedirs(os.path.dirname(TIMES), exist_ok=True)
+            with open(TIMES, "a") as f:
+                f.write(json.dumps(entry) + "\n")
+        except OSError as error:
+            say("note    : the build time was not saved: %s" % error)
+        say("time    : %d min %02d s to compile %s (%s%s)" % (seconds // 60, seconds % 60, name, kind, "" if ok else ", failed"))
 
 
 def state(name):
@@ -444,6 +507,13 @@ def hint_sm75(mine, states):
         say("note    : \"llama build --rtx20\" would use the tensor cores of the RTX 20 (not tested on a card)")
 
 
+def released(name):
+    """from a GitHub release, if that is switched on and one is made of this source (scripts/tools/releases.py)"""
+    import script_folders  # noqa: F401  scripts/tools is on the import path from here on
+    import releases
+    return releases.fetch(name, take)
+
+
 def build(name, compile, again=False, rtx20=False):
     """what "rusting build" and "build" do. compile(any_cpu) compiles here and writes the note, for llama.cpp also with sm75= (rtx20: --rtx20 was given).
     Returns true if it was compiled"""
@@ -455,20 +525,23 @@ def build(name, compile, again=False, rtx20=False):
         compile(any_cpu, **({"sm75": rtx20 and sm75_for(states)} if name == "llama.cpp" else {}))
     if mine["own"] or not known():
         note = None if again or rtx20 and sm75_for([mine]) and not has_sm75(mine) else received(name)
+        taken = False
         if note:  # this PC only receives, and has the version already
             say("%-20s has this version, compiled on %s (--again compiles it here)" % ("this PC", note["by"]))
+        elif not again and not mine["own"] and not current(mine) and released(name):
+            taken = True
         else:
             make(False, [mine])
         if not rtx20:
             hint_sm75(mine, [mine])
-        return not note
+        return not note and not taken
     others, compiled = ask_all(name, mine["want"]), False
     lacking = [pc for pc, s in others.items() if not current(s)]
     need = [mine] + [others[pc] for pc in lacking]
     everyone = [mine, *others.values()]  # also those that have a build already: they may take this one later
     ready = current(mine) and movable(mine) and (mine["note"]["any"] and SM75 not in mine["note"]["cpu"] or not any(why_not(mine["note"], x) for x in need))
     wish = rtx20 and sm75_for(everyone)  # then a build without sm_75 code is neither kept nor taken
-    if again or wish and not (ready and has_sm75(mine)) or not ready and not fetched(name, others, need):
+    if again or wish and not (ready and has_sm75(mine)) or not ready and not fetched(name, others, need) and not released(name):
         make(platform.machine() == "x86_64" and not set(ANY_CPU) - set(cpu()), everyone)
         compiled = True
     mine = state(name)
@@ -498,7 +571,11 @@ def refresh(name):
 
 
 def main(args):
-    if len(args) == 2 and args[1] in ENGINES and args[0] in ("here", "give", "take"):
+    if args == ["released"]:  # a PC without a login of "gh" asks which state the newest release is made of
+        import script_folders  # noqa: F401
+        import releases
+        say("released=" + (releases.newest() or ""))
+    elif len(args) == 2 and args[1] in ENGINES and args[0] in ("here", "give", "take"):
         name = args[1]
         if args[0] == "here":
             say("build=" + json.dumps(state(name)))

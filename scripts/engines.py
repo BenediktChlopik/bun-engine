@@ -91,6 +91,21 @@ def digest(name):
     return total.hexdigest()
 
 
+def pin_at(name, commit):
+    """the commit that this repository at COMMIT records for third_party/<name>; "": none"""
+    fields = git(ROOT, "ls-tree", commit, "--", path(name)).stdout.decode().split()
+    return fields[2] if fields[:2] == ["160000", "commit"] else ""
+
+
+def digest_at(name, commit):
+    """digest() of the patches as this repository holds them at COMMIT, without checking it out"""
+    total = hashlib.sha256()
+    listed = git(ROOT, "ls-tree", "--name-only", commit, "--", "patches/%s/" % name).stdout.decode().split("\n")
+    for file in sorted(x for x in listed if x.endswith(".patch")):
+        total.update(os.path.basename(file).encode() + b"\0" + git(ROOT, "cat-file", "blob", "%s:%s" % (commit, file)).stdout + b"\0")
+    return total.hexdigest()
+
+
 # ---- copies of an engine
 
 def fetch(folder, url, commit):

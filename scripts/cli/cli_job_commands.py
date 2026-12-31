@@ -5,6 +5,8 @@ import getpass
 import shlex
 import sys
 
+import cli_autoupdate
+import cli_idle
 import cli_voice
 from cli_base import alive, die, one_at_a_time, say
 from cli_build import need_submodule
@@ -112,6 +114,36 @@ def nightshift(names, got, extra):
         if what == "off" and nightshift_runs():
             stop_job("night")
     say("nightshift: %s%s" % ("on" if nightshift_on() else "off", ", running (bun-engine job)" if nightshift_runs() else ""))
+
+
+@command("autoupdate", "updates by themselves while this PC is unused: on unless you say off; auto: starts one if it is due; watch: asks for that while a server runs",
+         args=[arg("WHAT", hint="on | off | auto | run | watch", required=False)], own=True)
+def autoupdate(names, got, extra):
+    what = names[0] if names else ""
+    if what not in ("", "on", "off", "auto", "run", "watch"):
+        die("autoupdate on | off | auto | run | watch")
+    if what in ("auto", "run", "watch"):
+        return getattr(cli_autoupdate, what)()
+    if what:
+        cli_autoupdate.switch(what == "on")
+        if what == "off" and alive(job_name("update")) and not cli_autoupdate.notes().get("restarting"):  # a restart is finished, not killed
+            stop_job("update")
+    n = cli_autoupdate.info()
+    say("autoupdate: %s%s%s" % ("on" if n["on"] else "off", ", " + n["note"] if n["note"] else "",
+                              "" if not n["on"] or cli_idle.watched() or alive("web") else " (only while a server or the web page of bun-engine runs)"))
+
+
+@command("releases", "take RustingStrata from this repository's GitHub releases instead of compiling it: off unless you say on",
+         args=[arg("WHAT", hint="on | off", required=False)], own=True)
+def from_releases(names, got, extra):
+    import releases
+    what = names[0] if names else ""
+    if what not in ("", "on", "off"):
+        die("releases on | off")
+    if what:
+        releases.switch(what == "on")
+    say("releases: %s" % ("on: \"update\" and \"rusting build\" take a release made of this source, if one is there; it needs \"gh\" with a login"
+                          if releases.on() else "off: RustingStrata is compiled, or comes from another PC of yours"))
 
 
 @command("job run", "a job's own process; \"job start\" starts it", args=[arg("LANE")], web=False)

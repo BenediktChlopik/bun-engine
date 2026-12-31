@@ -1,9 +1,12 @@
-# A release every night at 00:00 German time, if main has changed since the last one: all checks, then RustingStrata built for every CPU
-# with AVX2, then a pre-release nightly-YYYY-MM-DD. No release if a check or the build fails; an issue says so (issue #98).
-# The runner has no GPU: a release is not tried on a card. No release is deleted here.
+# A release every night at 00:00 German time, and after a push to main that changes RustingStrata or its patches, if main has changed since the last
+# one: all checks, then RustingStrata built for every CPU with AVX2, then a pre-release nightly-YYYY-MM-DD-COMMIT. No release if a check or the build
+# fails; an issue says so (issue #98). The runner has no GPU: a release is not tried on a card. No release is deleted here.
 name: release
 
 on:
+  push:  # only what changes the program; everything else waits for the night
+    branches: [main]
+    paths: [third_party/rustingstrata, "patches/rustingstrata/*.patch"]
   schedule:
     - cron: "0 0 * * *"
       timezone: "Europe/Berlin"  # GitHub may start late or drop a run, most often on the full hour
@@ -14,7 +17,7 @@ permissions:
 
 concurrency:
   group: release
-  cancel-in-progress: false
+  cancel-in-progress: ${{ github.event_name == 'push' }}  # a newer push ends the older run; the night and "Run workflow" wait
 
 jobs:
   changed:
@@ -82,6 +85,7 @@ jobs:
   # writes to the repository and runs nothing from upstream
   publish:
     needs: [changed, build]
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -100,10 +104,7 @@ jobs:
           path: ${{ runner.temp }}/dist
       - name: publish
         run: |
-          tag="nightly-$(TZ=Europe/Berlin date +%F)"
-          if gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" > /dev/null 2>&1; then  # a second one on the same day
-            tag="$tag-$(TZ=Europe/Berlin date +%H%M)"
-          fi
+          tag="nightly-$(TZ=Europe/Berlin date +%F)-${GITHUB_SHA:0:10}"  # "nightly-" also for one after a push: scripts/tools/releases.py looks for it
           {
             echo "RustingStrata with bun-engine's patches, Linux, every x86-64 CPU with AVX2. Not tried on a card: the runner has no GPU."
             echo "Built from ${GITHUB_SHA:0:10} by $RUN_URL"

@@ -250,6 +250,7 @@ def six(argv, typed=False):
     if name == "other":
         args = other_file(args)
     if name == "share":  # its options are its own, --engine and --gpu too
+        TYPED[name] = [w for w in args if w not in ("--no-wait", "--foreground")]  # "autoupdate" and jobs start it again with them
         return ["start", name] + args
     keys = option(args, "--keys")
     if keys is not None:

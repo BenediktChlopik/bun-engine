@@ -5,21 +5,44 @@ import shutil
 import subprocess
 import sys
 
+import cli_update
 from cli_base import die, ROOT, RUSTING, say, STRATA, STRATA_OWN, TOOL
 from cli_build import boards_source, build, call, cards, check_plugin, engine_built, env, executable, of_script
 from cli_run import cluster, host_server
 
 
+NEW_ENGINE_WAITS = 3  # the exit code of "update" that waits for --new-engine
+
+
 def update(args):
     """the newest bun-engine with its engines ("git pull": a newer engine comes with it once its pull request is merged), then built: the named engines, else
-    those that are built on this PC, else the standard one. cmake options alone: llama.cpp, as before"""
+    those that are built on this PC, else the standard one. cmake options alone: llama.cpp, as before. RustingStrata and llama.cpp are built beside what
+    runs and taken only when they work (cli_update.py); the others are built in place afterwards.
+    It asks nothing. Ends with 0 when done, with NEW_ENGINE_WAITS when another engine version would come and --new-engine is not given (then nothing
+    is changed), else with another number"""
     names = [engine_word(a) for a in args if not a.startswith("-")]
-    options = [a for a in args if a.startswith("-")]
+    options = [a for a in args if a.startswith("-") and a != "--new-engine"]
     if None in names or names and options:
         die("update [ENGINE...]: %s" % ", ".join(ENGINES))
     if not names:
         names = ["llama"] if options else [n for n, e in ENGINES.items() if e["built"]()] or ["rusting"]
-    call(["git", "-C", ROOT, "pull", "--ff-only"])
+    call(["git", "-C", ROOT, "fetch", "-q"])
+    coming = cli_update.coming()
+    others = cli_update.other_engines(coming)
+    if others and "--new-engine" not in args:
+        say("update  : nothing changed: this brings another version of %s. If you want it: bin/bun-engine update --new-engine" % ", ".join(others))
+        sys.exit(NEW_ENGINE_WAITS)
+    own = "llama" in names and cli_update.own_cmake_options()
+    if own:
+        say("update  : llama.cpp has cmake switches of your own (%s), so it is built in place, which keeps them" % ", ".join(own))
+    target, why = cli_update.possible(names, coming)
+    if why:
+        say("update  : %s, so it is built in place: a build that fails leaves the new code with the old program" % why)
+    if target:
+        cli_update.beside([n for n in names if cli_update.stageable(n)], options, target)
+        names = [n for n in names if not cli_update.stageable(n)]
+    else:  # to the commit that was looked at above, not to one that came meanwhile
+        call(["git", "-C", ROOT, "merge", "--ff-only", coming] if coming else ["git", "-C", ROOT, "pull", "--ff-only"])
     call(["git", "-C", ROOT, "submodule", "update", "--init", "third_party/bantam"])
     failed = []
     for name in names:

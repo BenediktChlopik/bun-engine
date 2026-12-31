@@ -1,5 +1,5 @@
 # The checks of tests/checks/ that need no model, GPU or board (tests/run_checks.py). On every push to main the quick ones; all of them
-# with "Run workflow". Nothing here touches the PCs that run bun-engine.
+# with "Run workflow" and before every release. Nothing here touches the PCs that run bun-engine.
 name: checks
 
 on:
@@ -42,4 +42,4 @@ jobs:
           SH
           chmod +x "$RUNNER_TEMP/bin/lscpu"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
-      - run: python3 tests/run_checks.py ${{ github.event_name == 'push' && '--quick' || '' }}
+      - run: python3 tests/run_checks.py ${{ github.event_name == 'push' && github.workflow == 'checks' && '--quick' || '' }}

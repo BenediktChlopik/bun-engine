@@ -305,6 +305,7 @@ class Desk:
         self.native = {}  # {model: how its engine goes on in an unfinished reply, remote.goes_on()}
         self.like, self.far, self.running, self.among = [{} if x is None else x for x in (like, far, running, among)]
         self.lock, self.spread = threading.Lock(), Spread(speeds, spread)
+        self.asked = time.monotonic()  # the last request, for /health: "autoupdate" waits for quiet
 
     def count(self, name, n):
         """one request more or less at work there. False: that server does not run any more"""
@@ -312,9 +313,14 @@ class Desk:
             if n > 0 and not self.alive.get(name):
                 return False
             self.running[name] = self.running.get(name, 0) + n
+            self.asked = time.monotonic()
         if self.demand:
             self.demand.used(name)
         return True
+
+    def quiet(self):
+        """seconds since somebody last asked for an answer; 0 while one is being made"""
+        return 0 if any(self.running.values()) else round(time.monotonic() - self.asked, 1)
 
     def may_go(self, server, urgent):
         """does this request go to that model now? While an agent has "priority", the others wait here when every place is taken or an urgent request waits
@@ -478,7 +484,7 @@ class Handler(BaseHTTPRequestHandler):
         if front.shut(self, self.open_door, refuse=type(self).refuse):
             return None
         if path == "/health":
-            return self.answer(200, {"status": "ok", **self.about(), "pools": self.desk.answering()})
+            return self.answer(200, {"status": "ok", "quiet": self.desk.quiet(), **self.about(), "pools": self.desk.answering()})
         if not self.allowed():
             return self.refuse(401, "unknown key")
         if path == "/v1/cluster":  # what every server does now, and the lines of the log from ?log=N on
@@ -504,6 +510,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.refuse(401, "unknown key")
         if self.path.split("?")[0] not in GENERATE:
             return self.refuse(404, "not available here")
+        self.desk.asked = time.monotonic()  # also one that goes on to another PC
         n = self.headers.get("Content-Length", "")
         if not n.isdigit() or int(n) > users.MAX_BODY:
             return self.refuse(413, "a Content-Length of at most %d bytes is needed" % users.MAX_BODY)

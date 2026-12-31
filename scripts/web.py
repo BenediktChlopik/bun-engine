@@ -308,11 +308,13 @@ def handler(key, lan=False):
 
 
 def nightshift():
-    """every minute: the night shift starts if its switch is on and it is due. The tool decides; most times there is nothing to do"""
+    """every minute: the night shift starts if its switch is on and it is due, and so does an update by itself. The tool decides; most times there is
+    nothing to do"""
     while True:
         time.sleep(float(os.environ.get("NIGHT_MINUTE", 60)))
         with ONE_AT_A_TIME:
             subprocess.run(CLI + ["nightshift", "auto"], stdin=subprocess.DEVNULL, capture_output=True)
+        subprocess.run(CLI + ["autoupdate", "auto"], stdin=subprocess.DEVNULL, capture_output=True)  # not under the lock: it may ask GitHub
 
 
 def follow_updates(stamp):

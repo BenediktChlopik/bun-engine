@@ -1,6 +1,7 @@
 """RustingStrata: where the engine, its builds and the model files are, the cards of this PC, and building.
 A part of rusting.py, which is the file to start and to import."""
 
+import contextlib
 import os
 import re
 import shutil
@@ -158,8 +159,10 @@ def compile_here(any_cpu, beside=False):
     if any_cpu:
         env["RUSTFLAGS"] = (env.get("RUSTFLAGS", "") + " " + binaries.ANY_CPU_RUST).strip()  # takes the place of target-cpu=native
     # from inside the folder, so that its .cargo/config.toml (target-cpu=native) counts; --locked: only the listed versions
-    if subprocess.call([cargo, "build", "--release", "--locked", "--target-dir", target], cwd=SRC, env=env):
-        die("the build failed (see above)")
+    built = target + "/release/rustingstrata"
+    with contextlib.nullcontext() if os.environ.get("RUSTING_SRC") else binaries.timed("rusting", built, ["every CPU"] if any_cpu else []):
+        if subprocess.call([cargo, "build", "--release", "--locked", "--target-dir", target], cwd=SRC, env=env):
+            die("the build failed (see above)")
     if beside:
         os.makedirs(os.path.dirname(ANY), exist_ok=True)
         with open(ANY + ".made-of", "w") as f:
