@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The night shift: "rusting tune" in slices, with --tests also "idletest", "fieldtest", "featuretest" and "cardtest" after it, while nobody asks for anything.
 
-usage: bin/bun-engine night [--tests] [--quiet 30] [--minutes 20] [--server qwen|cluster] [--door http://127.0.0.1:8092] [--dry-run] [-- options of "rusting tune"]
+usage: bin/bun-engine night [--tests] [--quiet 30] [--minutes 20] [--server qwen|cluster] [--door http://127.0.0.1:8092] [--no-lossy] [--dry-run] [-- options of "rusting tune"]
        --tests       when everything is tried, go on: "idletest", which only watches the running server for 10 minutes, then "fieldtest" and
                      "featuretest" in quiet times with the server stopped, then "cardtest": the open points that need a graphics card
                      (runs/cardtest/REPORT.md). A test is not cut into slices: it goes on until it is through or somebody asks. They go on the next time
@@ -9,6 +9,11 @@ usage: bin/bun-engine night [--tests] [--quiet 30] [--minutes 20] [--server qwen
                      update of the repository they start over. Behind "--": options of "rusting tune" and "rusting run"
        --server      qwen, rusting or cluster ("pool"): which server of "bun-engine start"; without it the one that runs
        --dry-run     only says what it would stop and start again
+       --no-lossy    the tuning without "--lossy". For the run that the web page starts: "bin/bun-engine nightshift lossy off"
+
+ANSWERS CAN DIFFER: unless you say otherwise, both tunings run with "--lossy". Settings with which answers differ from the usual ones (and can get worse) are tried
+and kept where faster, and the server starts with them from then on. The log, the start file, each start and "status" name them. A tuning without "--lossy" takes
+none of them over; until one has written its settings, those of an earlier night stay.
 
 What it needs: Qwen4 on RustingStrata, started with "bin/bun-engine start qwen", and the front door before it ("start door"), with your programs behind the door.
 What it does:  waits for quiet, stops the server, runs "rusting tune --minutes 20", starts the server again with the same options. "rusting tune" goes on the next
@@ -54,6 +59,7 @@ import night_guard  # noqa: E402  games, your own use of the card, and what a ru
 import pools_plan  # noqa: E402  which model of the pool file is split over several PCs
 import ports  # noqa: E402  every standard port, in one place
 import qwen4_files  # noqa: E402
+import rusting_tuned  # noqa: E402  which settings of a start file change answers
 import users  # noqa: E402  keys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -65,6 +71,7 @@ TOOL = [sys.executable, ROOT + "/bin/bun-engine"]
 TUNE = shlex.split(os.environ.get("BUN_ENGINE_LAUNCH", "")) or TOOL  # the tests replace it
 NOTE, LOG = STATE + "/night.json", STATE + "/night.log"
 YIELD = STATE + "/night.yield"  # written when you start something that needs the card (cli_jobs.py)
+LOSSY_OFF = STATE + "/nightshift.lossy-off"  # there after "nightshift lossy off" (cli_jobs.py): the tuning without --lossy
 TESTS = ("tune", "clustertune", "idletest", "fieldtest", "featuretest", "cardtest")  # what "--tests" does, in this order
 TRIED = STATE + "/nightshift.tried"  # for which commit all of it was through, or did not work: "nightshift auto" starts no second run of it
 MINUTE = float(os.environ.get("NIGHT_MINUTE", 60))  # seconds; the tests take less
@@ -211,11 +218,12 @@ def stop(*_):
 
 def work(p, a, name):
     """the words behind "bin/bun-engine" that run while the server is stopped"""
+    lossy = ["--lossy"] if a.lossy else []
     if name == "clustertune":  # beside Qwen4 alone: the options behind "--" are those of this PC's tuning, not of this one
-        return ["cluster", "tune", "--minutes", "%g" % a.minutes]
+        return ["cluster", "tune", "--minutes", "%g" % a.minutes] + lossy
     if name != "tune":
         return [name] + (["--"] + a.tune if a.tune else [])
-    return ["cluster" if p["server"] == "pool" else "rusting", "tune", "--minutes", "%g" % a.minutes] + a.tune
+    return ["cluster" if p["server"] == "pool" else "rusting", "tune", "--minutes", "%g" % a.minutes] + lossy + a.tune
 
 
 def begin(p, a, name):
@@ -392,14 +400,16 @@ def options(argv):
     ap.add_argument("--door", default="http://127.0.0.1:%d" % ports.DOOR)
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--tests", action="store_true")
+    ap.add_argument("--no-lossy", action="store_true")
     a = ap.parse_args(argv[:cut])
     a.tune = argv[cut + 1:]
+    a.lossy = not (a.no_lossy or os.path.exists(LOSSY_OFF))
     if a.quiet < 0 or a.minutes <= 0:
         die("--quiet and --minutes are minutes")
     if any(x.split("=")[0] in ("--minutes", "--fresh", "--dry-run") for x in a.tune):
         die("behind \"--\" not --minutes (it is an option of night), --fresh (every slice would begin anew) or --dry-run")
     if "--lossy" in a.tune:
-        die("--lossy changes answers: nothing that runs by itself takes it. By hand: bin/bun-engine rusting tune --lossy, or cluster tune --lossy")
+        die("behind \"--\" not --lossy: the tuning has it by itself. Without it: night --no-lossy, or bin/bun-engine nightshift lossy off")
     return a
 
 
@@ -465,6 +475,25 @@ def announce(p, a, todo):
     tests = ", each time until everything is tried" + (', then "fieldtest", then "featuretest", then "cardtest"' if "fieldtest" in todo else "") if todo else ""
     say("%safter %g quiet minutes: stop the cluster, \"%s\"%s, then %s" % ('first "idletest pool" while the cluster runs; then ' if todo else "", a.quiet,
                                                                        shlex.join(work(p, a, "tune")), tests, start_it))
+
+
+def answers_note(a):
+    """what the night says before it begins"""
+    if not a.lossy:
+        return "answers : the tuning runs without --lossy: it takes over no setting that an earlier tuning with it kept"
+    return ("answers : CAN DIFFER from the usual ones: the tuning also takes settings that change them (--lossy), where faster. Without: night --no-lossy, or "
+            "bin/bun-engine nightshift lossy off")
+
+
+def answers(p):
+    """says which tuned settings change answers, if any do"""
+    if p["server"] == "pool":
+        cfg = read(p["file"]) or {}
+        found = "; ".join(x for x in (pools_plan.differs(cfg, cfg["pools"][n]) for n in p["split"] if n in cfg.get("pools", {})) if x)
+    else:
+        found = "; ".join(rusting_tuned.marks_of(RUSTING + "/start-tuned.sh"))
+    if found:
+        say("answers : can differ from the usual ones with these tuned settings: %s" % found)
 
 
 def tuned(p):
@@ -542,6 +571,8 @@ def nights(p, a, quiet, todo):
         since = time.monotonic()
         if what == "gone":
             sys.exit(1)
+        if tuning or together:
+            answers(p)
         if what == "game":
             say("%s: the server runs again. A game is no failure: the tuning goes on after %g quiet minutes" % (time.strftime("%H:%M"), a.quiet))
             continue
@@ -568,6 +599,7 @@ def nights(p, a, quiet, todo):
             report = "runs/idletest/REPORT%s.md" % ("-pool" if p["server"] == "pool" else "")
             more = ", runs/fieldtest/REPORT.md, runs/featuretest/REPORT.md, runs/cardtest/REPORT.md" if p["server"] != "pool" or model_file(p, a)[1] else ""
             say("tuning and tests are through. The reports: %s%s" % (report, more))
+            answers(p)
             return
         say("%s: the server runs again; it goes on after %g quiet minutes" % (time.strftime("%H:%M"), a.quiet))
 
@@ -578,6 +610,7 @@ def main(argv=None):
     quiet = behind_the_door(a, p)
     todo, left_out = tests_for(p, a) if a.tests else ([], "")
     announce(p, a, todo)
+    say(answers_note(a))
     if left_out:
         say(left_out)
     if a.dry_run:

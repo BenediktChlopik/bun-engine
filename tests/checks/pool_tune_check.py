@@ -226,5 +226,11 @@ with tempfile.TemporaryDirectory() as d:
     code, out = tune(*both, "--fresh")
     check("without --lossy again: the engines run without those settings", code == 0 and "STRATA_SK=4" not in engines() and "can differ" not in out, out + engines())
 
+    about = lambda: subprocess.run([sys.executable, ROOT + "/scripts/pool/pool_tune_pc.py", "about"], env=env, capture_output=True, text=True, timeout=60).stdout
+    before = about()
+    subprocess.run("sed -i 's/^# x/# so far, the run is not finished: x/' %s/rusting/start-tuned.sh" % here, shell=True, check=True)
+    after = about()
+    check("a --lossy tuning that was cut short does not count: it goes on the next time", '"lossy": true' in before and '"lossy": false' in after, before + after)
+
 print("%d failed" % len(failed))
 sys.exit(bool(failed))

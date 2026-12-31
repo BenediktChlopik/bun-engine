@@ -120,7 +120,7 @@ bin/bun-engine measure qwen --only =strata --fill 22500
   tells because of the answers: `STRATA_COPRUNE`, `STRATA_ROUTE_NEAR` (both forms), `--tail-skip 6`, `--boards`, the drafts checked by the prompts' kernels (`STRATA_VERIFY_GEMM=2`), the kernels that round differently
   (`STRATA_SK`, `STRATA_SPLITK`, `STRATA_MMQ`, `STRATA_HA_Q8_FAST`), experts on the CPU for short messages (`STRATA_SHORT_CPU`, `--short 128`), the window search in half floats (`STRATA_QSA_F16`), `--kv q4`,
   `--prefill-cpu`, and `STRATA_CUDA_BLAS=1`, which is only tried this way. **The answers can then differ, and they can get worse**; nobody has measured by how much. The result, the start file, each start and
-  `status` name what is on. A later tune without `--lossy` takes none of it, `check` leaves it out, and `night` never uses the flag. Not part of it: what only takes RAM (`--arena`, `--kv q8`,
+  `status` name what is on. A later tune without `--lossy` takes none of it, `check` leaves it out. The [night shift](quiet-hours.md#the-night-shift-tuning-and-tests-while-nobody-asks) uses the flag unless you switch that off (`nightshift lossy off`). Not part of it: what only takes RAM (`--arena`, `--kv q8`,
   `STRATA_MLOCK_EXPERTS`), what needs a download (`--loops`) and what changes what the model is shown or does (`--endless`, `--loop-guard`, `--trim-loops`). For the model over several PCs: `cluster tune --lossy`
   ([two PCs](two-pcs.md#tune-lossy)). Never run on a card.
 

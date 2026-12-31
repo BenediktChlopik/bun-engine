@@ -40,7 +40,7 @@ usage: bin/bun-engine rusting build --boards            only the library for --b
                      on the card preferred, --tail-skip 6, --boards, the kernels that round differently, experts on the CPU for short messages (--short
                      128), CUDA BLAS, --prefill-cpu, --kv q4, the window search in half floats; also with --quick and --prompt. Off by default. The result, the
                      start files, every start and "status" say which are on. A later tune without --lossy takes none of them ("check" leaves them out too);
-                     "night" never does this. A setting that only takes RAM (--arena, --kv q8) stays your choice
+                     "night" does this unless "nightshift lossy off". A setting that only takes RAM (--arena, --kv q8) stays your choice
        bin/bun-engine rusting tune --report        only that report, with all of its measurements; goes on where it stopped
        bin/bun-engine rusting tune --math          only the questions, with the settings of start-tuned.sh; goes on where it stopped
        bin/bun-engine rusting tune --jepa          only that last step; goes on where it stopped

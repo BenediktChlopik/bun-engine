@@ -71,6 +71,11 @@ The whole run happens once for each commit: after an update it is due again. Rep
 
 The same switch in a terminal: `bin/bun-engine nightshift` (shows it), `nightshift off`, `nightshift on`. **Stop** on the running job turns it off too.
 
+**Answers can differ.** Unless you say otherwise, both tunings of the night run with [`--lossy`](rustingstrata.md#tune-lossy): settings with which answers differ from the
+usual ones, and can get worse, are kept where faster, and the server starts with them from then on. The log, the start file, each start and `status` name them.
+`bin/bun-engine nightshift lossy off` switches that off (`lossy on` again); for one run in a terminal: `night --no-lossy`. What an earlier night took stays until a
+tuning without it has written its settings. With copies on other PCs, a PC that was not tuned with `--lossy` is tuned again. Checked with stand-ins only, never on a card.
+
 ```bash
 bin/bun-engine night --dry-run      # only says what it would stop and start
 bin/bun-engine night                # tuning only; stays in this terminal, Ctrl-C ends it

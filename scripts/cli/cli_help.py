@@ -101,13 +101,15 @@ Needs the front door ("start door"), with your program behind it (bun-engine pre
     "later": """bun-engine later "TASK" [--file F] | list | show N | drop N | run [--quiet 120] [--stay] [--at-once N]
 Tasks for the model that run only after --quiet seconds in which nobody asked, and end at once when somebody does. Needs the front door ("start door").
 Only text is written: no commands, no changed files (bun-engine later -h; docs/quiet-hours.md)""",
-    "night": """bun-engine night [--tests] [--quiet 30] [--minutes 20] [--dry-run] [-- options of "rusting tune"]
+    "night": """bun-engine night [--tests] [--quiet 30] [--minutes 20] [--no-lossy] [--dry-run] [-- options of "rusting tune"]
 After --quiet minutes in which nobody asked: stops the server, tunes for --minutes, starts it again with the same options. With --tests, when everything is
 tried: idletest, fieldtest, featuretest and cardtest. A request at the front door ("start door") ends it at once and waits there for the server.
 With the cluster and a model over several PCs: "idletest cluster" first, then "cluster tune" in slices; fieldtest, featuretest and cardtest only if the model
-file is on this PC (bun-engine night -h; docs/quiet-hours.md)""",
-    "nightshift": """bun-engine nightshift [on | off | auto]   the switch for "night --tests" by itself: on until you say off. While it is on, the web page's server starts
-it when Qwen4 or the cluster runs behind the front door, once for each commit; "auto" is what the page asks every minute (docs/quiet-hours.md)""",
+file is on this PC (bun-engine night -h; docs/quiet-hours.md)
+ANSWERS CAN DIFFER: the tuning runs with "--lossy", which also takes settings that change answers, where faster. --no-lossy: without them.""",
+    "nightshift": """bun-engine nightshift [on | off | auto | lossy on | lossy off]   the switch for "night --tests" by itself: on until you say off. While it is on, the web page's server starts
+it when Qwen4 or the cluster runs behind the front door, once for each commit; "auto" is what the page asks every minute (docs/quiet-hours.md)
+ANSWERS CAN DIFFER: its tuning also takes settings that change answers, where faster. "nightshift lossy off": without them.""",
     "trunk4": """bun-engine trunk4 [--dry-run]   the model with the big matrices outside the experts at 4 bits, to judge the quality on
 the GPUs before step 8 of the new FPGA core (issue #61) is built on it (bun-engine trunk4 -h)""",
     "ternary": """bun-engine ternary list | check | build | download | run   ternary GGUF models from Hugging Face (docs/ternary.md)""",

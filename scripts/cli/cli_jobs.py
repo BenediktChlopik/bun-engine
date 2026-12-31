@@ -162,6 +162,21 @@ def switch_nightshift(on):
             os.remove(STATE + "/" + name)
 
 
+def nightshift_lossy():
+    """does its tuning also take settings with which answers can differ? Until "nightshift lossy off" (night.py reads the same file)"""
+    return not os.path.exists(STATE + "/nightshift.lossy-off")
+
+
+def switch_nightshift_lossy(on):
+    os.makedirs(STATE, exist_ok=True)
+    if not on:
+        open(STATE + "/nightshift.lossy-off", "w").close()
+    elif not nightshift_lossy():
+        os.remove(STATE + "/nightshift.lossy-off")
+    if os.path.exists(STATE + "/nightshift.tried"):  # due again: with the other settings
+        os.remove(STATE + "/nightshift.tried")
+
+
 def nightshift_runs():
     return bool(alive(job_name("night")))
 

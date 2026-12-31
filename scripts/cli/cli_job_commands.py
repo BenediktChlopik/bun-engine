@@ -11,7 +11,7 @@ import cli_voice
 from cli_base import alive, die, one_at_a_time, say
 from cli_build import need_submodule
 from cli_fetch import models
-from cli_jobs import job_info, job_name, job_words, JOBS, LANES, last_lines, night_gives_way, nightshift_on, nightshift_runs, run_job, start_job, start_nightshift, steps_of, stop_job, switch_nightshift
+from cli_jobs import job_info, job_name, job_words, JOBS, LANES, last_lines, night_gives_way, nightshift_lossy, nightshift_on, nightshift_runs, run_job, start_job, start_nightshift, steps_of, stop_job, switch_nightshift, switch_nightshift_lossy
 from cli_jepa import jepa_overview
 from cli_jspace import jspace_convert, jspace_overview, jspace_read
 from cli_qwen4 import EXTRAS
@@ -104,19 +104,23 @@ def job_stop(names, got, extra):
     stop_job(names[0])
 
 
-@command("nightshift", "tune, then test, while nobody asks: on unless you say off; auto: starts it if it is due (the web page does that)",
-         args=[arg("WHAT", hint="on | off | auto", required=False)], own=True)
+@command("nightshift", "tune, then test, while nobody asks: on unless you say off; auto: starts it if it is due (the web page does that); lossy off: keep the answers",
+         args=[arg("WHAT", hint="on | off | auto | lossy", required=False), arg("TO", hint="after lossy: on | off", required=False)], own=True)
 def nightshift(names, got, extra):
-    what = names[0] if names else ""
-    if what not in ("", "on", "off", "auto"):
-        die("nightshift on | off | auto")
+    what, to = (names + ["", ""])[:2]
+    if what not in ("", "on", "off", "auto", "lossy") or to not in (("on", "off") if what == "lossy" else ("",)):
+        die("nightshift on | off | auto | lossy on | lossy off")
     if what == "auto":
         return start_nightshift()
-    if what:
+    if what == "lossy":
+        switch_nightshift_lossy(to == "on")
+    elif what:
         switch_nightshift(what == "on")
-        if what == "off" and nightshift_runs():
-            stop_job("night")
+    if what in ("off", "lossy") and nightshift_runs():
+        stop_job("night")  # after "lossy" the web page starts it anew within a minute
     say("nightshift: %s%s" % ("on" if nightshift_on() else "off", ", running (bun-engine job)" if nightshift_runs() else ""))
+    say("answers   : can differ: its tuning also takes settings that change them (bin/bun-engine nightshift lossy off)" if nightshift_lossy() else
+        "answers   : its tuning runs without --lossy (bin/bun-engine nightshift lossy on: faster settings that change answers, too)")
 
 
 @command("autoupdate", "updates by themselves while this PC is unused: on unless you say off; auto: starts one if it is due; watch: asks for that while a server runs",

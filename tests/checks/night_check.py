@@ -2,6 +2,8 @@
 """scripts/servers/night.py with the real "bun-engine start" and the real front door, and a stand-in for the engine and for "rusting tune": the slice begins only in quiet times, a request
 ends it and is answered, and the server runs again after the end of a slice, a failure, Ctrl-C, "kill" and even "kill -9". The same for "--tests". Then the cluster with a
 model over several PCs: the real "start cluster", stand-ins for "cluster --rusting", "cluster tune" and ssh. No engine, no model, no card, no second PC."""
+import contextlib
+import io
 import json
 import os
 import shlex
@@ -173,7 +175,7 @@ def the_cluster():
           and "leads elsewhere" not in r.stdout, r.stdout + r.stderr)
     r = tool("night", "--tests", "--door", "http://127.0.0.1:%d" % front, "--dry-run")
     check("--dry-run for the cluster: idletest pool first, then cluster tune, then start pool; the tests with the model left out", r.returncode == 0 and 'first "idletest pool" while the cluster runs' in r.stdout
-          and '"cluster tune --minutes 20"' in r.stdout and "bin/bun-engine start pool" in r.stdout and "are left out" in r.stdout and d + "/model.gguf" in r.stdout, r.stdout + r.stderr)
+          and '"cluster tune --minutes 20 --lossy"' in r.stdout and "bin/bun-engine start pool" in r.stdout and "are left out" in r.stdout and d + "/model.gguf" in r.stdout, r.stdout + r.stderr)
     the_cluster_tests()
     the_cluster_is_interrupted()
     the_cluster_goes_wrong()
@@ -201,7 +203,7 @@ def the_cluster_tests():
     n = starts()
     code, out, ran = night_to_the_end("--tests")
     check("--tests with the cluster: idletest pool, the cluster stops, cluster tune, the cluster starts again; no fieldtest without the model",
-          code == 0 and ran == [["idletest", "pool", "--url", "http://127.0.0.1:%d" % port], ["cluster", "tune", "--minutes", "20"]] and starts() == n + 1 and cluster_up()
+          code == 0 and ran == [["idletest", "pool", "--url", "http://127.0.0.1:%d" % port], ["cluster", "tune", "--minutes", "20", "--lossy"]] and starts() == n + 1 and cluster_up()
           and "tuning and tests are through" in out and "REPORT-pool.md" in out and os.path.exists(d + "/state/nightshift.tried"), (ran, out))
     open(d + "/model.gguf", "w").close()
     code, out, ran = night_to_the_end("--tests")
@@ -328,11 +330,30 @@ try:
     r = tool("night", "--door", "http://127.0.0.1:9")
     check("without the front door it says how to start it", r.returncode != 0 and "start door" in r.stderr, r.stderr)
     r = tool("night", "--door", "http://127.0.0.1:%d" % front, "--dry-run", "--", "--ctx", "8192")
-    check("--dry-run says what it would do and does nothing", r.returncode == 0 and "start qwen --port %d --ctx 8192 -- --note 'two words'" % port in r.stdout and '"rusting tune --minutes 20 --ctx 8192"' in r.stdout
-          and len(calls()) == 1, r.stdout + r.stderr)
+    check("--dry-run says what it would do and does nothing", r.returncode == 0 and "start qwen --port %d --ctx 8192 -- --note 'two words'" % port in r.stdout and '"rusting tune --minutes 20 --lossy --ctx 8192"' in r.stdout
+          and "answers : CAN DIFFER" in r.stdout and len(calls()) == 1, r.stdout + r.stderr)
     check("--fresh is refused: every slice would begin anew", tool("night", "--", "--fresh").returncode != 0)
     r = tool("night", "--", "--lossy")
-    check("--lossy is refused: nobody reads at night that answers can differ", r.returncode != 0 and "--lossy" in r.stderr, r.stdout + r.stderr)
+    check("--lossy behind \"--\" is refused: the tuning has it by itself", r.returncode != 0 and "--no-lossy" in r.stderr, r.stdout + r.stderr)
+    dry = lambda *more: tool("night", "--door", "http://127.0.0.1:%d" % front, "--dry-run", *more).stdout
+    without = lambda out: '"rusting tune --minutes 20"' in out and "runs without --lossy" in out and "CAN DIFFER" not in out
+    out = dry("--no-lossy")
+    check("--no-lossy: the tuning without --lossy", without(out), out)
+    r, out = tool("nightshift", "lossy", "off"), dry()
+    check("\"nightshift lossy off\": so does every night from then on", r.returncode == 0 and "runs without --lossy" in r.stdout and without(out), r.stdout + r.stderr + out)
+    r, out = tool("nightshift", "lossy", "on"), dry()
+    check("... until \"lossy on\"; \"lossy\" alone says how", "can differ" in r.stdout and "CAN DIFFER" in out and tool("nightshift", "lossy").returncode != 0, r.stdout + r.stderr + out)
+    with open(d + "/rusting/start-tuned.sh", "w") as f:  # as "rusting tune --lossy" writes it
+        f.write("#!/usr/bin/env bash\n# x (--lossy)\nBUN_ENGINE_LOSSY='STRATA_SK=4' exec x rusting run \"$@\"\n")
+    with open(d + "/differ.json", "w") as f:
+        json.dump({"pcs": {"files": "me@a"}, "pools": {"q": {"engine": "rusting", "gpus": [0], "over_pcs": {"pcs": ["me@a"], "lossy": {"--kv": "q4"}}}}}, f)
+    said, N.RUSTING = io.StringIO(), d + "/rusting"
+    with contextlib.redirect_stdout(said):
+        N.answers({"server": "qwen"})
+        N.answers({"server": "pool", "file": d + "/differ.json", "split": ["q"]})
+    os.remove(d + "/rusting/start-tuned.sh")
+    check("after the tuning the log names the settings with which answers can differ, on one PC and in the cluster",
+          said.getvalue().count("answers : can differ") == 2 and "STRATA_SK=4" in said.getvalue() and "--kv q4" in said.getvalue(), said.getvalue())
 
     # --- a slice, and the next one
     ask(front, {"messages": []})
@@ -343,7 +364,7 @@ try:
     until(lambda: len(calls("run")) == 2 and up())
     second = calls("run")[-1]
     check("it begins only after the quiet time", waited > 1.5, waited)
-    check("the server ends, the tuning runs, the server comes back with the same options", calls("tune")[0]["argv"] == ["rusting", "tune", "--minutes", "3", "--ctx", "8192"] and not runs(first["pid"])
+    check("the server ends, the tuning runs, the server comes back with the same options", calls("tune")[0]["argv"] == ["rusting", "tune", "--minutes", "3", "--lossy", "--ctx", "8192"] and not runs(first["pid"])
           and second["argv"] == first["argv"] and second["quant"] == "UD-X" and calls("tune")[0]["quant"] == "UD-X", (first, second))
     tune("long")
     until(lambda: len(calls("tune")) == 2, 15)
@@ -404,13 +425,13 @@ try:
     check("(the server again)", tool("start", "qwen", "--port", str(port), *OPTIONS, QUANT_NAME="UD-X").returncode == 0 and up())
     first = calls("run")[-1]
     r = tool("night", "--tests", "--door", "http://127.0.0.1:%d" % front, "--dry-run")
-    check("--tests --dry-run names the tuning and then the tests, in order", r.returncode == 0 and '"rusting tune --minutes 20"' in r.stdout and '"idletest" while the server runs, then "fieldtest", then "featuretest", then "cardtest"' in r.stdout, r.stdout + r.stderr)
+    check("--tests --dry-run names the tuning and then the tests, in order", r.returncode == 0 and '"rusting tune --minutes 20 --lossy"' in r.stdout and '"idletest" while the server runs, then "fieldtest", then "featuretest", then "cardtest"' in r.stdout, r.stdout + r.stderr)
     ran = lambda n: [c["argv"] for c in calls()[n:] if c["argv"][0] != "rusting" or c["argv"][1] == "tune"]
     tune("done")
     n = len(calls())
     out = night("--tests", "--quiet", "0.5").communicate(timeout=60)[0]
     check("--tests: first the tuning, then idletest beside the running server, then fieldtest, featuretest and cardtest, then the server comes back and the night ends",
-          ran(n) == [["rusting", "tune", "--minutes", "20"], ["idletest", "--url", "http://127.0.0.1:%d" % port], ["fieldtest"], ["featuretest"], ["cardtest"]] and "tuning and tests are through" in out and up()
+          ran(n) == [["rusting", "tune", "--minutes", "20", "--lossy"], ["idletest", "--url", "http://127.0.0.1:%d" % port], ["fieldtest"], ["featuretest"], ["cardtest"]] and "tuning and tests are through" in out and up()
           and calls("run")[-1]["argv"] == first["argv"], (ran(n), out))
     tune("findings")
     out = night("--tests", "--quiet", "0.5").communicate(timeout=60)[0]

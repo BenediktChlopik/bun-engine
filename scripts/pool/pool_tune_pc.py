@@ -18,6 +18,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import script_folders  # noqa: E402,F401  every folder of scripts/ is on the import path from here on (scripts/script_folders.py)
 import rusting as R  # noqa: E402
 import rusting_tune as T  # noqa: E402
+from rusting_tune_tables import SO_FAR  # noqa: E402
 from rusting_tune_tries import newest_patch, own_lists  # noqa: E402
 from rusting_tuned import LOSSY, marks_of, without  # noqa: E402
 
@@ -76,7 +77,8 @@ def about():
         seen = re.search(r"\(patches up to (\d+)\)", text)
     out = {"card": card[1], "index": card[0], "mib": card[2], "free": free_mib(card[0]), "ram": round(R.ram_gib(), 1), "built": os.path.isfile(R.BIN), "model": os.path.isfile(R.model()),
            "tuned": bool(file), "patches": int(seen[1]) if seen else 0, "newest": newest_patch(), "settings": T.command(settings(1, card)[1]),
-           "lossy": "(--lossy)" in text, "differs": marks_of(file)}
+           "lossy": "(--lossy)" in text and SO_FAR not in text,  # a run that was cut goes on
+           "differs": marks_of(file)}
     print(MARK + json.dumps(out), flush=True)
 
 
