@@ -134,6 +134,13 @@ def aside(f, *a, **k):
     return t, got
 
 
+def write_child(folder, pid):
+    """$STANDIN/child, in one step: the check reads it as soon as it is there"""
+    with open(folder + "/child.new", "w") as f:
+        f.write(str(pid))
+    os.replace(folder + "/child.new", folder + "/child")
+
+
 def cluster_tune(folder):
     """"cluster tune": one slice. $STANDIN/tune says "slice", "done", "fail", "fail-playing", "game" (a game spoils it, then "done"), or "long" (with a process of its own, which
     only Ctrl-C ends)"""
@@ -152,8 +159,7 @@ def cluster_tune(folder):
     if what == "long":
         import subprocess
         child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(600)"], start_new_session=True)  # as an engine on another PC
-        with open(folder + "/child", "w") as f:
-            f.write(str(child.pid))
+        write_child(folder, child.pid)
         try:
             time.sleep(600)
         except KeyboardInterrupt:
@@ -185,8 +191,7 @@ def program(argv):
         if what == "long":  # with an engine of its own beside it, as the real one has; and it does not end at once when asked to
             import subprocess
             child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(600)"])
-            with open(folder + "/child", "w") as f:
-                f.write(str(child.pid))
+            write_child(folder, child.pid)
             signal.signal(signal.SIGTERM, lambda *_: (time.sleep(0.3), sys.exit(130)))
             time.sleep(600)
         time.sleep(0.5)
@@ -203,8 +208,7 @@ def program(argv):
             sys.exit("not measured: tune" if argv[0] == "fieldtest" else "FAILED: door")
         if what == "long-test":
             import subprocess
-            with open(folder + "/child", "w") as f:
-                f.write(str(subprocess.Popen([sys.executable, "-c", "import time; time.sleep(600)"], start_new_session=True).pid))  # as a test's server
+            write_child(folder, subprocess.Popen([sys.executable, "-c", "import time; time.sleep(600)"], start_new_session=True).pid)  # as a test's server
             time.sleep(600)
         time.sleep(0.5)
         return
