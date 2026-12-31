@@ -83,18 +83,29 @@ class Spread:
         now, late = time.monotonic(), self.REPLY / self.speed.get(name, (self.READS, self.WRITES))[1] / 4
         return [max(end - now, late) for end in self.work.get(name, ())]
 
+    def takes(self, n, marks):
+        """seconds until a server would be done with this request, by our estimate (the caller holds the lock)"""
+        reply, read = self.alone(n, marks)
+        if self.rule != "left":
+            return (self.busy[n] + 1) * reply + read
+        before = self.left(n)
+        one_by_one = sum(before) + reply + read
+        if len(before) >= self.chats.get(n, 1):
+            return one_by_one
+        return min((len(before) + 1) * (reply + read), one_by_one)  # they share the server, until the shorter ones are through
+
     def order(self, names, marks):
         with self.lock:
-            def takes(n):
-                reply, read = self.alone(n, marks)
-                if self.rule != "left":
-                    return (self.busy[n] + 1) * reply + read
-                before = self.left(n)
-                one_by_one = sum(before) + reply + read
-                if len(before) >= self.chats.get(n, 1):
-                    return one_by_one
-                return min((len(before) + 1) * (reply + read), one_by_one)  # they share the server, until the shorter ones are through
-            return sorted(names, key=takes)
+            return sorted(names, key=lambda n: self.takes(n, marks))
+
+    def words(self, names, marks):
+        """for the log, why the first of NAMES was chosen: for each the seconds expected, how much of the chat it holds, and whether its speed was measured"""
+        def one(n):
+            said = ["has %d %% of the chat" % (100 * self.known(n, marks) / max(marks[-1][1], 1))] * bool(self.known(n, marks))
+            said += ["%d at work" % self.busy[n]] * bool(self.busy[n]) + ["speed not measured"] * (n not in self.speed)
+            return "%s %.0f s%s" % (n, self.takes(n, marks), " (%s)" % ", ".join(said) if said else "")
+        with self.lock:
+            return ", ".join(map(one, names))
 
     def watch(self, name, marks):
         """a Stopwatch for an answer that starts now, or None: only a server that does nothing else shows how fast it is"""
@@ -512,6 +523,8 @@ class Handler(BaseHTTPRequestHandler):
         (name, servers, marks), spread = way, self.desk.spread
         self.desk.crowded(name)
         self.record.of = len(servers)
+        if marks and len(servers) > 1:  # before the first begin(), which counts this request
+            self.record.why = spread.words([s for s, _ in servers], marks)
         for i, (server, where) in enumerate(servers):
             watch = spread.watch(server, marks) if marks and body.get("stream") else None  # before begin(), which counts the chat as read
             until = spread.begin(server, marks) if marks else None

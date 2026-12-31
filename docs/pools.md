@@ -135,6 +135,8 @@ bin/bun-engine cluster use qwen qwen-own     # run exactly these, unload all oth
 
 Beside `"pools"`: `"spread": {"rule": "left", "chats": {"laptop": 2}}` says how the names behind an `among` share the requests (written by [`pool tune`](#pool-tune)). `usual` counts running replies, `left` what each still has to do.
 
+**Why did one PC get everything?** A chat stays where its earlier messages were read, so one chat after the other goes to the same copy; requests that run at the same time are spread. Until speeds are measured (from streamed answers), all count as equally fast and the order of the list decides. The log says it for each request: `chosen from 3 (expected: qwen4-2060 21 s (has 98 % of the chat), qwen4-1660 61 s (speed not measured), …)`. These seconds are the pool's estimate, not a measurement.
+
 - A shared card computes the two models in turns. Leave a few hundred MiB free for CUDA itself.
 - Every model is its own process, so a crash stops only that pool.
 - Not tested: real GPUs, boards and models. Check: `python3 tests/checks/pools_check.py` and `cli_check.py` (stand-in servers).

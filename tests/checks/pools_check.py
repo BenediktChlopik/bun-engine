@@ -203,6 +203,12 @@ check("among: the faster card first, also behind one reply that runs there, but 
 r = pools.Spread(settings={"rule": "left", "chats": {"b": 2}})
 huge = pools.Spread.marks({"messages": [{"role": "user", "content": "y" * 90000}]})
 ticket = r.begin("a", huge)
+w = pools.Spread()
+w.speed["a"] = [1000, 100]
+w.begin("a", long)
+said = w.words(["b", "a"], more)
+check("the log can say why: seconds expected, who holds the chat, who is busy, whose speed is only assumed", said.startswith("b ") and "speed not measured" in said.split(", a ")[0]
+      and "has " in said and "% of the chat" in said and "1 at work" in said, said)
 check('"spread": rule "left" sees that a server still reads a long prompt, the usual one counts it as one reply', r.order(["a", "b"], short) == ["b", "a"]
       and (r.begin("b", short), r.begin("b", short), r.begin("b", short), r.order(["a", "b"], short))[3] == ["b", "a"]
       and (r.follow(None), r.order(["a", "b"], short))[1] == ["a", "b"] and (r.end("a", ticket), r.work["a"], r.busy["a"])[1:] == ([], 0))

@@ -4,6 +4,7 @@ One line per change; every single commit is in the [history](https://github.com/
 
 ## 2026-12-31
 
+- **The pool's log says why a PC got a request** (#101): the expected seconds of each, who already holds the chat, and whose speed is not measured yet ([how it shares](docs/pools.md))
 - **A pool started elsewhere** (a systemd service, say) is recognized (#101): the web page does not offer to start it again, and `start pool` says it runs instead of "port 8000 is taken"
 - **`cluster tune` says why it leaves a PC out** (#101): the error from there, not SSH's "Connection closed"
 - **`--chunk dynamic` no longer ends `cluster --rusting`** (#101): all PCs read pieces of one size, 512
