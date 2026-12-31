@@ -66,7 +66,7 @@ def about():
     if file:
         with open(file) as f:
             seen = re.search(r"\(patches up to (\d+)\)", f.read())
-    out = {"card": card[1], "mib": card[2], "free": free_mib(card[0]), "ram": round(R.ram_gib(), 1), "built": os.path.isfile(R.BIN), "model": os.path.isfile(R.model()),
+    out = {"card": card[1], "index": card[0], "mib": card[2], "free": free_mib(card[0]), "ram": round(R.ram_gib(), 1), "built": os.path.isfile(R.BIN), "model": os.path.isfile(R.model()),
            "tuned": bool(file), "patches": int(seen[1]) if seen else 0, "newest": newest_patch(), "settings": T.command(settings(1, card)[1])}
     print(MARK + json.dumps(out), flush=True)
 

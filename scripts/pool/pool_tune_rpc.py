@@ -5,7 +5,7 @@ ends the engines on all PCs. Tried are settings that change neither the answers 
 first layers (only that one computes while the others do), the layers by the speed and memory of the cards, how many chats at once (up to 8), how many tokens of
 a prompt are read at once, and moving layers from one PC to another. The best stand in the model's entry of the pool file as "over_pcs" and hold while "pcs"
 names the same PCs. What was typed by hand ("chats", --split, --first, --chunk in "args") is not tried. A try in which a helper was left out is no measurement.
-Each try also says how fast one chat writes alone and how many watts each PC's card drew under the load (nvidia-smi says 100 % busy also while it waits)."""
+Each try also says how fast one chat writes alone and what each PC used under the load: the card's watts (nvidia-smi says 100 % busy also while it waits), the processor, RAM, disks and network."""
 
 import http.client
 import itertools
@@ -21,6 +21,7 @@ import time
 
 import pool_tune as P
 import pool_tune_load as load
+import pool_tune_use
 import pools
 import pools_chats
 import pools_plan
@@ -35,7 +36,6 @@ PAUSE = 10  # seconds between two tries: the other PCs have to let go of their c
 MOST_CHATS = 8  # two steps of 4 chats are on the way at once
 PEOPLE = 6  # long chats of the test load, at least: with the short questions enough for MOST_CHATS
 ALONE = 128  # tokens that one chat writes while nobody else does
-WATTS = "nvidia-smi -i %d --query-gpu=power.draw --format=csv,noheader,nounits -l 2"
 LEFT = re.compile(r"warning : without |game    : |\[[^\]]+\] busy: ")  # what rusting_cluster.py says when a helper does not take part
 
 
@@ -74,46 +74,6 @@ def entry_with(pcs, entry, config):
 def kind(config):
     """settings that give the same layers when nothing names them: which PCs, in which order, divided which way"""
     return " ".join([*config["without"], "|", config["first"] or "", config["split"] or ""])
-
-
-class Meter:
-    """the watts of each PC's card while the load runs: one nvidia-smi on each, which says them every two seconds. pcs: {name: (SSH address or None, card)}"""
-
-    def __init__(self, pcs):
-        self.got, self.procs, self.readers = {name: [] for name in pcs}, [], []
-        for name, (to, card) in pcs.items():
-            line = WATTS % card
-            try:
-                p = subprocess.Popen(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", to, line] if to else line.split(), stdin=subprocess.DEVNULL,
-                                     stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, errors="replace", start_new_session=True)
-            except OSError:
-                continue
-            self.procs.append(p)
-            self.readers.append(threading.Thread(target=self.read, args=(p, name), daemon=True))
-            self.readers[-1].start()
-
-    def read(self, p, name):
-        for line in p.stdout:
-            try:
-                self.got[name].append(float(line))
-            except ValueError:  # "[N/A]": a card that does not say
-                pass
-
-    def stop(self):
-        """{name: watts in the mean} of the PCs that said any"""
-        until = time.time() + 5 * load.PACE
-        while time.time() < until and not all(self.got.values()):  # a short load can end before a far PC has said its first
-            time.sleep(0.05)
-        for p in self.procs:
-            if p.poll() is None:
-                try:
-                    os.killpg(p.pid, signal.SIGTERM)
-                except OSError:
-                    pass
-            p.wait()
-        for t in self.readers:
-            t.join(2)
-        return {name: round(sum(x) / len(x)) for name, x in self.got.items() if x}
 
 
 class Cluster(P.Server):
@@ -224,7 +184,7 @@ class Tuner(P.Tuner):
                 alone = load.ask(door.server_address[1], [{"role": "user", "content": "Alone %s. Count the stations of a railway line." % run}], ALONE)
             except (OSError, RuntimeError, ValueError, http.client.HTTPException) as e:
                 return {"error": "%s: %s" % (type(e).__name__, e)}
-            meter = Meter(self.used(config))
+            meter = pool_tune_use.Meter(self.used(config))
             got = load.day(door.server_address[1], run, self.a.people, self.a.fill)
             if "error" not in got:
                 self.seen(config, alone, meter.stop())
@@ -237,11 +197,14 @@ class Tuner(P.Tuner):
             door.shutdown()
             door.server_close()
 
-    def seen(self, config, alone, watts):
-        """says and keeps what is not part of the verdict: one chat alone, and what the cards drew"""
+    def seen(self, config, alone, use):
+        """says and keeps what is not part of the verdict: one chat alone, and what each PC used under the load"""
         speed = alone["tokens"] / max(alone["end"] - alone["first"], 1e-3)
-        self.saved.data.setdefault("seen", {})[json.dumps(config, sort_keys=True)] = {"alone": round(speed, 1), "watts": watts}
+        watts = {name: u["watts"] for name, u in use.items() if "watts" in u}
+        self.saved.data.setdefault("seen", {})[json.dumps(config, sort_keys=True)] = {"alone": round(speed, 1), "watts": watts, "use": use}
         P.say("          one chat alone writes %.1f tok/s; watts under load: %s" % (speed, ", ".join("%s %d" % x for x in watts.items()) or "no card says any"))
+        for name, u in use.items():
+            P.say("          %-10s %s" % (name, pool_tune_use.words(u)))
 
     def heard(self, cluster, config):
         """passes the cluster's warnings on, and keeps how the launcher divides the layers when nothing says otherwise: the tries move from there"""

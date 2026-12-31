@@ -44,6 +44,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import script_folders  # noqa: E402,F401  every folder of scripts/ is on the import path from here on (scripts/script_folders.py)
 import dual  # noqa: E402
 import pool_tune_load as load  # noqa: E402
+import pool_tune_use  # noqa: E402
 import pool_tune_pc as here  # noqa: E402
 import pools  # noqa: E402
 from pools_plan import good_name  # noqa: E402
@@ -296,11 +297,16 @@ class Tuner:
         spread = door.RequestHandlerClass.desk.spread
         spread.speed = {n: list(speeds[n]) for n in names if n in speeds and not config.get("pair")}
         threading.Thread(target=door.serve_forever, daemon=True).start()
+        meter = pool_tune_use.Meter({n: (self.fleet.pcs[n].to, self.fleet.pcs[n].has.get("index", 0)) for n in names if n in self.fleet.pcs})
         try:
             got = load.day(door.server_address[1], number, self.a.people, self.a.fill)
         finally:
+            use = meter.stop()
             door.shutdown()
             door.server_close()
+        self.saved.data.setdefault("seen", {})[json.dumps(config, sort_keys=True)] = use  # beside the verdict: where each PC stood under the load
+        for n, u in use.items():
+            say("          %-10s %s" % (n, pool_tune_use.words(u)))
         ended = [n for n in names if self.fleet.up[n][1].proc.poll() is not None]  # the pool would hide that: another PC goes on for it
         return {"error": "the server on %s ended in the middle (a game, too little memory, the network?)" % " and ".join(ended)} if ended else got
 
