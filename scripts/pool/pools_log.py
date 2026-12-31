@@ -62,6 +62,7 @@ def summary(prompt=None, cached=None, out=None, read_rate=None, write_rate=None,
 
 class Record:
     """one request on its way through the pool"""
+    used = None  # told how many tokens it read and wrote, where somebody counts them (pools_limits.py)
 
     def __init__(self, book, number, name, path, body, size, person):
         self.book, self.number, self.name, self.path, self.person = book, number, name, path, person
@@ -116,6 +117,8 @@ class Record:
             if not got["write_rate"] and got["out"] and now - self.first > 0.05:
                 got["write_rate"] = got["out"] / (now - self.first)
         self.book.end(self, got, new, why)
+        if self.used:
+            self.used((new or 0) + (got["out"] if got["out"] is not None else self.written // 4))  # four characters are about a token
         head = "stopped, %s" % why if why else "done" if self.status in (None, 200) else "refused with HTTP %d" % self.status
         text = summary(first=self.first - self.start if self.first is not None else None, total=now - self.start, **got)
         self.book.note("#%d %s: %s: %s" % (self.number, self.server, head, text), self.person)

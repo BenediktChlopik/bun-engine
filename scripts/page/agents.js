@@ -7,7 +7,7 @@ const option = name => name.replaceAll("_", "-");
 
 function agentField(f, now) {
   const value = now[f.name], id = "agent-" + f.name;
-  const input = f.kind === "long" ? el("textarea", { rows: 5, maxLength: 20000 }) : f.kind === "flag" ? el("input", { type: "checkbox" })
+  const input = f.kind === "long" ? el("textarea", { rows: 5, maxLength: 20000 }) : f.kind === "lines" ? el("textarea", { rows: 2 }) : f.kind === "flag" ? el("input", { type: "checkbox" })
     : f.kind === "choice" ? el("select", {}, ...f.choices.map(([v, text]) => el("option", { value: v, textContent: text })))
     : f.kind === "model" ? el("select", { required: true }, ...state.pool.models.map(m => el("option", { value: m.name, textContent: m.name })))
     : el("input", { type: "text", autocomplete: "off", spellcheck: false, inputMode: f.kind === "number" ? "decimal" : "text" });
@@ -15,11 +15,11 @@ function agentField(f, now) {
   if (f.kind === "user" && state.pool.people.length) input.setAttribute("list", "people");
   if (f.kind === "model" && value && !state.pool.models.some(m => m.name === value)) input.append(el("option", { value, textContent: value + " (not in the cluster)" }));
   if (f.kind === "flag") input.checked = Boolean(value);
-  else if (value !== undefined) input.value = f.kind === "json" ? JSON.stringify(value) : value;
+  else if (value !== undefined) input.value = f.kind === "json" ? JSON.stringify(value) : f.kind === "lines" ? value.join("\n") : f.kind === "names" ? value.join(", ") : value;
   const help = f.help ? dim(f.help) : null;
   if (help) { help.id = id + "-help"; input.setAttribute("aria-describedby", help.id); }
   if (f.kind === "flag") return el("div", { className: "wide" }, el("label", { className: "check" }, input, f.label), help);
-  return el("div", { className: ["long", "json"].includes(f.kind) || f.name === "about" ? "wide" : "" }, el("label", { htmlFor: id }, f.label + (f.unit ? " (" + f.unit + ")" : ""), input), help);
+  return el("div", { className: ["long", "json", "lines", "names"].includes(f.kind) || f.name === "about" ? "wide" : "" }, el("label", { htmlFor: id }, f.label + (f.unit ? " (" + f.unit + ")" : ""), input), help);
 }
 
 function agentForm(name, now) {
@@ -44,7 +44,7 @@ function agentForm(name, now) {
     if (!name && agentNamed(agent)) return tell("There is an agent " + agent + " already", true);
     if (name && agentNamed(name).set.start) options.start = JSON.stringify(agentNamed(name).set.start);  // set on the Settings page
     for (const f of fields) {
-      const input = box.elements[f.name], value = f.kind === "flag" ? input.checked : input.value.trim();
+      const input = box.elements[f.name], value = f.kind === "flag" ? input.checked : f.kind === "lines" ? input.value.replace(/^\n+|\n+$/g, "") : input.value.trim();
       if (value) options[option(f.name)] = f.kind === "number" ? value.replace(",", ".") : value;
     }
     if (await run(cmd("pool agent"), [agent], { options })) { editing = null; paintAgents(); }
@@ -56,7 +56,8 @@ function agentForm(name, now) {
 function agentLine(set) {
   const choice = (name, value) => (spec.agents.fields.find(f => f.name === name).choices.find(c => c[0] === value) || ["", value])[1].toLowerCase();
   return [set.priority && "priority", set.preserve && (set.preserve === "on" ? "keeps earlier thinking" : "drops earlier thinking"), set.thinking && "thinking " + choice("thinking", set.thinking), set.temperature !== undefined && "temperature " + set.temperature, set.max_tokens && "at most " + count(set.max_tokens) + " tokens",
-    set.no_tools && "no tools", set.fixed && "wins over the program", set.usual && "for everything " + set.user + " asks"].filter(Boolean).join(", ");
+    set.no_tools && "no tools", set.allowed_tools && "only " + plural(set.allowed_tools.length, "tool"), set.images === "off" && "no pictures", set.language && "answers in " + set.language, set.format === "json" && "answers in JSON",
+    set.max_seconds && "at most " + set.max_seconds + " s", set.day_tokens && count(set.day_tokens) + " tokens a day", set.fixed && "wins over the program", set.usual && "for everything " + set.user + " asks"].filter(Boolean).join(", ");
 }
 
 function agentRow(a) {

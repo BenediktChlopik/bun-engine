@@ -125,6 +125,7 @@ Several models behind one address.
 | [`pools_server.py`](pool/pools_server.py) | its part: the one address in front of the models |
 | [`pools_chats.py`](pool/pools_chats.py) | its part: how many chats a Qwen4 answers at once, and how many of these places are open (`pool chats`) |
 | [`pools_demand.py`](pool/pools_demand.py) | its part: models that are started when somebody asks for them, or as soon as there is room (`pool auto`) |
+| [`pools_limits.py`](pool/pools_limits.py) | its part: an agent's time limit per answer and its tokens a day |
 | [`pools_agents.py`](pool/pools_agents.py) | its part: agents, names that answer with settings of their own, for several people (`pool agent`) |
 | [`pools_log.py`](pool/pools_log.py) | its part: the log of the requests (tokens, speeds, times) and `/v1/cluster`, what each server does now |
 | [`remote.py`](pool/remote.py) | the pool's side of it: requests go to the other PC while its card is free, else to the model here |

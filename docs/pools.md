@@ -228,6 +228,9 @@ A program reaches an agent in two ways:
 
 - **Whose settings count?** The program's, where it sets something; the agent's fill in the rest. Many programs always send a temperature: `--fixed` ("These settings win") makes the agent's count.
 - **Instructions** go in front of the program's own system prompt; `--system-place instead` drops the program's, `missing` uses them only where there is none. `/v1/completions` is plain text and gets none.
+- **What an agent may do:** `--stop` (stop words, one per line), `--format json`, `--language German`, `--loop off|log|act|note|end` (when thinking or tool calls go in circles), `--allowed-tools read,grep` (the other tools of the program are left out), `--images off`.
+  Form and loops: OpenAI chat requests only; `--loop`: Qwen4 on RustingStrata. Not per agent: the chat mode, it is a switch of the engine.
+- **Limits:** `--max-seconds 600` cuts an answer off after that time. `--day-tokens 200000`: tokens read and written a day, for each person; the answer that crosses it is finished, the next one is refused until midnight.
 - **To tell people apart they need keys:** `bin/bun-engine users add anna`, the same for ben, then start the pool again. With keys Anna neither sees nor uses Ben's agents. Without keys every program on this PC can use all of them.
 - **`--usual`:** everything Ben asks with his key gets this agent's settings, also when his program asks for `qwen`. A model of the pool that he names stays that model.
 - **At the same time:** each Qwen4 answers 2 or more [chats at once](#several-chats-at-once), so two people do not wait for each other, but they share the speed.

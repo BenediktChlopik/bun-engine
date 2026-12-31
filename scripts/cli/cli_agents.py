@@ -10,7 +10,7 @@ from cli_pool import apply, base_of, checked, config, mode_of, pool_info, url_of
 from cli_table import arg, command, NO_WAIT, opt
 
 CODE = {"system-place": "system_place", "thinking-budget": "thinking_budget", "max-tokens": "max_tokens", "top-p": "top_p", "top-k": "top_k", "min-p": "min_p", "repeat-penalty": "repeat_penalty",
-        "presence-penalty": "presence_penalty", "frequency-penalty": "frequency_penalty", "no-tools": "no_tools"}  # option: setting, where they differ
+        "presence-penalty": "presence_penalty", "frequency-penalty": "frequency_penalty", "no-tools": "no_tools", "allowed-tools": "allowed_tools", "max-seconds": "max_seconds", "day-tokens": "day_tokens"}  # option: setting, where they differ
 
 
 def first_model(cfg):
@@ -36,7 +36,9 @@ def about_people(cfg, people):
                   opt("system", "TEXT", "Instructions", long=True), opt("system-file", "FILE", "Instructions from a file", web=False), opt("system-place", "WHERE", "If the program sends its own", hint="before, instead or missing"),
                   opt("thinking", "HOW", "Thinking", hint="off, on, low, high or xhigh"), opt("thinking-budget", "TOKENS", "Thinking at most"), opt("preserve", "HOW", "Preserve thinking", hint="on or off"), opt("max-tokens", "TOKENS", "Answer at most"),
                   opt("temperature", "X", "Temperature"), opt("top-p", "X", "Top P"), opt("top-k", "N", "Top K"), opt("min-p", "X", "Min P"), opt("repeat-penalty", "X", "Repeat penalty"),
-                  opt("presence-penalty", "X", "Presence penalty"), opt("frequency-penalty", "X", "Frequency penalty"), opt("seed", "N", "Seed"), opt("more", "JSON", "Further request fields", long=True), opt("start", "JSON", "Settings of the page Settings, for this agent", long=True),
+                  opt("presence-penalty", "X", "Presence penalty"), opt("frequency-penalty", "X", "Frequency penalty"), opt("seed", "N", "Seed"), opt("more", "JSON", "Further request fields", long=True),
+                  opt("language", "NAME", "Answer in", hint="German"), opt("format", "HOW", "Form of the answer", hint="text or json"), opt("stop", "WORDS", "Stop words, one per line", long=True), opt("loop", "HOW", "When it goes in circles", hint="off, log, act, note or end"),
+                  opt("allowed-tools", "A,B", "Only these tools", long=True), opt("images", "HOW", "Pictures", hint="off"), opt("max-seconds", "N", "Time for one answer at most"), opt("day-tokens", "N", "Tokens a day at most"), opt("start", "JSON", "Settings of the page Settings, for this agent", long=True),
                   opt("fixed", label="these settings win over the program's"), opt("no-tools", label="leave out the tools a program offers"), opt("usual", label="for everything this person asks"), opt("priority", label="its requests go first"), opt("off", label="keep it, but nobody can use it"),
                   opt("without", "A,B", "Settings to remove", hint="temperature,fixed"), opt("anew", label="forget its earlier settings"), opt("remove", label="remove the agent"), NO_WAIT], own=True)
 def pool_agent(names, got, extra):
@@ -69,7 +71,7 @@ def pool_agent(names, got, extra):
         if key not in fields:
             die("--without: no setting %s" % key)
         a.pop(key, None)
-    a = {k: v for k, v in a.items() if v not in ("", False, {})}
+    a = {k: v for k, v in a.items() if v is not False and v not in ("", {}, [])}  # 0 stays: a temperature of 0 is one
     a.setdefault("model", first_model(cfg))
     agents[name] = a
     checked(cfg)

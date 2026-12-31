@@ -15,8 +15,12 @@ PLACES = ("before", "instead", "missing")
 PRESERVE = ("on", "off")
 NUMBERS = {  # name: (least, most, whole numbers only)
     "temperature": (0, 2, False), "top_p": (0, 1, False), "top_k": (0, 1000, True), "min_p": (0, 1, False), "presence_penalty": (-2, 2, False), "frequency_penalty": (-2, 2, False),
-    "repeat_penalty": (0.5, 2, False), "max_tokens": (1, 262144, True), "thinking_budget": (0, 262144, True), "seed": (0, 2**31 - 1, True)}
-SAMPLING = [n for n in NUMBERS if n not in ("max_tokens", "thinking_budget")]
+    "repeat_penalty": (0.5, 2, False), "max_tokens": (1, 262144, True), "thinking_budget": (0, 262144, True), "seed": (0, 2**31 - 1, True),
+    "max_seconds": (1, 86400, True), "day_tokens": (1, 10**9, True)}
+SAMPLING = [n for n in NUMBERS if n not in ("max_tokens", "thinking_budget", "max_seconds", "day_tokens")]  # these go to the engine under their names
+CHOICES = {"format": ("text", "json"), "loop": ("off", "log", "act", "note", "end"), "images": ("off",)}
+LOOPS = {"off": False, "log": "log", "act": "act", "note": "act,note", "end": "act,note,end"}  # what the engine gets as "loop_guard"
+NO_PICTURE = "[a picture was left out: this agent takes no pictures]"
 FLAGS = ("no_tools", "fixed", "usual", "off", "priority")
 LONGEST = 20000  # characters of the instructions
 OWN = ("model", "messages", "input", "prompt", "system", "instructions", "stream", "tools")  # what "more" may not touch
@@ -41,9 +45,16 @@ FIELDS = [
     {"name": "system_place", "label": "If the program sends its own", "kind": "choice", "choices": [["", "Both, these first"], ["instead", "Only these"], ["missing", "Only the program's"]], "help": ""},
     {"name": "thinking", "label": "Thinking", "kind": "choice", "choices": [["", "As the program asks"], ["off", "Off"], ["on", "On"], ["low", "Low"], ["high", "High"], ["xhigh", "Highest"]], "help": ""},
     {"name": "thinking_budget", "label": "Thinking at most", "kind": "number", "unit": "tokens", "help": ""},
+    {"name": "loop", "label": "When it goes in circles", "kind": "choice", "choices": [["", "As Qwen4 was started"], ["off", "Do nothing"], ["log", "Only write it to the log"], ["act", "Stop the repeating"], ["note", "Stop it and tell the model"],
+     ["end", "Stop it, tell the model, then end the turn"]], "help": "For thinking and tool calls that repeat. Qwen4 on RustingStrata, OpenAI chat requests."},
     {"name": "preserve", "label": "Preserve thinking", "kind": "choice", "choices": [["", "As the program asks"], ["on", "On: earlier thinking stays"], ["off", "Off: earlier thinking is dropped"]],
      "help": "Whether the model sees again what it thought before. Off saves window. On cannot bring back what a program does not send."},
+    {"name": "language", "label": "Answer in", "kind": "text", "help": "A language, such as German. It is added to the instructions. Empty: as the model likes."},
+    {"name": "format", "label": "Form of the answer", "kind": "choice", "choices": [["", "As the program asks"], ["text", "Text"], ["json", "JSON object"]], "help": "OpenAI chat requests. With JSON the model does not think first."},
+    {"name": "stop", "label": "Stop words", "kind": "lines", "help": "One per line, at most 16. The answer ends before one of them."},
     {"name": "max_tokens", "label": "Answer at most", "kind": "number", "unit": "tokens", "help": ""},
+    {"name": "max_seconds", "label": "Time for one answer at most", "kind": "number", "unit": "seconds", "help": "Then the answer is cut off."},
+    {"name": "day_tokens", "label": "Tokens a day at most", "kind": "number", "unit": "tokens", "help": "Read and written, for each person, counted by the cluster. The answer that crosses it is finished."},
     {"name": "temperature", "label": "Temperature", "kind": "number", "unit": "0 to 2", "help": "Low: predictable. High: varied."},
     {"name": "top_p", "label": "Top P", "kind": "number", "unit": "0 to 1", "more": True, "help": ""},
     {"name": "top_k", "label": "Top K", "kind": "number", "unit": "tokens", "more": True, "help": ""},
@@ -55,6 +66,8 @@ FIELDS = [
     {"name": "more", "label": "Further request fields (JSON)", "kind": "json", "more": True, "help": "Passed to the engine as they are, such as {\"dry_multiplier\": 0.5}."},
     {"name": "fixed", "label": "These settings win over the program's", "kind": "flag", "help": "Without it they count only where the program sets nothing. Many programs send a temperature of their own."},
     {"name": "no_tools", "label": "No tools", "kind": "flag", "help": "The tools that the program offers are left out."},
+    {"name": "allowed_tools", "label": "Only these tools", "kind": "names", "help": "Names with commas. Other tools that the program offers are left out. Empty: all."},
+    {"name": "images", "label": "Pictures", "kind": "choice", "choices": [["", "Allowed"], ["off", "Left out"]], "help": "Left out: the model gets a note in place of each picture."},
     {"name": "usual", "label": "For everything this person asks", "kind": "flag", "help": "Needs a person with a key: every request with that key gets these settings, unless it names another agent."},
     {"name": "start", "label": "Settings of the Settings page", "kind": "json", "hidden": True, "help": "Set on the page Settings: pick the agent as the profile."},
     {"name": "off", "label": "Switched off", "kind": "flag", "help": "It stays here, and nobody can use it."},
@@ -90,6 +103,15 @@ def check_one(name, a):
         no('"system_place" is one of %s, "thinking" one of %s' % (", ".join(PLACES), ", ".join(THINKING)))
     if a.get("preserve", "on") not in PRESERVE:
         no('"preserve" is one of %s' % ", ".join(PRESERVE))
+    for key, allowed in CHOICES.items():
+        if key in a and a[key] not in allowed:
+            no('"%s" is one of %s' % (key, ", ".join(allowed)))
+    for key, many, long in (("stop", 16, 256), ("allowed_tools", 64, 200)):
+        v = a.get(key, [])
+        if not isinstance(v, list) or len(v) > many or not all(isinstance(x, str) and x and len(x.encode()) <= long for x in v):
+            no('"%s" is a list of at most %d texts of 1 to %d bytes' % (key, many, long))
+    if not isinstance(a.get("language", ""), str) or len(a.get("language", "")) > 60 or "\n" in a.get("language", ""):
+        no('"language" is the name of a language')
     for key, (least, most, whole) in NUMBERS.items():
         if key in a and (not number(a[key]) or not least <= a[key] <= most or whole and a[key] != int(a[key])):
             no('"%s" is a %snumber from %s to %s' % (key, "whole " if whole else "", least, most))
@@ -225,10 +247,77 @@ def with_preserve(a, path, body):
         body["chat_template_kwargs"] = dict(inside, preserve_thinking=a["preserve"] == "on")
 
 
+def with_language(a, path, body):
+    """one more line of instructions, after the agent's and the program's"""
+    if not a.get("language") or path == "/v1/completions":
+        return
+    line = "Answer in %s." % a["language"]
+    add = lambda text: text + [{"type": "text", "text": line}] if isinstance(text, list) else text + "\n\n" + line if text else line
+    if path != "/v1/chat/completions":
+        key = "system" if path == "/v1/messages" else "instructions"
+        body[key] = add(body.get(key))
+        return
+    chat = list(body.get("messages") or [])
+    if chat and isinstance(chat[0], dict) and chat[0].get("role") in ("system", "developer"):
+        body["messages"] = [dict(chat[0], content=add(chat[0].get("content")))] + chat[1:]
+    else:
+        body["messages"] = [{"role": "system", "content": line}] + chat
+
+
+def with_answer(a, path, body):
+    """stop words, the form of the answer and what the engine does when it goes in circles"""
+    fixed, chat = a.get("fixed"), path == "/v1/chat/completions"
+    wanted = {}
+    if a.get("stop") and path != "/v1/responses":
+        wanted["stop_sequences" if path == "/v1/messages" else "stop"] = list(a["stop"])
+    if chat and a.get("format"):
+        wanted["response_format"] = {"type": "json_object" if a["format"] == "json" else "text"}
+    if chat and a.get("loop"):
+        wanted["loop_guard"] = LOOPS[a["loop"]]
+    for key, value in wanted.items():
+        if fixed or body.get(key) is None:
+            body[key] = value
+
+
+def tool_name(tool):
+    """of a tool, or of a "tool_choice", in any of the three APIs; a built-in tool has only its type"""
+    if not isinstance(tool, dict):
+        return None
+    inside = tool.get("function")
+    return inside.get("name") if isinstance(inside, dict) else tool.get("name") or tool.get("type")
+
+
+def only_tools(allowed, body):
+    for key, choice in (("tools", "tool_choice"), ("functions", "function_call")):
+        if not isinstance(body.get(key), list):
+            continue
+        body[key] = [t for t in body[key] if tool_name(t) in allowed]
+        picked = body.get(choice)
+        if isinstance(picked, dict) and (picked.get("name") or (picked.get("function") or {}).get("name")) not in (None, *allowed):
+            body.pop(choice)
+        if not body[key]:
+            for k in (key, choice, "parallel_tool_calls"):
+                body.pop(k, None)
+
+
+def without_pictures(part):
+    """a part of a message, or a list of them, with a note where a picture was"""
+    if isinstance(part, list):
+        return [without_pictures(p) for p in part]
+    if not isinstance(part, dict):
+        return part
+    kind = part.get("type")
+    if kind in ("image_url", "image", "input_image"):
+        return {"type": "input_text" if kind == "input_image" else "text", "text": NO_PICTURE}
+    return dict(part, **{k: without_pictures(part[k]) for k in ("content", "output") if isinstance(part.get(k), list)})
+
+
 def settle(a, path, body, model):
     """the request as the model gets it: with the agent's settings, for the model behind it. The program's request stays as it is"""
     out, fixed = dict(body, model=model), a.get("fixed")
     with_system(a, path, out)
+    with_language(a, path, out)
+    with_answer(a, path, out)
     with_thinking(a, path, out)
     with_preserve(a, path, out)
     for key, value in [(k, a[k]) for k in SAMPLING if k in a] + list(a.get("more", {}).items()):
@@ -243,6 +332,12 @@ def settle(a, path, body, model):
     if a.get("no_tools"):
         for key in TOOLS:
             out.pop(key, None)
+    elif a.get("allowed_tools"):
+        only_tools(a["allowed_tools"], out)
+    if a.get("images") == "off":
+        for key in ("messages", "input"):
+            if isinstance(out.get(key), list):
+                out[key] = without_pictures(out[key])
     return out
 
 
@@ -256,6 +351,13 @@ def typed(key, text):
         except ValueError:
             raise Wrong("%s: %s is no number" % (key, text))
         return int(value) if value == int(value) else value
+    if key in ("stop", "allowed_tools"):  # a list: as JSON, else one per line (tools: with commas, too)
+        try:
+            value = json.loads(text) if text.startswith("[") else None
+        except ValueError:
+            value = None
+        parts = value if isinstance(value, list) else text.split("\n") if key == "stop" else text.replace("\n", ",").split(",")
+        return [x for x in ((p.strip() if key == "allowed_tools" and isinstance(p, str) else p) for p in parts) if x != ""]
     if key in ("more", "start"):
         try:
             return json.loads(text)

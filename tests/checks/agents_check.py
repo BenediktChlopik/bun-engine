@@ -6,7 +6,9 @@ import json
 import os
 import subprocess
 import sys
+import socket
 import tempfile
+import time
 
 sys.dont_write_bytecode = True
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -14,6 +16,7 @@ sys.path.insert(0, ROOT + "/scripts")
 import script_folders  # noqa: E402,F401
 import pools  # noqa: E402
 import pools_agents as A  # noqa: E402
+import pools_limits  # noqa: E402
 import pools_server  # noqa: E402
 import web  # noqa: E402
 
@@ -71,6 +74,32 @@ check("... in the other two APIs", got(off, ANTHROPIC, messages=hi)["thinking"] 
       and got(high, ANTHROPIC, messages=hi, thinking={"type": "disabled"})["thinking"] == {"type": "disabled"} and got(off, RESPONSES, input="hi")["reasoning"] == {"effort": "none"})
 tools = {"tools": [{"type": "function"}], "tool_choice": "auto", "messages": hi}
 check("tools: passed on, or left out", "tools" in got({}, CHAT, **tools) and set(got({"no_tools": True}, CHAT, **tools)) == {"messages", "model"})
+
+# ---- what an agent may do, and in which form it answers
+b = {"language": "German", "stop": ["END"], "format": "json", "loop": "note", "images": "off", "allowed_tools": ["read"]}
+tools = [{"type": "function", "function": {"name": n}} for n in ("read", "rm")]
+pictured = [{"role": "user", "content": [{"type": "text", "text": "see"}, {"type": "image_url", "image_url": {"url": "data:x"}}]}]
+out = got(b, CHAT, messages=pictured, tools=tools, tool_choice={"type": "function", "function": {"name": "rm"}})
+check("language, stop words, JSON, loop guard: into a chat request", out["messages"][0] == {"role": "system", "content": "Answer in German."} and out["stop"] == ["END"]
+      and out["response_format"] == {"type": "json_object"} and out["loop_guard"] == "act,note", out)
+check("... only the allowed tools, and no choice of another one", out["tools"] == tools[:1] and "tool_choice" not in out, out)
+check("... a note in place of a picture", out["messages"][1]["content"][1] == {"type": "text", "text": A.NO_PICTURE}, out)
+out = got(b, ANTHROPIC, system="S", messages=[{"role": "user", "content": [{"type": "tool_result", "content": [{"type": "image", "source": {}}]}]}], tools=[{"name": "rm"}])
+check("... Messages API: stop_sequences, no tool left, a picture inside a tool's result", out["system"] == "S\n\nAnswer in German." and out["stop_sequences"] == ["END"] and "tools" not in out
+      and out["messages"][0]["content"][0]["content"][0]["type"] == "text" and "response_format" not in out, out)
+check("... what the program sets stays, unless the settings win", got(b, CHAT, messages=hi, stop="x")["stop"] == "x" and got(dict(b, fixed=True), CHAT, messages=hi, stop="x")["stop"] == ["END"])
+check("lists are typed with lines or commas", A.typed("stop", "a b\n###") == ["a b", "###"] and A.typed("allowed_tools", "read, grep") == ["read", "grep"] and A.typed("stop", '["x\\n"]') == ["x\n"])
+out = got({"max_seconds": 5, "day_tokens": 100}, CHAT, messages=hi)
+check("the limits are the pool's: the engine does not see them", "max_seconds" not in out and "day_tokens" not in out, out)
+
+with tempfile.TemporaryDirectory() as d:
+    kept = pools_limits.Budget(d + "/t.json")
+    kept.add("a\tanna", 70)
+    again = pools_limits.Budget(d + "/t.json")
+    again.add("a\tanna", 40)
+    check("a day's tokens are added up and survive a restart", again.of("a\tanna") == 110 and again.of("a\tben") == 0)
+    again.day = "2000-01-01"
+    check("... and start anew the next day", again.of("a\tanna") == 0)
 
 # ---- who gets which agent
 agents = {"anna-coder": {"model": "m", "user": "anna"}, "ben": {"model": "m", "user": "ben", "usual": True}, "all": {"model": "m"}}
@@ -161,6 +190,19 @@ check("embeddings: not from an agent, and untouched by a person's profile", ask(
 check("a chat that is none is refused, not passed on", [ask(cfg, "/agents/ben-chat" + CHAT, {"messages": m})[0] for m in (5, True)] == [400, 400])
 check("only the API lies behind an agent's address", ask(cfg, "/agents/all/tools", {"x": 1})[0] == 404 and ask(cfg, "/agents/all/agents/all" + CHAT, {"messages": hi})[0] == 404)
 
+# ---- the limits, at the pool
+capped = {"agents": {"cap": {"model": "m", "day_tokens": 100}}}
+pools_server.BUDGET.add("cap\tanna", 100)
+r = ask(capped, CHAT, {"model": "cap", "messages": hi}, "key-a", KEYS)
+check("a day's tokens used up: refused, for this person only", r[0] == 429 and not r[2] and ask(capped, CHAT, {"model": "cap", "messages": hi}, "key-b", KEYS)[0] == 200, r)
+ours, engine = socket.socketpair()
+clock = pools_limits.Clock(time.monotonic() + 0.1, ours)
+ours.settimeout(5)
+check("a time limit ends the connection to the engine, which stops writing", ours.recv(1) == b"" and clock.hit and engine.recv(1) == b"")
+clock.stop()
+ours.close()
+engine.close()
+
 # ---- preserved thinking and priority
 past = [{"role": "user", "content": "a"}, {"role": "assistant", "content": "b", "reasoning_content": "old"}, {"role": "user", "content": "c"}]
 for how, want in (("on", True), ("off", False)):
@@ -197,6 +239,12 @@ with tempfile.TemporaryDirectory() as d:
     r = cli("pool", "agents", "--for", "anna,ben")
     check("pool agents --for anna,ben: two profiles for each, with their addresses", r[0] == 0 and sorted(file()) == ["anna-chat", "anna-coder", "ben-chat", "ben-coder"] and "/agents/ben-chat/v1" in r[1] and "asks for no key" in r[1], r[1])
     cli("pool", "agent", "ben-chat", "--temperature", "0.1")
+    r = cli("pool", "agent", "ben-coder", "--stop", "###", "--allowed-tools", "read,grep", "--max-seconds", "600", "--day-tokens", "50000", "--loop", "act", "--format", "text", "--language", "German", "--images", "off")
+    got = file()["ben-coder"]
+    check("pool agent: the fields for stop words, tools, loops, pictures, language and limits", r[0] == 0 and (got["stop"], got["allowed_tools"], got["max_seconds"], got["day_tokens"], got["loop"], got["images"]) == (["###"], ["read", "grep"], 600, 50000, "act", "off"), r[1])
+    cli("pool", "agent", "ben-coder", "--temperature", "0")
+    check("... a temperature of 0 is kept", file()["ben-coder"]["temperature"] == 0)
+    check("... and a wrong one is refused", cli("pool", "agent", "ben-coder", "--loop", "maybe")[0] != 0 and cli("pool", "agent", "ben-coder", "--max-seconds", "0")[0] != 0)
     cli("pool", "agents", "--for", "ben,cara")
     check("... a second time: what was changed stays", file()["ben-chat"]["temperature"] == 0.1 and "cara-coder" in file())
     known = json.loads(cli("help", "--json")[1])

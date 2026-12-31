@@ -17,6 +17,7 @@ import remote
 import users
 import front
 import pools_agents
+from pools_limits import BUDGET, Clock, TOO_LONG
 import preserve
 import pools_log
 from pools_chats import Places
@@ -380,6 +381,8 @@ class Handler(BaseHTTPRequestHandler):
     desk = open_door = only = about = None
     person = own = record = None  # whose key it brought; the agent whose address was asked; the request in the log (pools_log.py)
     urgent = False  # it is for an agent with "priority"
+    agent = None  # (name, settings) of the agent that the request is for
+    deadline = None  # when its answer has to be complete ("max_seconds")
     protocol_version = "HTTP/1.0"  # the answer ends with the connection, so a stream needs no chunk framing
     timeout = 600
 
@@ -417,7 +420,7 @@ class Handler(BaseHTTPRequestHandler):
     def with_agent(self, name, body, data):
         """(name of the model, the request, its bytes), with the settings of the agent that it is for; None: refused"""
         path, agents = self.path.split("?")[0], {} if self.only else self.desk.agents
-        self.urgent = False  # a connection is used for several requests
+        self.urgent, self.agent, self.deadline, self.record = False, None, None, None  # a connection is used for several requests
         try:
             found = pools_agents.pick(agents, name, self.person, self.own)
         except KeyError:
@@ -425,6 +428,9 @@ class Handler(BaseHTTPRequestHandler):
         if not found:
             return name, body, data
         agent, a = found
+        self.agent = found
+        if a.get("day_tokens") and BUDGET.of(self.spent()) >= a["day_tokens"]:
+            return self.refuse(429, "the agent %s has used its %d tokens for today" % (agent, a["day_tokens"]))
         self.urgent = bool(a.get("priority"))
         if path not in pools_agents.TEXT:
             return (name, body, data) if self.own is None and name != agent else self.refuse(404, "an agent writes text: " + ", ".join(pools_agents.TEXT))
@@ -440,6 +446,10 @@ class Handler(BaseHTTPRequestHandler):
         except (TypeError, ValueError, AttributeError):
             return self.refuse(400, "not a chat")
         return model, body, json.dumps(body).encode()
+
+    def spent(self):
+        """under this name the tokens of the request are counted: the agent's, for this person"""
+        return "%s\t%s" % (self.agent[0], self.person or "")
 
     def do_GET(self):
         path = self.address()
@@ -490,6 +500,9 @@ class Handler(BaseHTTPRequestHandler):
             return
         name, body, data = got
         self.record = self.desk.book.request(name, self.path.split("?")[0], body, len(data), self.person)
+        if self.agent and self.agent[1].get("day_tokens"):
+            key = self.spent()
+            self.record.used = lambda tokens: BUDGET.add(key, tokens)
         started = self.wait_for_model(name, body)
         if started is None:
             return
@@ -559,7 +572,8 @@ class Handler(BaseHTTPRequestHandler):
         (request, has the client got a part of the answer?). more: there is a next one"""
         desk = self.desk
         other = desk.far.get(server)
-        if other and not started and self.path.split("?")[0] in remote.TEXT and other.first(body, desk.running.get(server, 0) if server in desk.ready else None):
+        # an agent with a time limit goes through relay(), where the clock is
+        if other and not (self.agent and self.agent[1].get("max_seconds")) and not started and self.path.split("?")[0] in remote.TEXT and other.first(body, desk.running.get(server, 0) if server in desk.ready else None):
             self.record.goes(server + " (other PC)")
             left = other.answer(self, self.path, body)
             self.record.done("it broke off there" if left else None)
@@ -637,11 +651,15 @@ class Handler(BaseHTTPRequestHandler):
         headers, data = for_server(where, body, data)
         path, upstream, record, why = self.path.split("?")[0], None, self.record, None
         record.goes(server)
+        most, clock = self.agent and self.agent[1].get("max_seconds"), Clock(None, None)
+        if most and self.deadline is None:  # from here on; a wait for a place or a model does not count
+            self.deadline = time.monotonic() + most
         # what the client has got of a streamed answer, so that another server can go on with it
         heard = remote.Heard(path) if more and body.get("stream") is True and path in remote.TEXT else None
         try:
             upstream = connect(where)
             upstream.request("POST", self.path, data, headers)
+            clock = Clock(self.deadline, getattr(upstream, "sock", None))
             r = users.answer_for(self.connection, upstream)
             if not r:
                 why = "the client left"
@@ -670,18 +688,35 @@ class Handler(BaseHTTPRequestHandler):
                 self.send(last)
             if watch:
                 watch.end()
+            if clock.hit:
+                return self.too_long(started)
         except remote.ClientGone:
             why = "the client left"
             return None  # closing our side stops the engine's answer
         except (OSError, http.client.HTTPException):
+            if clock.hit:
+                return self.too_long(started)
             why = None if heard and heard.done else "the server broke off" if record.status else "the server does not answer"
             record.done(why)
             return self.broke_off(server, where, name, body, more, started, heard)
         finally:
+            clock.stop()
             record.done(why)
             if upstream:
                 upstream.close()
         return None
+
+    def too_long(self, started):
+        """the answer is over the agent's time: it is not sent on to another server"""
+        self.record.done(TOO_LONG)
+        said = {"error": {"message": "the answer was cut off: " + TOO_LONG, "type": "timeout_error"}}
+        try:
+            if started:
+                self.wfile.write(b"data: %s\n\n" % json.dumps(said).encode())
+            else:
+                self.answer(408, said)
+        except OSError:
+            pass
 
     def broke_off(self, server, where, name, body, more, started, heard):
         """the server is not there or stopped in the middle: as relay()"""
