@@ -1,0 +1,279 @@
+bun-engine: J-Lens, part 1 of 2: the lens file and its readout (src/jlens.rs), issue #120.
+
+A J-Lens reads the hidden state after a layer as a ranked list of tokens: lm_head(J_l h), no norm in between. The lens is a file of its own,
+little endian: b"BEJLENS1"; u32 n_layers, d_out, d_in; n_layers u32 layer ids; then per layer a d_out x d_in f32 matrix, row by row. It is
+mapped, not copied. The method is Anthropic's (arXiv 2607.15495); the code is ours. Does nothing by itself: patch 67 and --jlens use it.
+Checked: unit tests on made-up files. Whether a lens fitted elsewhere (pacomc999/qwen_jspace) reads this engine's states at the same point and
+with the same stream order is not verified; no real lens or model was used.
+For RustingStrata 1.9.3 by Vasyl Trefilov (RustingStrata License 1.0: LICENSE-RustingStrata, next to this patch; the patch is under the same
+licence).
+
+diff --git a/src/jlens.rs b/src/jlens.rs
+new file mode 100644
+index 0000000..3e7257a
+--- /dev/null
++++ b/src/jlens.rs
+@@ -0,0 +1,251 @@
++//! bun-engine: J-Lens. Reads the hidden state after a layer as a ranked list of tokens:
++//! `logits = lm_head(J_l h)`, with no norm between the two.
++//!
++//! The lens is a file of its own (`--jlens FILE`), little endian:
++//! `b"BEJLENS1"`; u32 `n_layers`, `d_out`, `d_in`; `n_layers` u32 layer ids; then one `d_out` x `d_in` f32 matrix per
++//! layer, row by row, in the order of the ids. The file is mapped, not copied: only the layers asked for are read.
++//!
++//! `h` is what this engine holds after layer `id` (0-based), a control vector already applied; with hyper-connections
++//! the streams one after the other, stream 0 first. Whether a lens fitted elsewhere (such as pacomc999/qwen_jspace)
++//! means the same point and the same stream order is NOT verified: its readouts have to be checked before anything is
++//! concluded from them.
++
++use anyhow::{Context, bail, ensure};
++use rayon::prelude::*;
++use serde_json::Value;
++use std::path::Path;
++
++pub const MAGIC: &[u8; 8] = b"BEJLENS1";
++/// Layers one request may ask for: each costs a pass over the output matrix for every token.
++pub const MAX_ASKED: usize = 8;
++/// Tokens per layer a request gets when it does not say, and the most it may ask for.
++pub const TOP: usize = 8;
++pub const MAX_TOP: usize = 50;
++const MAX_LAYERS: usize = 1024;
++const MAX_DIM: usize = 1 << 20;
++
++pub struct Lens {
++    map: memmap2::Mmap,
++    layers: Vec<u32>,
++    d_out: usize,
++    d_in: usize,
++}
++
++impl Lens {
++    pub fn open(path: &Path) -> anyhow::Result<Lens> {
++        let file = std::fs::File::open(path).with_context(|| format!("--jlens {}", path.display()))?;
++        // SAFETY: a read-only map of a file that is not written while the engine runs, as for the model.
++        let map = unsafe { memmap2::Mmap::map(&file) }.with_context(|| format!("--jlens {}: map", path.display()))?;
++        Lens::read(map).with_context(|| format!("--jlens {}", path.display()))
++    }
++
++    fn read(map: memmap2::Mmap) -> anyhow::Result<Lens> {
++        ensure!(map.len() >= 20 && &map[..8] == MAGIC, "not a lens file (it starts without BEJLENS1)");
++        let word = |at: usize| u32::from_le_bytes(map[at..at + 4].try_into().unwrap());
++        let (n, d_out, d_in) = (word(8) as usize, word(12) as usize, word(16) as usize);
++        ensure!((1..=MAX_LAYERS).contains(&n), "{n} layers (1 to {MAX_LAYERS})");
++        ensure!((1..=MAX_DIM).contains(&d_out) && (1..=MAX_DIM).contains(&d_in), "matrices of {d_out} x {d_in}");
++        let size = d_out.checked_mul(d_in).and_then(|x| x.checked_mul(4)).and_then(|x| x.checked_mul(n))
++            .and_then(|x| x.checked_add(20 + 4 * n)).context("the sizes overflow")?;
++        ensure!(map.len() == size, "{} bytes, but its header describes {size}", map.len());
++        let layers: Vec<u32> = (0..n).map(|i| word(20 + 4 * i)).collect();
++        for (i, l) in layers.iter().enumerate() {
++            ensure!(!layers[..i].contains(l), "layer {l} is in the file twice");
++        }
++        Ok(Lens { map, layers, d_out, d_in })
++    }
++
++    pub fn layers(&self) -> &[u32] { &self.layers }
++    pub fn d_out(&self) -> usize { self.d_out }
++    pub fn d_in(&self) -> usize { self.d_in }
++
++    /// `J_l h`.
++    pub fn apply(&self, layer: u32, h: &[f32]) -> anyhow::Result<Vec<f32>> {
++        let Some(at) = self.layers.iter().position(|&l| l == layer) else { bail!("the lens has no layer {layer}") };
++        ensure!(h.len() == self.d_in, "a hidden state of {} numbers, the lens reads {}", h.len(), self.d_in);
++        let row = 4 * self.d_in;
++        let start = 20 + 4 * self.layers.len() + at * self.d_out * row;
++        Ok(self.map[start..start + self.d_out * row].par_chunks_exact(row).map(|r| dot(r, h)).collect())
++    }
++}
++
++/// Dot product of a row of little-endian f32 bytes with `h`, eight sums side by side.
++fn dot(row: &[u8], h: &[f32]) -> f32 {
++    let f = |b: &[u8]| f32::from_le_bytes(b.try_into().unwrap());
++    let mut sum = [0f32; 8];
++    let (mut rows, mut xs) = (row.chunks_exact(32), h.chunks_exact(8));
++    for (r, x) in (&mut rows).zip(&mut xs) {
++        for i in 0..8 { sum[i] += f(&r[4 * i..4 * i + 4]) * x[i]; }
++    }
++    let tail: f32 = rows.remainder().chunks_exact(4).zip(xs.remainder()).map(|(b, x)| f(b) * x).sum();
++    sum.iter().sum::<f32>() + tail
++}
++
++/// The `k` largest finite logits, largest first; equal ones in the order of their ids.
++pub fn top_k(logits: &[f32], k: usize) -> Vec<(u32, f32)> {
++    let mut all: Vec<(u32, f32)> = logits.iter().enumerate().filter(|(_, v)| v.is_finite()).map(|(i, &v)| (i as u32, v)).collect();
++    let order = |a: &(u32, f32), b: &(u32, f32)| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0));
++    if k < all.len() {
++        all.select_nth_unstable_by(k, order);
++        all.truncate(k);
++    }
++    all.sort_unstable_by(order);
++    all
++}
++
++/// What a request asks for: `"jlens": {"layers": [20, 30], "top": 8}`.
++#[derive(Clone, Debug, PartialEq, Eq)]
++pub struct Ask {
++    pub layers: Vec<u32>,
++    pub top: usize,
++}
++
++impl Ask {
++    pub fn parse(v: &Value) -> anyhow::Result<Option<Ask>> {
++        if matches!(v, Value::Null | Value::Bool(false)) { return Ok(None); }
++        let shape = "jlens must be {\"layers\": [layer, ...], \"top\": tokens per layer}";
++        let list = v["layers"].as_array().context(shape)?;
++        ensure!((1..=MAX_ASKED).contains(&list.len()), "jlens.layers takes 1 to {MAX_ASKED} layers");
++        let mut layers = list.iter().map(|x| x.as_u64().and_then(|l| u32::try_from(l).ok()).context(shape))
++            .collect::<anyhow::Result<Vec<_>>>()?;
++        layers.sort_unstable();
++        layers.dedup();
++        let top = match &v["top"] {
++            Value::Null => TOP,
++            x => x.as_u64().filter(|t| (1..=MAX_TOP as u64).contains(t))
++                .with_context(|| format!("jlens.top must be 1 to {MAX_TOP}"))? as usize,
++        };
++        Ok(Some(Ask { layers, top }))
++    }
++}
++
++/// One layer's readout: its id and the likeliest `(token, logit)`.
++pub type LayerTop = (u32, Vec<(u32, f32)>);
++
++/// The readouts of one reply, one step per picked token that had one.
++#[derive(Clone, Debug)]
++pub struct Trace {
++    pub ask: Ask,
++    steps: Vec<(u32, Vec<LayerTop>)>,
++}
++
++impl Trace {
++    pub fn new(ask: Ask) -> Trace { Trace { ask, steps: vec![] } }
++
++    pub fn clear(&mut self) { self.steps.clear(); }
++
++    pub fn push(&mut self, token: u32, layers: Vec<LayerTop>) { self.steps.push((token, layers)); }
++
++    /// `[{"token": id, "text": .., "layers": [{"layer": l, "top": [{"id", "text", "logit"}]}]}]`.
++    pub fn json(&self, text: &dyn Fn(u32) -> String) -> Value {
++        let top = |t: &[(u32, f32)]| t.iter().map(|&(id, logit)| serde_json::json!({"id": id, "text": text(id), "logit": logit})).collect::<Vec<_>>();
++        Value::Array(self.steps.iter().map(|(token, layers)| serde_json::json!({
++            "token": token,
++            "text": text(*token),
++            "layers": layers.iter().map(|(l, t)| serde_json::json!({"layer": l, "top": top(t)})).collect::<Vec<_>>(),
++        })).collect())
++    }
++}
++
++/// The hidden states of the layers a reply is read at, as the CPU forward leaves them.
++#[derive(Default)]
++pub struct Tap {
++    want: Vec<u32>,
++    got: Vec<(u32, Vec<f32>)>,
++}
++
++impl Tap {
++    pub fn arm(&mut self, layers: &[u32]) { (self.want, self.got) = (layers.to_vec(), vec![]); }
++    pub fn disarm(&mut self) { self.arm(&[]); }
++    pub fn put(&mut self, layer: u32, h: &[f32]) {
++        if !self.want.contains(&layer) { return; }
++        self.got.retain(|g| g.0 != layer);
++        self.got.push((layer, h.to_vec()));
++    }
++    /// The states since the last call, if every layer asked for has one.
++    pub fn take(&mut self) -> Option<Vec<(u32, Vec<f32>)>> {
++        let got = std::mem::take(&mut self.got);
++        (!self.want.is_empty() && got.len() == self.want.len()).then_some(got)
++    }
++}
++
++/// A lens file with these matrices, for tests.
++#[doc(hidden)]
++pub fn file_bytes(d_out: usize, d_in: usize, layers: &[(u32, Vec<f32>)]) -> Vec<u8> {
++    let mut out = MAGIC.to_vec();
++    for x in [layers.len(), d_out, d_in] { out.extend_from_slice(&(x as u32).to_le_bytes()); }
++    for (id, _) in layers { out.extend_from_slice(&id.to_le_bytes()); }
++    for (_, m) in layers {
++        for v in m { out.extend_from_slice(&v.to_le_bytes()); }
++    }
++    out
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    fn open(name: &str, bytes: &[u8]) -> anyhow::Result<Lens> {
++        let p = std::env::temp_dir().join(format!("jlens-{name}-{}.bin", std::process::id()));
++        std::fs::write(&p, bytes).unwrap();
++        let lens = Lens::open(&p);
++        std::fs::remove_file(&p).unwrap();
++        lens
++    }
++
++    #[test]
++    fn applies_each_layers_matrix() {
++        // 2 x 11: one full group of eight and a rest.
++        let a: Vec<f32> = (0..22).map(|i| i as f32).collect();
++        let b: Vec<f32> = a.iter().map(|x| -x).collect();
++        let lens = open("apply", &file_bytes(2, 11, &[(7, a.clone()), (3, b)])).unwrap();
++        assert_eq!((lens.layers(), lens.d_out(), lens.d_in()), (&[7, 3][..], 2, 11));
++        let h: Vec<f32> = (0..11).map(|i| (i % 3) as f32).collect();
++        let want: Vec<f32> = a.chunks(11).map(|r| r.iter().zip(&h).map(|(x, y)| x * y).sum()).collect();
++        assert_eq!(lens.apply(7, &h).unwrap(), want);
++        assert_eq!(lens.apply(3, &h).unwrap(), want.iter().map(|x| -x).collect::<Vec<_>>());
++        assert!(lens.apply(4, &h).is_err());
++        assert!(lens.apply(7, &h[..10]).is_err());
++    }
++
++    #[test]
++    fn refuses_broken_files() {
++        let good = file_bytes(1, 2, &[(0, vec![1.0, 2.0])]);
++        assert!(open("good", &good).is_ok());
++        assert!(open("short", &good[..good.len() - 1]).is_err());
++        assert!(open("long", &[&good[..], &[0]].concat()).is_err());
++        assert!(open("magic", &[b"BEJLENS0", &good[8..]].concat()).is_err());
++        assert!(open("twice", &file_bytes(1, 1, &[(5, vec![1.0]), (5, vec![1.0])])).is_err());
++        let mut huge = good.clone();
++        huge[12..20].fill(0xff);
++        assert!(open("huge", &huge).is_err());
++    }
++
++    #[test]
++    fn ranks_and_reads_requests() {
++        assert_eq!(top_k(&[1.0, f32::NAN, 3.0, 3.0, 2.0], 3), vec![(2, 3.0), (3, 3.0), (4, 2.0)]);
++        assert_eq!(top_k(&[1.0], 3), vec![(0, 1.0)]);
++        let ask = |s: &str| Ask::parse(&serde_json::from_str(s).unwrap());
++        assert_eq!(ask("null").unwrap(), None);
++        assert_eq!(ask(r#"{"layers":[30,2,30]}"#).unwrap(), Some(Ask { layers: vec![2, 30], top: TOP }));
++        for bad in ["true", "{}", r#"{"layers":[]}"#, r#"{"layers":[-1]}"#, r#"{"layers":[1],"top":0}"#, r#"{"layers":[1,2,3,4,5,6,7,8,9]}"#] {
++            assert!(ask(bad).is_err(), "{bad}");
++        }
++    }
++
++    #[test]
++    fn a_tap_gives_all_layers_or_nothing() {
++        let mut t = Tap::default();
++        t.put(1, &[1.0]);
++        assert!(t.take().is_none());
++        t.arm(&[1, 2]);
++        t.put(1, &[1.0]);
++        assert!(t.take().is_none());
++        t.put(1, &[1.0]);
++        t.put(2, &[2.0]);
++        t.put(3, &[3.0]);
++        t.put(2, &[4.0]);
++        assert_eq!(t.take().unwrap(), vec![(1, vec![1.0]), (2, vec![4.0])]);
++        assert!(t.take().is_none());
++    }
++}
+diff --git a/src/lib.rs b/src/lib.rs
+index 32c95dd..598930d 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -23,6 +23,7 @@ pub mod tool_check;
+ pub mod tokenizer;
+ pub mod trim_loops;
+ pub mod model;
++pub mod jlens;  // bun-engine: --jlens
+ pub mod backend;
+ pub mod gpu_arena;
+ pub mod cuda;
