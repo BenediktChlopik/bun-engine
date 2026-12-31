@@ -269,14 +269,15 @@ def ram_now():
     return ram.total(), ram.available()
 
 
-def ram_plan(file, cards, tokens, kv, in_ram):
+def ram_plan(file, cards, tokens, kv, in_ram, size=None, now=None):
     """an estimate in GiB: (what the model and its window keep in RAM, what this PC has left beside that; below 0: the SSD has to help).
-    cards: MiB of all cards together, tokens: the window of all chats, in_ram: the window lies in RAM"""
-    weights = os.path.getsize(file) / 2**30 if os.path.isfile(file) else 0
+    cards: MiB of all cards together, tokens: the window of all chats, in_ram: the window lies in RAM.
+    For another PC: size, the bytes of its model file, and now, what ram_now() would say there"""
+    weights = size / 2**30 if size else os.path.getsize(file) / 2**30 if os.path.isfile(file) else 0
     each = KV_BYTES.get(kv, KV_BYTES["f16"]) / 2**30
     on_card = max(cards / 1024 - CARD_REST - (0 if in_ram else tokens * each), 0)
     need = max(weights - on_card, 0) + (min(tokens, WINDOW_COUNTED) * each if in_ram else 0)
-    total, free = ram_now()
+    total, free = now or ram_now()
     return need, min(total - SYSTEM_RAM, free) - need
 
 

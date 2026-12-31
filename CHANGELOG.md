@@ -4,6 +4,7 @@ One line per change; every single commit is in the [history](https://github.com/
 
 ## 2026-12-31
 
+- **[`cluster --rusting --hand-over`](docs/two-pcs.md#hand-over) only where the writing PC can hold the model** ([#101](https://github.com/BenediktChlopik/bun-engine/issues/101)): else writing goes through all PCs and the start says why; `--hand-over-always` as before. A slow drive is named. Run with stand-ins only
 - - A PC of the pool can be kept free for short questions (`"spread": {"short": NAME}`); `cluster tune --copies` tries it. Run with stand-ins only ([#101](https://github.com/BenediktChlopik/bun-engine/issues/101)).
 - - `cluster --rusting --split memory`: layers by the speed of the cards, but none more than its card holds; `cluster tune` tries it. Calculated, never run on real cards ([#101](https://github.com/BenediktChlopik/bun-engine/issues/101)).
 - - `cluster tune` also tries the CPU threads and the card room for experts of each PC; `cluster --rusting` takes `--threads-on PC=N` and `--margin-on PC=MB` for it. Run with stand-ins only ([#101](https://github.com/BenediktChlopik/bun-engine/issues/101)).

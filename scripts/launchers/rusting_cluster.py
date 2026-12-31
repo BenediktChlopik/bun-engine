@@ -44,8 +44,9 @@ usage: bin/bun-engine cluster --rusting [USER@]OTHER_PC [options]       Qwen4 (t
        --hand-over   the other PC loads all layers and writes alone, as fast as by itself; a prompt of 2048 tokens or more
                      (STRATA_RPC_HANDOVER=N: of N) is read by all PCs at the same time, each its layers of another piece, and then their
                      part of the window goes to the other PC once (patch 60). Make the other PC the one with the fastest card. It holds
-                     the whole model then, so a game there stops answers, and it is not watched for one. Not with --endless. Never run on
-                     real PCs
+                     the whole model then, so a game there stops answers, and it is not watched for one. Not with --endless.
+                     Where its card and free RAM cannot hold the model (all of it has to stay there), this is left off and the start says
+                     why: from the drive it wrote 2 to 6 tok/s. "--hand-over-always": as asked for, whatever it holds
        --tuned X     off: nothing of what "rusting tune" found. Default: each PC takes the settings of its own card that work with several PCs;
                      those for one chat (drafts, the lent prompt buffer) only with --users 1, on the PC that writes. The start says which are on, and why others not
        --endless     a chat may grow longer than its window: at three quarters each attention layer keeps what was looked at most, on both PCs
@@ -77,6 +78,8 @@ import ports as standard  # every standard port, in one place (scripts/tools/por
 import binaries
 import qwen4_files
 import rusting
+import rusting_drive
+import rusting_handover
 import rusting_stream
 import rusting_tuned
 from launchlib import DEEPSEEK_FILES, gpu_speed
@@ -157,7 +160,8 @@ def parser(deepseek):
         ap.add_argument("--split")
         ap.add_argument("--first", metavar="[USER@]PC")
         ap.add_argument("--endless", action="store_true")
-        ap.add_argument("--hand-over", action="store_true")
+        ap.add_argument("--hand-over", action="store_const", const="auto")
+        ap.add_argument("--hand-over-always", dest="hand_over", action="store_const", const="always")
         ap.add_argument("--tuned", choices=("on", "off"), default="on")
         ap.add_argument("--trim-loops", choices=("on", "off"))
         ap.add_argument("--chunk", type=piece, default=rusting.RPC_CHUNK)
@@ -226,7 +230,9 @@ def ask(a):
     line = ("echo commit=$(git rev-parse HEAD); m=$(bin/bun-engine rusting model%s); echo \"model=$m\"; [ -f \"$m\" ] && [ ! -e \"$m.aria2\" ] && echo have=1; " % (" " + shlex.quote(a.model) if getattr(a, "model", None) else "") +
             "echo card=$(nvidia-smi --query-gpu=name,memory.total --format=csv,noheader,nounits | head -n 1); "
             "python3 scripts/binaries.py here rusting 2>/dev/null; command -v sshfs >/dev/null && echo sshfs=1; python3 scripts/launchers/rusting_tuned.py 2>/dev/null; "
-            "echo ram=${RUSTING_RAM_KB:-$(grep MemTotal /proc/meminfo | tr -dc 0-9)}")
+            "echo ram=${RUSTING_RAM_KB:-$(grep MemTotal /proc/meminfo | tr -dc 0-9)}; "
+            "echo avail=${RUSTING_AVAIL_KB:-$(grep MemAvailable /proc/meminfo | tr -dc 0-9)}; echo size=$(stat -L -c %s \"$m\" 2>/dev/null); "
+            "python3 scripts/launchers/rusting_drive.py \"$m\" 2>/dev/null; true")  # a PC on an older commit has no rusting_drive.py
     try:
         r = subprocess.run(ssh(a, there(a, line), False), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, text=True, timeout=600)
     except subprocess.TimeoutExpired:
@@ -236,7 +242,8 @@ def ask(a):
         rusting.die("%s does not answer as expected: does \"ssh %s true\" ask for nothing, and is this repository in %s there (--repo)?"
                     % ("the helper " + a.other if a.other in getattr(a, "helper", ()) else "the other PC", a.other, a.repo))
     name, _, mib = said.get("card", "").rpartition(", ")
-    said.update(card=name, mib=int(mib) if mib.strip().isdigit() else 0, ram=int(said["ram"]) / 2**20 if said.get("ram", "").isdigit() else 0)
+    number = lambda key: int(said[key]) if said.get(key, "").isdigit() else 0
+    said.update(card=name, mib=int(mib) if mib.strip().isdigit() else 0, ram=number("ram") / 2**20, avail=number("avail") / 2**20, size=number("size"))
     return said
 
 
@@ -339,13 +346,6 @@ def shares(a, use, said, order, cards, memory):
     return split
 
 
-def reading_order(order):
-    """ORDER (0: this PC, the last number: the other one) for --hand-over: the helpers first, this PC next to last. Everything a worker computes goes
-    through this PC's cable to the other one; last of the workers, this PC sends it twice as little to a helper (patch 60)"""
-    last = len(order) - 1
-    return [i for i in order if 0 < i < last] + [0, last]
-
-
 def qwen(a, use):
     """the plan for Qwen4: {"mount", "here", "file", "worker", "env", "ssh"}"""
     if a.users < 1 or a.chunk < 64:
@@ -379,17 +379,20 @@ def qwen(a, use):
     memory = [use[0][2] if use else 0, *(t.get("mib", 0) for t in theirs), said.get("mib", 0)]
     first = 1 + a.helper.index(a.first) if a.first else 0
     order = [first] + [i for i in range(len(names)) if i != first]
-    if a.hand_over:
-        order = reading_order(order)
-    split = shares(a, use, said, order, cards, memory)
-    if not a.dry_run:
-        placed([names[i] for i in order], [cards[i] for i in order], split)
+    for x, t in zip([a] + others, [said] + theirs):
+        if t.get("drive"):
+            print("drive   : %s: %s" % (x.other, rusting_drive.words(t["drive"])), flush=True)
     # all engines need the same --kv: what "rusting run" takes for the smallest of the cards and of the RAMs
     own = min((c[2] for c in use), default=0)
     least = lambda *x: min((v for v in x if v), default=0)
     size, ram = least(own, *(t.get("mib") for t in theirs + [said])), least(rusting.ram_gib(), *(t.get("ram") for t in theirs + [said]))
     flags, switches = rusting.rpc_settings(a.ctx * a.users, size, ram, a.chunk, [c[1] for c in use], own)
     flags = [(f, a.kv if f == "--kv" and a.kv else v) for f, v in flags] + ([("--kv", a.kv)] if a.kv and "--kv" not in dict(flags) else [])
+    if a.hand_over:
+        order = rusting_handover.order_for(a, said, order, dict(flags).get("--kv", "f16"))
+    split = shares(a, use, said, order, cards, memory)
+    if not a.dry_run:
+        placed([names[i] for i in order], [cards[i] for i in order], split)
     tuned = rusting_tuned.plan(a, names, [rusting_tuned.of_card(cards[0])] + [rusting_tuned.answer(t.get("tuned", "")) for t in theirs + [said]])
     env = {k: v for k, v in dict(switches, **rusting_tuned.switches(tuned[0])).items() if k not in os.environ}
     window = [x for flag, value in flags if flag != "--chunk" for x in (flag, value)]

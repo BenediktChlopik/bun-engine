@@ -135,6 +135,9 @@ bin/bun-engine start rusting --model abliterated
   one model over several is slower at writing than the fastest card alone. With this option the other PC loads **all** layers: put the RTX 3060 there, as in `cluster --rusting me@gaming --helper me@laptop --hand-over`, started on the server.
   A prompt of 2,048 tokens or more (`STRATA_RPC_HANDOVER=N` there: of N) goes through the PCs like through a pipeline, each computing its layers of another piece at the same time; then the other PCs' part of the window goes to it,
   only the rows it does not have. Shorter prompts and every answer it handles alone.
+  **It has to hold the whole model then, on its card and in free RAM**, else it reads the rest from the drive for every word: a real start of three PCs wrote 2 to 6 tok/s with about 9 GiB of RAM free beside an RTX 3060
+  ([#101](https://github.com/BenediktChlopik/bun-engine/issues/101)). So the start asks that PC for its free RAM, its card and the size of the model, and where less than 2 GiB would be left it leaves `--hand-over` off,
+  says why, and writing goes through all PCs, each with its own layers on its card. `--hand-over-always` does it anyway. A model on a hard drive, on NTFS or on a network share is named for each PC (`drive   :`).
   **Expected, not measured:** reading at most the sum of the cards, about 1,600 tok/s from figures of one card each (RTX 3060 about 1,000 by its owner, GTX 1660 and RTX 2060 about 300 each); writing as on that PC alone
   (others report 64 to 72 tok/s for an RTX 3060, with 29 GB of RAM). **Gigabit Ethernet caps it** (calculated): a piece of 512 tokens is 16 MB, two of them pass the server's cable each way with three PCs, about 1,800 tok/s.
   The window goes over once per long prompt, about 1 s for 30,000 new tokens and 8 s for 256K. A game on a helper works as before: the cluster starts anew without it.

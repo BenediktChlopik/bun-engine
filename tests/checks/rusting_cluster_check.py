@@ -48,6 +48,22 @@ def memory_split():
     return json.loads(subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=60).stdout or "null")
 
 
+def drive_words():
+    """rusting_drive.slow() for a made-up table of mounts and two made-up drives"""
+    import tempfile as t
+    sys.path[:0] = [os.path.join(ROOT, "scripts", "launchers")]
+    import rusting_drive
+    with t.TemporaryDirectory() as d:
+        mounts = [("8:1", "/", "ext4", "/dev/sda1"), ("8:16", "/disk", "xfs", "/dev/sdb"), ("0:40", "/win", "fuseblk", "/dev/sdc1"),
+                  ("0:41", "/mnt/user", "fuse.shfs", "shfs"), ("0:42", "/net my", "cifs", "//nas/models")]
+        with open(d + "/mountinfo", "w") as f:
+            f.writelines("1 0 %s / %s rw - %s %s rw\n" % (device, point.replace(" ", "\\040"), kind, source) for device, point, kind, source in mounts)
+        for device, spins in (("8:1", "0"), ("8:16", "1")):
+            os.makedirs(d + "/dev/block/%s/queue" % device)
+            script(d + "/dev/block/%s/queue/rotational" % device, spins + "\n")
+        return [rusting_drive.slow(p, d + "/mountinfo", d) for p in ("/home/m.gguf", "/disk/m.gguf", "/win/m.gguf", "/mnt/user/m.gguf", "/net my/m.gguf")]
+
+
 def check(name, ok, note=""):
     print("%s %s%s" % ("ok  " if ok else "FAIL", name, "" if ok else "\n" + str(note)))
     if not ok:
@@ -75,7 +91,7 @@ with tempfile.TemporaryDirectory() as d:
     script(d + "/bin/nvidia-smi", "#!/bin/sh\nif [ \"$THERE\" = gaming ]; then card='NVIDIA GeForce RTX 3060, 12288'; elif [ -n \"$THERE\" ]; then card='NVIDIA GeForce RTX 2060, 6144'; else card=${CARD_HERE:-NVIDIA GeForce GTX 1660, 6144}; fi\n"
            "case \"$*\" in *index*) echo \"0, $card\";; *) echo \"$card\";; esac\n")
     # the other PC is this one, seen from its home folder; ssh hands its last argument to a shell there
-    script(d + "/bin/ssh", '#!/bin/sh\necho "ssh $*" >> "$LOG"\nfor last; do :; done\ncase "$last" in *sftp-server*) exec cat;; *"bun-engine download"*) [ -n "$FULL_DISK" ] && case "$*" in *me@gaming*) exit 1;; *) exit 0;; esac;; esac\ncase "$*" in *me@gaming*) there=gaming; export SHARE_DIR="$HOME/share-gaming"; export RUSTING_DIR="$RUSTING_DIR-gaming"; [ -n "$GAMING_EMPTY" ] && export RUSTING_MODEL="/nowhere/${RUSTING_MODEL##*/}";; *) there=1;; esac\ncd "$HOME" && THERE=$there RUSTING_RAM_KB=${RAM_THERE_KB:-16000000} exec sh -c "$last"\n')
+    script(d + "/bin/ssh", '#!/bin/sh\necho "ssh $*" >> "$LOG"\nfor last; do :; done\ncase "$last" in *sftp-server*) exec cat;; *"bun-engine download"*) [ -n "$FULL_DISK" ] && case "$*" in *me@gaming*) exit 1;; *) exit 0;; esac;; esac\ncase "$*" in *me@gaming*) there=gaming; export SHARE_DIR="$HOME/share-gaming"; export RUSTING_DIR="$RUSTING_DIR-gaming"; [ -n "$GAMING_EMPTY" ] && export RUSTING_MODEL="/nowhere/${RUSTING_MODEL##*/}";; *) there=1;; esac\ncd "$HOME" && THERE=$there RUSTING_RAM_KB=${RAM_THERE_KB:-16000000} RUSTING_AVAIL_KB=${AVAIL_THERE_KB:-14000000} exec sh -c "$last"\n')
     script(d + "/bin/sshfs", '#!/bin/sh\necho "sshfs $*" >> "$LOG"\ncase "$1" in *missing*) exit 1;; esac\n[ -n "$NO_READING" ] && [ "$THERE" = gaming ] && exit 1\ncd "$HOME" && cp "${1#*:}"/* "$2"\n# "passive": it stays until the connection ends\ncase "$*" in *passive*) trap "rm -f \\"$2\\"/*; exit 0" TERM; exec 3<&0; cat <&3 > /dev/null & wait; rm -f "$2"/*;; esac\n')
     script(d + "/bin/fusermount3", '#!/bin/sh\necho "fusermount3 $*" >> "$LOG"\nrm -f "$2"/*\n')
     env = dict(os.environ, PATH=d + "/bin:" + os.environ["PATH"], HOME=home, RUSTING_DIR=state, RUSTING_BIN=d + "/engine", LOG=log, IN_NIX_SHELL="1", BUN_ENGINE_FREE_GIB="60", POOL_PCS=d + "/pcs.json",
@@ -291,6 +307,21 @@ with tempfile.TemporaryDirectory() as d:
     check("rusting --helper: a second SIGTERM does not cut the stopping short", p.returncode == 0 and "Traceback" not in out and not left, out + left)
     for pid in left.split():
         os.kill(int(pid), signal.SIGKILL)  # this check's own engines: a failed try leaves none behind
+    # --hand-over: the PC that writes has to hold the model; a 16 GB file (sparse) on a 12 GB card
+    on_gaming = ("--rusting", "me@gaming", "--helper", "me@laptop", "--copy", home + "/q4", "--hand-over")
+    os.truncate(home + "/q4/" + QWEN, 16 << 30)
+    served = lambda did: next((x for x in did.splitlines() if x.startswith("serve")), "")
+    out, did, left, code = live(*on_gaming)
+    check("rusting --hand-over: the PC that writes holds the model, so it writes alone", "STRATA_RPC_HANDOVER=1" in served(did) and "answers are written on me@gaming alone" in out and not left, out + did)
+    out, did, left, code = live(*on_gaming, AVAIL_THERE_KB="9800000")
+    check("... with too little RAM free there it is left off, and the start says why", "hand-over: off for this start, me@gaming cannot hold the model" in out
+          and "GiB of the model" in out and "STRATA_RPC_HANDOVER" not in served(did) and "--split 22,38,40" in served(did) and not left, out + did)
+    out, did, left, code = live(*on_gaming, "--split", "20,30,50", AVAIL_THERE_KB="9800000")
+    check("... and the numbers of --split, given in the order of reading, stay with their PCs", "--split 30,20,50" in served(did) and not left, out + did)
+    out, did, left, code = live(*on_gaming, "--hand-over-always", AVAIL_THERE_KB="9800000")
+    check("... --hand-over-always does it anyway", "STRATA_RPC_HANDOVER=1" in served(did) and not left, out + did)
+    os.truncate(home + "/q4/" + QWEN, 0)
+    check("the cluster names a model that lies where reading is slow", [bool(x) for x in drive_words()] == [False, True, True, True, True], drive_words())
     os.makedirs(home + "/elsewhere")
     os.rename(home + "/q4/" + QWEN, home + "/elsewhere/" + QWEN)
     out, did, left, code = live(*q, "--dir", "elsewhere")

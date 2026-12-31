@@ -91,7 +91,7 @@ CARDS = [
     value("pc", "A second PC", "Both PCs share the model. The other one has the model files and is reached through SSH without a password.", "--rusting", r"([\w.-]+@)?[\w.-]+", "me@laptop", server="cluster", pc=True),
     value("thirdpc", "A third PC", "Computes layers in the middle, for example a gaming PC. It needs this repository; without the model's files it reads its share over the network (sshfs). While a game runs there the cluster starts without it. Never run on real PCs.",
           "--helper", r"([\w.-]+@)?[\w.-]+", "me@gaming", server="cluster", pc=True, wants="pc"),
-    switch("handover", "Read together, write on the second PC", "All PCs read a long prompt at the same time, then the second PC writes alone, as fast as by itself. Put the fastest card there. A game on it stops answers. Never run on real PCs.",
+    switch("handover", "Read together, write on the second PC", "All PCs read a long prompt at the same time, then the second PC writes alone, as fast as by itself. Put the fastest card there. Where its card and free RAM cannot hold the model, this is left off and the start says why. A game on it stops answers.",
            "--hand-over", server="cluster", pc=True, wants="pc"),
     pick("boards", "FPGA boards", "Boards compute expert layers in place of the processor. Answers change a little.",
          choice("", "None"), *(choice(n, n, "", ["--boards", n]) for n in ("1", "2", "3", "4")), rare=True),
