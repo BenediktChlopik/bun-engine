@@ -60,11 +60,20 @@ def launch_command(name, options, port):
     return base + ["--port", str(port)] + options
 
 
+def pool_answers(port):
+    """is what listens there a pool of ours?"""
+    from cli_cluster import ask  # cli_cluster imports this file
+    return isinstance((ask(address(port), "/health") or {}).get("pools"), dict)
+
+
 def free_to_start(name, port):
     if alive(name):
         die("%s is already running. First: bun-engine stop %s" % (name, name))
     if taken(address(port)):
         holder = next((n for n in SERVERS if (load(n) or {}).get("port") == port and alive(n)), "another program")
+        if name == "pool" and holder == "another program" and pool_answers(port):
+            die("a pool already answers at %s, started outside bun-engine (by a systemd service of yours?). It is used as it is, nothing has to be started; "
+                "stop it where it was started (systemctl --user stop NAME)" % address(port))
         die("port %d is taken by %s. Stop it, or choose another port" % (port, holder))
     for other in ON_GPU:
         if name in ON_GPU and other != name and alive(other):

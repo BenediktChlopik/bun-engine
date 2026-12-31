@@ -4,9 +4,12 @@
 // what runs and can be stopped from here: every server but this web page
 const startedHere = () => Object.keys(state.services).filter(n => (spec.servers[n] || {}).web !== false && runs(state.services[n]));
 
+// a pool that this tool did not start (a systemd service, say): it runs, so nothing here has to start it
+const poolElsewhere = () => clusterOn() && !state.cluster.ours && state.cluster.kind === "pool";
+
 // what "Start all" starts: the cluster if the pool has a model that would load or waits to be asked for, else Qwen4 by its next step
 function startPlan() {
-  const models = state.pool.models, pool = !runs(state.services.pool) && (models.some(m => m.state === "loads with the server") || (models.length && state.pool.auto));
+  const models = state.pool.models, pool = !poolElsewhere() && !runs(state.services.pool) && (models.some(m => m.state === "loads with the server") || (models.length && state.pool.auto));
   if (pool) return { text: "Starts the cluster: " + models.filter(m => m.state !== "not loaded").map(m => m.name).join(", ") + (state.pool.pcs ? ", one model over all PCs" : "") + ".",
     act: () => run(cmd("start"), ["pool"]) };
   if (running() || pooled() || clusterOn()) return { text: "", act: null };
@@ -57,7 +60,7 @@ function everythingNote(plan, names) {
   const c = state.cluster;
   if (plan.act) return plan.text;
   const text = names.length ? "Running: " + names.map(shown).join(", ") + "." : plan.text;
-  return [text, clusterOn() && !c.ours ? "The cluster was started outside of this page and is stopped there." : "",
+  return [text, clusterOn() && !c.ours ? "The cluster was started outside of this page: it is used as it is, and stopped where it was started." : "",
     c.older ? "It is an earlier version: update bun-engine there and start it again." : "", clusterOn() && c.kind === "split" ? "All cards compute one answer together." : ""].filter(Boolean).join(" ");
 }
 

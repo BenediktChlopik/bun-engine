@@ -362,6 +362,8 @@ with tempfile.TemporaryDirectory() as tmp:
         server = there(far)
         check("remote: it answers as soon as the other PC does, under its name there and with its key", until(lambda: post("laptop") == {"there": "qwen", "key": "Bearer k"}))
         check("among: the first of the list answers", post("both:high") == {"there": "qwen:high", "key": "Bearer k"})
+        start = subprocess.run([sys.executable, HERE + "/../../bin/bun-engine", "start", "pool"], env=dict(env, BUN_ENGINE_POOLS=path, BUN_ENGINE_STATE=tmp + "/cli"), capture_output=True, text=True, timeout=60)
+        check("start pool while a pool started elsewhere answers: it says so instead of \"port is taken\"", start.returncode != 0 and "started outside bun-engine" in start.stderr, start.stdout + start.stderr)
         check("among: listed with the others", [m["id"] for m in json.load(urllib.request.urlopen(url + "/v1/models"))["data"]] == ["laptop", "here", "both"])
         with socket.create_connection(("127.0.0.1", port)) as s:
             data = json.dumps({"model": "laptop", "silent": 200}).encode()
