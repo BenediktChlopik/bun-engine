@@ -129,7 +129,8 @@ def main():
             f.write('#!/bin/sh\nPYTHONPATH=%s PYTHONDONTWRITEBYTECODE=1 exec %s "$@"\n' % (shlex.quote(d + "/fake"), shlex.quote(sys.executable)))
         os.chmod(d + "/venv/bin/python", 0o755)
         env = {k: v for k, v in os.environ.items() if k not in ("SPEAK_IN_VENV", "HF_HUB_OFFLINE", "NEUTTS_TELEMETRY")}
-        env.update(SPEAK_VENV=d + "/venv", SPEAK_MODEL=d + "/model", SPEAK_VOICES=d + "/voices", FAKE_LOG=d + "/log", MEASURE_DIR=d + "/measure",
+        env = {k: v for k, v in env.items() if k not in ("HF_TOKEN", "HUGGING_FACE_HUB_TOKEN")}  # never the token of whoever runs this
+        env.update(HF_TOKEN_PATH=d + "/token", SPEAK_VENV=d + "/venv", SPEAK_MODEL=d + "/model", SPEAK_VOICES=d + "/voices", FAKE_LOG=d + "/log", MEASURE_DIR=d + "/measure",
                    BUN_ENGINE_STATE=d + "/state", PYTHONDONTWRITEBYTECODE="1", CARDS="0")
 
         def tool(*args, **more):
@@ -151,7 +152,7 @@ def main():
         check("without the model: says to download it", r.returncode != 0 and "download neutts" in r.stderr and not calls("open"), out(r))
         r = tool("download", "neutts", FAKE_REFUSE="1")
         check("terms not accepted: says where, and how to log in", r.returncode != 0 and "huggingface.co/neuphonic/neutts-mini-1" in r.stderr
-              and "hf auth login" in r.stderr, out(r))
+              and "bin/bun-engine hf login" in r.stderr, out(r))
         r = tool("download", "neutts")
         got = calls("download")[-1] if calls("download") else []
         check("download: the pinned commit, two model files and config.json", r.returncode == 0 and got == [

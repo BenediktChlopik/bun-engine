@@ -113,7 +113,7 @@ def verify(folder=None, files=None):
 
 FETCH = """import sys
 from huggingface_hub import snapshot_download
-snapshot_download(sys.argv[1], revision=sys.argv[2], local_dir=sys.argv[3], allow_patterns=[n + "/*" for n in sys.argv[4:]])
+snapshot_download(sys.argv[1], revision=sys.argv[2], local_dir=sys.argv[3], allow_patterns=[n + "/*" for n in sys.argv[4:]], token=False)
 """
 
 

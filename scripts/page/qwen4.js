@@ -348,11 +348,11 @@ function paintFound() {
   if (!listed) return;
   const f = listed, one = b => el("div", { className: "file" }, el("span", {}, b.name, el("small", { textContent: size(b.bytes) + (b.best ? ", made for small cards" : "") + (b.newer ? ", here in an earlier version" : b.here ? ", here" : b.fetch < b.bytes ? ", " + size(b.fetch) + " to fetch" : "") })),
     b.newer ? button("Update", () => job("download", f.repo, { options: { file: b.name, new: true } }), "", b.fetch > f.free, b.fetch > f.free ? "Too little room on the disk" : "The old file stays until the new one is here and checked") :
-    b.here ? null : button("Get", () => f.qwen4 ? getModel({ name: b.name, model: b.model, bytes: b.bytes, link: f.repo, file: b.name }) : job("download", f.repo, { options: { file: b.name } }), b.best ? "main" : "", b.fetch > f.free || f.login, b.fetch > f.free ? "Too little room on the disk" : ""));
+    b.here ? null : button("Get", () => f.qwen4 ? getModel({ name: b.name, model: b.model, bytes: b.bytes, link: f.repo, file: b.name }) : job("download", f.repo, { options: { file: b.name } }), b.best ? "main" : "", b.fetch > f.free, b.fetch > f.free ? "Too little room on the disk" : ""));
   const list = [...f.builds.filter(b => b.best), ...f.builds.filter(b => !b.best)];
   $("found").replaceChildren(el("p", { textContent: f.repo + ". " + (f.qwen4 ? "Qwen4: it runs with everything on this page." : "Not a Qwen4 (" + (f.architecture || "unknown") + "): " + (spec.qwen4.others.runs.includes(f.architecture)
     ? "RustingStrata runs it: fetch a file, then Start it in the list above." : "it can be fetched, but this page cannot start it.")) }),
-    f.login ? el("p", { className: "bad", textContent: "Its owner wants a login first. Fetch it yourself, then pick the file under Engine, Further options: --model FILE" }) : "",
+    f.login ? el("p", { className: "dim" }, "Its owner wants you to accept terms first, with your own account: ", el("a", { href: "https://huggingface.co/" + f.repo, target: "_blank", rel: "noreferrer", textContent: "open its page" }), ". Then save your token under Hugging Face login below.") : "",
     list.length ? el("div", { className: "rows" }, ...list.map(one)) : el("p", { textContent: "No GGUF file there. Look for a repository with GGUF in its name." }),
     dim(size(f.free) + " free on the disk. A download goes on in the background, also after a stop."));
 }

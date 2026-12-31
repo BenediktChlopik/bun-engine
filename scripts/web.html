@@ -98,6 +98,18 @@
       <button type="submit">Show files</button>
     </form>
     <div id="found" class="card" hidden></div>
+    <details id="hflogin" class="fold card">
+      <summary>Hugging Face login <span id="hfstate" class="dim"></span></summary>
+      <p class="dim">Public models need none. A few, such as the voice NeuTTS Mini 1, open after you accept their terms on their page with your own account. Then make a token with read access at
+        <a href="https://huggingface.co/settings/tokens" target="_blank" rel="noreferrer">huggingface.co/settings/tokens</a> and save it here. It stays on this PC.</p>
+      <form id="hfform" class="line">
+        <input name="token" type="password" class="grow" aria-label="Hugging Face token" placeholder="hf_..." autocomplete="off" autocapitalize="off" spellcheck="false">
+        <button type="submit">Save</button>
+        <button type="button" id="hfcheck">Check</button>
+        <button type="button" id="hfremove" class="danger">Remove</button>
+      </form>
+      <p id="hfsaid" class="dim" aria-live="polite"></p>
+    </details>
     <div class="line"><button type="button" id="tuning" aria-expanded="false" aria-controls="tunepanel">Make Qwen4 faster (tuning)</button></div>
     <div id="tunepanel" class="card" hidden></div>
     <h3>Other models</h3>
@@ -110,7 +122,7 @@
     <p class="dim">You speak, the model that runs answers aloud. Hearing and speaking run on the processor, and nothing you say leaves your network.</p>
     <p id="voicenext" class="dim" hidden></p>
     <div id="voiceparts" class="rows"></div>
-    <p id="voiceterms" class="dim" hidden>NeuTTS Mini 1 is not open to everybody: first <a target="_blank" rel="noreferrer">accept its terms on Hugging Face</a> with your own account, and log in once on this PC. Without that, pick the voice Thorsten.</p>
+    <p id="voiceterms" class="dim" hidden>NeuTTS Mini 1 is not open to everybody: first <a target="_blank" rel="noreferrer">accept its terms on Hugging Face</a> with your own account, and save your token on this PC under Models, "Hugging Face login". Without that, pick the voice Thorsten.</p>
   </section>
 
   <section id="voicesettingscard" class="card" data-page="voice">
@@ -233,6 +245,7 @@
 /* file: terminal.js */
 /* file: nav.js */
 /* file: jepa.js */
+/* file: hflogin.js */
 /* file: agents.js */
 /* file: agentset.js */
 /* file: more.js */

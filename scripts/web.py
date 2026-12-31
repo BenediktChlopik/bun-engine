@@ -140,11 +140,16 @@ def command(body, known):
         return no("no further options here")
     if extra and c["extra"] == "engine":
         extra = ["--"] + extra
-    return words + args + flags + extra, c["reads"], None
+    argv = words + args + flags + extra
+    # the tool runs the longest command that the words name: a name such as "logout" must not turn "hf LINK" into "hf logout", which is not for the page
+    if any(len(d["words"]) > len(words) and argv[:len(d["words"])] == d["words"] for d in known["commands"]):
+        return no("this page does not run that")
+    return argv, c["reads"], None
 
 
 class Handler(BaseHTTPRequestHandler):
-    """the page, /health, /api/spec, /api/state, /api/run and /api/voice (the page "Voice"). key and lan are those of the server: handler() sets them"""
+    """the page, /health, /api/spec, /api/state, /api/run, /api/voice (the page "Voice") and /api/hf (the token of Hugging Face, which must not become a
+    command's word: the process list shows those). key and lan are those of the server: handler() sets them"""
     protocol_version = "HTTP/1.1"
     timeout = 60
     key, lan = "", False
@@ -184,6 +189,27 @@ class Handler(BaseHTTPRequestHandler):
 
     def allowed(self):
         return hmac.compare_digest(self.headers.get("X-Bun-Key", "").encode(), self.key.encode())
+
+    def hf_login(self, data=None):
+        """whether a token is saved, and save, check or remove it. No answer holds the token, a path or the account's name"""
+        import hf_login
+        if data is None:
+            return self.answer(200, {"set": bool(hf_login.token())})
+        try:
+            body = json.loads(data)
+            what, key, repo = body.get("do"), body.get("token", ""), body.get("repo", "")
+            if what not in ("save", "check", "remove") or not isinstance(key, str) or not isinstance(repo, str) or (repo and not re.fullmatch(r"\w[\w.-]*/\w[\w.-]*", repo)):
+                raise ValueError
+        except (ValueError, AttributeError):
+            return self.refuse(400, "not a command")
+        if what != "check" and not ipaddress.ip_address(self.client_address[0]).is_loopback:  # --lan is plain http: a token would cross the network readable
+            return self.refuse(403, "only on the PC itself: open the page there, or in its terminal: bin/bun-engine hf login")
+        with ONE_AT_A_TIME:
+            if what == "save":
+                ok, message = hf_login.sign_in(key)[:2]
+            else:
+                ok, message = hf_login.remove() if what == "remove" else hf_login.status(repo)[:2]
+        self.answer(200, {"set": bool(hf_login.token()), "ok": ok, "message": message})
 
     def voice(self, data=None):
         """the page "Voice": what it sends goes on to "start voice" on this PC, and the answer comes back as it is made"""
@@ -230,17 +256,21 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, "application/json", out.encode())
         if url.path == "/api/voice":
             return self.voice()
+        if url.path == "/api/hf":
+            return self.hf_login()
         self.refuse(404, "not here")
 
     def do_POST(self):
         if not self.local() or not self.allowed():
             return self.refuse(401, "the key is missing: use the link that \"bun-engine web\" prints")
         n = self.headers.get("Content-Length", "")
-        most = {"/api/run": 65536, "/api/voice": 24 * 2**20}.get(self.path, 0)  # a recording is larger than a command
+        most = {"/api/run": 65536, "/api/voice": 24 * 2**20, "/api/hf": 4096}.get(self.path, 0)  # a recording is larger than a command
         if not most or self.headers.get("Content-Type", "").split(";")[0] != "application/json" or not n.isdigit() or int(n) > most:
             return self.refuse(400, "not a command")
         if self.path == "/api/voice":
             return self.voice(self.rfile.read(int(n)))
+        if self.path == "/api/hf":
+            return self.hf_login(self.rfile.read(int(n)))
         try:
             body = json.loads(self.rfile.read(int(n)))
             if not isinstance(body, dict):

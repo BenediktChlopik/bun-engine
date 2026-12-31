@@ -2,7 +2,7 @@
 """Text to speech with NeuTTS Mini 1 on the processor, as an OpenAI-compatible server on this PC; "bin/bun-engine speak ...".
 
   speak setup                      its own Python environment in runs/speak with neutts (about 125 MB)
-  download neutts                  the model, about 80 MB (first: accept its terms on Hugging Face and log in there)
+  download neutts                  the model, about 80 MB (first: accept its terms on Hugging Face and "bin/bun-engine hf login")
   download neutts-clone            to clone voices, about 50 MB more
   download neutts-japanese         the dictionary Japanese needs, 107 MB
   speak [--port 8082] [--language en] [--voice NAME] [--threads N]     the server
@@ -92,8 +92,8 @@ def download(what):
     except HfHubHTTPError as e:
         if e.response is None or e.response.status_code not in (401, 403):
             raise
-        die("Hugging Face refuses the download. Accept the terms at https://huggingface.co/%s with your own account, then log in once:\n"
-            "  %s/bin/hf auth login     (a token with read access)" % (REPO, VENV))
+        import hf_login
+        die(hf_login.why(e.response.status_code, getattr(e.response, "headers", None), REPO, gated=True))
     missing = [f for f in DOWNLOADS[what] if not f.endswith("*") and not os.path.isfile("%s/%s" % (MODEL, f))]
     if what == "neutts-japanese" and not os.path.isfile(MODEL + "/japanese/sys.dic"):
         missing = ["japanese/sys.dic"]

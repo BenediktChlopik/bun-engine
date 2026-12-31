@@ -64,6 +64,7 @@ silero_vad.onnx 4f4fd094f7d05a852d037c5c190c91fd2c0b87047f4f788da63ad7322e7fbc13
 tinylid.bin 3c5a84e8ef21c8245f07a9fe1f3ea2c0bf1366b2a2db7ecc26668d491ecf8e79
 """.strip().splitlines())
 NEUTTS = "neutts==2.1.0"
+NEUTTS_REPO = "neuphonic/neutts-mini-1"  # wants its terms accepted on Hugging Face (hf_login.py)
 NEUTTS_LANGUAGES = ("en", "fr", "de", "es", "pt", "it", "ko", "zh", "ja")
 NEUTTS_SPEAKERS = {"de": "jonas", "en": "arthur"}  # else the first that speaks the language
 DUPLEX = "duplexturn[hub]==2.3.0"
@@ -301,7 +302,7 @@ class VoXtream:
         python = VOXTREAM_VENV + "/bin/python"
         if command is None and not os.path.isfile(python):
             models.die("VoXtream3 is not set up: bin/bun-engine voice setup --tts voxtream3")
-        env = dict(os.environ, HF_HUB_DISABLE_TELEMETRY="1", **({"HF_HUB_OFFLINE": "1"} if offline else {}))
+        env = dict(os.environ, HF_HUB_DISABLE_TELEMETRY="1", HF_HUB_DISABLE_IMPLICIT_TOKEN="1", **({"HF_HUB_OFFLINE": "1"} if offline else {}))  # public models: no token
         self.lock = threading.Lock()
         self.worker = subprocess.Popen(command or [python, WORKER, reference, language, str(threads or 4)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=env)
         self.piece()  # the empty piece that says it is ready
@@ -410,14 +411,16 @@ def download(a):
     if a.turn == "duplexturn" and duplex_missing():
         from huggingface_hub import snapshot_download
         try:
-            snapshot_download(DUPLEX_REPO, revision=DUPLEX_REVISION, allow_patterns=["weights/duplexturn-nano/onnx/*int8.onnx"], local_dir=duplex_folder())
+            snapshot_download(DUPLEX_REPO, revision=DUPLEX_REVISION, allow_patterns=["weights/duplexturn-nano/onnx/*int8.onnx"], local_dir=duplex_folder(), token=False)  # public
         except Exception as e:  # the hub's errors have many kinds
             models.die("DuplexTurn-Nano is not here: %s" % e)
     if a.tts == "neutts-mini":
         try:
             list(NeuTTSMini(a.language).speak(BRIDGES.get(a.language, BRIDGES["en"])[0]))
         except Exception as e:  # the hub's errors have many kinds
-            models.die("NeuTTS Mini 1 is not here: %s\nAccept its terms at https://huggingface.co/neuphonic/neutts-mini-1 and log in yourself (hf auth login)" % e)
+            import hf_login
+            reason = hf_login.refused(NEUTTS_REPO)  # a failed login is only one of the things that can go wrong: ask
+            models.die("NeuTTS Mini 1 is not here: %s%s" % (e, "\n" + reason if reason else ""))
     if a.tts == "voxtream3":
         if not os.path.isfile(reference_file()):
             make_reference()

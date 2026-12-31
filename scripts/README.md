@@ -151,6 +151,7 @@ What the others share, and what does a job of its own.
 | [`ram.py`](tools/ram.py) | the RAM of this PC; in a container its limit counts |
 | [`hardware.py`](tools/hardware.py) | `hardware`: what limits this PC (PCIe, NUMA, RAM speed, IOMMU, video memory, temperatures, free disk); changes nothing |
 | [`hugging_face.py`](tools/hugging_face.py) | a model from a link: what is there, fetching it with checksums (`hf`, `get LINK`) |
+| [`hf_login.py`](tools/hf_login.py) | your own token of Hugging Face: where it is kept, who gets it, what to say when it is refused (`hf login`, `hf check`, `hf logout`) |
 | [`math_tool.py`](tools/math_tool.py) | mathematics that is checked, for the command line and as a tool of Qwen4 (MCP) ([guide](../docs/extras.md#mathematics-that-is-checked)) |
 | [`math_core.py`](tools/math_core.py) | its calculating half: reads formulas, SymPy, the checks; one process per question |
 | [`math_jepa.py`](tools/math_jepa.py) | its proposing half: Func-JEPA on the CPU |

@@ -16,6 +16,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))) + "/scripts")
 import script_folders  # noqa: E402,F401
 
+import hf_login as L  # noqa: E402
 import hugging_face as H  # noqa: E402
 import qwen4_files  # noqa: E402
 
@@ -93,7 +94,7 @@ def main():
             "maker/none": ("", False, {"model.safetensors": other}),
         }
 
-        breaks = []
+        breaks, tokens = [], []
 
         class Site(http.server.BaseHTTPRequestHandler):
             def log_message(self, *a):
@@ -109,6 +110,13 @@ def main():
                     data = json.dumps({"sha": "c0ffee", "gated": gated, "gguf": {"architecture": arch} if arch else None, "siblings": [entry(k, b) if k != "README.md" else {"rfilename": k} for k, b in files.items()]}).encode()
                 else:
                     repo, _, path = p[1:].partition("/resolve/")
+                    key = self.headers.get("Authorization")
+                    tokens.append((repo, key))
+                    if repo == "maker/closed" and key != "Bearer hf_checktoken1":  # gated: no token 401, terms not accepted 403
+                        self.send_response(403 if key else 401)
+                        self.send_header("X-Error-Code", "GatedRepo")
+                        self.send_header("Content-Length", "0")
+                        return self.end_headers()
                     data = repos[repo][2][path.split("/", 1)[1]] if repo != "maker/broken" else b"not that"
                 start, _, end = (self.headers.get("Range") or "bytes=0-")[6:].partition("-")
                 part = data[int(start):int(end) + 1 if end else None]
@@ -124,6 +132,9 @@ def main():
         os.chmod(d + "/aria2c", 0o755)
         os.environ.update(PATH=d + ":" + os.environ["PATH"], ASKED=d + "/asked", Q4_MODELS=d + "/models", BUN_ENGINE_LOOK="0.05", no_proxy="127.0.0.1")
         H.SITE, H.STORE = "http://127.0.0.1:%d" % site.server_port, d + "/hf"
+        L.SITE = H.SITE  # the token may go to this stand-in
+        os.environ.update(HF_TOKEN_PATH=d + "/token")  # never the token of whoever runs this
+        os.environ.pop("HF_TOKEN", None), os.environ.pop("HUGGING_FACE_HUB_TOKEN", None)
         qwen4_files.TABLE = ("unsloth/Qwen4-35B-A3B-GGUF", part % ("UD-IQ3_XXS", "UD-IQ3_XXS", 2), len(table), sha(table))
         places = [d + "/models"]
         qwen4_files.tables = lambda: [os.path.join(r, f) for p in places for r, _, names in os.walk(p) for f in names if f.endswith("-00002-of-00002.gguf") and not os.path.islink(os.path.join(r, f))]
@@ -180,8 +191,18 @@ def main():
             H.shutil.which = path
             breaks.clear()
         for why, what, words in (("which build", ("maker/Llama",), "which one?"), ("a build that is not there", ("maker/Llama", "Q9"), "no \"Q9\" there"), ("no such model", ("maker/nobody",), "no such model"),
-                                 ("a login", ("maker/closed",), "wants a login"), ("a wrong checksum", ("maker/broken",), "wrong checksum"), ("no GGUF", ("maker/none",), "no GGUF file")):
+                                 ("a login and no token", ("maker/closed",), "bin/bun-engine hf login"), ("a wrong checksum", ("maker/broken",), "wrong checksum"), ("no GGUF", ("maker/none",), "no GGUF file")):
             check("get ends and says why: " + why, words in ends(H.get, *what), ends(H.get, *what))
+        L.save("hf_another_1")
+        check("... a token whose account has not accepted the terms: says so, with the page", "Accept the terms at %s/maker/closed" % L.SITE in ends(H.get, "maker/closed"), ends(H.get, "maker/closed"))
+        L.save("hf_checktoken1")
+        tokens.clear()
+        n = len(asked())
+        file, text = said(H.get, "maker/closed")
+        check("with the user's token a gated model is fetched, without aria2c, which would show the token", "checksum ok" in text and "wants your login" in text and len(asked()) == n and "hf_" not in text, text)
+        said(H.get, "maker/Silent")
+        check("... a public one is asked for without it", [k for r, k in tokens if r == "maker/Silent"] and not any(k for r, k in tokens if r == "maker/Silent"), tokens)
+        L.remove()
         os.environ["BUN_ENGINE_FREE_GIB"] = "0.000001"
         check("... too little room", "GB are free there" in ends(H.get, "maker/Llama", "Q8"), ends(H.get, "maker/Llama", "Q8"))
         os.environ.pop("BUN_ENGINE_FREE_GIB")

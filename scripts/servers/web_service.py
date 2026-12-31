@@ -15,7 +15,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 UNIT = "bun-engine-web.service"
 # what the shell has set and a server started from the page needs; no keys
 SETTINGS = ("PATH", "LD_LIBRARY_PATH", "CUDA_PATH", "CUDA_HOME", "CUDA_VISIBLE_DEVICES", "CUDA_DEVICE_ORDER", "CARDS", "Q4_HOST", "RUSTING_DIR", "STRATA_DIR", "MUSE_MODEL",
-            "DFLASH_MODEL", "SHARE_DIR", "HF_HOME", "BUN_ENGINE_STATE", "BUN_ENGINE_POOLS", "BUN_ENGINE_LAUNCH", "SSL_CERT_FILE", "NIX_SSL_CERT_FILE", "NIX_PATH", "LANG")
+            "DFLASH_MODEL", "SHARE_DIR", "HF_HOME", "HF_TOKEN_PATH", "XDG_CACHE_HOME", "BUN_ENGINE_STATE", "BUN_ENGINE_POOLS", "BUN_ENGINE_LAUNCH", "SSL_CERT_FILE", "NIX_SSL_CERT_FILE", "NIX_PATH", "LANG")
 TEXT = """# made by "bun-engine web install"; to change it, run that again
 [Unit]
 Description=bun-engine: the web page

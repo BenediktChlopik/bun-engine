@@ -76,12 +76,12 @@ voices. It runs on the processor (AVX2), so the card stays with the chat model. 
 its speed or sound on this PC is measured.
 
 **Before the download, the human does this:** accept the model's terms at the link above with their own Hugging Face account, read its licence
-(NeuTTS Open License 1.1) and make a token with read access. Ask before downloading (the package about 125 MB, the model about 80 MB).
+(NeuTTS Open License 1.1) and make a token with read access ([how, and where it is kept](commands.md#hugging-face-login)). Ask before downloading (the package about 125 MB, the model about 80 MB).
 The package counts usage anonymously; our server turns that off (`NEUTTS_TELEMETRY=0`).
 
 ```bash
 bin/bun-engine speak setup                           # its own Python environment in runs/speak, with neutts 2.0.1
-runs/speak/venv/bin/hf auth login                    # once, the human: paste the token
+bin/bun-engine hf login                              # once, the human: paste the token (or on the web page, under Models)
 bin/bun-engine download neutts                       # check: "downloaded into .../models/speak/neutts-mini-1"
 bin/bun-engine start speak --language de             # check: "ready   : http://127.0.0.1:8082/v1/audio/speech"
 curl -s http://127.0.0.1:8082/v1/audio/speech -H 'Content-Type: application/json' \
@@ -139,7 +139,7 @@ The page **Voice** keeps them in `runs/voice/settings.json`; in a terminal: `bin
 them). What is saved is the standard of every `voice` command and of `get voice` from then on; what you type wins (`--no-bridge`, `--no-lan` turn one off).
 
 - **The page starts with NeuTTS Mini 1** as the voice. Its model is gated: first [accept its terms](https://huggingface.co/neuphonic/neutts-mini-1) with your own
-  Hugging Face account and log in once on this PC. **Install** fetches Thorsten before it, so he is there also if that step is refused: pick him and Save.
+  Hugging Face account and [save your token](commands.md#hugging-face-login) on this PC. **Install** fetches Thorsten before it, so he is there also if that step is refused: pick him and Save.
 - Without anything saved, `start voice` in a terminal is as before (Thorsten, or `speak` if it runs).
 - **On the live page only:** `--pause SECONDS` (0.3 to 4.99; without: 0.8, with DuplexTurn 2) and `--sensitivity low|normal|high`.
 - Also there: language, the NeuTTS voice (`--speaker`), bridge phrases, turn detector, recognition, phone access (off unless you turn it on), and under
@@ -162,7 +162,7 @@ bin/bun-engine start voice --stt tinyasr --bridge
 | `--stt tinyasr` | [TinyASR](https://github.com/dkaraush/tinyasr) (GPL-3 or later, not part of this repo) hears. `--hear de,en`: its languages (the answer's and English); more: `--hear de,en,fr` | built from the pinned commit and run |
 | `--bridge` | "Einen Moment." and the like, made at the start and kept in RAM, played while the model starts its answer | with a stand-in model |
 | `--turn duplexturn` | [DuplexTurn-Nano](https://github.com/rittim/DuplexTurn) (Apache-2.0): at a pause of 0.2 s, is the sentence finished (if not, it waits up to 2 s); and is speech over the answer only a "mhm" | **not with the model**, only with a stand-in |
-| `--tts neutts-mini` | [NeuTTS Mini 1](https://github.com/neuphonic/neutts) in the voice server itself (en, fr, de, es, pt, it, ko, zh, ja), `--speaker NAME` for another of its voices. You [accept its terms](https://huggingface.co/neuphonic/neutts-mini-1) and run `hf auth login` yourself | **not with the model** |
+| `--tts neutts-mini` | [NeuTTS Mini 1](https://github.com/neuphonic/neutts) in the voice server itself (en, fr, de, es, pt, it, ko, zh, ja), `--speaker NAME` for another of its voices. You [accept its terms](https://huggingface.co/neuphonic/neutts-mini-1) and [save your token](commands.md#hugging-face-login) yourself (`bin/bun-engine hf login`) | **not with the model** |
 | `--tts voxtream3` | [VoXtream3](https://github.com/herimor/voxtream), 80 languages. Needs PyTorch (some GB, its own environment) although it computes with GGUF files; its weights are **not for commercial use** (CC BY-NC 4.0). It copies a voice: Thorsten, or `--reference FILE.wav` (only with the speaker's permission) | **never installed or run** |
 
 - **Heard with TinyASR** on a 2-core cloud processor: 2 to 6 s of German from the voice Thorsten in 0.2 to 0.4 s (Parakeet: 0.4 to 0.9 s), 394 MB of RAM (`voice measure --stt tinyasr`). Test

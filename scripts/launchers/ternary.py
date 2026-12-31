@@ -27,6 +27,7 @@ sys.dont_write_bytecode = True
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 import script_folders  # noqa: E402,F401  every folder of scripts/ is on the import path from here on (scripts/script_folders.py)
+import hf_login  # noqa: E402
 from launchlib import CACHE_ARGS  # noqa: E402
 from make_trunk_gguf import Reader  # noqa: E402
 
@@ -166,18 +167,16 @@ def split_spec(spec):
 
 
 def open_url(url, start=0):
-    req = urllib.request.Request(url, headers={"User-Agent": "bun-engine-ternary"})
-    if os.environ.get("HF_TOKEN"):
-        req.add_unredirected_header("Authorization", "Bearer " + os.environ["HF_TOKEN"])  # not sent on to the CDN
-    if start:
-        req.add_header("Range", "bytes=%d-" % start)
-    return urllib.request.urlopen(req, timeout=60)
+    return hf_login.urlopen(url, {"Range": "bytes=%d-" % start} if start else None)  # the user's token only if it is refused without
 
 
 def repo_files(repo):
     """{path: (size, sha256 or None)}"""
-    with open_url("%s/api/models/%s/tree/main?recursive=true" % (HUB, repo)) as r:
-        return {e["path"]: (e["size"], e.get("lfs", {}).get("oid")) for e in json.load(r) if e["type"] == "file"}
+    try:
+        with open_url("%s/api/models/%s/tree/main?recursive=true" % (HUB, repo)) as r:
+            return {e["path"]: (e["size"], e.get("lfs", {}).get("oid")) for e in json.load(r) if e["type"] == "file"}
+    except urllib.error.HTTPError as e:
+        die(hf_login.why(e.code, e.headers, repo))
 
 
 def pick(repo, name, files):
@@ -236,8 +235,11 @@ def download(spec):
             have = 0
         if have < size:
             print("loading : %s (%.1f GB%s)" % (p, size / 1e9, ", resuming" if have else ""), flush=True)
-            with open_url(url_of(repo, p), have) as r, open(tmp, "ab" if have and r.status == 206 else "wb") as f:
-                shutil.copyfileobj(r, f, 1 << 22)
+            try:
+                with open_url(url_of(repo, p), have) as r, open(tmp, "ab" if have and r.status == 206 else "wb") as f:
+                    shutil.copyfileobj(r, f, 1 << 22)
+            except urllib.error.HTTPError as e:
+                die(hf_login.why(e.code, e.headers, repo))
         if os.path.getsize(tmp) != size:
             die("incomplete download of %s: run the command again" % p)
         if sha256_of(tmp) != digest:

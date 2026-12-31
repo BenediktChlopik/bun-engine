@@ -159,7 +159,26 @@ bun-engine rusting tune --quick --model UD-IQ2_S
   with its Qwen4 files on 28 December 2026: `bin/bun-engine get unsloth/Qwen4-35B-A3B-GGUF --file UD-IQ3_XXS --new` (17.3 GB; the n-gram table is the same).
 - **Is it a Qwen4?** Hugging Face does not say it for every repository (not for SC117's, for example). Then the first 64 KB of the file tell, and if they cannot be read, its name.
 - **What is picked is what is fetched and started.** The page's list shows the models on this PC, also those in the other folders where `start` looks, and below them those it can fetch. If only one model is here, that one is started.
-- **Other models than Qwen4** can be fetched, but this page does not start them; `bun-engine start FILE.gguf` tries them on llama.cpp. A repository that wants a login first is not fetched: do that yourself, then `--model FILE`.
+- **Other models than Qwen4** can be fetched, but this page does not start them; `bun-engine start FILE.gguf` tries them on llama.cpp. A repository that wants you to accept terms first is fetched with [your own token](#hugging-face-login).
+
+### Hugging Face login
+
+Public files need none, and that is every model here but one: the voice [NeuTTS Mini 1](extras.md#speech-text-to-speech) is "gated", its owner wants terms accepted.
+
+1. Open the model's page on huggingface.co, log in with your own account and accept the terms.
+2. Make a token with **read** access at [huggingface.co/settings/tokens](https://huggingface.co/settings/tokens). A "fine-grained" one also needs "Read access to contents of all public gated repos you can access".
+3. Save it: on the web page under **Models**, **Hugging Face login** (on the PC itself), or in a terminal:
+
+```bash
+bun-engine hf login                              # asks for the token and does not show it; checked before it is saved
+bun-engine hf check neuphonic/neutts-mini-1      # is it accepted, and can this model be fetched
+bun-engine hf logout                             # removes it from this PC (to end it for good: revoke it on huggingface.co)
+```
+
+- **Where it is:** where Hugging Face's own programs look (`~/.cache/huggingface/token`, or what `HF_HOME` / `HF_TOKEN_PATH` say), readable for your user only. One saved with `hf auth login` counts, too; the variable `HF_TOKEN` goes before the file, but the web page as a service does not see it.
+- **Who gets it:** bun-engine asks without it first and sends it only to huggingface.co, only where that refuses without. Not to another server it redirects to, not to `HF_ENDPOINT`, never in an address, a command line or a log. Hugging Face's own library, which fetches the voices, reads the same file by itself.
+- **From the home network** (`web install --lan`) the page does not take a token: the connection is not encrypted.
+- **Tried with a stand-in for Hugging Face only**, not with an account on the real site.
 
 ### Work in the background
 
@@ -249,6 +268,7 @@ bun-engine stop                       # check: "muse   stopped"
 | `logs [NAME] [-f] [-n N]` | the server's output, also after it ended |
 | `logs all [-f] [-n N]` | the output of all models in one, with the name before each line. Each model of the pool has a log of its own (`runs/cli/pool-NAME.log`); `logs pool` shows them together |
 | `get MODEL`, `get LINK [--file BUILD]`, `hf LINK` | fetch a model, also [from a Hugging Face link](#a-model-from-a-hugging-face-link); `hf`: only show what is there |
+| `hf login`, `hf check`, `hf logout` | [your token of Hugging Face](#hugging-face-login), for models with terms |
 | `job`, `job start KIND`, `job stop LANE`, `job log LANE` | [work in the background](#work-in-the-background): downloads, building, tuning, measuring |
 | `jepa` | everything about JEPA here, and what is there on this PC |
 | `web [--port N]` | the web page, port 8090 |

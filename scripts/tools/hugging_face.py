@@ -3,6 +3,7 @@
 
 A link is the address of a model's page, of a folder or a file in it, or just OWNER/REPO (also OWNER/REPO:NAME, as llama.cpp writes it).
 Only huggingface.co is asked, never another place that a link names. Every file is checked against the SHA-256 that Hugging Face gives for it.
+Public files need no login. A model with terms or a private one is asked with the user's own token (hf_login.py).
 
 Qwen4 files have a second part, the n-gram table of 11.5 GB, which is the same for most builds: if it is on this PC already, it is linked, not fetched.
 Files go to models/hf/OWNER--REPO/NAME, those of Unsloth to the place where the rest of this tool looks for them.
@@ -24,6 +25,7 @@ import urllib.request
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import script_folders  # noqa: E402,F401  every folder of scripts/ is on the import path from here on (scripts/script_folders.py)
 
+import hf_login  # noqa: E402
 import qwen4_files  # noqa: E402
 from launchlib import model_places  # noqa: E402
 
@@ -72,11 +74,10 @@ def ask(repo, revision):
     """what Hugging Face says about a model: its files with sizes and checksums, the commit, the architecture"""
     url = "%s/api/models/%s/revision/%s?blobs=true" % (SITE, repo, revision)
     try:
-        with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "bun-engine"}), timeout=30) as r:
+        with hf_login.urlopen(url, timeout=30) as r:
             return json.load(r)
     except urllib.error.HTTPError as e:
-        die({401: "Hugging Face has no such model, or it is private: %s", 403: "Hugging Face does not show this model without a login: %s",
-             404: "Hugging Face has no such model: %s"}.get(e.code, "Hugging Face answers with error " + str(e.code) + ": %s") % repo)
+        die(hf_login.why(e.code, e.headers, repo))
     except (OSError, ValueError) as e:
         die("Hugging Face does not answer: %s" % getattr(e, "reason", e))
 
@@ -114,7 +115,7 @@ def architecture(repo, commit, got, every):
     path = every[0]["files"][0]["path"]
     try:
         url = "%s/%s/resolve/%s/%s" % (SITE, repo, commit, urllib.parse.quote(path))
-        with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "bun-engine", "Range": "bytes=0-65535"}), timeout=30) as r:
+        with hf_login.urlopen(url, {"Range": "bytes=0-65535"}, 30) as r:
             said = first_value(r.read(65536))
     except (OSError, http.client.HTTPException):
         said = ""
@@ -244,7 +245,7 @@ def fetch_plain(url, file, size=0):
     while not size or have < size:
         before = have
         try:
-            with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "bun-engine", "Range": "bytes=%d-" % have}), timeout=60) as r:
+            with hf_login.urlopen(url, {"Range": "bytes=%d-" % have}) as r:
                 if r.status != 206:  # this server only sends whole files
                     have = 0
                 size = size or have + int(r.headers.get("Content-Length") or 0)
@@ -262,7 +263,7 @@ def fetch_plain(url, file, size=0):
             if e.code == 416 and have:  # nothing is left to send
                 break
             if e.code < 500 and e.code != 429:
-                die("Hugging Face answers with error %d for %s" % (e.code, os.path.basename(file)))
+                die(hf_login.why(e.code, e.headers, "/".join(urllib.parse.urlsplit(url).path.split("/")[1:3])))
         except (OSError, http.client.HTTPException):
             pass
         fails = 0 if have > before else fails + 1
@@ -274,10 +275,11 @@ def fetch_plain(url, file, size=0):
     os.replace(part, file)
 
 
-def fetch(url, file, size):
-    """one file with aria2c, which goes on where a stopped download was; says how far it is. Without aria2c: fetch_plain"""
-    if not shutil.which("aria2c") or os.path.exists(file + ".part"):
-        print("note    : without aria2c, over one connection; with it downloads are faster", flush=True)
+def fetch(url, file, size, login=False):
+    """one file with aria2c, which goes on where a stopped download was; says how far it is. Without aria2c: fetch_plain.
+    login: it wants the user's token, which aria2c would show in the process list and send on to other servers"""
+    if login or not shutil.which("aria2c") or os.path.exists(file + ".part"):
+        print("note    : " + ("this one wants your login: over one connection" if login else "without aria2c, over one connection; with it downloads are faster"), flush=True)
         return fetch_plain(url, file, size)
     command = ["aria2c", "-x16", "-s16", "-k4M", "--file-allocation=none", "--console-log-level=error", "--summary-interval=0", "--show-console-readout=false",
                "--auto-file-renaming=false", "--continue=true", "-d", os.path.dirname(file), "-o", os.path.basename(file), url]
@@ -297,7 +299,7 @@ def fetch(url, file, size):
         die("the download stopped (aria2c, code %d). The same command goes on from here" % p.returncode)
 
 
-def add_part(f, repo, commit, folder, table, new=False):
+def add_part(f, repo, commit, folder, table, new=False, login=False):
     """one part of a build: linked if it is the n-gram table that is here already, else fetched and checked. A whole file of another size is an earlier version:
     it stays, or with NEW the one of today takes its place once it is here and checked. Never goes on writing at its end"""
     file = folder + "/" + os.path.basename(f["path"])
@@ -313,7 +315,7 @@ def add_part(f, repo, commit, folder, table, new=False):
     if table and f["sha256"] == qwen4_files.TABLE[3]:
         qwen4_files.link(table, file)
         return print("n-gram table: the one that is here already, %s" % table, flush=True)
-    fetch("%s/%s/resolve/%s/%s" % (SITE, repo, commit, urllib.parse.quote(f["path"])), file, f["bytes"])
+    fetch("%s/%s/resolve/%s/%s" % (SITE, repo, commit, urllib.parse.quote(f["path"])), file, f["bytes"], login)
     if f["sha256"]:
         print("checking: " + os.path.basename(file), flush=True)
         if qwen4_files.sha256(file) != f["sha256"]:
@@ -330,8 +332,12 @@ def get(link, name="", new=False):
     found = look(link)
     b = pick(found, name)
     repo, (folder, word) = found["repo"], home(found["repo"], b)
-    if found["login"]:
-        die("the owner of %s wants a login first. Fetch it yourself (https://huggingface.co/%s), then: bin/bun-engine start qwen --model FILE" % (repo, repo))
+    if found["login"] and b["files"]:  # its owner wants terms accepted: with the user's own token, or a plain word on what is missing
+        if hf_login.origin(SITE) != hf_login.origin(hf_login.SITE):
+            die("%s wants your login, and your token goes to huggingface.co only: unset HF_ENDPOINT" % repo)
+        reason = hf_login.refused(repo, b["files"][0]["path"], found["commit"])
+        if reason:
+            die(reason)
     if b["fetch"] > found["free"] and (new or not b["newer"]):
         die("%s needs %.1f GB more in %s, only %.1f GB are free there" % (b["name"], b["fetch"] / 1e9, folder, found["free"] / 1e9))
     if len(b["files"]) < b["parts"] and not b["table"]:
@@ -342,7 +348,7 @@ def get(link, name="", new=False):
         with open(folder + "/" + NOTE, "w") as f:
             json.dump({"repo": repo, "commit": found["commit"], "name": b["name"], "architecture": found["architecture"], "first": os.path.basename(first), "bytes": b["bytes"]}, f, indent=1)
     for f in b["files"]:
-        add_part(f, repo, found["commit"], folder, table_here(), new)
+        add_part(f, repo, found["commit"], folder, table_here(), new, found["login"])
     if b["table"]:
         source, path, size, sha = qwen4_files.TABLE
         second = first.replace("-00001-of-", "-00002-of-")

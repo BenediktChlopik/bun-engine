@@ -1,6 +1,9 @@
-"""bin/bun-engine: the commands "job ..." (work in the background, cli_jobs.py), "hf LINK" (what a link of Hugging Face holds) and "jepa"."""
+"""bin/bun-engine: the commands "job ..." (work in the background, cli_jobs.py), "hf LINK" (what a link of Hugging Face holds),
+"hf login | check | logout" (the user's token, scripts/tools/hf_login.py) and "jepa"."""
 
+import getpass
 import shlex
+import sys
 
 import cli_voice
 from cli_base import alive, die, say
@@ -115,6 +118,49 @@ def job_run(names, got, extra):
     if names[0] not in LANES or alive(job_name(names[0])):
         die("this job runs already, or there is no such lane")
     run_job(names[0])
+
+
+def token_from_terminal():
+    """typed or pasted without being shown, or piped in; never a word of the command line"""
+    if not sys.stdin.isatty():
+        return sys.stdin.readline()
+    say("A token with read access: https://huggingface.co/settings/tokens. What you paste is not shown.")
+    try:
+        return getpass.getpass("token: ")
+    except (EOFError, KeyboardInterrupt):
+        die("nothing was saved")
+
+
+@command("hf login", "save your own token of Hugging Face, for models that want their terms accepted; it is asked for, or read from a pipe",
+         extra="all", web=False)
+def hf_sign_in(names, got, extra):
+    if extra:  # whatever it is, it is not repeated here
+        die("the token does not go on the command line, where the shell's history and the process list show it: run \"bun-engine hf login\" and paste it when asked. "
+            "If that was your token, revoke it at https://huggingface.co/settings/tokens and make a new one")
+    import hf_login
+    saved, message, name = hf_login.sign_in(token_from_terminal())
+    if not saved:
+        die(message)
+    say(message + (" (account %s)" % name if name else ""))
+
+
+@command("hf check", "is a token saved, does Hugging Face accept it; with OWNER/MODEL: can that model's files be fetched", args=[arg("MODEL", required=False, hint="OWNER/MODEL")], web=False)
+def hf_check(names, got, extra):
+    import hf_login
+    import hugging_face
+    ok, message, name = hf_login.status(hugging_face.parse(names[0])[0] if names else "")
+    say(message + (" (account %s)" % name if name else ""))
+    if ok is False and (names or hf_login.token()):
+        raise SystemExit(1)
+
+
+@command("hf logout", "remove the saved token from this PC", web=False)
+def hf_sign_out(names, got, extra):
+    import hf_login
+    done, message = hf_login.remove()
+    if not done:
+        die(message)
+    say(message)
 
 
 @command("hf", "what a link of Hugging Face holds: its GGUF files, their size, what is here already", args=[arg("LINK")],
