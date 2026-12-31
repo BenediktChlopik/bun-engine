@@ -488,6 +488,7 @@ neither the answers nor the window of a chat:
 |---|---|
 | the cluster without each helper | a third PC computes in turn with the second and can make it slower |
 | the layers by speed and memory of the cards (`--split lanes`) | only the first PC computes while the others do; by speed alone it gets fewer layers than it has time for |
+| the layers by speed, none more than its card holds (`--split memory`) | experts that do not fit on a card are computed by the CPU, which is slower, while another card has room |
 | each helper as the first PC (`--first`) | the fastest card with the most memory gains the most in that place |
 | 1, 3, 4, 6 and 8 chats at once (by itself: 2) | one chat alone drafts; more keep all cards busy, and each takes room from the experts |
 | pieces of 1024, 2048 or 256 tokens of a prompt (by itself: 512) | larger ones read faster and need more room on the cards |

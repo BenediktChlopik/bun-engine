@@ -219,7 +219,7 @@ class Tuner(P.Tuner):
             fit = re.search(r"--parallel (\d+): the state of (\d+) slots fits", line)
             if fit:
                 P.say("note    : %s chats asked for, the cards hold the state of %s: the others wait" % fit.groups())
-        if config["split"] not in (None, "lanes"):
+        if config["split"] not in (None, "lanes", "memory"):
             return
         line = next((x for x in reversed(said) if x.startswith("layers  : ")), "")
         got = [int(x) for x in re.findall(r"(\d+) % ", line)]
@@ -231,7 +231,7 @@ class Tuner(P.Tuner):
 
     def layers(self, config):
         """[percent for each PC, in the order of names()], or None"""
-        if config["split"] not in (None, "lanes"):
+        if config["split"] not in (None, "lanes", "memory"):
             return [int(x) for x in config["split"].split(",")]
         return self.saved.data.get("layers", {}).get(kind(config))
 
@@ -287,6 +287,7 @@ def tries(t, may, chats):
             if pc not in t.best["without"]:
                 t.go("without %s: it may hold up more than it helps" % pc, without=sorted(t.best["without"] + [pc]), split=None)
         t.go("layers by the speed and memory of the cards: the first PC computes while all others do", split="lanes")
+        t.go("layers by the speed of the cards, none more than it holds with their experts", split="memory")
     if "first" in may:
         for pc in t.helpers:
             if pc not in t.best["without"]:

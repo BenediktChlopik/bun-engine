@@ -2,6 +2,7 @@
 """bin/bun-engine cluster --rusting and --deepseek with stand-ins for ssh, sshfs, the engine and nvidia-smi: what runs where, and that all
 of it ends. No network, no GPU, no model. What the two engines compute together is checked by the engine's own tests with our patches
 (tests/rpc.rs through tests/standin_cuda/run.py for Qwen4, tests/deepseek_synthetic.rs for DeepSeek)."""
+import json
 import os
 import shutil
 import signal
@@ -37,6 +38,14 @@ host, port = args[args.index("--addr") + 1].split(":")
 HTTPServer((host, int(port)), H).serve_forever()
 ''' % sys.executable
 failed = []
+
+
+def memory_split():
+    """by_memory of the launcher for a few sets of cards"""
+    code = ("import sys, json; sys.path[:0] = [%r]; import script_folders; from rusting_cluster import by_memory as m; "
+            "print(json.dumps([m(['GTX 1660', 'RTX 3060', 'RTX 2060'], [6144, 12288, 6144]), m(['GTX 1660', 'GTX 1660', 'RTX 3060'], [6144, 6144, 12288]), "
+            "m(['RTX 2060', 'RTX 2060'], [6144, 6144]), m(['GTX 1660', 'unknown'], [6144, 6144])]))") % os.path.join(ROOT, "scripts")
+    return json.loads(subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=60).stdout or "null")
 
 
 def check(name, ok, note=""):
@@ -212,6 +221,7 @@ with tempfile.TemporaryDirectory() as d:
         r = subprocess.run([sys.executable, "-c", ask % (sshfs, docker)], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         check("rusting --helper %s and without the model: it says what to do" % name, r.returncode != 0 and word in r.stdout and "download NAME" in r.stdout, r.stdout)
     code, out, did = run(*three, "--split", "40,60", "--dry-run")
+    check("rusting: --split memory gives no card more layers than it holds: 6, 12 and 6 GB get 25, 47 and 28 %", memory_split() == [[25, 47, 28], [26, 26, 48], [50, 50], None], memory_split())
     check("rusting --helper: --split needs one number for each PC", code != 0 and "3 numbers" in out, out)
     code, out, did = run(*q, "--helper", "me@laptop", "--dry-run")
     check("rusting --helper: the other PC is not a helper as well", code != 0 and "none twice" in out, out)

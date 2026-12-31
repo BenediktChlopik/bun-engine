@@ -36,7 +36,8 @@ usage: bin/bun-engine cluster --rusting [USER@]OTHER_PC [options]       Qwen4 (t
        --split A,B   layers for this PC and for the other one, in percent (default: by the speed of the cards). With helpers one number
                      for each, in the order of the layers: the --first one if given, this PC, the helpers in the order given, the other
                      PC (--split 22,41,37; with --hand-over: the helpers, this PC, the other PC). "--split lanes": the first PC gets as much as it can compute while all others compute,
-                     by the speed and the memory of the cards
+                     by the speed and the memory of the cards. "--split memory": by the speed of the cards, but none gets more layers than it holds with their
+                     experts (by the memory of the cards); the rest goes to those with room
        --chunk N     tokens of a prompt that a PC reads at once (512). While one PC reads a piece, the other reads the next one
        --kv X        how both PCs store the window: q4, q8 or f16 (default: as "rusting run" does for the smaller of the two cards and
                      RAMs: q4 in RAM on 6 GB with less than 24 GB of RAM). Each PC stores only the window of its own layers
@@ -121,6 +122,7 @@ def box_address(pc, dry_run=False):
 # for --split lanes, Qwen4 35B as UD-IQ3_XXS (rough, from the engine's plan of the video memory, docs/two-pcs.md): 40 layers of about 400 MiB each with
 # their experts, and about 1400 MiB of a card go to the kept margin, the buffers and the chats
 LAYERS, LAYER_MIB, CARD_OTHER = 40, 400, 1400
+NAMED = ("lanes", "memory")  # what --split takes in place of numbers
 NIX = "if [ -e /etc/NIXOS ] && [ -z \"$IN_NIX_SHELL\" ]; then exec nix-shell shell-rusting.nix --run %s; else %s; fi"
 
 
@@ -295,12 +297,34 @@ def lanes(cards, mib, layers=LAYERS):
     return parts + [100 - sum(parts)]
 
 
+def by_memory(cards, mib, layers=LAYERS):
+    """percent of the layers for each card: by speed, but none gets more than it holds with their experts (the others are computed by the CPU, which
+    is slower); what one cannot hold goes to those with room, again by speed. All cards together too small: by their room. None: a card without a
+    known speed or memory"""
+    speeds = [gpu_speed(c) for c in cards]
+    if not all(speeds) or not all(mib):
+        return None
+    room = [max((m - CARD_OTHER) // LAYER_MIB, 1) for m in mib]
+    got, left, free = [0.0] * len(cards), layers, set(range(len(cards)))
+    while free:
+        weight = speeds if sum(room) >= layers else room
+        share = {i: left * weight[i] / sum(weight[j] for j in free) for i in free}
+        full = [i for i in free if share[i] > room[i]] if sum(room) >= layers else []
+        for i in full or list(free):
+            got[i] = room[i] if full else share[i]
+            left -= got[i]
+            free.remove(i)
+    parts = [round(100 * x / layers) for x in got[:-1]]
+    return parts + [100 - sum(parts)]
+
+
 def shares(a, use, said, order, cards, memory):
-    """--split, or the layers by "--split lanes" or by the speed of the cards, or None. CARDS, MEMORY: this PC, the helpers, the other PC;
+    """--split, or the layers by "--split lanes", "--split memory" or by the speed of the cards, or None. CARDS, MEMORY: this PC, the helpers, the other PC;
     ORDER: their numbers in the order of their layers"""
-    split = None if a.split == "lanes" else a.split
+    split = None if a.split in NAMED else a.split
     if not split and use and said.get("card"):
-        parts = lanes([cards[i] for i in order], [memory[i] for i in order]) if a.split == "lanes" else None
+        rule = {"lanes": lanes, "memory": by_memory}.get(a.split)
+        parts = rule([cards[i] for i in order], [memory[i] for i in order]) if rule else None
         speeds = [gpu_speed(cards[i]) for i in order]
         if not parts and all(speeds):  # by the speed of the cards: with several chats each PC then needs about as long for its layers
             parts = [round(100 * x / sum(speeds)) for x in speeds[:-1]]
@@ -328,7 +352,7 @@ def qwen(a, use):
         rusting.die("--users is 1 or more, --chunk 64 or more")
     if any(x.startswith("-") for x in a.helper) or len(set(a.helper + [a.other])) != len(a.helper) + 1:
         rusting.die("--helper names one more PC each, such as me@192.168.1.30: not the other PC, and none twice")
-    if a.split and a.split != "lanes" and a.helper and len(a.split.split(",")) != len(a.helper) + 2:
+    if a.split and a.split not in NAMED and a.helper and len(a.split.split(",")) != len(a.helper) + 2:
         rusting.die("--split with %d helper(s) is %d numbers: the --first one if given, this PC, the helpers, the other PC" % (len(a.helper), len(a.helper) + 2))
     if a.hand_over and (a.endless or a.split == "lanes"):
         rusting.die("--hand-over does not work with --endless, and \"--split lanes\" is for writing without it")
@@ -623,7 +647,7 @@ def one_round(a, ds, use, away, told):
     b = argparse.Namespace(**vars(a))
     if not ds:
         b.helper = [x for x in a.helper if x not in away]
-        b.split = a.split if not away or a.split == "lanes" else None  # its numbers are for all of them
+        b.split = a.split if not away or a.split in NAMED else None  # its numbers are for all of them
         b.first = a.first if a.first in b.helper else None
     p = (deepseek if ds else qwen)(b, use)
     a.download = False  # once is enough
