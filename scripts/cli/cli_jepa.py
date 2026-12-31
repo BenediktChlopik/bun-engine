@@ -50,7 +50,6 @@ CHAPTERS = [
     ("JEPA, embeddings and better answers", [(EXTRA, "Better work from the model: what embeddings bring, and what JEPA does not")]),
     ("Plan for a robot", [(JEPA, "The core: embeddings & A2A"), (JEPA, "Target architecture (hybrid VLA)"), (JEPA, "Critical checks and failure modes"), (JEPA, "Addition: a VLA architecture of our own on JEPA")]),
     ("What we took from jepa.cpp", [(VLA, "What we took from jepa.cpp"), (VLA, "What went wrong first, and why")]),
-    ("Papers", [(JEPA, "Papers: shared representations (Platonic Representation Hypothesis)")]),
 ]
 
 

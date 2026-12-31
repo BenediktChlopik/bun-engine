@@ -85,7 +85,7 @@ bin/bun-engine rusting tune                                       # tries them a
 | 01, 08 | `--specfit` | checks only as many drafts as pay off | same |
 | 08 | `STRATA_CACHE_DRAFT=2` | without the draft head: the model drafts with the experts on the card alone. One card only | same |
 
-**Several chats at once, and long prompts** (after six [papers](docs/rusting-research.md#several-users-at-once-and-faster-prompts-which-papers-fit))
+**Several chats at once, and long prompts** (after six [papers](https://github.com/BenediktChlopik/bun-engine/issues/114))
 
 | Patch | Switch | What changes | Answers |
 |---|---|---|---|
@@ -339,7 +339,7 @@ What the stand-in cannot show: speed, faults of a real driver, and two things th
 
 Code or ideas of [helton-godoy](https://github.com/helton-godoy/RustingStrata) (04, 09), [eiselems](https://github.com/eiselems/RustingStrata) (03, 11) and
 [st0rer](https://github.com/st0rer/RustingStrata) (06), [Marco Martini](https://github.com/marcomartini97/RustingStrata) (32) and [initialed85](https://github.com/initialed85/RustingStrata) (33), kernels of 1.9.1 for AMD (30), ideas of [Strata](https://github.com/Niko1221/Strata) (MIT: 12, 14, 15, 16) and of papers (01, 05, 07, 08, 09, 19 to 24). The commits and papers are named in
-each patch file and in [the table there](patches/rustingstrata/README.md); what their authors measured is in [the research](docs/rusting-research.md#faster-on-a-gtx-1660-or-rtx-2060-what-others-found).
+each patch file and in [the table there](patches/rustingstrata/README.md); what their authors measured is in [the research](https://github.com/BenediktChlopik/bun-engine/issues/115).
 All patches are under the RustingStrata License 1.0 (`patches/rustingstrata/LICENSE-RustingStrata`).
 
 Uses RustingStrata by Vasyl Trefilov.

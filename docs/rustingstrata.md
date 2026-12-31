@@ -10,7 +10,7 @@ on a GTX 1660, and with patches 25 to 59, it has not run yet.** [What each patch
 | Use | [boards](#rusting-boards) · [loops](#rusting-loops) · [Muse](#rusting-muse) · [pictures](#rusting-vision) · [add-ons](#rusting-addons) · [DFlash2](rusting-research.md#rusting-dflash) · [abliterated file](two-pcs.md#abliterated) |
 | Several cards or PCs | [two cards](#rusting-two-cards) · [three cards](#rusting-three-cards) · [two PCs, one address](two-pcs.md#rusting-two-pcs) · [three PCs](two-pcs.md#rusting-three-pcs) · [one model on two PCs](two-pcs.md#qwen4-as-one-model-on-two-pcs) |
 | Long chats | [preserved thinking](long-chats.md#preserved-thinking) · [thinking that leaves](long-chats.md#dropped-thinking) · [on the SSD](long-chats.md#chats-on-the-ssd) · [without an end](long-chats.md#chats-without-an-end) · [replies](long-chats.md#replies-that-go-in-circles) and [agents](long-chats.md#agents-in-circles) in circles · [hang-ups](long-chats.md#a-program-hangs-up) |
-| Background | [our patches on 6 GB](#rusting-patches) · [three cards researched](rusting-research.md#all-three-cards-best-settings-several-users-window) · [several users](rusting-research.md#several-users-at-once-and-faster-prompts-which-papers-fit) · [bottlenecks](speed.md#bottlenecks) |
+| Background | [our patches on 6 GB](#rusting-patches) · [three cards researched](rusting-research.md#all-three-cards-best-settings-several-users-window) · [several users](rusting-research.md#several-users-at-once-and-faster-prompts-the-switches) · [bottlenecks](speed.md#bottlenecks) |
 
 | Engine, UD-IQ3_XXS, 256K window | writes, tok/s | reads, tok/s | prompt | RAM |
 |---|---:|---:|---|---:|
@@ -107,7 +107,7 @@ bin/bun-engine measure qwen --only =strata --fill 22500
   | on an RTX 2060: prompts in integers, on its tensor cores or without them; they are then rounded as on a GTX 1660. And the search of a long window on the tensor cores ([patch 32](../RUSTING_PATCHES.md)), behind 22,500 and 120,000 tokens | kept if faster |
   | with `--cards`: 40 or 60 % of the layers on the first card | kept if faster |
   | with FPGA boards in the PC: [`--boards`](#rusting-boards), one and all of them; **answers can get worse** | only told |
-  | every other setting of the engine that can matter on this card: how prompts place and copy experts, prompts [layer by layer](rusting-research.md#several-users-at-once-and-faster-prompts-which-papers-fit), kernel shapes, how the CPU waits for the card, huge pages, the CPU's part of a window in RAM | kept if faster, only told where answers change a little |
+  | every other setting of the engine that can matter on this card: how prompts place and copy experts, prompts [layer by layer](rusting-research.md#several-users-at-once-and-faster-prompts-the-switches), kernel shapes, how the CPU waits for the card, huge pages, the CPU's part of a window in RAM | kept if faster, only told where answers change a little |
   | at the end 2, 4 and 8 chats at once with patches 19, 21, 22, 24 and 31: total speed, how long a short message waits behind a long prompt, a second question about the same text | written to `runs/rusting/start-tuned-users.sh`; `start rusting --users N` uses it |
 
   Without `--quick` it tries every patch that fits the card. The line `patches :` at the end says what became of each: turned on, stays on, no gain, only told.
@@ -263,7 +263,7 @@ bin/bun-engine measure qwen --only =strata --fill 22500
   computed about 1.9 times as fast (3.8 → 7.3 GB/s, measured on two cores of an Intel Xeon with the code that a Ryzen uses). **On an RTX 2060 the tuned start keeps
   02, 12, 14 and 16 of these patches and writes 36 tok/s; how much each brings alone lies within that laptop's noise.** Bigger pieces helped others: 618 → 1,120 tok/s from 512 to 2,048 on an RTX 3060 Laptop with 6 GB
   ([#222](https://github.com/RustingStudio/RustingStrata/issues/222)).
-- **Several chats at once:** `bin/bun-engine start rusting --users 2`, with [switches of its own](rusting-research.md#several-users-at-once-and-faster-prompts-which-papers-fit). Each has the whole 256K window, its RAM grows with its length (on 12 GB the windows go to the RAM if they do not fit the card, [why](pools.md#several-chats-at-once)), and chats put aside may take 2 GB of
+- **Several chats at once:** `bin/bun-engine start rusting --users 2`, with [switches of its own](rusting-research.md#several-users-at-once-and-faster-prompts-the-switches). Each has the whole 256K window, its RAM grows with its length (on 12 GB the windows go to the RAM if they do not fit the card, [why](pools.md#several-chats-at-once)), and chats put aside may take 2 GB of
   RAM on a PC with less than 24 GB (`-- --cache-ram N` in MB). MTP drafts then help only while a single chat writes ([patch 33](../RUSTING_PATCHES.md)): set on an RTX 3060, elsewhere with `--mtp 1`. A chat's last reply is not read again ([patch 29](../RUSTING_PATCHES.md)).
 - **From another PC:** `Q4_HOST=0.0.0.0 bin/bun-engine rusting run`. There is no key and no encryption: trusted LAN only. The line `network :` shows the
   address for the other PC. Since 29 December the launcher tells the engine this PC's own names and addresses; before, it answered `403 bad Host header`

@@ -1,6 +1,8 @@
-# JEPA: what it can bring here, what is built, what the papers say
+# JEPA: what it can bring here and what is built
 
 JEPA predicts a meaning as a row of numbers instead of the next word or pixel. It brings no tok/s here. Built: [`pool talk`](pools.md#two-qwen4-talk-with-each-other), [`math`](extras.md), [the simulated arm](../research_notes/jepa_vla/README.md), [StepJEPA](../research_notes/stepjepa/README.md).
+
+The papers on shared representations are in [#114](https://github.com/BenediktChlopik/bun-engine/issues/114).
 
 ## Still open
 
@@ -91,18 +93,6 @@ of at photorealistic generation, and needs less compute than world models that w
 4. Only when that runs steadily: a predictor for latent conditioning on actions, or LoRA fine-tuning.
 
 <a id="papers-gemeinsame-repräsentationen-platonic-representation-hypothesis"></a>
-## Papers: shared representations (Platonic Representation Hypothesis)
-
-Read on 28 December 2026: Plato's Key, and of each of the four PDFs the first 100,000 characters. **Of the right column only that is built which says so.**
-
-| Paper | What it shows | What we learn from it |
-|---|---|---|
-| [The Platonic Representation Hypothesis](https://arxiv.org/abs/2405.07987) (2024) | The better the models, the more alike their representations. Between pictures and language only 0.16 of 1, though; for robotics no convergence yet | Vectors of a foreign model do not fit by themselves. [Patch 17](../patches/rustingstrata/README.md) therefore refuses them (fingerprint of the embedding table) |
-| [Proving and Improving the PRH with JEPAs](https://arxiv.org/abs/2610.39302) (Balestriero, LeCun) | JEPAs trained apart arrive at the same result up to a rotation, if the pairs are **good views**: two recordings of the same scene with independent disturbances. Crops or masks of **one** recording are bad views: the disturbances are learned along. Holds without a predictor, so not for world models with actions | Our small JEPA learned only from masks of one recording. That may explain why it brought [no advantage](../research_notes/jepa_vla/README.md#first-run). |
-| [LeJEPA](https://arxiv.org/abs/2511.08544) | SIGReg replaces the teacher network and the stop-gradient. Recommended: weight 0.05, from 128 examples a step on, applied to the embedding of each view. The training loss predicts the later quality well | Our try with SIGReg was **not** LeJEPA's recipe (on every patch, 32 examples, with a teacher). That it did harm says nothing about LeJEPA |
-| [DINOv2](https://arxiv.org/abs/2304.07193) | Frozen features are often enough: ViT-S/14 reaches 81.1 % on ImageNet with a linear layer alone, fine-tuning brings about 2 points for the largest model. Good features per patch, too. Knows no language | A small candidate for the GTX 1660 in case V-JEPA 2 (304 million parameters) is too slow. Sees single pictures only, no movement |
-| [Plato's Key](https://hazyresearch.stanford.edu/blog/2026-11-25-platos-key) (Hazy Research, Stanford, 2026) | Subtract the mean, rotate, scale: that is how an LLM uses a state from the middle of another. In the median 40.3 % correct facts over 132 pairs of models (its own state: 56.5 %; a random rotation: 1.7 % at most), with fewer than 5,000 examples. Geometric similarity picks the wrong layers | **1.** Two Qwen4 with the same weights need no rotation. **2.** Muse and Qwen4 could exchange vectors with such a rotation; that would be a new patch, because our vectors go in at the input, not in the middle. **3.** Subtract first, then fit: our `z_vis` needed the same step. **4.** Check whether it works, not whether it looks alike: that is what `pool talk --check` does |
-
 ## References (YouTube, English)
 
 - [SO-101 Robot Arm: Testing 3 VLA Models and a World Model](https://www.youtube.com/watch?v=EqwGQjCfWFw)

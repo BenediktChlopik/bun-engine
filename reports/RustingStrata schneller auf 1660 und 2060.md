@@ -121,6 +121,6 @@ Stecken beide Karten im PC, `--main N` mit der Nummer der 2060 anhängen, sonst 
 
 ## Fazit: Zwei Messwerte entscheiden, welches Paper zählt
 
-Zeigt `STRATA_PF_PROF=1` vor allem Kopierzeit, kommt `85ba5282` als Patch. Liest der PC beim Schreiben viel von der SSD, kommt Expert Tiering mit Fork `3f899655`. Ist beides klein, bleibt die CPU-Zeit für fehlende Experten, und SpecFit ist das erste Paper. Forks und Schalter stehen ausführlich im [README, „what others found“](../docs/rusting-research.md#faster-on-a-gtx-1660-or-rtx-2060-what-others-found).
+Zeigt `STRATA_PF_PROF=1` vor allem Kopierzeit, kommt `85ba5282` als Patch. Liest der PC beim Schreiben viel von der SSD, kommt Expert Tiering mit Fork `3f899655`. Ist beides klein, bleibt die CPU-Zeit für fehlende Experten, und SpecFit ist das erste Paper. Forks und Schalter stehen ausführlich im [README, „what others found“](https://github.com/BenediktChlopik/bun-engine/issues/115).
 
 Offen bleibt: Trefferquote und Zahl der Experten auf der Karte fehlen für unsere Datei bei 256K. Nichts hier wurde von uns auf einer Karte ausgeführt. Mehrere Paper kennen wir nur aus gelesenen Passagen, nicht vollständig.

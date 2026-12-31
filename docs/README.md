@@ -14,7 +14,7 @@
 | [`harness.md`](harness.md) | A second web interface, CPM-o Desktop of OpenBMB: an agent that talks and does tasks with our model. |
 | [`speed.md`](speed.md), [`results.md`](results.md) | Figures, estimates and bottlenecks; every measured result. |
 | [`jepa.md`](jepa.md) | What JEPA can bring here, what is built, papers. |
-| [`rusting-research.md`](rusting-research.md), [`forks.md`](forks.md), [`papers.md`](papers.md) | What was researched for small cards; forks; papers and which of them are built. |
+| [`rusting-research.md`](rusting-research.md) | What was researched for small cards. Forks: [#115](https://github.com/BenediktChlopik/bun-engine/issues/115). Papers and which of them are built: [#114](https://github.com/BenediktChlopik/bun-engine/issues/114). |
 | [open work, as issues](https://github.com/BenediktChlopik/bun-engine/issues/93), [`security.md`](security.md), [`../CHANGELOG.md`](../CHANGELOG.md) | Open work, the security review, what changed. |
 | [`ternary.md`](ternary.md) | Ternary GGUF models from Hugging Face: what runs, what is blocked, what was tested. |
 | [`lookup.md`](lookup.md) | `--lookup` with RustingStrata, and Strata's from project files and earlier requests (after AgSpec): use, what is kept in memory, measured gain. |

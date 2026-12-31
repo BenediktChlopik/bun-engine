@@ -223,104 +223,10 @@ and the figures are their authors'.** Most of it is for other models (Hy4.1, Nem
 
 <a id="open-questions"></a>**Where the sources disagree, and what nobody has measured:** [#86](https://github.com/BenediktChlopik/bun-engine/issues/86).
 
-## Faster on a GTX 1660 or RTX 2060: what others found
+## Several users at once and faster prompts: the switches
 
-Searched on 27 December 2026: the engine's releases, issues and pull requests, its 191 forks (seven of them read closely) and users' reports.
-**Every figure is its author's; none was repeated by us.** They come from different files, windows and versions, so do not add the gains up. Nobody has
-published a comparison with our setup (UD-IQ3_XXS, 256K). All sources: [notes](../research_notes/rustingstrata_turing/).
-
-**1.9.1 alone is slower than 1.9.0.** On a GTX 1660 SUPER it wrote 53.6 tok/s, and 1.9.1 wrote 51.2; both read about 715 ([#656](https://github.com/RustingStudio/RustingStrata/issues/656), IQ4_XS
-file, 16K window). 1.9.1 leaves room for fewer experts on the card (442 instead of 483). Our patch 02 is meant to undo that ([version](rustingstrata.md)).
-
-**Settings that 1.9.0 and 1.9.1 have already:**
-
-| Setting | What was measured | Card and file | In `rusting tune`? |
-|---|---|---|---|
-| `--kv-host all --chunk 2048`, window in 4 bits | writes 37.6 → 44.3, reads 315 → 311 (256K) | GTX 1660 SUPER held at 1,300 MHz, UD-IQ2_XXS ([docs](https://github.com/RustingStudio/RustingStrata/blob/v1.9.0/docs/USAGE.md)) | yes |
-| `--mtp 1` | writes 51.2 → 59.6; almost nothing for gredo11dev with our file | the same ([#592](https://github.com/RustingStudio/RustingStrata/pull/592)) | yes |
-| `--kv q4` instead of `q8` | writes 28.1 → 39.9 with pieces of 4096, reads the same (845, 858); answers can change | RTX 2060, UD-IQ4_XS, 128K ([sweep](https://github.com/x-Pepsy/RustingStrata/commit/8fa4b9b2)) | late, only told |
-| `--chunk 1024` against `4096` | writes 50.5 against 44.8, reads 542 against 855 | the same sweep, `--kv q4`, 8 threads | yes |
-| `--set STRATA_ADAPT_EVERY=4` | writes about 3 % faster | GTX 1660 SUPER, IQ2_S ([qwen4-gtx1660](https://github.com/nicoloproietti/qwen4-gtx1660)) | yes |
-| `--set STRATA_COLD_KEEP=1 --set STRATA_NO_PAGEOUT=1`: experts stay in the file cache | no figure of their own, only with the first patch below. **With 16 GB of RAM leave `STRATA_NO_PAGEOUT` off:** what it switches off took the first prompt after a restart from 94 to 334 tok/s (RTX 3060, a larger model) | GTX 1650 | with 24 GB of RAM or more |
-| `--set STRATA_GEMM_FMA=1`: prompts with integer math instead of tensor cores | nothing published; it can also be slower | RTX 2060 only; a GTX 1660 does this by itself | on an RTX 20, only told |
-
-**Changes that 1.9.0 does not have.** Fitted to our 1.9.1 as [patches](../patches/rustingstrata/README.md), each its own switch and off by default (our own five for 6 GB cards are [above](rustingstrata.md#rusting-patches)). **The figures are the authors'; ours never ran on a card:**
-
-| Change | What its author measured | Same answers? | Here |
-|---|---|---|---|
-| [helton-godoy `3f899655`](https://github.com/helton-godoy/RustingStrata/commit/3f899655): reading ahead outside the worker threads, with the two file cache settings above | GTX 1650: writes 17-21 % faster | yes | `STRATA_CPU_PREFETCH=1` |
-| [eiselems `e7a31c79`](https://github.com/eiselems/RustingStrata/commit/e7a31c79): the prompt buffer holds experts between prompts | RTX 3070, up to 120K: writes 6-10 % faster | yes | `STRATA_LEND_PREFILL=1` |
-| [eiselems `9c9cfa1c`](https://github.com/eiselems/RustingStrata/commit/9c9cfa1c): fewer kernel starts, expert swaps later | RTX 3070: writes 5 % faster | intended | the late swaps: `STRATA_SWAP_DEFER=1`, `STRATA_PLE_WILLNEED=1`. The rest changes kernels; 1.9.1 has them in another form, but only for AMD cards: `STRATA_HC_FUSE=1` opens that for NVIDIA ([patch 30](../patches/rustingstrata/README.md)) |
-| [helton-godoy `4cfd12d8`](https://github.com/helton-godoy/RustingStrata/commit/4cfd12d8): small cache on the card for a window kept in RAM, our case at 256K | GTX 1650, toy model: writes 27.3 → 34.2 | yes, on a tiny model | `STRATA_KV_BLOCK_CACHE=64`, written anew: there it works with `--kv f16` only, and a full cache can give wrong cells |
-| [st0rer `6cc03181`](https://github.com/st0rer/RustingStrata/commit/6cc03181): prompts on int8 tensor cores (RTX 2060 only) | no comparison | prompts are rounded as on a GTX 1660 | `STRATA_TURING_I8=1` |
-| [marcomartini97](https://github.com/marcomartini97/RustingStrata) `33c50a62`, `6e4b2fe8`: a long window searched and read on tensor cores (RTX 2060 only) | RTX 2080 SUPER, 64 GB of RAM, together with other changes: reads 262,000 tokens at 2,071 instead of 940 | rounds a little differently | `STRATA_QSA_TC=1` |
-| [initialed85 `11a7e05a`](https://github.com/initialed85/RustingStrata/commit/11a7e05a): drafts with `--parallel` | RX 9070 XT, one chat: writes 95-100 → 145-149; four chats slower than without drafts | yes | `STRATA_PARALLEL_DRAFTS=1`, only while a single chat writes |
-| [upstream `85ba5282`](https://github.com/RustingStudio/RustingStrata/commit/85ba5282), new in 1.9.1: copies weights to the card with several threads | RTX 3060: first token after 8.9 instead of 10.3 s with another model; writing unchanged | yes | in 1.9.1 |
-
-**What to leave alone:**
-
-- [motchii709's fork](https://github.com/motchii709/RustingStrata) for a GTX 1650 advertises 44.4 tok/s. That drops experts (`--tail-skip 4`, answers change); without it a benchmark gave
-  29.7 and real text 11.9. `rusting tune` tries `--tail-skip 6` and only tells what it gives.
-- `STRATA_KV_GROW_MOE=1`: a [fork](https://github.com/st0rer/RustingStrata/commit/a2edc0f1) reports a crash of the card on this generation, and 1.9.0 has the same code there.
-- Choosing experts because they are on the card already (`STRATA_ROUTE_NEAR`, tried by `rusting tune` and never kept): faster, but Strata itself [solved fewer tasks](https://github.com/Niko1221/strata/blob/main/docs/DETAILS.md) with it (4.5 instead of 5.6 of 10).
-
-**A smaller file** is the other way: [GSQ-RCO IQ3_XXS](https://huggingface.co/ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF) has 14.0 instead of 17.2 GB of weights, so more of it fits.
-Its makers report no loss. On an RTX 2060 with another engine it [wrote 47.6 tok/s](https://llm-bench.io/benchmarks/cmxoahozp032l01oxdyrosdip) (64K window). As published it takes about 56 GB of disk with its own n-gram table; by the source `--ple FILE` can name the 11.5 GB table of UD-IQ3_XXS instead (about 27 GB together, read in the code only). Not tried here.
-
-## Faster on a GTX 1660 or RTX 2060: what papers add
-
-Searched on 27 December 2026 with four questions: drafting, expert offload, kernels and prompt reading, and what RustingStrata 1.9.0 lacks (read in its source).
-**No paper measured a GTX 1660 or an RTX 2060** (one used a 6 GB card, a Tesla from 2011), so nothing below is a forecast, and the factors do not multiply.
-**Settings come first,** `--chunk 2048` and `--mtp 1`; no paper beats them on paper. Report in German:
-[RustingStrata schneller auf 1660 und 2060](<../reports/RustingStrata schneller auf 1660 und 2060.md>); all sources: [notes](<../research_notes/RustingStrata schneller auf 1660 und 2060/>).
-★ = passages of the paper read, not only the abstract.
-
-**Writing**
-
-| Paper | Idea | What its authors measured | Same answers? | Here |
-|---|---|---|---|---|
-| [CCAMoE](https://arxiv.org/abs/2611.28550) ★ | drafts only with experts that are on the card already, and loads what the check will need meanwhile | RTX 3080 10 GB, PCIe 3.0: 1.34x over KTransformers (whole engines compared); at a 12 GB budget one draft was the best length. No code seen | yes | `STRATA_CACHE_DRAFT=2`, without the early loading. By our estimate hardly better than `--mtp 1` |
-| [SpecFit](https://arxiv.org/abs/2610.15417) ★, [EVICT](https://arxiv.org/abs/2605.00342) | as many drafts as pay off, counting the extra experts | SpecFit: 21.6 % over the same drafter with 48 experts per layer in the cache, 29.2 % with 12; [its repository](https://github.com/Chlience/SpecFit) says real end-to-end speed is not shown | yes | `--specfit`: chains, not trees; drafts from the context too |
-| [LuckySpec](https://arxiv.org/abs/2612.19204) ★, [AcceptMoE](https://arxiv.org/abs/2608.02989) ★ | while checking drafts, leave out weak experts, **only those not on the card** | Qwen4 in Strata on an L4, half of the experts cached: 58.3 tok/s plain, 84.2 with drafts, 89.7 with this; GSM8K stays at 96 %. Leaving out experts on the card too: 86 % | **no** | `STRATA_COPRUNE=1` |
-
-*Why drafts gain so little here:* a check needs the experts of all its tokens, for Qwen4 on average 16.9 different ones per layer with 2 drafts and 24.2 with 4, instead of 8 (LuckySpec).
-RustingStrata picks the draft length by accepted tokens only; the extra experts are not counted. So 1 or 2 drafts, not more.
-
-**Experts that do not fit, above all with 16 GB of RAM**
-
-| Paper | Idea | What its authors measured | Same answers? | Here |
-|---|---|---|---|---|
-| [Expert Tiering](https://arxiv.org/abs/2612.15161) (Strata's own, on a DGX Spark), [SSD-LLaMA](https://arxiv.org/abs/2609.18110) | read missing experts from the SSD together, and compute the ones in RAM meanwhile | 24.1 → 27.9 tok/s for computing meanwhile; SSD-LLaMA 2.6x and 4.1x over the mapped file, 16 GB of RAM, RTX 5090, much larger models. RustingStrata 1.9.0 **already asks for a layer's missing experts together** ([source](https://github.com/RustingStudio/RustingStrata/blob/5a9ed4acb884a80ab58a61ca6690895f8fae702a/src/cpu_worker.rs#L156-L160)); missing were the computing meanwhile and a reader outside the worker threads (fork `3f899655`, table above). So expect much less | yes | `STRATA_EXPERT_TIERING=1` |
-| [CECAR](https://arxiv.org/abs/2611.20119) ★, [PSR](https://arxiv.org/abs/2610.34721) ★ | prefer experts that are loaded already | 2.8 → 12.5 tok/s with every miss from the SSD, 0.5 points lower; PSR on a Qwen with the same 256 experts: 1.25x | **no** | `STRATA_ROUTE_NEAR=1.5` |
-| [Fewer Expert Transfers](https://arxiv.org/abs/2611.15842) ★ | give up the expert that was used least lately, older uses counting less | 14 % fewer copies than LRU. RustingStrata already does something like it | yes | not needed |
-| [PSA](https://arxiv.org/abs/2612.40067) | keep the parts of the window on the card that the search picks again and again | see the fork `4cfd12d8` above | yes | `STRATA_KV_BLOCK_CACHE=64` |
-
-Everything under "Here" is a [patch of ours](../patches/rustingstrata/README.md): off by default, tried by `rusting tune`. On an RTX 2060 the tuner kept none of 19 to 24; patch 20 did read a long prompt faster ([numbers](results.md#rtx-2060-measured)).
-
-**Reading prompts:** the better leads are in the engines, not in papers.
-
-- **RTX 2060:** RustingStrata has integer kernels for prompts on a GTX 1660 (`dp4a`) and on RTX 30 and newer. An RTX 2060 gets fp16, although it has integer tensor cores
-  (`m8n8k16`, used by Strata and llama.cpp). `--set STRATA_GEMM_FMA=1` gives it the GTX 1660's way, `--set STRATA_TURING_I8=1` our kernel for its tensor cores, after a fork (table above). Not compared on a card.
-- **Both, at 256K:** each piece of a prompt copies the missing experts again, so `--chunk 512` may be the brake: 512 / 1024 / 2048 gave 618 / 894 / 1,120 tok/s on an RTX 3060 Laptop 6 GB
-  ([#222](https://github.com/RustingStudio/RustingStrata/issues/222), IQ4_XS, 2K prompt). Bigger pieces take room from the experts: on a GTX 1660 SUPER 4096 read hardly faster than 2048 and wrote slower. `rusting tune` tries it.
-- **RTX 2060 with Strata:** two switches for RTX 20 cards are not among its defaults: `--set STRATA_PREFILL_CPU_SHARE_MAX=6144 --set STRATA_PREFILL_CPU_SHARE_NT=32`. On an RTX 2060 SUPER they took
-  a 30K prompt from 20.1 to 19.1 s (single runs, [#10236](https://github.com/Niko1221/Strata/issues/10236)).
-- **llama.cpp on an RTX 2060:** our `llama build` compiles for GTX 10 and RTX 30 (`61-virtual;80-virtual`). That is right for a GTX 1660, where a build for its own generation read about five times slower
-  ([#30524](https://github.com/ggml-org/llama.cpp/issues/30524)), but an RTX 2060 then probably runs without its tensor cores. Compare `bin/bun-engine llama build -DCMAKE_CUDA_ARCHITECTURES=75`.
-- **Agents:** add to the chat, never rewrite it. Deleting old tool output saved 33 % of the prompt but six times more text had to be read again, and 26 instead of 29 of 100 tasks were solved
-  ([2610.34763](https://arxiv.org/abs/2610.34763) ★). Shorten tool output before it enters the chat.
-
-**Not worth building here:** loading the next layer's experts onto the card in advance (over PCIe 3.0 even perfect guesses took 1.65 times as long as computing them on the CPU,
-[Myla](https://arxiv.org/abs/2612.13878) ★); a cleverer expert cache alone (3 % to 24 % of the experts on a GTX 1660 SUPER gave 18 %, and the window moved to RAM as well); faster kernels for the linear
-attention (1.5 % of the time of a 32K prompt on a GTX 1650); replacing a missing expert by a similar one (GSM8K 0.70 → 0.07, [SpecMD](https://arxiv.org/abs/2602.03921)).
-
-**Measure first** ([commands per card](<../reports/RustingStrata schneller auf 1660 und 2060.md#testreihenfolge-für-jede-karte>)): the 28-32 tok/s come from a PC with a Ryzen 5 2600, a SATA SSD and 31 GB of RAM. Whether the CPU, PCIe or the SSD is the limit on the target PC (Ryzen 7 5800X, NVMe, 16 GB) is unknown,
-and it decides which table counts. `--set STRATA_PF_PROF=1` prints where a prompt's time goes.
-
-## Several users at once and faster prompts: which papers fit
-
-Searched and read on 28 December 2026 (★ = passages read, not only the abstract). **The six chosen ones are built** as [patches 19 to 24](../patches/rustingstrata/README.md), each with a switch of its own and off
-unless asked. **None has run on a card, and no speed is measured.** No paper measured a 6 GB card.
+**Built as [patches 19 to 24](../patches/rustingstrata/README.md)**, each with a switch of its own and off unless asked. **None has run on a card, and no speed is measured.**
+The papers behind them, and what their authors measured: [#114](https://github.com/BenediktChlopik/bun-engine/issues/114).
 
 **Where RustingStrata stands today** ([source](https://github.com/RustingStudio/RustingStrata/blob/v1.9.1/src/main.rs), [its own figures](https://github.com/RustingStudio/RustingStrata/blob/v1.9.1/docs/HOSTING.md)):
 
@@ -334,7 +240,7 @@ unless asked. **None has run on a card, and no speed is measured.** No paper mea
 bin/bun-engine rusting run --parallel 4 --set STRATA_PF_WAVE=1 --set STRATA_CKPT=1     # check: "env     :" names them
 ```
 
-| Patch | Switch | For | What differs from the paper |
+| Patch | Switch | For | Compared with the paper it comes from |
 |---|---|---|---|
 | 19 AgentServe | `STRATA_QUEUE=1` | a short message is answered while a long prompt is being read | only the order; the card is not divided |
 | 20 Layered Prefill | `STRATA_PF_WAVE=1` | faster prompts: experts are copied once for 8,192 tokens instead of once for 2,048 | the experts of a layer come over PCIe; needs about 0.6 GB more of the experts' video memory while a prompt is read |
@@ -342,27 +248,5 @@ bin/bun-engine rusting run --parallel 4 --set STRATA_PF_WAVE=1 --set STRATA_CKPT
 | 22 BigRabbit | `STRATA_RIGHT_SIZE=1` | the best number of chats per step, found while running | the others take turns instead of being parked |
 | 23 Ostinato | `STRATA_SHORT_CPU=1` | messages below 256 tokens: the CPU computes the missing experts, nothing is copied | one card; **answers can differ slightly** |
 | 24 Bevy | `STRATA_RUN_AHEAD=1` | chats do not wait for each other's experts, layer by layer | a missing expert goes into the RAM and to the CPU, not to the card |
-
-| | Paper | Idea | What its authors measured | Same answers? | For us |
-|---|---|---|---|---|---|
-| **1** | [Layered Prefill](https://arxiv.org/abs/2510.08055) ★ | read the prompt layer by layer, not piece by piece: each layer's experts are loaded once for the whole prompt, and other chats write between two layers | 39 % fewer expert loads on long prompts, first token after 1.24 instead of 3.00 s, on H100s that hold the whole model. With pieces of 2,048 tokens it was no faster there | yes | **both goals at once.** Here experts come over PCIe, so repeated loading costs far more than in the paper |
-| **2** | [BigRabbit](https://arxiv.org/abs/2612.22935) ★, [code](https://github.com/ProjectDMX/BigRabbit) | finds the best number of chats per step while running, and parks the newest in RAM when there are too many | up to 1.75x Strata's total, 64 sessions, RTX 4090 and larger. For Qwen3.6-35B the best number fell from 16 to 4 as chats grew from 1K to 30K tokens | not stated | small first step: measure the best number per PC. All of it is 12,900 lines |
-| **3** | [AgentServe](https://arxiv.org/abs/2603.10342) ★ | new long prompts wait in their own queue, short additions go first, within a budget that follows the writing speed | first token up to 2.8x sooner, writing up to 2.7x steadier; models that fit the card (RTX A5000, 5090) | not stated; only the order changes | the queue rules only, not the splitting of the card. Smallest change of all |
-| **4** | [FrontierReplay](https://arxiv.org/abs/2611.26020) ★, [HiState](https://arxiv.org/abs/2610.41508) ★ | more points from which a chat can be continued, for models with recurrent layers like Qwen4; HiState keeps them on the SSD | FrontierReplay: median first token 16-46 % sooner on Qwen3.5-9B. HiState: the slowest 1 % up to 5.73x sooner (H100) | FrontierReplay: yes, except at near ties | checkpoints for every chat, and one shared system prompt for all users of a key |
-| 5 | [Ostinato](https://arxiv.org/abs/2611.11533) ★ | additions below 512 tokens: experts on the card there, the others on the CPU, nothing copied | wait after a tool call 47-55 % shorter (four RTX 4090D) | its stated aim | close to `--prefill-cpu`; new would be the limit by length |
-| 6 | [Bevy](https://arxiv.org/abs/2611.04794) ★ | chats whose experts are there run ahead while the others wait for theirs | up to 3.46x llama.cpp in total, on machines with shared memory | yes | only if the SSD is the limit (16 GB of RAM); a large change |
-
-**Why number 1 first, an estimate:** a prompt of 22,500 tokens in pieces of 512 passes all layers 44 times. If about 12 GB of experts are not on the card, that is some 500 GB over PCIe 3.0, more than 40 of the 61.5 s
-that gredo11dev measured with 1.9.0. Pieces of 2,048 tokens (our patch 16) need about 11 s for it, layer by layer about 1 s, or about 3 s in three rounds as patch 20 does. The price is a buffer for the tokens between two layers; ours lies on the card (32 KB per token), so 8,192 tokens at once.
-The computing itself does not get faster, so measure first with `--set STRATA_PF_PROF=1` whether loading really is the brake.
-
-**Checked without a card,** on a stand-in for the driver with a tiny model: with 19, 20, 21 and 24 every chat gets the same bits as without them (four chats at once, half of the experts not on the card, a slow SSD imitated, also with MTP drafts for 20).
-With 23 the last digits differ, as intended. Memory at 256K on 6 GB: reading layer by layer borrows more room from the experts while a prompt is read (995 instead of 1,384 of them stay on the card). **It says nothing about speed.**
-The engine's server, asked by five users at once, answered the same with and without the switches; the short message came before the long prompt instead of after it.
-
-**Next:** measure on a card, first `--parallel 1, 2, 4` without the switches, then with them. `rusting tune` does both in one night.
-
-**Not taken:** [PDScope](https://arxiv.org/abs/2610.39216) ★ needs a predictor trained per model and was compared at 24 GB; [TideKV](https://arxiv.org/abs/2610.24499) ★ reads layer by layer too but throws parts of the window away; [Suffix Replay](https://arxiv.org/abs/2609.33477) is simpler than
-FrontierReplay but lost 13-17 % on a long-text test (measured by FrontierReplay's authors); [VAMP](https://arxiv.org/abs/2609.13537) ★ moves the border between experts and window on the card, and at 256K our window is in RAM.
 
 Uses RustingStrata by Vasyl Trefilov.

@@ -208,7 +208,7 @@ bin/bun-engine cluster                                    # what there is and wh
 
 Qwen4 UD-IQ3_XXS with the 256K window on an RTX 2060 with 6 GB. **Measured by a user** on a laptop with 15.4 GB of RAM: RustingStrata with our patches writes
 [36 tok/s and reads 275, a long prompt 416](results.md#rtx-2060-measured), after `rusting tune`. Strata has not run on this card (43-62 tok/s is an estimate). Another owner of an RTX 2060 reports 45-50 tok/s writing and 540-855 reading with RustingStrata, a larger file, a 128K
-window in 4 bits and 31 GB of RAM ([what others found](rusting-research.md#faster-on-a-gtx-1660-or-rtx-2060-what-others-found)). Requirements are those of the table above (driver 580 or newer,
+window in 4 bits and 31 GB of RAM ([what others found](https://github.com/BenediktChlopik/bun-engine/issues/115)). Requirements are those of the table above (driver 580 or newer,
 16 GB of RAM, about 50 GB free on the SSD). The model files are the same as for the GTX 1660.
 
 **1. The card's number.** With both cards in the PC, note the number of the RTX 2060; below it is `0`. Alone it is always `0`.

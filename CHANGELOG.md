@@ -7,6 +7,10 @@ One line per change; every single commit is in the [history](https://github.com/
 - **[A helper of the cluster needs no model files](docs/two-pcs.md#helper-without-files) (#113):** without them it reads its layers once from the PC that has them, through the PC that starts the cluster, with `sshfs` and without an SSH key of its own; nothing is stored there. `--download` goes over to this when the disk there is too full. Not for a helper in Docker. Tried with the real `sshfs` on one PC, **not between real PCs**
 - **[RustingStrata is the cluster's standard](docs/pools.md#one-model-over-all-pcs-rpc):** with other PCs set up (`cluster pcs`), `cluster run` and `start cluster` start Qwen4 over them like `cluster --rusting`, which now works without naming a PC. llama.cpp: `--llama` (also taken from its own options). Without `cluster pcs` nothing changes but a note. Tried with dry runs and stand-ins, not on real PCs
 
+## 2026-12-31
+
+- **Papers and forks moved into two issues:** [papers](https://github.com/BenediktChlopik/bun-engine/issues/114) and [forks](https://github.com/BenediktChlopik/bun-engine/issues/115). The pages `docs/papers.md` and `docs/forks.md` and the sections about them are gone; logs and measurements stay
+
 ## 2026-12-30
 
 - **`pool tune --free-mib PC=MIB`:** a PC whose desktop keeps part of the card (wallpaper, Discord) is no longer left out as "in use" when that much is free. Not tuned with it yet
@@ -186,7 +190,7 @@ One line per change; every single commit is in the [history](https://github.com/
 - **[Two PCs behind one address](docs/two-pcs.md#rusting-two-pcs)** and **[a gaming PC that helps while nobody plays](docs/two-pcs.md#the-gaming-pc-helps-while-nobody-plays).** With stand-ins.
 - **[Preserved thinking is not read again](docs/long-chats.md#preserved-thinking)** (patch 34). **[Pictures](docs/rustingstrata.md#rusting-vision)** with `download vision`, and a [list of add-ons](docs/rustingstrata.md#rusting-addons). Simulated.
 - **[All three cards researched](docs/rusting-research.md#all-three-cards-best-settings-several-users-window)**; `rusting run` starts each with what came out. Four patches from it (30 to 33). Not run.
-- **[Several users and faster prompts](docs/rusting-research.md#several-users-at-once-and-faster-prompts-which-papers-fit)** (patches 19 to 24), from ten papers. On the RTX 2060 they brought no clear gain.
+- **[Several users and faster prompts](docs/rusting-research.md#several-users-at-once-and-faster-prompts-the-switches)** (patches 19 to 24), from ten papers. On the RTX 2060 they brought no clear gain.
 - **RustingStrata for 6 GB cards** (patches 12 to 16, set by themselves): 1.9.1 put next to no experts on such a card at 256K; now about 1,700. Nine more switches (03 to 11) from forks and papers.
 - **[Middle layers in loops](docs/rustingstrata.md#rusting-loops)** (`--loops`, patch 27) and **[FPGA boards as helpers](docs/rustingstrata.md#rusting-boards)** (`--boards`, patch 25). Simulated.
 - **[Two Qwen4 talk with each other](docs/pools.md#two-qwen4-talk-with-each-other)**, in vectors if they like (patch 17). With stand-ins.
@@ -200,7 +204,7 @@ One line per change; every single commit is in the [history](https://github.com/
 - **`rusting tune`, `rusting check`, `strata tune --prompt`:** tuning that can be stopped and goes on, and measures gains twice.
 - **[Much less RAM](docs/strata.md#less-ram) with Strata:** the experts stay in the model file. Prompt switches for cards without tensor cores (patch 08 brought no gain on the GTX 1660, 09 has not run).
 - **One command line** in place of `scripts/bantam.sh`, seven commands for every day, engines as submodules with patch files and a daily update job. Strata and llama.cpp [link into one program](scripts/tools/link_test.py).
-- **All issues so far worked in** ([table](https://github.com/BenediktChlopik/bun-engine/issues/64)); [how others made RustingStrata faster](docs/rusting-research.md#faster-on-a-gtx-1660-or-rtx-2060-what-others-found) and [what papers add](docs/rusting-research.md#faster-on-a-gtx-1660-or-rtx-2060-what-papers-add).
+- **All issues so far worked in** ([table](https://github.com/BenediktChlopik/bun-engine/issues/64)); [how others made RustingStrata faster](https://github.com/BenediktChlopik/bun-engine/issues/115) and [what papers add](https://github.com/BenediktChlopik/bun-engine/issues/114).
 
 ## 2026-12-26
 
