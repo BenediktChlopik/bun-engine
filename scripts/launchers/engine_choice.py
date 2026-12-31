@@ -22,8 +22,8 @@ ENGINES = {
     "qwen": {"rustingstrata": ("rusting", ["rusting", "run"], {}),  # its own default is the same window
              "strata": ("strata", ["strata", "run"], {}),
              "strata, our build": ("strata-own", ["strata", "run", "--own"], {}),
-             "llama.cpp": ("llama.cpp", ["cluster", "--mtp", *WINDOW], {}),
-             "llama.cpp, tandem": ("tandem", ["cluster", "--mtp", *WINDOW], {"LLAMA_TANDEM": "1"})},
+             "llama.cpp": ("llama.cpp", ["cluster", "--llama", "--mtp", *WINDOW], {}),
+             "llama.cpp, tandem": ("tandem", ["cluster", "--llama", "--mtp", *WINDOW], {"LLAMA_TANDEM": "1"})},
     "muse": {"rustingstrata": ("rusting", ["rusting", "run", "--muse"], {}),
              "llama.cpp": ("llama.cpp", ["muse"], {})},
     "muse --fast": {"3-bit fast": ("llama.cpp", ["muse", "--fast"], {}),

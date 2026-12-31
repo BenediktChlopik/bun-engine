@@ -47,10 +47,12 @@ muse-glimmer15   for "glimmer15 build" and "muse --glimmer15"
 muse-fast        for the most tok/s on one 12 GB card: a smaller IQ3_XXS (12.6 GB) and a small DFlash2 draft model (0.9 GB),
                  checksums checked; then "muse --fast" (docs/muse.md)""",
     "layers": """bun-engine layers [QUANT]   which of its expert layers go to the CARDS boards""",
-    "cluster run": """bun-engine cluster run [--rpc HOST:PORT] [--ctx N] [--mtp] [--dflash] [--dry-run]   several GPUs + the boards for one model,
-e.g. RTX 2060 + GTX 1660 + 1 FPGA; QUANT_NAME picks the quant (default UD-IQ3_XXS), CLUSTER_MODEL another file
-bun-engine cluster --rusting [USER@]OTHER_PC [--users N] [--dry-run]    Qwen4 on this PC and another one with RustingStrata: each computes a part
-    of the layers, with two chats or more both at the same time. The model is on the other PC, everything goes through SSH
+    "cluster run": """bun-engine cluster run [--users N] [--dry-run]    the standard once "cluster pcs" names other PCs: Qwen4 over them with RustingStrata
+    ("start cluster" does the same while the pool file has no model)
+bun-engine cluster --rusting [USER@]OTHER_PC [--users N] [--dry-run]    the same with a PC named here: each computes a part of the layers,
+    with two chats or more both at the same time. The model is on the other PC, everything goes through SSH
+bun-engine cluster run --llama [--rpc HOST:PORT] [--ctx N] [--mtp] [--dflash] [--dry-run]   llama.cpp: several GPUs + the boards for one model,
+    e.g. RTX 2060 + GTX 1660 + 1 FPGA; QUANT_NAME picks the quant (default UD-IQ3_XXS), CLUSTER_MODEL another file. Also what runs without "cluster pcs"
 bun-engine cluster --deepseek [USER@]OTHER_PC [--dir DIR] [--dry-run]   DeepSeek V4.1 Flash the same way ("bun-engine cluster --rusting --help")""",
     "worker": """On the second machine: lend its GPU. No login, no encryption: trusted LAN only. ADDRESS is this machine's LAN address,
 PORT 50052. Needs "build".""",

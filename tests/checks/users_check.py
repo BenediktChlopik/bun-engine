@@ -118,7 +118,7 @@ def check_gate():
             wait_ready(p, proc)
             inner, args = open(d + "/seen").read().split(" ", 1)
             inner = int(inner)
-            expect("cluster gets --users 2 --ctx 2000 --mtp", all(x in args for x in ("cluster --users 2", "--ctx 2000", "--mtp")))
+            expect("cluster gets --users 2 --ctx 2000 --mtp", all(x in args for x in ("cluster --llama --users 2", "--ctx 2000", "--mtp")))
             expect("without a key: 401", call(p, "/v1/chat/completions", chat("x"))[0] == 401)
             expect("wrong key: 401", call(p, "/v1/models", key="nonsense")[0] == 401)
             expect("/slots (chats of others) is closed", call(p, "/slots", key=key["anna"])[0] == 404)

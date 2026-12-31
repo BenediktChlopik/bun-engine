@@ -38,6 +38,8 @@ Every try loads the model again. Report the whole output and `runs/bantam/tune.j
 `runs/bantam/tune.log`.
 
 ### Several GPUs and boards together (cluster)
+Once [`cluster pcs`](pools.md#one-model-over-all-pcs-rpc) names other PCs, `cluster` starts RustingStrata over them; add `--llama` then for the commands here without `--mtp`, `--rpc`, `--dflash` or `CARDS`.
+
 ```bash
 CARDS=0 bin/bun-engine cluster --mtp          # two GPUs, no board: shared expert cache + draft head; needs ~18 GiB RAM (not on 16 GB)
 CARDS=1 bin/bun-engine cluster --dry-run      # check: every GPU is listed; "cache misses of N layers" (needs ~18 GiB RAM)

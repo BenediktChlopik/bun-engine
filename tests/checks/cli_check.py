@@ -562,7 +562,7 @@ def pool_checks(d, env, cli):
     cli("pool", "remove", "qwen4")
     r = [cli("pool", "add", "q5", "--llama", "--engine", "strata", "--gpus", "1"), cli("pool", "add", "embed", "--llama", "--off"), cli("start", "embed", "--llama"), cli("pool", "add", "q5", "--gpus", "1", "--engine", "rusting", "--vram", "4000")]
     check("... not with another engine or model; a shared card names --llama", all(x.returncode for x in r) and "no --engine" in r[0].stderr
-          and "the name embed" in r[1].stderr and "qwen, muse and pool" in r[2].stderr and "--llama" in r[3].stderr and not {"q5", "embed"} & set(cfg()["pools"]), "".join(map(out, r)))
+          and "the name embed" in r[1].stderr and "muse, cluster and pool" in r[2].stderr and "--llama" in r[3].stderr and not {"q5", "embed"} & set(cfg()["pools"]), "".join(map(out, r)))
     r = cli("pool", "add", "qwen-own", "--label", "mine", "--gpus", "1", "--cores", "1", "--off")
     check("... files of one's own (--label) stay with Strata", r.returncode == 0 and cfg()["pools"]["qwen-own"]["engine"] == "strata", out(r))
     cli("pool", "remove", "qwen-own")
@@ -587,10 +587,10 @@ def pool_checks(d, env, cli):
     r = cli("start", "pool", "--llama")
     code, qwen = ask("qwen")
     shown = cli("pool").stdout
-    check("start pool --llama: this time on llama.cpp, the file stays", r.returncode == 0 and code == 200 and qwen["args"][:4] == ["cluster"] + llama
+    check("start pool --llama: this time on llama.cpp, the file stays", r.returncode == 0 and code == 200 and qwen["args"][:5] == ["cluster", "--llama"] + llama
           and cfg()["pools"]["qwen"]["engine"] == "rusting" and "cluster" in shown and "llama.cpp" in shown, out(r) + shown)
     r = cli("pool", "add", "qwen2", "--like", "qwen")
-    check("... also what is loaded later", r.returncode == 0 and ask("qwen2")[1]["args"][:3] == ["cluster", "--users", "2"], out(r))
+    check("... also what is loaded later", r.returncode == 0 and ask("qwen2")[1]["args"][:4] == ["cluster", "--llama", "--users", "2"], out(r))
     cli("stop", "pool")
     write(before)
 
@@ -672,6 +672,15 @@ def split_pool_checks(d, env, cli):
     check("cluster pcs: none at first", r.returncode == 0 and "every model runs on this PC alone" in r.stdout, out(r))
     r = cli("cluster", "pcs", "me@laptop", "me@gaming")
     check("cluster pcs: the PC with the files and the helpers", r.returncode == 0 and cfg()["pcs"] == {"files": "me@laptop", "helpers": ["me@gaming"]}, out(r))
+    r = cli("cluster", "run", "--dry-run")
+    check("cluster run: with cluster pcs it is RustingStrata over those PCs", r.returncode == 0 and "rpc-worker" in r.stdout and "me@gaming" in r.stdout and "me@laptop" in r.stdout, out(r))
+    r = cli("cluster", "--rusting", "--dry-run")
+    check("cluster --rusting without a PC takes those of cluster pcs", r.returncode == 0 and "me@laptop" in r.stdout and "me@gaming" in r.stdout, out(r))
+    r = cli("cluster", "--rusting", "me@other", "--dry-run")
+    check("cluster --rusting with a PC takes that one alone", r.returncode == 0 and "me@other" in r.stdout and "me@gaming" not in r.stdout, out(r))
+    for words in (("start", "cluster", "--llama", "--dry-run"), ("cluster", "--mtp", "--dry-run")):
+        r = cli(*words)
+        check("%s stays on llama.cpp" % " ".join(words), "rpc-worker" not in out(r) and "unrecognized arguments" not in out(r), out(r))
     r = cli("cluster", "add", "qwen")
     check("cluster add: Qwen4 goes over all PCs", r.returncode == 0 and "qwen" in cfg()["pools"], out(r))
     r = cli("cluster", "plan", file)
@@ -822,9 +831,9 @@ def engine_checks(d, env, cli):
     r, words, shown = begun("qwen")
     check("engine: another one that was measured to be faster is named, not taken", words == "rusting run --port P" and "tandem was faster on this PC" in r.stdout
           and "the fastest of strata 20 / 100" in shown, words + r.stdout + r.stderr + shown)
-    check("... --llama, with another window", begun("qwen", "--llama", "--ctx", "65536")[1] == "cluster --mtp --port P --ctx 65536")
+    check("... --llama, with another window", begun("qwen", "--llama", "--ctx", "65536")[1] == "cluster --llama --mtp --port P --ctx 65536")
     check("... --engine strata", begun("qwen", "--engine", "strata")[1] == "strata run --port P")
-    check("... \"start strata\", \"start llama\" and --engine llama are the same", begun("strata")[1] == "strata run --port P" and begun("llama", "--ctx", "65536")[1] == "cluster --mtp --port P --ctx 65536"
+    check("... \"start strata\", \"start llama\" and --engine llama are the same", begun("strata")[1] == "strata run --port P" and begun("llama", "--ctx", "65536")[1] == "cluster --llama --mtp --port P --ctx 65536"
           and begun("qwen", "--engine", "llama")[1] == begun("qwen", "--llama")[1] == begun("llama.cpp")[1])
     check("... --engine rusting is RustingStrata, with its own words for users and the card", begun("qwen", "--engine", "rusting")[1] == "rusting run --port P"
           and begun("qwen", "--engine", "rusting", "--users", "2")[1] == "rusting run --port P --parallel 2"
@@ -838,7 +847,7 @@ def engine_checks(d, env, cli):
           and begun("muse", "--users", "3")[1] == "muse --port P --users 3" and begun("rusting", "--users", "2")[1] == "rusting run --port P --parallel 2")
     adapter = d + "/adapter.gguf"
     open(adapter, "w").close()
-    check("--lora goes to llama.cpp", begun("qwen", "--lora", adapter)[1] == "cluster --mtp --ctx 262144 --port P -- --lora " + adapter)
+    check("--lora goes to llama.cpp", begun("qwen", "--lora", adapter)[1] == "cluster --llama --mtp --ctx 262144 --port P -- --lora " + adapter)
     r = cli("start", "qwen", "--engine", "strata", "--lora", adapter)
     check("--lora on Strata is refused", r.returncode != 0 and "merged" in r.stderr, r.stdout + r.stderr)
     r = cli("start", "embed", "--engine", "strata")

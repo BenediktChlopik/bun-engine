@@ -47,8 +47,10 @@ def start(names, got, extra):
             die("start pool takes only --llama and --no-wait; models and port are in %s (bun-engine cluster add ...)" % rel(POOLS))
         TYPED[name] = ["--llama"] * ("llama" in got)  # a job that stops the pool starts it again with it
         return start_pool(waits, "llama" in got)
-    if "llama" in got:
-        die("--llama is for qwen, muse and pool")
+    if "llama" in got and name == "cluster":
+        extra = ["--llama"] + extra
+    elif "llama" in got:
+        die("--llama is for qwen, muse, cluster and pool")
     port = port_of(got, name)
     if name == "web":
         if extra or set(got) - {"port"}:

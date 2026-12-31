@@ -26,7 +26,7 @@ import script_folders  # noqa: E402,F401  every folder of scripts/ is on the imp
 import ports  # every standard port, in one place (scripts/tools/ports.py)
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-GPU = shlex.split(os.environ.get("DUAL_GPU_LAUNCH", "")) or [ROOT + "/bin/bun-engine", "cluster"]  # the tests replace both
+GPU = shlex.split(os.environ.get("DUAL_GPU_LAUNCH", "")) or [ROOT + "/bin/bun-engine", "cluster", "--llama"]  # the tests replace both
 TUNED = (os.environ.get("STRATA_DIR") or ROOT + "/runs/strata") + "/start-tuned.sh"
 BOARD = shlex.split(os.environ.get("DUAL_BOARD_LAUNCH", "")) or [ROOT + "/scripts/start_server.sh", "fg"]
 # pinned experts + margin (cluster.py), working set of the board server (docs/server.md), its n-gram table in the page cache

@@ -93,7 +93,7 @@ before = json.dumps(file)
 new, notes = pools.on_llama(file)
 jobs = {j["name"]: j for j in pools.plan(new, {0: 6144, 1: 6144, 2: 12288}, 0, PHYS)[0]}
 check("--llama: every Qwen4 on llama.cpp with the settings of \"start qwen --llama\", its own window and quant kept", set(jobs) == {"q", "s", "m"}
-      and jobs["q"]["cmd"][-6:] == ["cluster", "--mtp", "--ctx", "65536", "--port", "{port}"] and jobs["q"]["env"]["QUANT_NAME"] == "UD-IQ2_XXS" and "STRATA_X" not in jobs["q"]["env"]
+      and jobs["q"]["cmd"][-7:] == ["cluster", "--llama", "--mtp", "--ctx", "65536", "--port", "{port}"] and jobs["q"]["env"]["QUANT_NAME"] == "UD-IQ2_XXS" and "STRATA_X" not in jobs["q"]["env"]
       and jobs["s"]["cmd"][-7:] == ["--users", "2", "--mtp", "--ctx", "262144", "--port", "{port}"] and jobs["q"]["env"]["CUDA_VISIBLE_DEVICES"] == "1")
 check("... Muse too, servers elsewhere stay, the file is untouched", new["pools"]["r"] == {"engine": "muse", "gpus": [2], "off": True, "args": ["--ctx", "4096"]} and jobs["m"]["cmd"][-5:] == ["muse", "--ctx", "8192", "--port", "{port}"] and new["pools"]["far"] == {"url": "http://a:1"} and json.dumps(file) == before)
 check("... and what is left out is said, for loaded models", notes == ["q: on llama.cpp now, without --mtp 1 -- --x STRATA_X=1"])

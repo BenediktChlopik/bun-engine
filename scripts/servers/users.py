@@ -227,7 +227,7 @@ def serve(argv):
     if open_door and host not in ("127.0.0.1", "localhost", "::1"):
         raise SystemExit("serve: make keys before you open this to the network: bin/bun-engine users add NAME")
     inner = free_port()
-    cmd = LAUNCH + [model, "--users", str(users), "--ctx", str(users * ctx), "--port", str(inner)] + rest
+    cmd = LAUNCH + [model] + (["--llama"] if model == "cluster" else []) + ["--users", str(users), "--ctx", str(users * ctx), "--port", str(inner)] + rest
     env = dict(os.environ, Q4_HOST="127.0.0.1")
     if "--dry-run" in rest:
         raise SystemExit(subprocess.run(cmd, env=env).returncode)

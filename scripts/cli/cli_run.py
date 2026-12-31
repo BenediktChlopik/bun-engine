@@ -7,7 +7,7 @@ import subprocess
 import sys
 
 import ports
-from cli_base import die, ROOT, say
+from cli_base import die, POOLS, read_json, ROOT, say
 from cli_build import (
     BANTAM, become, BUILD, cards, check_plugin, dflash_file, env, executable, gguf_model, hotness, images, llama_bin, MUSE_DIR, MUSE_DRAFT_Q4K,
     MUSE_DRAFT_SMALL, MUSE_FAST, output, PLUGIN, python, QUANT, RUNS, script_path, threads, TRUNK, ud_file, ud_models)
@@ -182,10 +182,42 @@ def llama_run(args):
     become([BANTAM + "/run.sh", "--quant", QUANT, *ours, "--", *extra])
 
 
+# typed, they mean llama.cpp: only its cluster knows them (scripts/launchers/cluster.py, launchlib.py)
+LLAMA_ONLY = ("--rpc", "--mtp", "--dflash", "--experts", "--board-layers", "--cpu-share", "--cache-cpu-share", "--miss-share", "--ub", "--vram", "--lora")
+
+
+def with_pcs(args, pcs):
+    """"cluster --rusting" without a PC, or no --rusting at all: the PCs of "cluster pcs". A typed PC stays, and nothing is added to it"""
+    cut = args.index("--") if "--" in args else len(args)
+    words, tail = args[:cut], args[cut:]
+    if "--rusting" in words:
+        at = words.index("--rusting")
+        if words[at + 1:at + 2] and not words[at + 1].startswith("-"):
+            return args
+        words = words[:at] + words[at + 1:]
+    if not pcs:
+        die("which PCs? bun-engine cluster pcs me@laptop [me@gaming ...]   or: bun-engine cluster --rusting [USER@]OTHER_PC")
+    helpers = [] if "--helper" in words else pcs.get("helpers", [])
+    repo = ["--repo", pcs["repo"]] if pcs.get("repo") and "--repo" not in words else []
+    return ["--rusting", pcs["files"]] + [w for h in helpers for w in ("--helper", h)] + repo + words + tail
+
+
 def cluster(args):
-    """several GPUs and the boards: scripts/launchers/cluster.py plans the layers and starts llama-server"""
-    if "--deepseek" in args or "--rusting" in args:  # two PCs with RustingStrata
+    """one model over several PCs with RustingStrata, once "cluster pcs" or --rusting names them. With --llama, an option that only llama.cpp knows,
+    CLUSTER_MODEL or CARDS, or without other PCs: several GPUs and the boards, scripts/launchers/cluster.py plans the layers and starts llama-server"""
+    if "--deepseek" in args:  # two PCs with RustingStrata
         python("rusting.py", ["cluster"] + args)
+    cut = args.index("--") if "--" in args else len(args)
+    named = [w.split("=")[0] for w in args[:cut]]
+    llama = "--llama" in named or any(w in LLAMA_ONLY for w in named) or bool(env("CLUSTER_MODEL")) or env("CARDS", "0") != "0"
+    args = [w for i, w in enumerate(args) if i >= cut or w != "--llama"]
+    if "--rusting" in named and "--llama" in named:
+        die("--rusting or --llama, not both")
+    pcs = (read_json(POOLS) or {}).get("pcs")
+    if "--rusting" in named or pcs and not llama:
+        python("rusting.py", ["cluster"] + with_pcs(args, pcs))
+    if not llama:
+        say("note    : no other PC is named, so llama.cpp on this PC. The cluster's standard is RustingStrata over several PCs: bun-engine cluster pcs me@laptop")
     n_cards = cards()
     quant = env("QUANT_NAME", "UD-IQ3_XXS")
     file = env("CLUSTER_MODEL") or ud_file(quant)

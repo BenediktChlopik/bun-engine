@@ -86,7 +86,11 @@ def cluster_info(services, cards):
         (kind, devices), old = found, True
     split = services.get("cluster")
     if devices is None and split and split["state"] != "stopped":
-        others = re.findall(r"(?:--rusting|--deepseek|--rpc)[ =](\S+)", " ".join(split.get("typed") or []))
+        typed = split.get("typed") or []
+        others = re.findall(r"(?:--rusting|--deepseek|--rpc)[ =](\S+)", " ".join(typed))
+        if not others and not {"--llama", "--mtp", "--dflash"} & set(typed):  # started without a PC named: those of "cluster pcs"
+            pcs = (read_json(POOLS) or {}).get("pcs") or {}
+            others = [pcs["files"], *pcs.get("helpers", [])] if pcs else []
         return {"state": split["state"], "kind": "split", "ours": True, "older": False, "url": split["url"],
                 "devices": [{"name": "One model", "where": "this PC" + "".join(" and " + x for x in others), "card": ", ".join(short(c["name"]) for c in cards), "state": split["state"],
                              "live": split.get("live"), "chats": None, "sums": None}]}

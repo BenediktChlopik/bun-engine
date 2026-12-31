@@ -2,6 +2,10 @@
 
 One line per change; every single commit is in the [history](https://github.com/BenediktChlopik/bun-engine/commits/main). "Not run" means: not on a real card. After an update of RustingStrata's patches: `rusting build`.
 
+## 2026-12-31
+
+- **[RustingStrata is the cluster's standard](docs/pools.md#one-model-over-all-pcs-rpc):** with other PCs set up (`cluster pcs`), `cluster run` and `start cluster` start Qwen4 over them like `cluster --rusting`, which now works without naming a PC. llama.cpp: `--llama` (also taken from its own options). Without `cluster pcs` nothing changes but a note. Tried with dry runs and stand-ins, not on real PCs
+
 ## 2026-12-30
 
 - **`pool tune --free-mib PC=MIB`:** a PC whose desktop keeps part of the card (wallpaper, Discord) is no longer left out as "in use" when that much is free. Not tuned with it yet

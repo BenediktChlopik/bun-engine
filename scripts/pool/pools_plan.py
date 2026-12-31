@@ -68,7 +68,7 @@ def within(args, cores):
 
 def llama_args(words=()):
     """the options of Qwen4 on llama.cpp ("cluster"): those of "start qwen --llama", then these"""
-    usual = list(engine_choice.ENGINES["qwen"]["llama.cpp"][1][1:])
+    usual = [w for w in engine_choice.ENGINES["qwen"]["llama.cpp"][1][1:] if w != "--llama"]
     if any(w.split("=")[0] == "--ctx" for w in words):
         del usual[usual.index("--ctx"):usual.index("--ctx") + 2]
     return usual + list(words)
@@ -456,7 +456,7 @@ def launch(name, p, part, first_board, copies, shared=False, chats=None):
             env["MUSE_MODEL"] = p["model"]
         cmd = LAUNCH + ["rusting", "run"] + (["--cards", ",".join(map(str, mine))] if len(mine) > 1 else ["--main", str(mine[0])]) + (["--boards", str(cards)] if cards else []) + few + behind
     elif engine in ("cluster", "muse"):
-        cmd = LAUNCH + [engine] + behind
+        cmd = LAUNCH + ([engine, "--llama"] if engine == "cluster" else [engine]) + behind  # "cluster" without --llama goes over the PCs
         if engine == "muse" and p.get("model"):
             env["MUSE_MODEL"] = p["model"]
         if "--strata" in head:  # Muse on Strata: like the strata engine, its own run config and log
