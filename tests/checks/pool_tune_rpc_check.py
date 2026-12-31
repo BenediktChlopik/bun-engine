@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """bin/bun-engine cluster tune for one model over all PCs ("cluster pcs"): the real "cluster --rusting" with stand-ins for ssh, sshfs, nvidia-smi and the engine.
 The engine only waits, and is faster with 3 chats, pieces of 1024 tokens and more layers on the third PC (with TEST_FIRST: with the third PC first), so it is
-known what has to come out. No GPU, no model, no network."""
+known what has to come out. No GPU, no model, no network.
+It takes some 180 starts of the cluster: the parts that do not build on each other run at once, each in a folder of its own."""
+import concurrent.futures
 import json
 import os
 import signal
@@ -16,11 +18,12 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 QWEN = "Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf"
 CHATS = {1: 1.0, 2: 1.4, 3: 2.1, 4: 1.1, 5: 1.1, 6: 1.1, 7: 1.1, 8: 1.1}  # what so many write together, against one alone
 PIECES = {256: 0.6, 512: 1.0, 1024: 1.6, 2048: 1.6}  # how fast a prompt is read, against pieces of 512 tokens
-failed = []
+failed, said = [], threading.Lock()
 
 
 def check(name, ok, note=""):
-    print("%s %s%s" % ("ok  " if ok else "FAIL", name, "" if ok else "\n" + str(note)[-4000:]))
+    with said:
+        print("%s %s%s" % ("ok  " if ok else "FAIL", name, "" if ok else "\n" + str(note)[-4000:]), flush=True)
     if not ok:
         failed.append(name)
 
@@ -101,7 +104,8 @@ def stand_ins(d):
     for name in (QWEN, QWEN.replace("00001", "00002")):
         open(home + "/q4/" + name, "w").close()
     script(d + "/engine", 'exec "%s" "%s" --engine "$@"\n' % (sys.executable, os.path.abspath(__file__)))
-    script(d + "/bin/nvidia-smi", "case \"$*\" in *power.draw*) case \"$THERE\" in gaming) echo '150, 90, 9000, 12288';; laptop) echo '60, 90, 5900, 6144';; *) echo '80, 90, 5900, 6144';; esac; exit;; esac\n"
+    # sleep: the tuner looks at what each PC uses every 0.05 s here (POOL_TUNE_PACE), which alone would keep a processor core busy
+    script(d + "/bin/nvidia-smi", "case \"$*\" in *power.draw*) sleep 0.2; case \"$THERE\" in gaming) echo '150, 90, 9000, 12288';; laptop) echo '60, 90, 5900, 6144';; *) echo '80, 90, 5900, 6144';; esac; exit;; esac\n"
            "case \"$THERE\" in gaming) name='NVIDIA GeForce RTX 3060'; mib=12288;; laptop) name='NVIDIA GeForce RTX 2060'; mib=6144;; *) name='NVIDIA GeForce GTX 1660'; mib=6144;; esac\n"
            'case "$*" in *index,name*) echo "0, $name, $mib";; *index,memory.total*) echo "0, $mib";; *index,memory.free*) echo "0, 6000";; *index,memory.used*) echo "0, 100";; '
            '*index*) echo "0, $name, $mib";; *) echo "$name, $mib";; esac\n')
@@ -315,7 +319,7 @@ def by_hand(d, tune, env):
     code, out = plan()
     check("... but not where --split was typed by hand", code == 0 and "--hand-over" not in out and "--else-split" not in out, out)
     pool_file(d, args=["--kv-store", "off"])
-    code, out = plan(d)
+    code, out = plan()
     check("--kv-store in \"args\" is an option of the cluster, not of the engine", code == 0 and "--kv-store off" in out and "-- --kv-store" not in out, out)
     pool_file(d, over_pcs={"users": "many"})
     code, out = plan()
@@ -363,7 +367,8 @@ def the_job(d):
     check("... and without it says what to add", "--restart" in said, said)
 
 
-def main():
+def part(*steps):
+    """these steps one after the other, with stand-ins, a pool file and a state of their own"""
     with tempfile.TemporaryDirectory() as d:
         home = stand_ins(d)
         env = environment(d, home)
@@ -375,14 +380,20 @@ def main():
                                text=True, timeout=600)
             return r.returncode, r.stdout
 
-        whole_search(d, tune)
-        first_wins(d, tune, env)
-        writing_alone(d, home, tune, env)
-        helper_busy(d, home, tune, env)
-        interrupted(d, env)
-        by_hand(d, tune, env)
-        lossy(d, tune, env)
-        the_job(d)
+        for step in steps:
+            step(d, home, tune, env)
+
+
+def main():
+    parts = [[lambda d, home, tune, env: whole_search(d, tune)],
+             [lambda d, home, tune, env: first_wins(d, tune, env)],
+             [writing_alone],
+             [helper_busy, lambda d, home, tune, env: interrupted(d, env), lambda d, home, tune, env: by_hand(d, tune, env)],
+             [lambda d, home, tune, env: lossy(d, tune, env)]]
+    with concurrent.futures.ThreadPoolExecutor(len(parts)) as pool:
+        for done in [pool.submit(part, *steps) for steps in parts]:
+            done.result()  # a part that broke off fails the check
+    part(lambda d, home, tune, env: the_job(d))  # by itself: it changes the environment of this process
     print("%d failed" % len(failed))
     sys.exit(bool(failed))
 
