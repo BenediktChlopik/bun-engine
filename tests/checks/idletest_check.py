@@ -81,15 +81,15 @@ def cluster(d, run, read, url):
         json.dump({"pools": {"qwen": {"engine": "rusting", "gpus": [0]}, "muse": {"engine": "rusting", "gpus": [0], "args": ["--muse"], "off": True}},
                    "pcs": {"files": "me@laptop", "helpers": ["me@gaming", "me@asleep"]}}, f)
     check("the PCs of the split model are watched without being named, every address once, with the login of the cluster",
-          idletest.other_pcs() == ["me@laptop", "me@gaming", "me@asleep", "root@192.168.2.100"], idletest.other_pcs())
+          idletest.other_pcs() == ["me@laptop", "me@gaming", "me@asleep", "root@192.0.2.10"], idletest.other_pcs())
     check("... and the loaded model that they compute together is known", idletest.split_models(["qwen", "muse"]) == ["qwen"])
     p = run("cluster", "--minutes", "0.05", "--every", "0.3", "--url", url)
     text = read("REPORT-pool.md") if p.returncode == 0 else ""
-    check("\"idletest cluster\": this PC and every PC of the cluster", p.returncode == 0 and all("## %s\n" % x in text for x in ("this PC", "me@laptop", "me@gaming", "root@192.168.2.100"))
+    check("\"idletest cluster\": this PC and every PC of the cluster", p.returncode == 0 and all("## %s\n" % x in text for x in ("this PC", "me@laptop", "me@gaming", "root@192.0.2.10"))
           and "me@asleep (ssh: connect to host asleep" in text, p.stdout + p.stderr + text)
     check("... the report says that it is one model and what each PC does in it", "qwen is one model split over several PCs" in text
           and "it runs the cluster and computes the first layers" in text.split("## me@laptop")[0] and "has the model files and computes the last layers" in text.split("## me@laptop")[1].split("##")[0]
-          and "a helper that computes layers in the middle" in text.split("## me@gaming")[1].split("##")[0] and "In the split model" not in text.split("## root@192.168.2.100")[1], text)
+          and "a helper that computes layers in the middle" in text.split("## me@gaming")[1].split("##")[0] and "In the split model" not in text.split("## root@192.0.2.10")[1], text)
 
 
 def whole():
@@ -130,17 +130,17 @@ def whole():
         with open(d + "/pcs.json", "w") as f:
             json.dump(["me@laptop:bun"], f)
         with open(d + "/pools.json", "w") as f:  # the pool file knows the server with the container by its address only
-            json.dump({"pools": {"small": {"url": "http://192.168.2.100:8991"}, "tunnel": {"url": "http://127.0.0.1:8992"}}}, f)
+            json.dump({"pools": {"small": {"url": "http://192.0.2.10:8991"}, "tunnel": {"url": "http://127.0.0.1:8992"}}}, f)
         os.makedirs(d + "/tune")
         with open(d + "/tune/pcs.json", "w") as f:
-            json.dump({"laptop": "me@laptop", "tower": "root@192.168.2.100"}, f)
+            json.dump({"laptop": "me@laptop", "tower": "root@192.0.2.10"}, f)
         with open(d + "/tune/docker.json", "w") as f:
-            json.dump({"root@192.168.2.100": ["bun-qwen4", "/work/repo"]}, f)
+            json.dump({"root@192.0.2.10": ["bun-qwen4", "/work/repo"]}, f)
         idletest.binaries.PCS, idletest.binaries.POOLS, idletest.TUNED = d + "/pcs.json", d + "/pools.json", d + "/tune"
-        check("without names: every PC once, with its user name", idletest.other_pcs() == ["me@laptop", "root@192.168.2.100"], idletest.other_pcs())
-        check("the container that pool tune was told is found", idletest.reach("root@192.168.2.100") == ("root@192.168.2.100", "bun-qwen4")
+        check("without names: every PC once, with its user name", idletest.other_pcs() == ["me@laptop", "root@192.0.2.10"], idletest.other_pcs())
+        check("the container that pool tune was told is found", idletest.reach("root@192.0.2.10") == ("root@192.0.2.10", "bun-qwen4")
               and idletest.reach("me@laptop") == ("me@laptop", None) and idletest.reach("me@nas=box:/work/repo") == ("me@nas", "box"))
-        p = run("pool", "--minutes", "0.05", "--every", "0.3", "--url", url, "--not-here", "root@192.168.2.100", "me@nas=box:/work/repo")
+        p = run("pool", "--minutes", "0.05", "--every", "0.3", "--url", url, "--not-here", "root@192.0.2.10", "me@nas=box:/work/repo")
         boxes = sorted(read("../boxes").split())
         check("pool: the sampler runs in the containers", p.returncode == 0 and boxes == ["box", "bun-qwen4"] and "## me@nas" in read("REPORT-pool.md"), p.stdout + p.stderr)
         cluster(d, run, read, url)

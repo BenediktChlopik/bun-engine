@@ -17,8 +17,8 @@ UNRAID-Tower (lan-2, GTX 1660, Container bun-qwen4), NixOS-PC (lan-3, RTX 3060).
 | `laptop/rusting-report.log` | 367 B | Laptop | Report-Auszug |
 | `laptop/rusting-server.log` | 200 B | Laptop | Server-Startprotokoll |
 | `laptop/rusting-tune.log` | 15,308 B | Laptop | Tune-Lauf (Laptop) |
-| `nixos/bun-engine-build.log` | 111,178 B | NixOS .133 | bun-engine-Build auf NixOS (.133, RTX 3060) |
-| `nixos/runs-bantam/run-aime-120b-t8-x8-high.log` | 17,072 B | NixOS .133 | AIME-Bench-Lauf (DGX-Spark-Profil, t8-x8-high) |
+| `nixos/bun-engine-build.log` | 111,178 B | NixOS \<PC-C> | bun-engine-Build auf NixOS (\<PC-C>, RTX 3060) |
+| `nixos/runs-bantam/run-aime-120b-t8-x8-high.log` | 17,072 B | NixOS \<PC-C> | AIME-Bench-Lauf (DGX-Spark-Profil, t8-x8-high) |
 | `reports/test-190k-engine.txt` | 2,202 B | Laptop | 190K-Test (Engine-Ausgabe) |
 | `reports/tps-historie.txt` | 12,517 B | Laptop | TPS-Historie (Messreihen over time) |
 | `tower/TEST-190K-DONE` | 0 B | Tower | Fertig-Marker (0 Byte) |

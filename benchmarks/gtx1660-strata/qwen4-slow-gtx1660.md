@@ -3,7 +3,7 @@
 Stand: 27.12.2026. Ziel: ≥15 tok/s Decode bei 256K-Kontext. **Beide Profile erreicht.**
 
 ## System
-- Unraid "Tower" (192.168.2.100), Linux 6.18.38-Unraid, AMD Ryzen 5 2600 (6C/12T),
+- Unraid "Tower" (\<PC-B>), Linux 6.18.38-Unraid, AMD Ryzen 5 2600 (6C/12T),
   31 GiB RAM + 15 GiB Swap, /mnt/cache = 466 G SATA-SSD.
 - GPU: NVIDIA GeForce GTX 1660 (6144 MiB, sm_75/Turing), Driver 615.78.08, CUDA UMD 13.4.
 - Container `strata-qwen4` (nvidia/cuda:12.4.1-devel-ubuntu22.04, `--gpus all`,

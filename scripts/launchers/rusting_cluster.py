@@ -94,7 +94,7 @@ import rusting_tuned
 from launchlib import DEEPSEEK_FILES, gpu_speed
 
 PORT = standard.WORKER  # of the worker, on 127.0.0.1 of both PCs
-DOCKER = {}  # a PC whose engine runs only in a Docker container (an Unraid host): {"root@192.168.2.100": ("bun-qwen4", "/work/repo")}
+DOCKER = {}  # a PC whose engine runs only in a Docker container (an Unraid host): {"root@192.0.2.10": ("bun-qwen4", "/work/repo")}
 DOCKER_FILE = os.environ.get("CLUSTER_DOCKER") or os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))) + "/runs/cluster-docker.json"
 ADDRESS = "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}"
 
@@ -110,7 +110,7 @@ def docker_known(given):
         pc, _, rest = text.partition("=")
         box, _, repo = rest.partition(":")
         if not (pc and box and repo.startswith("/")):
-            rusting.die("--docker is USER@PC=CONTAINER:/REPO, such as root@192.168.2.100=bun-qwen4:/work/repo (not %r)" % text)
+            rusting.die("--docker is USER@PC=CONTAINER:/REPO, such as root@192.0.2.10=bun-qwen4:/work/repo (not %r)" % text)
         known[pc] = [box, repo]
     if given:
         try:
