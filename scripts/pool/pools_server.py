@@ -302,6 +302,7 @@ class Desk:
         self.places = Places()  # how many chats each model answers at once (pools_chats.py)
         self.ports, self.alive, self.off, self.ready = ports, alive, off, ready
         self.split = set()  # the models that are computed by several PCs together
+        self.native = {}  # {model: how its engine goes on in an unfinished reply, remote.goes_on()}
         self.like, self.far, self.running, self.among = [{} if x is None else x for x in (like, far, running, among)]
         self.lock, self.spread = threading.Lock(), Spread(speeds, spread)
 
@@ -671,19 +672,37 @@ class Handler(BaseHTTPRequestHandler):
     def relay(self, server, where, data, started, name, body, more, watch=None):
         """the answer of that server goes to the client. None: done; else as turn(): it is not there, or its answer broke off (a game on that PC,
         the network) and the next server goes on with it"""
-        headers, data = for_server(where, body, data)
+        # a broken answer: an engine that can goes on in the reply itself, the others get the new message that asks for the rest
+        own = body.own(self.desk.native.get(server) if isinstance(where, int) else None) if isinstance(body, remote.Rest) else None
+        plain = data
+        headers, data = for_server(where, own or body, json.dumps(own).encode() if own else data)
         path, upstream, record, why = self.path.split("?")[0], None, self.record, None
         record.goes(server)
         most, clock = self.agent and self.agent[1].get("max_seconds"), Clock(None, None)
         if most and self.deadline is None:  # from here on; a wait for a place or a model does not count
             self.deadline = time.monotonic() + most
         # what the client has got of a streamed answer, so that another server can go on with it
-        heard = remote.Heard(path) if more and body.get("stream") is True and path in remote.TEXT else None
+        def listen(own):
+            if not (more and body.get("stream") is True and path in remote.TEXT):
+                return None
+            return remote.Heard(path, body if isinstance(body, remote.Rest) and (own or body.text) else None)
+
+        heard = listen(own)
         try:
             upstream = connect(where)
             upstream.request("POST", self.path, data, headers)
             clock = Clock(self.deadline, getattr(upstream, "sock", None))
             r = users.answer_for(self.connection, upstream)
+            if r and own and r.status not in (200, 429, 502, 503):  # it does not take that: ask the other way
+                print("%-8s: refuses to go on in the unfinished reply (HTTP %d), it is asked for the rest instead" % (server, r.status), flush=True)
+                clock.stop()
+                upstream.close()
+                heard = listen(None)
+                headers, data = for_server(where, body, plain)
+                upstream = connect(where)
+                upstream.request("POST", self.path, data, headers)
+                clock = Clock(self.deadline, getattr(upstream, "sock", None))
+                r = users.answer_for(self.connection, upstream)
             if not r:
                 why = "the client left"
                 return None

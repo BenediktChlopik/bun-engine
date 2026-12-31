@@ -26,6 +26,8 @@ PART = 4096  # characters
 FREE, WORTH = 32000, 16000
 GO_ON = ("Your last message was cut off by a technical fault. Continue it from the exact place where it stopped: start with the next word, repeat nothing "
          "and do not mention the interruption.")
+# How an engine goes on in an unfinished reply, a last message of the assistant: in its answer only, or in its thinking too
+ANSWER, THINKING = "answer", "thinking"
 
 
 def load_keys():
@@ -92,11 +94,65 @@ class ClientGone(Exception):
     pass
 
 
+def goes_on(job):
+    """ANSWER, THINKING or None: how the engine that a job of pools.py starts goes on in an unfinished reply"""
+    engine, words = job["engine"], job["cmd"]
+    if engine == "rusting":  # it writes a finished think block in front of the reply; its Muse cannot go on at all
+        return None if "--muse" in words else ANSWER
+    if engine == "muse":  # llama.cpp; Strata's own server for Muse cannot
+        return None if "--strata" in words else THINKING
+    return THINKING if engine in ("strata", "cluster", "ternary") else None  # Strata, llama.cpp
+
+
+def fewer(body, steps):
+    """the request with the tokens that are left of its limit"""
+    body = dict(body)
+    for k in ("max_tokens", "max_completion_tokens"):
+        if isinstance(body.get(k), int) and body[k] > 0:
+            body[k] = max(16, body[k] - steps)
+    return body
+
+
+class Rest(dict):
+    """the request that brings the missing part of a broken chat answer. As it is, every server takes it: what was heard, then a new message that asks
+    for the rest (thoughts alone: the request from the start). own() is the request in which the engine goes on in the unfinished reply itself"""
+
+    def __init__(self, plain, asked, text, thought, steps):
+        super().__init__(plain)
+        self.asked, self.text, self.thought, self.steps = asked, text, thought, steps  # asked: what the program sent
+
+    def own(self, how):
+        """how: goes_on() of the server. None: it cannot go on there"""
+        if not how or self.asked.get("tool_choice") not in (None, "auto", "none"):
+            return None
+        messages, text, thought = list(self.asked["messages"]), self.text, self.thought
+        last = messages[-1] if messages else None
+        if isinstance(last, dict) and last.get("role") == "assistant":  # the program had begun the reply itself
+            begun, mused = last.get("content") or "", last.get("reasoning_content") or ""
+            if last.get("tool_calls") or not isinstance(begun, str) or not isinstance(mused, str):
+                return None
+            messages.pop()
+            text, thought = begun + text, mused + thought
+        if not self.text and (how != THINKING or text):
+            return None
+        if not thought and ("<think>" in text or "</think>" in text):  # thoughts inside the text: the template would add a second block
+            return None
+        if how == ANSWER and text != text.rstrip():  # RustingStrata's template trims: the model would write the blank end a second time
+            return None
+        reply = dict({"role": "assistant", "content": text}, **({"reasoning_content": thought} if thought else {}))
+        # the last two: llama.cpp and Strata ask for them, RustingStrata goes on without
+        return dict(fewer(self.asked, self.steps), messages=messages + [reply], continue_final_message=True, add_generation_prompt=False)
+
+
 class Heard:
     """reads along in a streamed answer: what the client has of it, and whether it is complete"""
 
-    def __init__(self, path):
+    def __init__(self, path, before=None):
+        """before: the Rest that the server was asked, if its answer adds to what the client has already"""
         self.path, self.text, self.steps, self.done, self.fixed = path, "", 0, False, False  # fixed: something that cannot be continued
+        self.thought, self.earlier = "", 0  # earlier: steps of the answers before this one
+        if before:
+            self.text, self.thought, self.earlier = before.text, before.thought, before.steps
 
     def add(self, line):
         if not line.startswith(b"data:"):
@@ -120,28 +176,31 @@ class Heard:
             delta = c.get("delta") or {}
             more = delta.get("content") or c.get("text") or ""
             self.text += more if isinstance(more, str) else ""
+            mused = delta.get("reasoning_content")
+            self.thought += mused if isinstance(mused, str) else ""
             self.steps += bool(more or delta.get("reasoning_content"))
             self.fixed |= bool(delta.get("tool_calls") or c.get("index"))
             self.done |= bool(c.get("finish_reason"))
 
     def rest(self, body):
-        """the request that brings the missing part, or None"""
-        if not self.text and not self.fixed:
-            return body  # at most thoughts were sent: once more from the start
-        if self.fixed or any(body.get(k) for k in ("response_format", "grammar", "json_schema")):
+        """the request that brings the missing part, or None. body: what that server was asked (a Rest, if an answer had broken off before)"""
+        asked = body.asked if isinstance(body, Rest) else body
+        chat = self.path == "/v1/chat/completions" and isinstance(asked.get("messages"), list)
+        formed = any(asked.get(k) for k in ("response_format", "grammar", "json_schema"))
+        if not self.text and not self.fixed:  # at most thoughts were sent
+            if chat and self.thought and not formed:
+                return Rest(asked, asked, "", self.thought, self.earlier + self.steps)  # from the start, or on in the thoughts
+            return body  # once more
+        if self.fixed or formed:
             return None
-        body = dict(body)
-        for k in ("max_tokens", "max_completion_tokens"):
-            if isinstance(body.get(k), int) and body[k] > 0:
-                body[k] = max(16, body[k] - self.steps)
+        if chat:
+            plain = fewer(asked, self.earlier + self.steps)
+            plain["messages"] = asked["messages"] + [{"role": "assistant", "content": self.text}, {"role": "user", "content": GO_ON}]
+            plain["chat_template_kwargs"] = dict(asked.get("chat_template_kwargs") or {}, enable_thinking=False)
+            return Rest(plain, asked, self.text, self.thought, self.earlier + self.steps)
         if self.path == "/v1/completions" and isinstance(body.get("prompt"), str):
-            body["prompt"] += self.text
-        elif self.path == "/v1/chat/completions" and isinstance(body.get("messages"), list):
-            body["messages"] = body["messages"] + [{"role": "assistant", "content": self.text}, {"role": "user", "content": GO_ON}]
-            body["chat_template_kwargs"] = dict(body.get("chat_template_kwargs") or {}, enable_thinking=False)
-        else:
-            return None
-        return body
+            return dict(fewer(body, self.steps), prompt=body["prompt"] + self.text)
+        return None
 
 
 class Remote:

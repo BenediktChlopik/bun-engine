@@ -268,18 +268,23 @@ def said(text):
     return b'data: {"choices": [{"delta": {"content": "%s"}}]}\n\n' % text
 
 
-def through(*answers):
-    """what a client gets when servers a, b, ... behind one name answer like this, and what each was asked. Nothing is started"""
+def through(*answers, native=None):
+    """what a client gets when servers a, b, ... behind one name answer like this, and what each was asked. Nothing is started.
+    native: the servers are on this PC, and their engines go on in an unfinished reply like this"""
     import io
     names, asked = "abc"[:len(answers)], []
-    door = pools.gate(("127.0.0.1", 0), {n: (False, n, 1, "", "") for n in names}, dict.fromkeys(names, True), True, among={"all": list(names)})
+    ports = {n: i + 1 if native else (False, n, 1, "", "") for i, n in enumerate(names)}
+    door = pools.gate(("127.0.0.1", 0), ports, dict.fromkeys(names, True), True, among={"all": list(names)})
     door.server_close()
     h = door.RequestHandlerClass.__new__(door.RequestHandlerClass)
     body = json.dumps({"model": "all", "stream": True, "messages": [{"role": "user", "content": "hi"}]}).encode()
     h.path, h.headers, h.rfile, h.wfile, h.connection = "/v1/chat/completions", {"Content-Length": str(len(body))}, io.BytesIO(body), io.BytesIO(), None
     h.request_version, h.requestline, h.client_address = "HTTP/1.0", "", ("", 0)
     before = pools_server.connect, pools.users.answer_for
-    pools_server.connect, pools.users.answer_for = lambda where: Line(answers[names.index(where[1])], asked), lambda connection, line: line.answer
+    if native:
+        door.RequestHandlerClass.desk.native.update(dict.fromkeys(names, native))
+    at = lambda where: where - 1 if native else names.index(where[1])
+    pools_server.connect, pools.users.answer_for = lambda where: Line(answers[at(where)], asked), lambda connection, line: line.answer
     try:
         h.do_POST()
     finally:
@@ -295,6 +300,32 @@ for how, last in (("a game takes the card", GAME), ("the network breaks", Connec
     got, asked = through(Answer(200, said(b"one "), last), Answer(200, said(b"two"), DONE))
     check("among: %s while it writes, the next one goes on where it stopped" % how, got == said(b"one ") + said(b"two") + DONE
           and [m["content"] for m in asked[1]["messages"]][:2] == ["hi", "one "], got, asked)
+thought = b'data: {"choices": [{"delta": {"reasoning_content": "hm"}}]}\n\n'
+got, asked = through(Answer(200, thought, said(b"one "), GAME), Answer(200, said(b"two"), DONE), native="thinking")
+check("among: an engine that goes on in a reply gets the unfinished one", got == thought + said(b"one ") + said(b"two") + DONE and asked[1]["messages"][1:]
+      == [{"role": "assistant", "content": "one ", "reasoning_content": "hm"}] and asked[1]["continue_final_message"] is True
+      and asked[1]["add_generation_prompt"] is False and "chat_template_kwargs" not in asked[1], got, asked)
+got, asked = through(Answer(200, thought, GAME), Answer(200, said(b"two"), DONE), native="thinking")
+check("among: ... also inside its thoughts", asked[1]["messages"][1:] == [{"role": "assistant", "content": "", "reasoning_content": "hm"}], asked)
+got, asked = through(Answer(200, thought, GAME), Answer(200, said(b"two"), DONE), native="answer")
+check("among: an engine that cannot begins anew after thoughts alone", asked[1] == asked[0], asked)
+pair = Answer(200, said(b"two"), DONE)
+
+
+class Refuses(Line):
+    def request(self, method, path, data, headers):
+        super().request(method, path, data, headers)
+        if "continue_final_message" in self.asked[-1]:
+            self.answer = Answer(400)
+        elif len(self.asked) > 1:
+            self.answer = pair
+
+
+line, Line = Line, Refuses
+got, asked = through(Answer(200, said(b"one"), GAME), Answer(200), native="thinking")
+Line = line
+check("among: a server that refuses the unfinished reply is asked for the rest with a new message", len(asked) == 3 and got == said(b"one") + said(b"two") + DONE
+      and "continue_final_message" in asked[1] and asked[2]["messages"][-1]["role"] == "user" and "continue_final_message" not in asked[2], got, asked)
 got, asked = through(Answer(200, said(b"one"), b"data: [DONE]"), Answer(200))
 check("among: a complete answer is not continued, also without a last line end", got == said(b"one") + b"data: [DONE]" and len(asked) == 1, got)
 got, asked = through(Answer(200, b'data: {"error": {"message": "context full", "code": 400}}\n\n'), Answer(200))

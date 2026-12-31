@@ -254,6 +254,7 @@ class Running:
         self.ports[name], self.alive[name] = free, True
         self.desk.places.follow(name, job["chats"], pools_chats.window(job["cmd"]))
         (self.desk.split.add if job.get("split") else self.desk.split.discard)(name)
+        self.desk.native[name] = remote.goes_on(job)
         self.models[name] = {"job": job, "proc": proc, "start": int(proc_stat(proc.pid)[19])}
         self.ready.discard(name)
         self.publish()

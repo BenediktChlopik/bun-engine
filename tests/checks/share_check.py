@@ -76,11 +76,30 @@ h = remote.Heard("/v1/chat/completions")
 ask = {"messages": [{"role": "user", "content": "x"}], "max_tokens": 100}
 h.add(b'data: {"choices":[{"delta":{"role":"assistant"}}]}\n')
 h.add(b'data: {"choices":[{"delta":{"reasoning_content":"hm"}}]}\n')
-check("thoughts alone: the request is made again", h.rest(ask) is ask)
+check("thoughts alone: the request is made again, or goes on inside the thoughts", h.rest(ask) == ask and h.rest(ask).own(remote.ANSWER) is None
+      and h.rest(ask).own(remote.THINKING)["messages"][1:] == [{"role": "assistant", "content": "", "reasoning_content": "hm"}])
 h.add(b'data: {"choices":[{"delta":{"content":"Hello wor"}}]}\n')
 rest = h.rest(ask)
 check("text: it is continued, with what was said and fewer tokens", rest["messages"][1:] == [{"role": "assistant", "content": "Hello wor"}, {"role": "user", "content": remote.GO_ON}]
       and rest["max_tokens"] == 98 and len(ask["messages"]) == 1 and not h.done)
+own = rest.own(remote.ANSWER)
+check("an engine that goes on in a reply gets it unfinished, with its thoughts and the same thinking switch", own["messages"][1:] == [{"role": "assistant",
+      "content": "Hello wor", "reasoning_content": "hm"}] and own["continue_final_message"] is True and own["add_generation_prompt"] is False
+      and own["max_tokens"] == 98 and "chat_template_kwargs" not in own and not rest.own(None), own)
+again = remote.Heard("/v1/chat/completions", rest)
+again.add(b'data: {"choices":[{"delta":{"content":"ld"}}]}\n')
+check("broken a second time: one unfinished reply with both parts, the limit counted from the start", again.rest(rest).own(remote.ANSWER)["messages"][1:]
+      == [{"role": "assistant", "content": "Hello world", "reasoning_content": "hm"}] and again.rest(rest)["max_tokens"] == 97 and again.steps == 1
+      and len(again.rest(rest)["messages"]) == 3, again.rest(rest))
+begun = remote.Heard("/v1/chat/completions")
+begun.add(b'data: {"choices":[{"delta":{"content":" two\\n"}}]}\n')
+start = {"messages": [{"role": "user", "content": "x"}, {"role": "assistant", "content": "one"}]}
+check("a reply that the program began stays one message; RustingStrata is not asked to go on behind a blank end, nor anybody where a call is forced",
+      begun.rest(start).own(remote.THINKING)["messages"][1:] == [{"role": "assistant", "content": "one two\n"}] and begun.rest(start).own(remote.ANSWER) is None
+      and begun.rest(dict(start, tool_choice="required")).own(remote.THINKING) is None)
+check("which engine goes on where", [remote.goes_on({"engine": e, "cmd": c}) for e, c in (("rusting", ["run"]), ("rusting", ["cluster", "--rusting"]), ("rusting", ["--muse"]),
+      ("strata", []), ("cluster", []), ("muse", []), ("muse", ["--strata"]), ("ternary", []), ("fpga", []))]
+      == ["answer", "answer", None, "thinking", "thinking", "thinking", None, "thinking", None])
 check("JSON that has to keep a form is not continued", h.rest(dict(ask, response_format={"type": "json_object"})) is None)
 h.add(b'data: {"choices":[{"delta":{"tool_calls":[{"index":0}]}}]}\n')
 check("nor is the call of a tool", h.rest(ask) is None)
