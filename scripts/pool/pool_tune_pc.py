@@ -3,6 +3,7 @@
 
   about                        what this PC has, as one line of JSON
   serve --port N --users N     Qwen4 on RustingStrata with the settings that "rusting tune" found here, for so many chats at once
+  serve ... --lossy            also with those of them with which answers can differ ("cluster tune --lossy"); without: they are left out
 """
 import json
 import os
@@ -18,6 +19,7 @@ import script_folders  # noqa: E402,F401  every folder of scripts/ is on the imp
 import rusting as R  # noqa: E402
 import rusting_tune as T  # noqa: E402
 from rusting_tune_tries import newest_patch, own_lists  # noqa: E402
+from rusting_tuned import LOSSY, marks_of, without  # noqa: E402
 
 PID = R.STATE + "/pool-tune.pid"
 MARK = "pool-tune: "  # in front of the JSON, because a login on another PC may print more
@@ -50,24 +52,31 @@ def start_file(users, card):
         return {}, []
 
 
-def settings(users, card):
-    """(variables, run options as {args, set, extra}) for so many chats at once"""
+def settings(users, card, lossy=False):
+    """(variables, run options as {args, set, extra}) for so many chats at once; lossy: with the settings with which answers can differ"""
     env, words = start_file(users, card)
     if users > 1 and not words:  # "rusting tune --quick" does not look for them: those for one chat, without what only one can use
         env, words = start_file(1, card)
+    if not lossy:
+        words = without(words, env.pop(LOSSY, "").split("; "))
     config = T.start_config(words)[1]
-    return env, config if users == 1 else T.for_several(config, users)
+    if users > 1:
+        config = T.for_several(config, users)
+        config["args"].pop("--tail-skip", None)  # the engine does not take it with --parallel
+    return env, config
 
 
 def about():
     card = usual_card()
     file = T.tuned_for([card[1]])
-    seen = None
+    seen, text = None, ""
     if file:
         with open(file) as f:
-            seen = re.search(r"\(patches up to (\d+)\)", f.read())
+            text = f.read()
+        seen = re.search(r"\(patches up to (\d+)\)", text)
     out = {"card": card[1], "index": card[0], "mib": card[2], "free": free_mib(card[0]), "ram": round(R.ram_gib(), 1), "built": os.path.isfile(R.BIN), "model": os.path.isfile(R.model()),
-           "tuned": bool(file), "patches": int(seen[1]) if seen else 0, "newest": newest_patch(), "settings": T.command(settings(1, card)[1])}
+           "tuned": bool(file), "patches": int(seen[1]) if seen else 0, "newest": newest_patch(), "settings": T.command(settings(1, card)[1]),
+           "lossy": "(--lossy)" in text, "differs": marks_of(file)}
     print(MARK + json.dumps(out), flush=True)
 
 
@@ -96,22 +105,23 @@ def started(pid):
         return None
 
 
-def serve(port, users):
+def serve(port, users, lossy=False):
     before_me()
     os.makedirs(R.STATE, exist_ok=True)
     with open(PID, "w") as f:
         f.write("%d %s" % (os.getpid(), started(os.getpid())))  # the engine keeps this number: every step from here on is an exec
-    more, config = settings(users, usual_card())
+    more, config = settings(users, usual_card(), lossy)
     cmd = T.LAUNCH + T.command(config, port)
     print("start   : %s" % shlex.join(cmd), flush=True)
     os.execvpe(cmd[0], cmd, dict(own_lists(), RUSTING_INSTANCE="tune", **more))
 
 
 def main(argv):
+    lossy, argv = "--lossy" in argv, [x for x in argv if x != "--lossy"]
     if argv == ["about"]:
         about()
     elif len(argv) == 5 and argv[0] == "serve" and argv[1::2] == ["--port", "--users"] and argv[2].isdigit() and argv[4].isdigit():
-        serve(int(argv[2]), int(argv[4]))
+        serve(int(argv[2]), int(argv[4]), lossy)
     else:
         raise SystemExit(__doc__)
 

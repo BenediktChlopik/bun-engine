@@ -87,7 +87,10 @@ Only one of the tuner's three test texts copies, so it sees only part of such a 
 6 GB, no tensor cores. Same commands as above. A user [runs it this way](results.md#11-qwen4-35b-a3b-on-a-gtx-1660-27-and-28-december) with 31 GiB of RAM.
 
 - Strata turns its faster prompt path for these cards on by itself: nothing to set.
-- `tune` also tries `STRATA_SM75_PERF=0` and `STRATA_Q8_V70=1` (same answers), and offers `STRATA_SELECT_SIMT=1` (answers change a little: add it with `--set` yourself).
+- `tune` also tries `STRATA_SM75_PERF=0` and `STRATA_Q8_V70=1` (same answers), and offers `STRATA_SELECT_SIMT=1` (answers change a little: add it with `--set` yourself, or tune with `--lossy`).
+- `strata tune --lossy` (off by default, also with `--prompt`) also takes what changes answers, where it is faster: `STRATA_SELECT_SIMT=1`, a GTX 16's attention without MMA, `STRATA_ROUTE_PRIOR=1.5` (Strata: it can
+  repeat itself and do worse in long agent sessions), `STRATA_ROUTE_TAIL_SKIP=7` (users saw lower quality), `STRATA_GDN_CHUNKED=2`, `STRATA_PREFILL_EQUAL=1`, `STRATA_EMB_REUSE_ACCOUNT=1`, a GTX 16's BF16 ways,
+  an RTX 20's prompt experts on the CPU (`--prompt`), `--lookup-max-t 16` and `--kv q4_0`. The result, the start file and every start name what is on. A later tune without `--lossy` takes none of it. Never run on a card.
 - Memory is the tight part. `tune` tries the smaller draft layer (0.4 GB less on the card). A monitor on another card frees more.
 
 **All numbers in one report** (with the tuned settings, if there are any): `bin/bun-engine measure qwen` writes `runs/measure/qwen.md`, send this back.

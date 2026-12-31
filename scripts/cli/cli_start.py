@@ -12,6 +12,7 @@ import sys
 import time
 
 import ports
+from rusting_tuned import marks_of
 from cli_base import (
     address, alive, boot, die, forget, health, LAUNCH, load, MARK, ON_GPU, one_at_a_time, path, POOLS, port_words, read_json, READY_WAIT, rel, ROOT, RUSTING,
     say, server_runs, SERVERS, service_module, signal_server, stat, STATE, STRATA, tail, taken, TOOL, write_state)
@@ -51,6 +52,8 @@ def launch_command(name, options, port):
         if "--" not in shlex.split(line):  # behind "--" our --port would go to the engine instead
             base = ["bash", tuned] + words[2:]
             say("%-8s: with the settings of %s" % (name, rel(tuned)))
+            if marks_of(tuned):
+                say("note    : answers can differ from the usual ones (tuned with --lossy): %s" % "; ".join(marks_of(tuned)))
             if folder == RUSTING:
                 seen = re.search(r"\(patches up to (\d+)\)", text)
                 newer = sum(int(f[:2]) > int(seen[1] if seen else 0) for f in os.listdir(ROOT + "/patches/rustingstrata") if re.match(r"\d\d-.*\.patch$", f))
@@ -60,7 +63,23 @@ def launch_command(name, options, port):
                         "by an older version", rel(tuned)))
         else:
             say("note    : %s has engine options behind \"--\", so it is not used here" % rel(tuned))
+    if name == "pool":
+        for model, marks in pool_differs():
+            say("note    : %s: answers can differ from the usual ones (tuned with --lossy): %s" % (model, marks))
     return base + ["--port", str(port)] + options
+
+
+def pool_differs():
+    """[(model of the pool file, its settings with which answers can differ)]"""
+    import pools_plan
+    cfg = read_json(POOLS) or {}
+    found = ((n, pools_plan.differs(cfg, m)) for n, m in cfg.get("pools", {}).items() if not m.get("off"))
+    return [(n, marks) for n, marks in found if marks]
+
+
+def tuned_with(cmd):
+    """the settings of the tuned start file that CMD runs with which answers can differ"""
+    return marks_of(cmd[1]) if cmd[:1] == ["bash"] and len(cmd) > 1 else []
 
 
 def pool_answers(port):
@@ -107,6 +126,8 @@ def spawn(name, cmd, port, url=None, **env):
         p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True, env=env)
     s = {"pid": p.pid, "start": stat(p.pid)[2], "boot": boot(), "port": port, "url": url or url_of_server(name, port), "time": time.time(), "command": shlex.join(cmd),
          "engine": PICKED.get(name, (None, None))[1], "typed": TYPED.get(name), "mark": mark, "environment": environment_note(env)}
+    if tuned_with(cmd):
+        s["differs"] = tuned_with(cmd)
     write_state(name, s)
     if name != "web":  # the page's server asks for updates itself
         keep_updating()

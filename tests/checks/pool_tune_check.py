@@ -93,6 +93,17 @@ check("... while another PC and this one stay as they were", plain.command("x", 
       and "docker" not in " ".join(plain.command("x", 5555)) and pool_tune.Pc("here", None, None).command("x") == ["bash", "-c", "x"], plain.command("x", 5555))
 
 
+old = {"pools": {"here": {"engine": "rusting", "args": ["--set", "STRATA_SK=4", "--threads", "3"], "env": {"BUN_ENGINE_LOSSY": "STRATA_SK=4"}}}}
+pool_tune.for_this_pc(old, "here", 2)
+check("without --lossy, what an earlier run with it wrote into the pool file goes out, what else stands there stays",
+      old["pools"]["here"]["args"] == ["--threads", "3"] and old["pools"]["here"]["env"] == {}, old)
+
+
+def mark(start):
+    """the start file at START as "rusting tune --lossy" writes it, with a setting that changes answers"""
+    return """sed -i "s/^# x .*/&   (--lossy)/; s/^ exec/BUN_ENGINE_LOSSY='STRATA_SK=4' exec/; s/ run --mtp / run --set STRATA_SK=4 --mtp /" %s""" % start
+
+
 def pc(d, name, card, tuned):
     """a folder that looks like one PC: its nvidia-smi, its settings, its copy of this repository"""
     home = "%s/%s" % (d, name)
@@ -101,9 +112,9 @@ def pc(d, name, card, tuned):
     os.makedirs(home + "/bun-engine/bin")
     for part in ("scripts", "patches", "third_party", "benchmarks"):
         os.symlink("%s/%s" % (ROOT, part), "%s/bun-engine/%s" % (home, part))
-    script(home + "/bun-engine/bin/bun-engine", 'if [ "$2" = tune ]; then echo "$*" >> %s/tuned-alone; echo trying; %s; exit 0; fi\nexec %s/bin/bun-engine "$@"\n' % (
+    script(home + "/bun-engine/bin/bun-engine", 'if [ "$2" = tune ]; then echo "$*" >> %s/tuned-alone; echo trying; %s; case "$*" in *--lossy*) %s;; esac; exit 0; fi\nexec %s/bin/bun-engine "$@"\n' % (
         home, "printf '#!/usr/bin/env bash\\n# x   (card: NVIDIA GeForce %s)   (patches up to %d)\\n exec bin/bun-engine rusting run --mtp 1 \"$@\"\\n' > %s/rusting/start-tuned.sh"
-        % (card, newest_patch(), home), ROOT))
+        % (card, newest_patch(), home), mark(home + "/rusting/start-tuned.sh"), ROOT))
     script(home + "/bin/nvidia-smi", 'case "$*" in *index,name*) echo "0, NVIDIA GeForce %s, 6144";; *index,memory.free*) echo "0, $(cat %s/free)";; *index,memory.used*) echo "0, 100";; '
            '*index,memory.total*) echo "0, 6144";; *) echo "NVIDIA GeForce %s, 6144";; esac\n' % (card, home, card))
     with open(home + "/free", "w") as f:
@@ -204,6 +215,16 @@ with tempfile.TemporaryDirectory() as d:
     rest = p.communicate(timeout=120)[0]
     left = subprocess.run(["pgrep", "-f", os.path.abspath(__file__) + " --serve"], capture_output=True, text=True).stdout.split()
     check("Ctrl-C ends every engine, also on the other PCs", p.returncode == 130 and "goes on from here" in rest and not left, rest + str(left))
+
+    env["POOL_TUNE_PACE"] = "0.025"
+    subprocess.run(mark(here + "/rusting/start-tuned.sh"), shell=True, check=True)  # this PC: tuned with --lossy already, its real tuner would run otherwise
+    engines = lambda: "".join(open("%s/state/%s.log" % (d, n)).read() for n in ("laptop", "qwen"))
+    code, out = tune(*both, "--lossy", "--fresh")
+    again = all("--lossy" in open("%s/%s/tuned-alone" % (d, n)).read() for n in ("laptop", "gaming"))
+    check("--lossy: PCs tuned without it are tuned again, and it says which answers can differ", code == 0 and again and "tuned without --lossy" in out
+          and "answers : laptop: can differ from the usual ones with STRATA_SK=4" in out and "STRATA_SK=4" in engines(), out + engines())
+    code, out = tune(*both, "--fresh")
+    check("without --lossy again: the engines run without those settings", code == 0 and "STRATA_SK=4" not in engines() and "can differ" not in out, out + engines())
 
 print("%d failed" % len(failed))
 sys.exit(bool(failed))

@@ -19,6 +19,7 @@ def serve(args):
     gen += {"misses": 9, "main": 6, "cache": 3, "place": -4, None: 0}[opt("--experts")] + 4 * ("--mtp" in args) + 8 * ("--dflash" in args) + 2 * (opt("--cache-cpu-share") == "0.92")
     gen += 3 * ("--spec-ngram-mod-n-max" in args)
     gen += 3 * ("--lazy-mode" in args)
+    gen += 5 * (opt("--kv") == "q4_0")  # changes answers: only tried with --lossy
     if opt("--experts") == "misses":
         gen += 2 * (opt("--miss-share") == "0.65")
         print("FPGA    : %s board(s): cache misses of 4 layers" % os.environ["CARDS"], flush=True)
@@ -56,15 +57,16 @@ if __name__ == "__main__":
         serve(sys.argv[2:])
     here = os.path.dirname(os.path.abspath(__file__))
     ok = True
-    for cards, want, refuse in (("0", ("--experts main", "--cache-cpu-share 0.92", "--dflash", "--ub 2048", "--spec-ngram-mod-n-max 7", "--lazy-mode on", "LLAMA_MOE_CACHE_IN_GRAPH=0"), "SPIN"),
-                                ("2", ("--experts misses", "BUN_ENGINE_SPIN_US=200", "--miss-share 0.65"), "CPU_BW")):
+    for cards, more, want, refuse in (("0", [], ("--experts main", "--cache-cpu-share 0.92", "--dflash", "--ub 2048", "--spec-ngram-mod-n-max 7", "--lazy-mode on", "LLAMA_MOE_CACHE_IN_GRAPH=0"), ("SPIN", "q4_0", "LOSSY")),
+                                      ("2", [], ("--experts misses", "BUN_ENGINE_SPIN_US=200", "--miss-share 0.65"), ("CPU_BW", "q4_0", "LOSSY")),
+                                      ("0", ["--lossy"], ("--kv q4_0", "BUN_ENGINE_LOSSY=", "(answers can differ: --kv q4_0)"), ("SPIN",))):
         with tempfile.TemporaryDirectory() as d:
             env = dict(os.environ, TUNE_DIR=d, DFLASH_MODEL=os.path.abspath(__file__), CARDS=cards, TUNE_LAUNCH="%s %s --serve" % (sys.executable, os.path.abspath(__file__)), PYTHONDONTWRITEBYTECODE="1")
-            r = subprocess.run([sys.executable, here + "/../../scripts/launchers/tune.py", "--ctx", "1024", "--tokens", "4"], env=env, capture_output=True, text=True, timeout=600)
+            r = subprocess.run([sys.executable, here + "/../../scripts/launchers/tune.py", "--ctx", "1024", "--tokens", "4", *more], env=env, capture_output=True, text=True, timeout=600)
             print(r.stdout + r.stderr[-2000:])
             start = open(d + "/start-tuned.sh").read() if os.path.exists(d + "/start-tuned.sh") else ""
             print(start)
-            ok &= r.returncode == 0 and all(x in start for x in want + ("CARDS=" + cards,)) and refuse not in start and "--port" not in start
+            ok &= r.returncode == 0 and all(x in start for x in want + ("CARDS=" + cards,)) and not any(x in start for x in refuse) and "--port" not in start
             ok &= start != "" and subprocess.run(["bash", "-n", d + "/start-tuned.sh"]).returncode == 0
     print("[PASS] tune" if ok else "[FAIL] tune")
     sys.exit(not ok)

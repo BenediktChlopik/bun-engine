@@ -341,6 +341,8 @@ def main():
     cpu = [il for il in cpu if il < model[1]]
     report_draft(a, plan, fpga, cpu)
     cmd, env = command(a, plan, pinned, fpga, cpu)
+    if os.environ.get("BUN_ENGINE_LOSSY"):  # set by a start file of "llama tune --lossy"
+        say("answers : can differ from the usual ones, by these settings of a tuning with --lossy: %s" % os.environ["BUN_ENGINE_LOSSY"])
     lib.start(a, cmd + extra, env)
 
 

@@ -318,6 +318,8 @@ def service_info(name):
         return None
     got = {"url": endpoint(name, s["url"]), "port": s["port"], "pid": s["pid"], "up": round(time.time() - s["time"]), "engine": s.get("engine"), "typed": s.get("typed"),
            "terminal": bool(s.get("terminal"))}
+    if s.get("differs"):  # started with settings of "tune --lossy"
+        got["differs"] = s["differs"]
     if s.get("terminal") and not alive(name):
         return None  # its end stood in its terminal
     if name == "pool" and alive(name) and not server_runs(name):

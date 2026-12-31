@@ -8,6 +8,8 @@ time, a step or a piece of a prompt going on from PC to PC while the others work
 names the same PCs. What was typed by hand ("chats", --split, --first, --chunk in "args") is not tried. A try in which a helper was left out is no measurement.
 A --hand-over try on which that PC has too little RAM free is no measurement either, and the same command tries it again.
 What was best without it is kept beside it, for a start on which the RAM is short.
+With --lossy also the settings with which answers can differ, one after the other on all PCs (SPLIT_LOSSY in rusting_tune_tables.py); those kept stand
+in "over_pcs" as "lossy", and the result and every start say which they are. Without it none is tried, taken from a PC's own tuning, or kept from before.
 Each try also says how fast one chat writes alone and what each PC used under the load: the card's watts (nvidia-smi says 100 % busy also while it waits), the processor, RAM, disks and network."""
 
 import http.client
@@ -31,7 +33,9 @@ import pools_plan
 import rusting_handover
 import share
 from rusting_options import CLUSTER_CHATS, RPC_CHUNK
+from rusting_tune_tables import SPLIT_LOSSY
 from rusting_tune_tries import newest_patch
+from rusting_tuned import SAME, written
 
 START = {"users": None, "split": None, "chunk": None, "without": [], "first": None}  # None: as the pool does it by itself
 STAGE_CHATS = 3  # with "stages" every PC has its own chats: one for each at least
@@ -171,6 +175,8 @@ class Tuner(P.Tuner):
     def once(self, config):
         """the work once with these settings: the cluster is started for it and ends after it"""
         job = self.job(config)
+        if not self.a.lossy:  # also not what a PC's own "rusting tune --lossy" found
+            job["env"] = dict(job["env"], **{SAME: "1"})
         cluster = Cluster(job)
         try:
             why = cluster.ready()
@@ -356,9 +362,25 @@ def tries(t, may, chats):
     each_pc(t, may)
     if "stages" in may and len(t.names(t.best)) > 2:
         stages(t, may, chats)
+    if t.a.lossy:
+        lossy_tries(t, chats)
     if "handover" in may:  # last, so that what was found before stays whole for a start on which that PC's RAM is short
         off = {"stages": False} if t.best.get("stages") else {}  # one PC writing alone has no stages
         t.go("%s writes alone, all PCs read a long prompt (--hand-over)" % t.pcs["files"], handover=True, split=None, other_split=t.best.get("other_split") or t.best["split"], **off)
+
+
+def lossy_tries(t, chats):
+    """--lossy: on top of the rest, the settings with which answers can differ. What was typed in the pool file is not tried"""
+    typed = set(re.findall(r"STRATA_\w+|--[\w-]+", " ".join(t.cfg["pools"][t.name].get("args", []))))
+    for label, change in SPLIT_LOSSY:
+        name = next(iter(change))
+        if name not in typed and not (name == "--tail-skip" and (t.best["users"] or chats) > 1):  # the engine does not take that one with --parallel
+            t.go(label, lossy=dict(t.best.get("lossy") or {}, **change))
+
+
+def differing(config):
+    """the settings of these with which answers can differ, as text; "" without"""
+    return "; ".join(written(*x) for x in (config.get("lossy") or {}).items())
 
 
 def stages(t, may, chats):
@@ -448,7 +470,7 @@ def words(t, config, chats):
         config["users"] or chats, config["chunk"] or RPC_CHUNK,
         ", ".join("%d %% %s" % x for x in zip(layers, t.names(config))) if layers else "by the speed of the cards",
         ", %s first" % config["first"] if config["first"] else "", ", without %s" % " and ".join(config["without"]) if config["without"] else "",
-        ", " + ", ".join(each) if each else "") + alone
+        ", " + ", ".join(each) if each else "") + alone + ("; answers can differ: %s" % differing(config) if differing(config) else "")
 
 
 def write(a, name, pcs, best, done):
@@ -483,6 +505,10 @@ def finish(a, t, chats, away):
     at_start = P.mean(t.saved.data["tries"][json.dumps(START, sort_keys=True)][:2])
     P.say("\n%s: %s\n          %s\n          at the start: %s" % ("best    " if done else "so far  ", P.told(t.result), words(t, t.best, chats), P.told(at_start)))
     write(a, t.name, t.pcs, t.best, done)
+    if differing(t.best):
+        P.say("warning : answers can differ from the usual ones with: %s. Every start says so; \"cluster tune\" without --lossy leaves them out" % differing(t.best))
+    elif a.lossy:
+        P.say("answers : as without --lossy: nothing that changes them was faster%s" % ("" if done else " so far"))
     if done:
         P.say("then    : bin/bun-engine start cluster")
 
@@ -514,6 +540,7 @@ def run(a, cfg, name):
                                ("chunk", "pieces of a prompt"), ("split", "the layers by the experts each card was seen to hold"), ("split", "moving layers from PC to PC"), ("threads", "the CPU threads of each PC"),
                                ("margin", "the room for experts on each card"),
                                ("stages", "three stages, every PC its own chats")) if k in may and x]
+        what += ["%d settings with which answers can differ (--lossy)" % len(SPLIT_LOSSY)] if a.lossy else []
         P.say("would   : start the cluster as below, twice, then try one after the other, a start each, with %d long chats and %d short questions: %s" % (
             a.people, len(load.SHORT_AT), ", ".join(what) or "nothing is left to try"))
         return pools_plan.show([job], [])
@@ -525,7 +552,7 @@ def run(a, cfg, name):
     away = None
     try:
         P.keep_best(t)  # "finished" of an earlier run is over
-        if may:
+        if may or a.lossy:
             t.start(dict(START))
             tries(t, may, job["chats"])
     except Away as e:
@@ -533,7 +560,7 @@ def run(a, cfg, name):
     except KeyboardInterrupt:
         P.say("\nstopped. The same command goes on from here; the best so far is in %s/best.json" % P.STATE)
         sys.exit(130)
-    if not may:
+    if not may and not a.lossy:
         P.keep_best(t, True)
         return P.say("nothing : everything is set by hand in the pool file")
     finish(a, t, job["chats"], away)

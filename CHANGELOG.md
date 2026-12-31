@@ -4,6 +4,7 @@ One line per change; every single commit is in the [history](https://github.com/
 
 ## 2026-12-31
 
+- **Tuning can take what changes answers, if you say so** (`rusting tune --lossy`, `cluster tune --lossy`, also `strata tune` and `llama tune`): without the flag nothing changes. With it, switches with which answers can differ (and get worse) are tried too and kept where faster; the result, start files, starts and `status` name them, a later tune without the flag takes none of them, and the night shift never uses it. Tested only with stand-ins, never on a card.
 - **The web page "J-Space"** lists what was built of it and what is missing ([#120](https://github.com/BenediktChlopik/bun-engine/issues/120)); `jspace convert` and `jspace read` run from there as jobs. Tried with a stand-in server and made-up files only
 - **[J-Lens in RustingStrata](docs/rustingstrata.md#rusting-jlens)** (`rusting run --jlens FILE`, patches 68 and 69, off; [#120](https://github.com/BenediktChlopik/bun-engine/issues/120)): a request with `"jlens"` also gets the likeliest tokens at chosen layers. Tried with a tiny model and a made-up lens on the CPU and a simulated card only; whether a lens fitted elsewhere fits is not verified
 - **A J-Lens can be converted** (`scripts/tools/jlens_convert.py`, [#120](https://github.com/BenediktChlopik/bun-engine/issues/120)): the `.pt` file becomes one flat file, without torch and without running code from it. Tested with made-up files only, never with a real lens; `rusting run --jlens` reads the flat file

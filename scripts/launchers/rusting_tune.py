@@ -24,11 +24,13 @@ from rusting import die, say
 from strata_tune import joined, TEXTS
 from tries import reached, Saved, stamp, stoppable
 from tune import free_port, run_once
+from rusting_tuned import marks_of, without
 from rusting_tune_tables import (
-    BLOCKS, BORROW, CHECKED, CHUNKS, DRAFTS_GEMM, DRAFTS_ON, GATHER, GATHER_AT, GATHER_FAR, GROUP, GROW, HOST_KV, HOST_KV_FAST, INDEX, KERNELS,
+    BLAS, BLOCKS, BORROW, CHECKED, CHUNKS, DRAFTS_GEMM, DRAFTS_ON, GATHER, GATHER_AT, GATHER_FAR, GROUP, GROW, HOST_KV, HOST_KV_FAST, INDEX, KERNELS,
     KERNELS_ROUND, LATER, LAUNCH, LEND, LOSSY, NO_RULE, NOT_OWN, OURS, OWN_DRAFTS, PROMPTS, RAM_SET, ROUNDS, RTX20, RULE, SEARCH, SET,
-    SHORT, SKIP, SKIPS, START, START_USERS, SWITCHES, SYSTEM, TENSOR, TIMES, USERS, WAVES, WHOLE_CARD, WRITES)
-from rusting_tune_tries import by_patch, command, cores, kernels, parts, reading, start_config, Tries, tuned_options, usual_options, write_start
+    SHORT, SHORT_WORDS, SKIP, SKIPS, START, START_USERS, SWITCHES, SYSTEM, TAIL, TENSOR, TIMES, USERS, WAVES, WHOLE_CARD, WRITES)
+from rusting_tune_tries import (
+    by_patch, command, cores, DIFFER, differing, kernels, parts, reading, start_config, TRIED, Tries, tuned_options, usual_options, write_start)
 from rusting_tune_steps import (
     about, after_restart, boards, chunks, cpu_reads, drafting, field_report, fixed, FIXED_SIZES, jepa, lent, one_draft, opening, other_build,
     profile, report_alone, running, so_far, tell, usual_env, waves, WORSE, WRITTEN)
@@ -174,12 +176,22 @@ def tune_all(argv):
             KV_BYTES["q4"] * 100000 >> 20, KV_BYTES["q8"] * 100000 >> 20))
         if users["all"] > 0:  # a token passes the layers one after the other, and card and CPU take turns: one chat cannot load the PC
             tell("hardware : one chat uses about %.0f %% of what this PC writes with %s chats at once (docs/speed.md)" % (100 * min(best["gen"] / users["all"], 1), n))
+    differ_told(best, users)
     if not a.no_report:
         field_report(asked, began, light=bool(a.quick or a.minutes))
     if not a.quick and not a.minutes and not a.no_math:
         with_math(best["config"])
     if not a.quick and not a.minutes and not a.no_jepa:
         jepa()
+
+
+def differ_told(*results):
+    """--lossy: which of the kept settings can change answers"""
+    marks = sorted({m for r in results if r for m in differing(r["config"])})
+    if marks:
+        tell("answers : can differ from the usual ones with: %s\n          every start says so; a tuning without --lossy leaves them out" % "; ".join(marks))
+    elif TRIED:
+        tell("answers : as without --lossy: nothing that changes them was faster")
 
 
 def together(fill):
@@ -239,6 +251,8 @@ def chats_at_once(t, card, fill):
     a, best = t.a, t.best["config"]
     given = (a.parallel or 1) > 1
     first = for_several(best, a.parallel if given else 4)
+    if a.tail_skip is None:  # --lossy may have kept it; the engine does not take it with --parallel
+        first["args"].pop("--tail-skip", None)
     if (a.fast or a.bridge or a.specfit) and not given:
         first["args"].pop("--fast", None)
     if getattr(a, "joined", None):  # the cards that joined by themselves: several chats were only tried on one card
@@ -390,8 +404,34 @@ def draft_tries(t, card, several):
         t.go("drafts: DFlash2, up to 3 at once (patch 46)", {"--dflash": True, "--mtp": 3, "--bridge": None, "--specfit": None, "--spec": None}, other)
 
 
+def rounding_tries(t):
+    """what rounds differently, so it changes answers a little"""
+    blas = [BLAS] if t.a.lossy else []
+    t.many([(label, None, env) for label, env in KERNELS_ROUND + SHORT + blas] + [(*SHORT_WORDS, None)], offer=ROUNDS)
+
+
+def leaving_out_tries(t, card):
+    """experts left out or others preferred: the answers change"""
+    a, drafts = t.a, drafting(t, card)
+    for label, env, checks in LOSSY:
+        t.go(label, {"--mtp": 2} if checks and not drafts else None, env, margin=1.03, offer="changes the answers")
+    if not a.boards:
+        for n in boards(t):
+            t.go("%d FPGA board%s compute%s expert layers in place of the CPU (--boards, patch 25)" % (n, *(("", "s") if n == 1 else ("s", ""))), {"--boards": n}, margin=1.03, offer=WORSE)
+    if a.tail_skip is None:
+        t.go(*TAIL, margin=1.03, offer="changes the answers")
+
+
+def lossy_tries(t, card):
+    """--quick --lossy: of the long list also what changes answers"""
+    if drafting(t, card) or t.counting:
+        t.go(DRAFTS_GEMM[0], env=DRAFTS_GEMM[1], offer=ROUNDS)
+    rounding_tries(t)
+    leaving_out_tries(t, card)
+
+
 def switch_tries(t, card, in_ram, few):
-    """the long list: threads, builds, the engine's switches one by one, what changes the answers (offered, never set)"""
+    """the long list: threads, builds, the engine's switches one by one, what changes the answers (offered; set only with --lossy)"""
     a = t.a
     if a.threads is None:
         physical, logical = cores()
@@ -410,7 +450,7 @@ def switch_tries(t, card, in_ram, few):
         t.go(DRAFTS_GEMM[0], env=DRAFTS_GEMM[1], offer=ROUNDS)
     if t.on("--bridge") or t.on("--spec") or t.counting:
         t.go("drafts from the text: up to 16 words", env={"STRATA_SNAP_DRAFTS": "16"}, **WRITES)
-    t.many([(label, None, env) for label, env in KERNELS_ROUND + SHORT] + [("short messages: word by word below 128 tokens", {"--short": 128}, None)], offer=ROUNDS)
+    rounding_tries(t)
     if in_ram:
         physical, logical = cores()
         if logical > physical:
@@ -428,13 +468,7 @@ def switch_tries(t, card, in_ram, few):
     if "RTX 20" in card[1]:
         for label, env in RTX20:
             t.go(label, env=env)
-    for label, env, checks in LOSSY:
-        t.go(label, {"--mtp": 2} if checks and not drafts else None, env, margin=1.03, offer="changes the answers")
-    if not a.boards:
-        for n in boards(t):
-            t.go("%d FPGA board%s compute%s expert layers in place of the CPU (--boards, patch 25)" % (n, *(("", "s") if n == 1 else ("s", ""))), {"--boards": n}, margin=1.03, offer=WORSE)
-    if a.tail_skip is None:
-        t.go("CPU experts of rank 6 and lower left out (--tail-skip)", {"--tail-skip": 6}, margin=1.03, offer="changes the answers")
+    leaving_out_tries(t, card)
     if R.ram_gib() >= 24:  # the engine wants 6 GiB to spare beside the model
         t.go("the weights copied into RAM (--arena)", {"--arena": True}, margin=1.03, offer="takes about 17 GB of RAM for itself")
         t.go("the experts locked in RAM, copied without a detour", env={"STRATA_MLOCK_EXPERTS": "1"}, margin=1.03, offer="keeps about 14 GB of RAM (and wants \"ulimit -l unlimited\")")
@@ -475,20 +509,19 @@ def filled_tries(t, card, fill, small, in_ram, usual):
             if not t.set("STRATA_QSA_TC"):
                 t.go(GATHER_AT[0], env=GATHER_AT[1], key="read", margin=1.02, fill=fill)
             t.many([(label, None, env) for label, env in SEARCH + (HOST_KV if in_ram else []) + [WHOLE_CARD]], key="filled", margin=1.02, fill=fill)
-            if in_ram:
-                t.go(HOST_KV_FAST[0], env=HOST_KV_FAST[1], key="filled", margin=1.02, fill=fill, offer=ROUNDS)
+        if in_ram and (not a.quick or a.lossy):
+            t.go(HOST_KV_FAST[0], env=HOST_KV_FAST[1], key="filled", margin=1.02, fill=fill, offer=ROUNDS)
         if in_ram:
             for label, env in BLOCKS[:1] if a.quick else BLOCKS:  # the first is the size that was best in issue #39
                 t.go(label, env=env, key="filled", margin=1.02, fill=fill)
         if not a.plain and in_ram:
             t.go(INDEX[0], env=INDEX[1], key="filled", margin=1.02, fill=fill, offer=ROUNDS)
         cpu_reads(t, card, key="read", fill=fill)
-        if not a.quick:
-            if not a.kv and not a.fast and a.ctx >= R.LONG:
-                if (t.on("--kv") or usual.get("--kv")) == "q4":
-                    t.go("the window in 8 bits (--kv q8)", {"--kv": "q8"}, key="filled", fill=fill, offer="it takes twice the RAM")
-                else:
-                    t.go("the window in 4 bits (--kv q4)", {"--kv": "q4"}, key="filled", margin=1.03, fill=fill, offer=ROUNDS)
+        if (not a.quick or a.lossy) and not a.kv and not a.fast and a.ctx >= R.LONG:
+            if (t.on("--kv") or usual.get("--kv")) != "q4":
+                t.go("the window in 4 bits (--kv q4)", {"--kv": "q4"}, key="filled", margin=1.03, fill=fill, offer=ROUNDS)
+            elif not a.quick:
+                t.go("the window in 8 bits (--kv q8)", {"--kv": "q8"}, key="filled", fill=fill, offer="it takes twice the RAM")
 
 
 def tries(t, card, fill):
@@ -508,6 +541,8 @@ def tries(t, card, fill):
         t.go(LATER[0], env=LATER[1])
         if few:  # +3 % writing on a GTX 1660 SUPER with 16 GB of RAM (github.com/nicoloproietti/qwen4-gtx1660)
             t.go(SWITCHES[1][0], env=SWITCHES[1][1])
+        if a.lossy:
+            lossy_tries(t, card)
     else:
         switch_tries(t, card, in_ram, few)
     if fill >= 2048 and not t.over():
@@ -521,11 +556,22 @@ def tries(t, card, fill):
     return t
 
 
+def kernel_times(t, c):
+    """the kernels that take the card's time, in a run of its own: the engine waits after each of them then"""
+    found = t.measure("where the time goes", dict(c, set=dict(c["set"], STRATA_KPROF="1")), tokens=1, log=kernels).get("log")
+    say("" if found else "nothing in the log")
+    if found:
+        say("  the card's time by kernel (copies from the RAM and the CPU's work are not in it): %s" % ", ".join("%s %.0f %%" % (n, p) for p, n in found[:8]))
+
+
 def tune_prompt(argv):
     """tune --prompt: what reads long, unseen prompts fastest"""
-    known = tuned_options()
+    marks = marks_of(START)
+    known = tuned_options() if "--lossy" in argv else without(tuned_options(), marks)
     a, first = start_config(joined(known, argv))
     card = opening(a, first)
+    if a.lossy:
+        DIFFER.update(marks)
     a.tokens, fill = min(a.tokens, 128), min(8000 if a.fill is None else a.fill, a.ctx - 1024)
     if fill < 512:
         die("--prompt wants a prompt of at least 512 tokens (--fill)")
@@ -547,21 +593,14 @@ def tune_prompt(argv):
         if not t.best or not a.goal or t.best["read"] < a.goal:
             t.go(label, args, env, key="read", margin=1.02, offer=offer)
 
-    def where(c):
-        """the kernels that take the card's time, in a run of its own: the engine waits after each of them then"""
-        parts = t.measure("where the time goes", dict(c, set=dict(c["set"], STRATA_KPROF="1")), tokens=1, log=kernels).get("log")
-        say("" if parts else "nothing in the log")
-        if parts:
-            say("  the card's time by kernel (copies from the RAM and the CPU's work are not in it): %s" % ", ".join("%s %.0f %%" % (n, p) for p, n in parts[:8]))
-
     say("goal    : %s for unseen prompts of about %d tokens. Each try loads the model again. Ctrl-C stops, the same command goes on" % ("%.0f tok/s" % a.goal if a.goal else "as fast as it gets", fill))
     if known:
-        say("from    : the settings of start-tuned.sh")
+        say("from    : the settings of start-tuned.sh%s" % ("" if a.lossy or not marks else ", without those that change answers: " + "; ".join(marks)))
     t.begin("read", card)
     if not t.best:
         die("it does not start; see %s/tune.log" % R.STATE)
     start, t.deadline = t.best, a.minutes and began + 60 * a.minutes
-    where(start["config"])
+    kernel_times(t, start["config"])
     go(GATHER[0], env=GATHER[1])
     if usual == "dynamic" and not t.on("--chunk"):
         for n in lent(t, card):
@@ -579,6 +618,8 @@ def tune_prompt(argv):
     if "RTX 20" in card[1]:
         for label, env in RTX20 + ([TENSOR] if fill > 8192 else []):
             go(label, env=env)
+    if a.lossy:
+        prompt_lossy(t, card, go)
     if not a.goal or t.best["read"] < a.goal:  # how a prompt places, copies and computes its experts, and how the CPU waits for the card meanwhile
         in_ram = (t.on("--kv-host") or usual_options(a, card).get("--kv-host") or "none") != "none"
         t.many([(label, None, env) for label, env in PROMPTS + KERNELS[4:] + SYSTEM[3:] + (HOST_KV if in_ram else [])], key="read", margin=1.02)
@@ -587,7 +628,7 @@ def tune_prompt(argv):
         cpu_reads(t, card, key="read")
     best = t.best
     if best is not start and not t.over():
-        where(best["config"])
+        kernel_times(t, best["config"])
     if not t.over():
         found = t.measure("where the time goes, part by part", dict(best["config"], set=dict(best["config"]["set"], STRATA_PF_PROF="1")), tokens=1, log=parts)
         say("failed: %s" % found["error"] if "error" in found else "done\n" + reading(found["log"]) if found.get("log") else "nothing in the log")
@@ -598,6 +639,17 @@ def tune_prompt(argv):
     goal = "" if not a.goal else "goal    : reached\n" if best["read"] >= a.goal else "goal    : NOT reached, %.0f tok/s are missing\n" % (a.goal - best["read"])
     say("best    : reads %.0f tok/s (as set up: %.0f), writes %.1f (%.1f)\n%sstart it: bin/bun-engine start rusting   (%s)\nall     : %s"
         % (best["read"], start["read"], best["gen"], start["gen"], goal, path, t.file))
+    differ_told(best)
+
+
+def prompt_lossy(t, card, go):
+    """--prompt --lossy: what can read faster and changes answers (--prefill-cpu: cpu_reads)"""
+    usual = usual_options(t.a, card)
+    in_ram = (t.on("--kv-host") or usual.get("--kv-host") or "none") != "none"
+    for label, env in KERNELS_ROUND + [BLAS, INDEX] + [(x[0], x[1]) for x in LOSSY[1:]] + ([HOST_KV_FAST] if in_ram else []):
+        go(label, env=env, offer=ROUNDS)
+    if not t.a.kv and (t.on("--kv") or usual.get("--kv")) != "q4":
+        go("the window in 4 bits (--kv q4)", {"--kv": "q4"}, offer=ROUNDS)
 
 
 # ---- check
@@ -620,6 +672,10 @@ def check(argv):
     """up to four starts with the experts held in place: twice as set up (does this PC repeat its answers?), with the tuned settings
     but without drafts, and with the drafts as well"""
     tuned = tuned_options() or die("no start-tuned.sh yet: bin/bun-engine rusting tune")
+    marks = marks_of(START)
+    if marks:
+        say("note    : left out here, answers can differ with them (\"tune --lossy\"): %s" % "; ".join(marks))
+        tuned = without(tuned, marks)
     a, c = start_config(joined(tuned, argv))
     opening(a, c)
     same = ("--ctx", "--main", "--cards", "--split", "--boards", "--loops", "--kv", "--kv-host")

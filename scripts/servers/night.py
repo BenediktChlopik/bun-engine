@@ -398,6 +398,8 @@ def options(argv):
         die("--quiet and --minutes are minutes")
     if any(x.split("=")[0] in ("--minutes", "--fresh", "--dry-run") for x in a.tune):
         die("behind \"--\" not --minutes (it is an option of night), --fresh (every slice would begin anew) or --dry-run")
+    if "--lossy" in a.tune:
+        die("--lossy changes answers: nothing that runs by itself takes it. By hand: bin/bun-engine rusting tune --lossy, or cluster tune --lossy")
     return a
 
 

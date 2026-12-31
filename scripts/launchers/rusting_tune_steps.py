@@ -17,7 +17,7 @@ from rusting import die, say
 from tries import stamp
 from tune import free_port, run_once
 from rusting_tune_tables import BORROW, CHUNKS, GROW, LAUNCH, LEND, ROUNDS, SO_FAR, STRATA_1660, TIMES, WAVES
-from rusting_tune_tries import CARD, command, cores, own_lists, parts, reading, set_aside, start_config, usual_options, write_start
+from rusting_tune_tries import CARD, command, cores, DIFFER, own_lists, parts, reading, set_aside, start_config, TRIED, usual_options, write_start
 
 
 def opening(a, first):
@@ -29,11 +29,15 @@ def opening(a, first):
         a.joined = [c[:2] for c in found if str(c[0]) in a.cards.split(",")]
     use = R.picked(a, found) or die("nvidia-smi finds no card")
     card = use[0] if len(use) == 1 else (",".join(str(c[0]) for c in use), " + ".join(c[1] for c in use), R.window_size(use))
+    if a.lossy:
+        say("lossy   : also the settings with which answers can differ; the faster ones are kept, and named in the result and at every start")
     if a.dry_run:
         say("the first of the tries:\nbin/bun-engine rusting run %s" % shlex.join(command(first)))
         raise SystemExit(0)
     R.ready_to_run()
     CARD[:] = [card[1]] if card[1] else []
+    TRIED[:] = ["--lossy"] if a.lossy else []
+    DIFFER.clear()
     return card
 
 
@@ -91,7 +95,7 @@ def cpu_reads(t, card, **how):
         return
     if R.cpu_reads(a, card[2], t.first["extra"]):
         t.go("prompts: the card alone, the CPU only copies (--no-prefill-cpu)", {"--no-prefill-cpu": True}, margin=1.02, **how)
-    elif not a.quick:
+    elif not a.quick or a.lossy:
         t.go("prompts: some experts on the CPU (--prefill-cpu)", {"--prefill-cpu": True}, margin=1.05, offer=ROUNDS, **how)
 
 

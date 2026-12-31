@@ -116,6 +116,14 @@ bin/bun-engine measure qwen --only =strata --fill 22500
   computes, how much goes into copying experts to it, and what that means. And once with [`--shelf`](long-chats.md#chats-on-the-ssd) in a folder of its own, stopped and started again: how long
   does the same chat of 16,000 tokens take after a restart? That is the first run of patch 37 on a card; it only tells the result.
 
+  <a id="tune-lossy"></a>**`--lossy`: settings that change answers are taken too.** `bin/bun-engine rusting tune --lossy` (also with `--quick` and `--prompt`; off by default) keeps, where faster, what the table above only
+  tells because of the answers: `STRATA_COPRUNE`, `STRATA_ROUTE_NEAR` (both forms), `--tail-skip 6`, `--boards`, the drafts checked by the prompts' kernels (`STRATA_VERIFY_GEMM=2`), the kernels that round differently
+  (`STRATA_SK`, `STRATA_SPLITK`, `STRATA_MMQ`, `STRATA_HA_Q8_FAST`), experts on the CPU for short messages (`STRATA_SHORT_CPU`, `--short 128`), the window search in half floats (`STRATA_QSA_F16`), `--kv q4`,
+  `--prefill-cpu`, and `STRATA_CUDA_BLAS=1`, which is only tried this way. **The answers can then differ, and they can get worse**; nobody has measured by how much. The result, the start file, each start and
+  `status` name what is on. A later tune without `--lossy` takes none of it, `check` leaves it out, and `night` never uses the flag. Not part of it: what only takes RAM (`--arena`, `--kv q8`,
+  `STRATA_MLOCK_EXPERTS`), what needs a download (`--loops`) and what changes what the model is shown or does (`--endless`, `--loop-guard`, `--trim-loops`). For the model over several PCs: `cluster tune --lossy`
+  ([two PCs](two-pcs.md#tune-lossy)). Never run on a card.
+
   At the end it runs the best setting as a server in use, as [#39](https://github.com/BenediktChlopik/bun-engine/issues/39) did: an unseen prompt of 16,000 tokens, then the next turn of the same chat with 2,800 new ones. It
   shows both speeds, the time to the first word and, on a GTX 16, Strata's figures from there (154 and 28.3 tok/s; next turn 310 and 33.1). The RTX 2060 as a server: 447 and 27.1 tok/s, next turn 349 and 31.5.
   `--quick` tries what gained there: 1 and 2 drafts, up to 3 while the draft layer is 50 % sure, DraftBridge, experts that change places later, 85 MB of the window on the card. **With less than 24 GB of RAM** both runs start from the bigger prompt pieces that `rusting run` sets, not from the 512 tokens that were best with 31 GiB, `--quick` also lets experts change places four times as often (+3 % on a GTX 1660 SUPER with 16 GB), and no run tries to keep the experts in the file cache. `--fill 70000` measures behind as long a prompt.

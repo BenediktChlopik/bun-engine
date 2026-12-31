@@ -7,13 +7,13 @@ usage: bin/bun-engine rusting build --boards            only the library for --b
        bin/bun-engine rusting build --any-cpu           a second build beside it, for every CPU with AVX2 instead of this PC's own (about 5 minutes). On
                                                         another PC (i5-10400) that one wrote 22 % faster; "rusting tune" compares the two
        bin/bun-engine rusting run [options] [-- engine options]
-@OPTIONS@       bin/bun-engine rusting tune [run options] [--tokens N] [--fill N] [--minutes N] [--each]
+@OPTIONS@       bin/bun-engine rusting tune [run options] [--tokens N] [--fill N] [--minutes N] [--each] [--lossy]
                      on a card of 8 GB or less with a long window and 24 GB of RAM or more it starts from --chunk 512, the best measured on a
                      GTX 1660 with 31 GiB of RAM (issue #23); with less RAM from the bigger pieces that "rusting run" sets by itself
                      as "strata tune": tries drafts, prompt pieces, room for experts, CPU threads and switches, keeps what is faster and writes
                      runs/rusting/start-tuned.sh, which "start rusting" uses; also behind a long prompt (--fill, 22500 tokens; 0 = never).
                      With cards that joined by themselves it first tries each one alone, and later prompts without the CPU's help.
-                     What changes the answers is only told, not taken. With FPGA boards in the PC it also tries --boards, and says that answers
+                     What changes the answers is only told, not taken, without --lossy (below). With FPGA boards in the PC it also tries --boards, and says that answers
                      can get worse with them. Counts reading and writing together, measures every gain twice and says whether 30 / 300 tok/s are reached.
                      RAM: it counts how often the PC waits for the SSD while a setting is measured (what was not in the RAM). A setting that is as
                      fast and waits far less is kept; one that is faster by under 3 % and waits far more is not. Power and heat are not measured.
@@ -36,11 +36,16 @@ usage: bin/bun-engine rusting build --boards            only the library for --b
                      pays here (up to about 40 minutes). Needs "math setup", else it is left out; also with --no-math, --quick or --minutes
                      The very last step is no setting: it compares thinking in vectors (StepJEPA) with written thinking on a tiny model of its own, on the
                      CPU, for hours. Needs Python with torch and transformers, else it is left out; also with --no-jepa, --quick or --minutes
+       bin/bun-engine rusting tune --lossy [...]   also the settings with which answers can differ, and the faster ones are kept: weak experts left out, experts
+                     on the card preferred, --tail-skip 6, --boards, the kernels that round differently, experts on the CPU for short messages (--short
+                     128), CUDA BLAS, --prefill-cpu, --kv q4, the window search in half floats; also with --quick and --prompt. Off by default. The result, the
+                     start files, every start and "status" say which are on. A later tune without --lossy takes none of them ("check" leaves them out too);
+                     "night" never does this. A setting that only takes RAM (--arena, --kv q8) stays your choice
        bin/bun-engine rusting tune --report        only that report, with all of its measurements; goes on where it stopped
        bin/bun-engine rusting tune --math          only the questions, with the settings of start-tuned.sh; goes on where it stopped
        bin/bun-engine rusting tune --jepa          only that last step; goes on where it stopped
        bin/bun-engine rusting tune --prompt [--goal N] [--fill N] [--minutes N]
-                     only what reads unseen prompts (8000 tokens) faster, on top of start-tuned.sh; shows which kernels and which parts of a
+                     only what reads unseen prompts (8000 tokens) faster, on top of start-tuned.sh (--lossy: as above); shows which kernels and which parts of a
                      prompt take the time
        bin/bun-engine rusting check [run options]
                      do the settings of start-tuned.sh leave the answers unchanged? (three texts, up to four starts)
@@ -77,6 +82,7 @@ import script_folders  # noqa: E402,F401  every folder of scripts/ is on the imp
 # the command and its environment together, and the words of the command line. Others take names from this file (rusting.NAME); they are passed on below.
 
 import binaries
+import rusting_tuned
 from rusting_files import (
     ANY, any_build, BIN, board_env, BOARDS, cards, deepseek, die, image_reader, LOOPS, model, muse, muse_env, MUSE_MARGIN, MUSE_WINDOW, OTHER_WINDOW, STATE,
     use_model)
@@ -388,6 +394,8 @@ def start_told(r):
     if what == "run" and helps:
         print("prompts : the CPU computes a part of the experts that are not on the card, so that it does not idle while a prompt is read. It rounds\n"
               "          differently from the card: answers can differ a little (without: --no-prefill-cpu)")
+    if what == "run" and os.environ.get(rusting_tuned.LOSSY):  # set by a start file of "tune --lossy", the pool or the cluster
+        print("answers : can differ from the usual ones, by these settings of a tuning with --lossy: %s" % os.environ[rusting_tuned.LOSSY])
     if what == "run" and a.loops:
         print("loops   : the middle layers run %d times: slower, other answers, more RAM for the window (docs/rustingstrata.md)" % a.loops)
     if what == "run" and a.jlens:

@@ -52,7 +52,9 @@ usage: bin/bun-engine cluster --rusting [USER@]OTHER_PC [options]       Qwen4 (t
                      PCs work on others (patch 66). The same answers. Writing gains from 3 chats on. Not with --endless or --hand-over. Never run
                      on real PCs; "cluster tune" tries it
        --tuned X     off: nothing of what "rusting tune" found. Default: each PC takes the settings of its own card that work with several PCs;
-                     those for one chat (drafts, the lent prompt buffer) only with --users 1, on the PC that writes. The start says which are on, and why others not
+                     those for one chat (drafts, the lent prompt buffer) only with --users 1, on the PC that writes. The start says which are on, and why others not,
+                     and warns where answers can differ (settings of "rusting tune --lossy" or "cluster tune --lossy")
+       --lossy-set NAME=VALUE   a switch for every PC with which answers can differ, such as STRATA_SK=4 ("cluster tune --lossy" writes these)
        --endless     a chat may grow longer than its window: at three quarters each attention layer keeps what was looked at most, on both PCs
                      beside the chat (patch 47, docs/long-chats.md; never run)
        --trim-loops X  off: earlier thinking that looped is shown to the model again as it was (default: left out, as "rusting run" does)
@@ -175,11 +177,20 @@ def parser(deepseek):
         ap.add_argument("--else-split")  # the --split where --hand-over is left off ("cluster tune" found both)
         ap.add_argument("--stages", action="store_true")
         ap.add_argument("--tuned", choices=("on", "off"), default="on")
+        ap.add_argument("--lossy-set", action="append", default=[], type=on_every, metavar="NAME=VALUE")  # "cluster tune --lossy"
         ap.add_argument("--trim-loops", choices=("on", "off"))
         ap.add_argument("--chunk", type=piece, default=rusting.RPC_CHUNK)
         for flag in ("--threads-on", "--margin-on"):  # one PC's CPU threads and MB of its card kept free ("cluster tune" tries them)
             ap.add_argument(flag, action="append", default=[], type=on_one, metavar="PC=N")
     return ap
+
+
+def on_every(text):
+    """NAME=VALUE of --lossy-set, a switch of the engine for every PC"""
+    name, eq, value = text.partition("=")
+    if not (eq and value and name.startswith("STRATA_") and name.replace("_", "").isalnum()):
+        raise argparse.ArgumentTypeError("STRATA_NAME=VALUE, not %r" % text)
+    return text
 
 
 def on_one(text):
@@ -415,7 +426,7 @@ def qwen(a, use):
     split = shares(a, use, said, order, cards, memory)
     if not a.dry_run:
         placed([names[i] for i in order], [cards[i] for i in order], split)
-    tuned = rusting_tuned.plan(a, names, [rusting_tuned.of_card(cards[0])] + [rusting_tuned.answer(t.get("tuned", "")) for t in theirs + [said]])
+    tuned, differ = rusting_tuned.settle(a, names, cards[0], theirs + [said])
     env = {k: v for k, v in dict(switches, **rusting_tuned.switches(tuned[0])).items() if k not in os.environ}
     window = [x for flag, value in flags if flag != "--chunk" for x in (flag, value)]
     helpers = []
@@ -439,6 +450,7 @@ def qwen(a, use):
     first = "RUSTING_MODEL=$(cd %s && pwd)/%s && export RUSTING_MODEL && " % (shlex.quote(a.dir), shlex.quote(name)) if a.dir else ""
     over = ["STRATA_RPC_HANDOVER=" + os.environ.get("STRATA_RPC_HANDOVER", "1")] if a.hand_over else []
     over += ["STRATA_RPC_STAGES=1"] if a.stages else []
+    over += rusting_tuned.told(differ)
     if a.hand_over:
         print("hand-over: long prompts are read by all PCs, answers are written on %s alone" % a.other, flush=True)
     script = first + there(a, started(run, over))

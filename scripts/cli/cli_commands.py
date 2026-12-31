@@ -19,7 +19,7 @@ from cli_build import become, script_path
 from cli_fetch import installed
 from cli_engines import ENGINES
 from cli_table import arg, command, NO_WAIT, opt, version
-from cli_start import free_to_start, launch_command, PICKED, settle, spawn, start_web, TYPED, url_of_server, wait, web_link, web_ready
+from cli_start import free_to_start, launch_command, PICKED, pool_differs, settle, spawn, start_web, TYPED, url_of_server, wait, web_link, web_ready
 import cli_cards
 from cli_pool import engine_lines, gpu_cards, note_missing, pool_info, service_info, since, start_pool
 from cli_chats import chats_now, with_games
@@ -176,7 +176,11 @@ def status(names, got, extra):
                                                           ", in a terminal" if i.get("terminal") else ""))
             if i.get("live"):
                 say("       %s" % live_module().words(i["live"]))
+            if i.get("differs"):
+                say("       answers can differ from the usual ones (tuned with --lossy): %s" % "; ".join(i["differs"]))
             if name == "pool":
+                for model, marks in pool_differs():
+                    say("       %-10s answers can differ from the usual ones (tuned with --lossy): %s" % (model, marks))
                 for m in pool_info()["models"]:
                     if m["state"] != "not loaded":
                         say("       %-10s %s%s" % (m["name"], m["state"], ": " + live_module().words(m["live"]) if m["live"] else ""))

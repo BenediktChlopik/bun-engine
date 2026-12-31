@@ -107,6 +107,19 @@ check("RustingStrata: its card, its cores, the tuned options, two chats at once,
 two, _ = pools.plan({"pools": {"a": {"engine": "rusting", "gpus": [0], "args": ["--threads", "3"]}, "b": {"engine": "rusting", "gpus": [1], "args": ["--ctx", "65536"]}}}, {0: 6144, 1: 6144}, 0, PHYS)
 check("... own options win over the tuned ones; two cards, two servers", [" ".join(j["cmd"]).split("rusting run ")[1] for j in two]
       == ["--main 0 --parallel 2 --mtp 1 --threads 3 --port {port}", "--main 1 --threads 4 --parallel 2 --mtp 1 --ctx 65536 --port {port}"])
+import tempfile  # noqa: E402
+with tempfile.NamedTemporaryFile("w") as start:  # as "rusting tune --lossy" writes it
+    start.write("#!/usr/bin/env bash\n# x (--lossy)\nBUN_ENGINE_LOSSY='STRATA_SK=4; --tail-skip 6' exec x rusting run \"$@\"\n")
+    start.flush()
+    real, pools_plan.tuned_file = pools_plan.tuned_file, lambda cards: start.name
+    marked, warned = pools.plan({"pools": {"qwen": {"engine": "rusting", "gpus": [1]}}}, {0: 6144, 1: 6144}, 0, PHYS)
+    pools_plan.tuned_file = real
+check("a PC tuned with --lossy: the model says which answers can differ; --tail-skip not with two chats at once",
+      marked[0]["env"]["BUN_ENGINE_LOSSY"] == "STRATA_SK=4" and any("answers can differ" in w and "STRATA_SK=4" in w for w in warned), marked[0]["env"], warned)
+own, rest = {"--kv": "int8"}, []
+got = pools_plan.add_lossy({"STRATA_SK": "4", "--kv": "q4", "--short": "128"}, own, rest, 2)
+check("... and what \"cluster tune --lossy\" found for a split model is put in, what was typed wins",
+      got == (["--lossy-set", "STRATA_SK=4"], ["STRATA_SK=4", "--short 128"]) and own == {"--kv": "int8"} and rest == ["--short", "128"], got, own, rest)
 wide, _ = pools.plan({"pools": {"a": {"engine": "rusting", "gpus": [1, 0]}}}, {0: 6144, 1: 6144}, 0, PHYS)
 check("... or one model on both cards, in the order given", " ".join(wide[0]["cmd"]).split("rusting run ")[1].startswith("--cards 1,0 ") and refused({"a": {"engine": "rusting"}}, "needs a GPU"))
 jobs, _ = pools.plan({"pools": {"s": {"engine": "strata", "gpus": [1, 0]}}}, {0: 6144, 1: 6144}, 0, PHYS)

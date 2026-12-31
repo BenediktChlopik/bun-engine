@@ -39,6 +39,9 @@ tune    [run options] [--tokens N] [--fill N]   try cards, drafts and speed swit
         and with the other way of reading long prompts (layer by layer, or piece by piece).
         --quick: only the tries that mattered on a GTX 1660 (issue #30). Every gain is measured a second time before it counts.
         A stopped run (Ctrl-C) goes on with the same command; --fresh starts over.
+        --lossy (also with --prompt): also the settings with which answers can differ, and the faster ones are kept: route prior and tail skip, delta-net
+        in chunks, equal prompt pieces, the reused buffer, --kv q4_0, a GTX 16's window search and attention without MMA. The result, the start file and
+        every start say which are on; a later tune without --lossy takes none of them.
         One card alone: --main N --helpers none      With --own on an RTX 30 it also tries the fork kernels.
 tune --prompt [run options] [--goal 300] [--fill 8000]   the same for reading prompts: measures long prompts it has not seen, shows where the time goes,
         tries what may read faster on this card until it reaches the goal (tok/s) and adds it to runs/strata/start-tuned.sh. Run "strata build" first on a
@@ -116,6 +119,15 @@ GTX16_OFFERS = [("GTX 16: window search (SELECT_SIMT=1)", {"STRATA_SELECT_SIMT":
                 ("GTX 16: attention without MMA, FP32", {"STRATA_PROMPT_ATTN_OLD": "1"})]
 # The same in fp16, our patch (patches/strata/07): only the engine of "strata build" has it, a user's GTX 1660 read no faster with it (issue #39).
 OWN_GTX16_OFFERS = [("GTX 16: attention without MMA, fp16", {"STRATA_PA_F16": "1"})]
+# "tune --lossy" only: these change the answers (Strata's docs/DETAILS.md and terminal/strata_control/speed_switches.py say so of each). With it the
+# GTX 16's offers above are taken too where they are faster. (label, switches, what gets faster: writing "gen" or reading "prompt")
+LOSSY_SWITCHES = [("experts on the card preferred (route prior)", {"STRATA_ROUTE_PRIOR": "1.5"}, "gen"),
+                  ("weak experts outside the card left out (route tail skip)", {"STRATA_ROUTE_TAIL_SKIP": "7"}, "gen"),
+                  ("delta-net in chunks", {"STRATA_GDN_CHUNKED": "2"}, "prompt"),
+                  ("prompts: pieces of equal size", {"STRATA_PREFILL_EQUAL": "1"}, "prompt"),
+                  ("prompts: the reused buffer counted, bigger pieces", {"STRATA_EMB_REUSE_ACCOUNT": "1"}, "prompt")]
+LOSSY_GTX16 = [("GTX 16: BF16 matrices through FP16", {"STRATA_BF16_TC": "1"}, "prompt"),
+               ("GTX 16: BF16 matrices through FP32", {"STRATA_BF16_F32": "1"}, "prompt")]  # the second: the engine of "strata build" only
 # "tune --prompt" on a GTX 16: (label, switches, needs the engine of "strata build"?). Strata keeps the hyper-connections as BF16 and has a fast way for them on GTX 10
 # (FP32) and RTX 20 (FP16, tensor cores), but leaves a GTX 16 on cuBLAS's plain BF16 call. These change the rounding, except the tile sizes and SM75_PERF.
 PROMPT_GTX16 = [("BF16 matrices through FP32", {"STRATA_BF16_F32": "1"}, True),
@@ -533,6 +545,8 @@ def large_pages(cfg):
 def start(a, cfg, path):
     """writes the run config and becomes Strata's server (--dry-run: only writes and tells)"""
     cmd = server(a, cfg, path)
+    if os.environ.get("BUN_ENGINE_LOSSY"):  # set by a start file of "tune --lossy"
+        say("answers : can differ from the usual ones, by these settings of a tuning with --lossy: %s" % os.environ["BUN_ENGINE_LOSSY"])
     say("engine  : %s\nconfig  : %s\ncommand : %s" % (cfg["exe"], path, shlex.join(cmd)))
     if a.dry_run:
         return

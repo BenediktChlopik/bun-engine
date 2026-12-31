@@ -83,6 +83,26 @@ with tempfile.TemporaryDirectory() as d:
     del os.environ["STRATA_HC_FUSE"]
     p, there, out = commands(*main, "--users", "1", "--tuned", "off")
     check("--tuned off: as before", "tuned" not in out and "--mtp" not in there and p["env"].get("STRATA_HC_FUSE") == "1", there + out)
+    # "tune --lossy": a PC's start file names the settings with which answers can differ
+    sources["me@gaming"] = ("NVIDIA GeForce RTX 3060", 12288, "--set STRATA_SK=4 --set STRATA_ROWS_IQ3=1")
+    plain = ask
+    C.ask = lambda x: dict(plain(x), **({"lossy": '["STRATA_SK=4"]'} if x.other == "me@gaming" else {}))
+    p, there, out = commands("me@gaming", "--users", "1")
+    check("a PC's settings of \"tune --lossy\" are taken at a start, which warns, as does the run that writes", "--set STRATA_SK=4" in there
+          and "warning : answers can differ from the usual ones (found with --lossy): STRATA_SK=4" in out and "BUN_ENGINE_LOSSY=STRATA_SK=4" in there, there + out)
+    os.environ[R.SAME] = "1"
+    p, there, out = commands("me@gaming", "--users", "1")
+    check("... not in the starts of a \"cluster tune\" without --lossy", "STRATA_SK" not in there and "--set STRATA_ROWS_IQ3=1" in there and "answers can differ" not in out, there + out)
+    p, there, out = commands("me@gaming", "--users", "1", "--lossy-set", "STRATA_MMQ=none")
+    check("--lossy-set: a switch for every PC, over what its own tuning says, with the warning", "--set STRATA_MMQ=none" in there and p["env"].get("STRATA_MMQ") == "none"
+          and "STRATA_MMQ=none" in out.split("warning : ")[-1], there + str(p["env"]) + out)
+    del os.environ[R.SAME]
+    C.ask = plain
+    with open(T.START, "w") as f:
+        f.write(FILE.replace("\n exec", "\nBUN_ENGINE_LOSSY='STRATA_SK=4; --tail-skip 6' exec") % ("GTX 1660", "--set STRATA_SK=4 --tail-skip 6 --mtp 1"))
+    check("another PC also says which of them change answers", said("GTX 1660").splitlines()[1] == 'lossy=["STRATA_SK=4", "--tail-skip 6"]', said("GTX 1660"))
+    words = "--set STRATA_SK=4 --tail-skip 6 --mtp 1 --kv q4 -- --set STRATA_SK=4".split()
+    check("taking them out leaves the others and what stands behind --", R.without(words, R.marks_of(T.START)) == "--mtp 1 --kv q4 -- --set STRATA_SK=4".split(), R.without(words, R.marks_of(T.START)))
     tried = {k for group in (T.SWITCHES, T.OURS, T.PROMPTS, T.SYSTEM, T.KERNELS, T.KERNELS_ROUND, T.HOST_KV, T.SEARCH) for x in group for k in x[1]}
     check("every setting named here is one that the tuner tries or \"rusting run\" sets", not (R.EVERY - tried - {x[1] for x in T.SET} - {
         "STRATA_HA_Q8_FAST", "STRATA_QSA_PAR", "STRATA_QSA_TC", "STRATA_CUDA_QSA_GATHER", "STRATA_TURING_I8", "STRATA_GEMM_FMA"}), R.EVERY - tried)

@@ -12,7 +12,8 @@ import rusting as R
 from rusting import say
 from tries import COLD, conditions, mean, turn
 from tune import free_port, run_once
-from rusting_tune_tables import FAR, GROUP, HOLD, KEEP, LAUNCH, LITTLE, LOT, notably, PARTS, SO_FAR, ssd_waits, START, THRIFT, TIMES
+from rusting_tuned import LOSSY, marks_of, written
+from rusting_tune_tables import FAR, GROUP, HOLD, KEEP, LAUNCH, LITTLE, LOT, notably, PARTS, SO_FAR, ssd_waits, START, START_USERS, THRIFT, TIMES
 
 
 def command(c, port=None):
@@ -40,15 +41,28 @@ def start_config(argv):
     ap.add_argument("--no-jepa", action="store_true")
     ap.add_argument("--no-math", action="store_true")
     ap.add_argument("--no-report", action="store_true")
+    ap.add_argument("--lossy", action="store_true")
     cut = argv.index("--") if "--" in argv else len(argv)
     a, plain = ap.parse_args(argv[:cut]), vars(ap.parse_args([]))
     R.use_model(a.model)  # every try gets --model too; here for the file that the saved results belong to
-    own = ("set", "port", "dry_run", "tokens", "fill", "far", "goal", "prompt", "quick", "fresh", "each", "minutes", "no_jepa", "no_math", "no_report")
+    own = ("set", "port", "dry_run", "tokens", "fill", "far", "goal", "prompt", "quick", "fresh", "each", "minutes", "no_jepa", "no_math", "no_report", "lossy")
     args = {"--" + k.replace("_", "-"): v for k, v in vars(a).items() if k not in own and v != plain[k]}
     return a, {"args": args, "set": R.settings(a), "extra": argv[cut + 1:]}
 
 
 CARD = []  # the name of the card this run tunes for, once it is known
+# --lossy: the changes with which answers can differ, as written() writes them. A start file names those among its settings
+DIFFER = set()
+TRIED = []  # ["--lossy"] in a run with it: the note of its start files says so ("cluster tune --lossy" tunes a PC again without that)
+
+
+def as_written(args, env):
+    return [written(*x) for x in env.items() if x[1] is not None] + [written(k, None if v is True else str(v)) for k, v in args.items() if v is not None and v is not False]
+
+
+def differing(config):
+    """the settings of these with which answers can differ"""
+    return sorted(DIFFER & set(as_written(config["args"], config["set"])))
 
 
 def file_for(name):
@@ -95,11 +109,20 @@ def newest_patch():
 
 
 def write_start(config, note, path=START):
+    env = ["%s=%s" % (k, shlex.quote(os.environ[k])) for k in KEEP if k in os.environ]
+    note += "".join("   (%s)" % x for x in TRIED)
+    marks = differing(config)
+    if marks:
+        note += "   (answers can differ: %s)" % "; ".join(marks)
+        env.append("%s=%s" % (LOSSY, shlex.quote("; ".join(marks))))
+    elif path == START and not TRIED and marks_of(START_USERS):  # a tuning without --lossy: the one for several chats from before must not stay in force
+        os.replace(START_USERS, START_USERS + ".before")
+        say("note    : the settings for several chats came from \"tune --lossy\": set aside (%s.before)" % START_USERS)
     note += "".join("   (card: %s)" % name for name in CARD) + "   (patches up to %d)" % newest_patch()  # "bun-engine start" says when there are newer ones
     for file in [path] + [file_for(name) for name in CARD if path == START]:
         with open(file, "w") as f:
             f.write("#!/usr/bin/env bash\n# written by bin/bun-engine rusting tune: %s\n%s exec %s \"$@\"\n"
-                    % (note, " ".join("%s=%s" % (k, shlex.quote(os.environ[k])) for k in KEEP if k in os.environ), " ".join(map(shlex.quote, LAUNCH + command(config)))))
+                    % (note, " ".join(env), " ".join(map(shlex.quote, LAUNCH + command(config)))))
         os.chmod(file, 0o755)
     return path
 
@@ -279,7 +302,12 @@ class Tries:
     def go(self, label, args=None, env=None, key="turn", margin=1.01, offer="", fill=0, free=()):
         """tries a change of the best setting and keeps it if `key` gets better by the margin, twice, and nothing else suffers (HOLD). Both count only
         beyond what two runs of one setting differ by (spread).   key "turn": reading and writing together, over one turn of an agent.
-        offer: why it is only told, never kept.   free: figures that this change cannot touch, so they do not speak against it"""
+        offer: why it is only told, never kept; with --lossy, one that says "answers" is no reason any more.   free: figures that this change cannot
+        touch, so they do not speak against it"""
+        differs = "answers" in offer and self.a.lossy
+        if differs:  # what it needs beside a switch (--mtp for drafts) changes no answer
+            DIFFER.update(as_written({} if env else args, env or {}))
+            offer = ""
         c = self.changed(args, env)
         # Tried already, behind a prompt of the same length (one of 22500 tokens says nothing about the search of a window of 120000)? A lot is no
         # try of its own: once its first half is kept, the lot is the second half on top of it, and that result is read again here, not skipped
@@ -307,7 +335,7 @@ class Tries:
         said = ("   <- best: as fast, and the PC waits for the SSD %d times instead of %d (more RAM left)" % (r["waits"], best["waits"]) if spares else
                 "" if not faster else "   (not kept: slower elsewhere)" if worse else
                 "   (not kept: faster by little, and the PC waits for the SSD %d times instead of %d: RAM is short with it)" % (r["waits"], best["waits"]) if costly else
-                "   (faster, but %s: your choice)" % offer if offer else "   <- best")
+                "   (faster, but %s: your choice)" % offer if offer else "   <- best" + (", answers can differ" if differs else ""))
         self.say("%s tok/s%s%s" % (", ".join(TIMES[k] % r[k] for k in TIMES if k in r), waits, said))
         self.ended.append((label, "kept" if spares else "no gain" if not faster else "slower elsewhere" if worse or costly else "faster, your choice" if offer else "kept"))
         if spares or (faster and not worse and not costly and not offer):

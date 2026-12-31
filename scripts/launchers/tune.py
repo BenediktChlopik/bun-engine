@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""bin/bun-engine llama tune [cluster options, e.g. --ctx 32768 --rpc HOST:PORT] [--tokens N]
+"""bin/bun-engine llama tune [cluster options, e.g. --ctx 32768 --rpc HOST:PORT] [--tokens N] [--lossy]
 
+--lossy: also --kv q4_0, with which answers can differ, and keeps it if it is faster; the start file and its start say so. --kv q8_0 is tried either way.
 Starts the model with one setting after another, measures each (bench_tps.py) and keeps a change only if it is at least 2 % faster.
 CARDS, QUANT_NAME and CUDA_VISIBLE_DEVICES (one GPU: =0) apply as for "cluster". Every try loads the model again.
 Writes runs/bantam/start-tuned.sh (the fastest command) and runs/bantam/tune.json (all results).
@@ -119,7 +120,7 @@ def options(argv):
         k = argv.pop(0)
         if k in ("--port", "--dry-run", "--"):
             raise SystemExit("tune: %s is not possible here" % k)
-        v = True if k in ("--mtp", "--dflash") else argv.pop(0) if argv else None
+        v = True if k in ("--mtp", "--dflash", "--lossy") else argv.pop(0) if argv else None
         if v is None or not k.startswith("--"):
             raise SystemExit("tune: a value is missing at " + k)
         if k == "--tokens":
@@ -134,6 +135,7 @@ class Search:
 
     def __init__(self, base, tokens):
         self.base, self.tokens, self.results, self.best = base, tokens, [], None
+        self.lossy = False  # --lossy
 
     def go(self, label, **change):
         c = dict(self.best["config"] if self.best else self.base)
@@ -197,6 +199,8 @@ def tries(s, base, cards):
         s.go("MTP drafts 2 tokens", mtp2=True)
     if not base.get("--kv"):
         s.go("--kv q8_0", kv="q8_0")
+        if s.lossy:
+            s.go("--kv q4_0 (answers can differ)", kv="q4_0")
     if not base.get("--threads"):
         s.go("--threads 8", threads=8)
     s.go("tensors read on demand (--lazy-mode on)", lazy=True)
@@ -211,18 +215,25 @@ def write_start(s):
     """runs/bantam/start-tuned.sh with the best settings"""
     env = {k: os.environ[k] for k in KEEP if k in os.environ}
     env.update(variables(s.best["config"]))
+    differs = "--kv q4_0" if s.lossy and s.best["config"].get("--kv") == "q4_0" and "--kv" not in s.base else ""
+    if differs:
+        env["BUN_ENGINE_LOSSY"] = differs
     path = STATE + "/start-tuned.sh"
     with open(path, "w") as f:
-        f.write("#!/usr/bin/env bash\n# written by bin/bun-engine tune: %.1f tok/s\n%s exec %s \"$@\"\n"
-                % (s.best["gen"], " ".join("%s=%s" % (k, shlex.quote(v)) for k, v in env.items()), " ".join(map(shlex.quote, LAUNCH + command(s.best["config"])))))
+        f.write("#!/usr/bin/env bash\n# written by bin/bun-engine tune: %.1f tok/s%s\n%s exec %s \"$@\"\n"
+                % (s.best["gen"], "   (answers can differ: %s)" % differs if differs else "", " ".join("%s=%s" % (k, shlex.quote(v)) for k, v in env.items()), " ".join(map(shlex.quote, LAUNCH + command(s.best["config"])))))
     os.chmod(path, 0o755)
+    if s.lossy:
+        print("answers : " + ("can differ from the usual ones with: %s. Its start says so" % differs if differs else "as without --lossy: nothing that changes them was faster"))
     print("best    : %s, %.1f tok/s (first try: %s)\nstart it: %s" % (s.best["label"], s.best["gen"], "%.1f" % s.results[0]["gen"] if "gen" in s.results[0] else "failed", path))
 
 
 def main():
     base, tokens = options(sys.argv[1:])
+    lossy = base.pop("--lossy", False)  # an option of the tuning, not of "cluster"
     os.makedirs(STATE, exist_ok=True)
     s = Search(base, tokens)
+    s.lossy = lossy
     show_cards()
     s.go("as given")
     if not s.best:

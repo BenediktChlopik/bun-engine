@@ -733,6 +733,27 @@ print("quiet %%.3f" %% q.spread("prompt"), q.go("reads slower", {"--threads": 3}
     check("check: only the drafts change some, as the engine allows", code == 0 and "with drafts some differ" in out, out)
     code, out = rusting("check", UNSTEADY="1", **fast)
     check("check: a PC that does not repeat its answers", code == 0 and "cannot tell" in out, out)
+
+    # tune --lossy: what changes the answers is taken where it is faster, and every file and start says so
+    changers = ("STRATA_ROUTE_NEAR=1.5", "STRATA_COPRUNE=1", "--kv q4")
+    header = lambda: tuned().splitlines()[1] if tuned() else ""
+    clean()
+    code, out = rusting("tune", "--quick", "--lossy", "--tokens", "8", **fast)
+    check("tune --quick --lossy: takes what is faster and changes answers, and names it in the result and the file", code == 0 and all(x in tuned() for x in changers)
+          and "answers : can differ" in out and "answers can differ: " in header() and "(--lossy)" in header() and "BUN_ENGINE_LOSSY=" in tuned(), tuned() + out)
+    r = subprocess.run(["bash", d + "/state/start-tuned.sh", "--dry-run"], capture_output=True, text=True, env=dict(base, **fast))
+    check("... and a start of that file says that answers can differ", r.returncode == 0 and "answers : can differ" in r.stdout and "STRATA_COPRUNE=1" in r.stdout, r.stdout + r.stderr)
+    code, out = rusting("check", **fast)
+    check("check leaves out what was taken with --lossy", code == 0 and "left out here" in out and "same answers" in out, out)
+    code, out = rusting("tune", "--prompt", "--tokens", "8", **fast)
+    check("tune --prompt without --lossy starts without what changes answers", code == 0 and "without those that change answers" in out and tuned()
+          and not any(x in tuned() for x in changers + ("BUN_ENGINE_LOSSY", "answers can differ", "--lossy")), tuned() + out)
+    with open(d + "/state/start-tuned-users.sh", "w") as f:
+        f.write("#!/usr/bin/env bash\n# x\nBUN_ENGINE_LOSSY='STRATA_SK=4' exec bin/bun-engine rusting run --parallel 4 --set STRATA_SK=4 \"$@\"\n")
+    code, out = rusting("tune", "--quick", "--tokens", "8", **fast)
+    check("a later tune without --lossy takes none of it, and sets the file for several chats from before aside", code == 0 and tuned()
+          and not any(x in tuned() + out for x in changers[:2] + ("BUN_ENGINE_LOSSY", "answers : ", "lossy   :")) and not os.path.exists(d + "/state/start-tuned-users.sh")
+          and os.path.exists(d + "/state/start-tuned-users.sh.before"), tuned() + out)
     probe = """import sys; sys.path.insert(0, %r)
 import script_folders
 import rusting as R, rusting_tune as T

@@ -331,6 +331,8 @@ try:
     check("--dry-run says what it would do and does nothing", r.returncode == 0 and "start qwen --port %d --ctx 8192 -- --note 'two words'" % port in r.stdout and '"rusting tune --minutes 20 --ctx 8192"' in r.stdout
           and len(calls()) == 1, r.stdout + r.stderr)
     check("--fresh is refused: every slice would begin anew", tool("night", "--", "--fresh").returncode != 0)
+    r = tool("night", "--", "--lossy")
+    check("--lossy is refused: nobody reads at night that answers can differ", r.returncode != 0 and "--lossy" in r.stderr, r.stdout + r.stderr)
 
     # --- a slice, and the next one
     ask(front, {"messages": []})

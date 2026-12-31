@@ -14,6 +14,7 @@ import strata as S
 sys.path.append(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))) + "/benchmarks")
 from bench_tps import ask, lines  # noqa: E402
 from strata import die, say  # noqa: E402
+from rusting_tuned import LOSSY, marks_of, without, written  # noqa: E402
 from tries import COLD, Saved, conditions, mean, reached, stamp, stoppable, turn  # noqa: E402
 from tune import free_port, run_once  # noqa: E402
 
@@ -41,9 +42,11 @@ def command(c, port=None):
 
 
 def start_config(argv):
-    """the run options of the command line as {args, set, extra}"""
-    a = S.parse(argv)
-    given, defaults = vars(a), vars(S.options().parse_args([]))
+    """the run options of the command line as {args, set, extra}; a.lossy: "--lossy" stood among them (an option of the tuning, not of "run")"""
+    cut = argv.index("--") if "--" in argv else len(argv)
+    a = S.parse([x for i, x in enumerate(argv) if x != "--lossy" or i > cut])
+    given, defaults = dict(vars(a)), vars(S.options().parse_args([]))
+    a.lossy = "--lossy" in argv[:cut]
     args = {"--" + k.replace("_", "-"): v for k, v in given.items() if k not in ("set", "extra", "tokens", "fill", "port", "dry_run", "dflash2", "prompt", "goal", "quick", "fresh") and v != defaults[k]}
     return a, {"args": args, "set": dict(x.split("=", 1) for x in a.set), "extra": a.extra}
 
@@ -66,11 +69,38 @@ def joined(options, argv):
     return front + (["--"] + back if back else [])
 
 
-def write_start(config, note):
+def differing(config):
+    """the settings of these that change answers, as written: what "tune --lossy" is about"""
+    changes = {x for _, env, *_ in S.GTX16_OFFERS + S.OWN_GTX16_OFFERS + S.LOSSY_SWITCHES + S.LOSSY_GTX16 + S.PROMPT_RTX20_OFFERS for x in env.items()}
+    got = [written(*x) for x in config["set"].items() if x in changes]
+    lookup = " ".join(S.LOOKUP_OFFER[1])  # an engine option, behind "--"
+    got += [lookup] if lookup in " ".join(config["extra"]) else []
+    return sorted(got + (["--kv q4_0"] if config["args"].get("--kv") == "q4_0" else []))
+
+
+def left_out(words, marks):
+    """the run options WORDS without the marked ones, also without a marked engine option behind \"--\""""
+    words = without(words, marks)
+    for i in range(len(words) - 1):
+        if " ".join(words[i:i + 2]) in marks:
+            return words[:i] + words[i + 2:]
+    return words
+
+
+def write_start(config, note, lossy=False):
+    """lossy: the file names the settings with which answers can differ, and every start of it says so"""
     path = tune_dir() + "/start-tuned.sh"
+    env = ["%s=%s" % (k, shlex.quote(os.environ[k])) for k in KEEP if k in os.environ]
+    marks = differing(config) if lossy else []
+    if marks:
+        note += "   (answers can differ: %s)" % "; ".join(marks)
+        env.append("%s=%s" % (LOSSY, shlex.quote("; ".join(marks))))
+        say("answers : can differ from the usual ones with: %s. Every start says so; a tuning without --lossy leaves them out" % "; ".join(marks))
+    elif lossy:
+        say("answers : as without --lossy: nothing that changes them was faster")
     with open(path, "w") as f:
         f.write("#!/usr/bin/env bash\n# written by bin/bun-engine strata tune: %s\n%s exec %s \"$@\"\n"
-                % (note, " ".join("%s=%s" % (k, shlex.quote(os.environ[k])) for k in KEEP if k in os.environ), " ".join(map(shlex.quote, LAUNCH + command(config)))))
+                % (note, " ".join(env), " ".join(map(shlex.quote, LAUNCH + command(config)))))
     os.chmod(path, 0o755)
     return path
 
@@ -88,7 +118,8 @@ class PromptSearch:
     """the tries of "strata tune --prompt": what was measured with unseen prompts, and the best settings so far"""
 
     def __init__(self, argv):
-        self.known = tuned_options()
+        marks = marks_of(tune_dir() + "/start-tuned.sh")
+        self.known = tuned_options() if "--lossy" in argv else left_out(tuned_options(), marks)
         a, first = start_config(joined(self.known, argv))
         if "--fill" not in argv:
             a.fill = 8000
@@ -206,6 +237,9 @@ def tune_prompt(argv):
     for label, env, needs_own in S.PROMPT_GTX16 if s.gtx16 else []:
         if not needs_own or s.best["config"]["args"].get("--own"):
             s.go(label, env=env)
+    for label, env, key in S.LOSSY_SWITCHES + (S.LOSSY_GTX16 if s.gtx16 else []) if a.lossy else []:
+        if key == "prompt" and ("STRATA_BF16_F32" not in env or s.best["config"]["args"].get("--own")):
+            s.go(label, env=env)
     for n in S.PROMPT_CHUNKS:
         if n < a.ctx:
             s.go("%d tokens at once" % n, {"--prefill": str(n)})
@@ -213,12 +247,12 @@ def tune_prompt(argv):
     if a.ctx >= S.LONG and (s.best["config"]["args"].get("--kv-resident") or S.resident(a, gpus, main)) > 8192:
         s.go("8192 tokens of the window on the card", {"--kv-resident": 8192})
     for label, env in S.PROMPT_RTX20_OFFERS if s.rtx20 else []:  # last: against the best of the above
-        s.go(label, env=env, offer=True)
+        s.go(label, env=env, offer=not a.lossy)
     if s.best is not start:
         s.where(s.best["config"])
     done = s.best["read"] >= a.goal
     s.saved.write(done=True)
-    path = write_start(s.best["config"], "reads %.0f tok/s, writes %.1f" % (s.best["read"], s.best["gen"]))
+    path = write_start(s.best["config"], "reads %.0f tok/s, writes %.1f" % (s.best["read"], s.best["gen"]), a.lossy)
     say("best    : reads %.0f tok/s (as set up: %.0f), writes %.1f (%.1f)\n%s\nstart it: %s\nall     : %s/tune-prompt.json"
         % (s.best["read"], start["read"], s.best["gen"], start["gen"], "goal    : reached" if done else
            "goal    : NOT reached, %.0f tok/s are missing. The slowest parts above say what to work on next" % (a.goal - s.best["read"]), path, S.STATE))
@@ -280,8 +314,10 @@ class Search:
         return r
 
     def go(self, label, args=None, env=None, key="gen", margin=1.015, offer=False, reading=False, extra=()):
-        """tries a change of the best config; keeps it if `key` gets better by the margin. offer: only tells, never keeps
+        """tries a change of the best config; keeps it if `key` gets better by the margin. offer: only tells, never keeps (True, "it changes the
+        answers": not with --lossy)
         reading: an exact switch, also kept when it reads prompts clearly faster and the answers do not get slower. extra: more engine options"""
+        offer = False if offer is True and self.a.lossy else offer
         old = self.best["config"] if self.best else self.first
         c = {"args": dict(old["args"], **(args or {})), "set": dict(old["set"], **(env or {})), "extra": old["extra"] + list(extra)}
         c["args"] = {k: v for k, v in c["args"].items() if v is not None and v is not False}
@@ -373,7 +409,7 @@ def copy_tries(s):
     said = extra[0] in best["extra"] or "STRATA_LOOKUP_MAX_T" in best["set"]
     if said or s.a.quick or s.on("--split") or int(s.on("--parallel") or 1) > 1 or str(s.on("--draft") or "").startswith("dflash2"):
         return
-    if s.go(label, offer=True, extra=extra):
+    if s.go(label, offer=True, extra=extra) and not s.a.lossy:
         s.tell("  not taken. To take it: bin/bun-engine strata tune -- %s" % " ".join(extra))
 
 
@@ -424,6 +460,15 @@ def long_tries(s, name, offers):
         s.tell("warning : nothing ran behind the long prompt; see %s/tune.log" % tune_dir())
 
 
+def lossy_tries(s, name):
+    """--lossy: Strata's switches that change answers, one by one; where there is a long prompt, behind it, reading and writing together"""
+    for label, env, key in S.LOSSY_SWITCHES + (S.LOSSY_GTX16 if S.gtx16(name) else []):
+        if "STRATA_BF16_F32" not in env or s.a.own:
+            s.go(label, env=env, key="both" if s.long else key, margin=1.02)
+    if s.a.kv == "int8" and not s.long:  # behind a long prompt: long_tries
+        s.go("the window in 4 bits (--kv q4_0)", {"--kv": "q4_0"}, margin=1.03)
+
+
 def tries(argv, total=None):
     """total: how many tries there will be about. Without it nothing is started: they are only counted, as if none were faster"""
     s = Search(argv, total)
@@ -440,10 +485,12 @@ def tries(argv, total=None):
     copy_tries(s)
     if s.long:
         long_tries(s, name, offers)
+    if a.lossy:
+        lossy_tries(s, name)
     if s.counting:
         return s.count + 1  # and the first start
     s.saved.write(done=True)
-    path = write_start(s.best["config"], "%.1f tok/s" % s.best["gen"])
+    path = write_start(s.best["config"], "%.1f tok/s" % s.best["gen"], a.lossy)
     start = next(r for r in s.results if "gen" in r)
     if s.best.get("long_read"):
         s.best["read"] = s.best["long_read"][1]
@@ -471,6 +518,10 @@ def check(argv):
     if not os.path.exists(tune_dir() + "/start-tuned.sh"):
         die("no start-tuned.sh yet: bin/bun-engine strata tune")
     tuned = tuned_options()
+    marks = marks_of(tune_dir() + "/start-tuned.sh")
+    if marks:
+        say("note    : left out here, answers can differ with them (\"tune --lossy\"): %s" % "; ".join(marks))
+        tuned = left_out(tuned, marks)
     a, c = start_config(joined(tuned, argv))
     ours = {k for _, env in S.SWITCHES + S.LONG_SWITCHES + S.GTX16_SWITCHES + S.GTX16_OFFERS + S.OWN_GTX16_OFFERS + S.FORK_SWITCHES + S.OWN_SWITCHES for k in env} | {k for _, env, _ in S.PROMPT_GTX16 for k in env}
     unseen = [k for _, env in S.PROMPT_RTX20_OFFERS for k in env if k in c["set"]]

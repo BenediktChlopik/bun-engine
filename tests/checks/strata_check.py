@@ -432,6 +432,18 @@ def main():
         check("check: same answers", r.returncode == 0 and "same answers" in r.stdout, r.stdout + r.stderr)
         r = strata("check", ALONE="1", BREAK="1")
         check("check: other answers are found", r.returncode == 1 and "DIFFERENT" in r.stdout, r.stdout + r.stderr)
+        mine = ["--kv", "int8", "--", "--lookup-max-t", "16"]
+        sys.path.insert(0, ROOT + "/scripts")
+        import script_folders  # noqa: F401
+        import strata_tune
+        check("without --lossy, a marked engine option behind -- is left out too", strata_tune.left_out(mine, ["--lookup-max-t 16"]) == ["--kv", "int8", "--"]
+              and strata_tune.differing({"args": {}, "set": {}, "extra": mine[3:]}) == ["--lookup-max-t 16"], strata_tune.left_out(mine, ["--lookup-max-t 16"]))
+        r = strata("tune", "--lossy", "--tokens", "8", "--fill", "30000", ALONE="1")
+        check("tune --lossy: also takes what changes answers, and the start file says which", r.returncode == 0 and "STRATA_SELECT_SIMT=1" in tuned() and "--kv q4_0" in tuned()
+              and "BUN_ENGINE_LOSSY=" in tuned() and "(answers can differ: " in tuned() and "answers : can differ" in r.stdout, tuned() + r.stdout + r.stderr)
+        r = strata("tune", "--tokens", "8", "--fill", "30000", ALONE="1")
+        check("a tuning without --lossy takes none of them over", r.returncode == 0 and "SELECT_SIMT" not in tuned() and "q4_0" not in tuned() and "LOSSY" not in tuned()
+              and "can differ" not in r.stdout, tuned() + r.stdout + r.stderr)
     print("[%s] strata" % ("PASS" if ok else "FAIL"))
     raise SystemExit(not ok)
 

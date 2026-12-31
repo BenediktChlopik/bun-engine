@@ -18,6 +18,7 @@ import qwen4_files
 import ram
 import remote
 from rusting_options import CLUSTER_CHATS
+from rusting_tuned import LOSSY, marks_of, without, written
 
 LAUNCH = shlex.split(os.environ.get("POOLS_LAUNCH", "")) or [ROOT + "/bin/bun-engine"]  # the tests replace these two
 BOARD = shlex.split(os.environ.get("POOLS_BOARD_LAUNCH", "")) or [ROOT + "/scripts/start_server.sh"]
@@ -40,11 +41,26 @@ def number(value):
     return isinstance(value, int) and not isinstance(value, bool) and value >= 0
 
 
+def tuned_file(cards):
+    """the start file of "rusting tune" for these cards, or None"""
+    import rusting_tune
+    names = {c[0]: c[1] for c in rusting_tune.R.cards()}
+    return rusting_tune.tuned_for([names.get(n, "") for n in cards])
+
+
+def differs(cfg, p):
+    """the settings of a model of the pool file with which its answers can differ, as written; "" without"""
+    if split(cfg, p):
+        return "; ".join(written(*x) for x in found_for(cfg["pcs"], p).get("lossy", {}).items())
+    if p.get("engine") == "rusting" and not p.get("args"):
+        return "; ".join(marks_of(tuned_file(p.get("gpus", []))))
+    return str(p.get("env", {}).get(LOSSY, ""))
+
+
 def rusting_tuned(cards):
     """the options that "rusting tune" found fastest on these cards, for a model without options of its own; [] if it tuned only other cards"""
     import rusting_tune
-    names = {c[0]: c[1] for c in rusting_tune.R.cards()}
-    file = rusting_tune.tuned_for([names.get(n, "") for n in cards])
+    file = tuned_file(cards)
     out, words = [], rusting_tune.tuned_options(file) if file else []
     same = len(cards) > 1 and [w for flag, w in zip(words, words[1:]) if flag == "--cards"][-1:] == [",".join(map(str, cards))]
     while words and words[0] != "--":
@@ -130,6 +146,23 @@ def found_for(pcs, p):
     return found if pcs and found.get("pcs") == [pcs["files"], *pcs.get("helpers", [])] else {}
 
 
+def add_lossy(lossy, own, rest, chats):
+    """puts what "cluster tune --lossy" found into the options of "cluster --rusting" (own) and of the engine behind "--" (rest): gives (more options,
+    the settings with which answers can differ). What was typed wins"""
+    more, marks = [], []
+    for name, value in lossy.items():
+        if name.startswith("STRATA_"):
+            more += ["--lossy-set", "%s=%s" % (name, value)]
+        elif name in own or name in rest or name == "--tail-skip" and chats > 1:  # the engine does not take that one with --parallel
+            continue
+        elif name == "--kv":
+            own[name] = value
+        else:
+            rest += [name, value]
+        marks.append(written(name, value))
+    return more, marks
+
+
 def over_pcs(pcs, p, part, chats):
     """(environment, command, chats at once) of a split model: "cluster --rusting" from this PC. The other PCs need SSH, this repository and the files.
     What stands in "args" wins over what "cluster tune" found"""
@@ -173,6 +206,10 @@ def over_pcs(pcs, p, part, chats):
         del own["--chunk"]
     if found.get("chunk"):
         own.setdefault("--chunk", str(found["chunk"]))
+    switches, marks = add_lossy(found.get("lossy", {}), own, rest, chats)
+    each += switches
+    if marks:
+        env[LOSSY] = "; ".join(marks)
     cmd = LAUNCH + ["cluster", "--rusting", pcs["files"]] + [w for h in helpers for w in ("--helper", h)]
     cmd += ["--repo", pcs["repo"]] if pcs.get("repo") else []
     cmd += ["--main", str(p["gpus"][0])] + [w for flag, value in own.items() for w in ([flag] if value is None else [flag, value])] + each + ["--port", "{port}"]
@@ -330,7 +367,8 @@ def check_found(name, p):
     texts = lambda x: isinstance(x, list) and all(isinstance(y, str) for y in x)
     each = lambda x: isinstance(x, dict) and all(number(v) and v > 0 for v in x.values())  # {PC: threads, or MB of its card kept free}
     ok = {"pcs": texts, "without": texts, "split": lambda x: isinstance(x, str), "handover": lambda x: isinstance(x, bool), "other_split": lambda x: isinstance(x, str), "first": lambda x: isinstance(x, str), "users": lambda x: number(x) and 0 < x < 9, "chunk": lambda x: number(x) and x >= 64,
-          "threads": each, "margin": each, "stages": lambda x: isinstance(x, bool)}
+          "threads": each, "margin": each, "stages": lambda x: isinstance(x, bool),
+          "lossy": lambda x: isinstance(x, dict) and all(re.fullmatch(r"STRATA_\w+|--(kv|tail-skip|short)", k) and isinstance(v, str) and re.fullmatch(r"[\w.,]+", v) for k, v in x.items())}
     if not isinstance(found, dict) or not all(k in ok and ok[k](v) for k, v in found.items()):
         die('%s: "over_pcs" is written by "cluster tune" and cannot be read: remove it' % name)
 
@@ -444,10 +482,16 @@ def launch(name, p, part, first_board, copies, shared=False, chats=None):
     if cards:
         env["BUN_ENGINE_FPGA"] = "--fpga --fpga-first %d" % first_board
     args = list(p.get("args", []))
+    marks = []
     if not args and engine == "rusting":
         args = rusting_tuned(mine)
         args = within(args, len(part)) if shared else args
+        marks = marks_of(tuned_file(mine))
     tuned, many = args != p.get("args", []), chats(args) if chats else 1
+    if marks:
+        if many > 1:  # the engine does not take that one with --parallel
+            args, marks = without(args, ["--tail-skip 6"]), [x for x in marks if not x.startswith("--tail-skip")]
+        env.update({LOSSY: "; ".join(marks)} if marks else {})
     if engine == "rusting" and many > 1 and pools_chats.value(args, "--parallel") is None:
         args = pools_chats.for_several(args, many) if tuned or not args else pools_chats.beside(args, many)
     if copies and engine != "rusting":
@@ -528,6 +572,7 @@ def plan(cfg, gpus, boards, phys):
                     "spec": dict({k: v for k, v in p.items() if k not in ("remote", "keep", "wanted")}, copies=many if p["engine"] != "rusting" else 0, chats=chats,
                                  pcs=cfg["pcs"] if name in together else None)})  # another number of chats or copies restarts the server
         board += cards
+    warnings += ["%s: answers can differ from the usual ones (tuned with --lossy): %s" % (j["name"], j["env"][LOSSY]) for j in out if j["env"].get(LOSSY)]
     return out, warnings
 
 

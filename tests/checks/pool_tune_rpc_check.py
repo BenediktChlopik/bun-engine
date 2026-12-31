@@ -35,6 +35,7 @@ def engine(args):
     """the stand-in for RustingStrata, both its server and its worker"""
     flag = lambda name, usual: args[args.index(name) + 1] if name in args else usual
     stages = ["STRATA_RPC_STAGES=1"] if os.environ.get("STRATA_RPC_STAGES") == "1" else []
+    stages += ["STRATA_SK=4"] if os.environ.get("STRATA_SK") == "4" else []  # "cluster tune --lossy"
     print(" ".join(args + stages), file=open(os.environ["LOG"], "a"), flush=True)
     on, of = {"gaming": (1500, 1500), "laptop": (1800, 2500)}.get(os.environ.get("THERE"), (1200, 2000))  # experts on the card, of its layers
     print("[12:00:00] GPU memory: 900 MB for weights and state (KV 9 MB for 9 tokens, prefill 9 MB); plus %d of %d experts on the GPU in %d MB" % (on, of, on),
@@ -49,6 +50,8 @@ def engine(args):
     layers = {41: 1.0, 49: 1.25}.get(split[1], 0.8) if len(split) == 3 else 0.8  # with three PCs only 49 % on the third one is better
     if len(split) == 3 and not flag("--rpc", "").startswith("127.0.0.1:50052,"):  # the third PC computes the first layers
         layers = (1.6 if split[0] == 58 else 1.4) if os.environ.get("TEST_FIRST") else 0.5
+    if os.environ.get("TEST_LOSSY") and os.environ.get("STRATA_SK") == "4":  # a kernel that rounds differently is faster
+        layers *= 1.5
     if os.environ.get("TEST_ALONE") and os.environ.get("STRATA_RPC_HANDOVER"):  # writing on one PC alone is faster
         layers = 2.5
     places, at_work, lock = threading.Semaphore(chats), [], threading.Lock()
@@ -321,6 +324,23 @@ def by_hand(d, tune, env):
     check("an option that is for copies says so", code != 0 and "add --copies" in out, out)
 
 
+def lossy(d, tune, env):
+    """--lossy: a switch with which answers can differ is kept where faster, named, used by the pool's start, and gone after a tuning without it"""
+    pool_file(d)
+    open(env["LOG"], "w").close()
+    code, out = tune("--fresh", "--lossy", TEST_LOSSY="1")
+    entry = lambda: json.loads(read(d + "/pools.json"))["pools"]["qwen"].get("over_pcs", {})
+    plan = lambda: subprocess.run([sys.executable, ROOT + "/bin/bun-engine", "cluster", "plan", d + "/pools.json"], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=120).stdout
+    said = plan()
+    check("--lossy: the faster switch that changes answers is kept, on every PC, and the result says so", code == 0 and entry().get("lossy") == {"STRATA_SK": "4"}
+          and "answers can differ from the usual ones with: STRATA_SK=4" in out and "STRATA_SK=4" in read(env["LOG"]) and not left(d), "%s\n%s" % (out, entry()))
+    check("... and the pool starts the model with it and warns", "--lossy-set STRATA_SK=4" in said and "warning : qwen: answers can differ" in said, said)
+    open(env["LOG"], "w").close()
+    code, out = tune(TEST_LOSSY="1")
+    check("a tuning without --lossy tries none of them and takes the kept one out", code == 0 and "lossy" not in entry() and "STRATA_SK" not in out
+          and "STRATA_SK=4" not in read(env["LOG"]) and "--lossy-set" not in plan(), "%s\n%s" % (out, entry()))
+
+
 def the_job(d):
     """the web page's job while the cluster runs: the pool stops for it and starts again"""
     os.environ.update(BUN_ENGINE_STATE=d + "/cli2", BUN_ENGINE_POOLS=d + "/pools.json")
@@ -358,6 +378,7 @@ def main():
         helper_busy(d, home, tune, env)
         interrupted(d, env)
         by_hand(d, tune, env)
+        lossy(d, tune, env)
         the_job(d)
     print("%d failed" % len(failed))
     sys.exit(bool(failed))
