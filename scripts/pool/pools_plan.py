@@ -190,7 +190,7 @@ def add_lossy(lossy, own, rest, chats):
     return more, marks
 
 
-def over_pcs(pcs, p, part, chats):
+def over_pcs(pcs, p, part, chats, modes=None):
     """(environment, command, chats at once) of a split model: "cluster --rusting" from this PC. The other PCs need SSH, this repository and the files.
     What stands in "args" wins over what "cluster tune" found"""
     args = list(p.get("args", []))
@@ -213,14 +213,16 @@ def over_pcs(pcs, p, part, chats):
     if chats:  # None: nobody says a number, "cluster --rusting" takes CLUSTER_CHATS, fewer where the memory does not suffice
         own["--users"] = str(chats)
     found, helpers = found_for(pcs, p), pcs.get("helpers", [])
+    if modes:  # the agents of this model have chat modes; over several PCs there is no shelf for "daily" ones
+        own["--chat-modes"] = modes[0]
     typed = own.keys() & {"--split", "--endless"} or {"--hand-over", "--hand-over-always"} & set(rest)
-    alone = bool(found.get("handover")) and not typed  # the PC with the files writes alone; where it cannot hold the model then, the other split
+    alone = bool(found.get("handover")) and not typed and not modes  # the PC with the files writes alone; where it cannot hold the model then, the other split
     if "--split" not in own:  # a typed one has a number for every PC
         if found.get("split"):
             own["--split"] = found["split"]
         if found.get("first") in helpers:
             own.setdefault("--first", found["first"])
-        if found.get("stages") and helpers and not alone and "--endless" not in own and not {"--hand-over", "--hand-over-always"} & set(rest):
+        if found.get("stages") and helpers and not (alone or modes) and "--endless" not in own and not {"--hand-over", "--hand-over-always"} & set(rest):
             own["--stages"] = None
             if found["stages"] == 2 and not any("STRATA_RPC_STAGES" in x for x in rest + tail):
                 rest += ["--set", "STRATA_RPC_STAGES=2"]  # patch 73
@@ -534,7 +536,18 @@ def share_cores(pools, phys):
     return parts
 
 
-def launch(name, p, part, first_board, copies, shared=False, chats=None):
+def with_modes(head, env, p, modes):
+    """the options of "rusting run" for a model whose agents have chat modes. "daily" chats need the shelf; where the user asked for none, it is
+    there for them alone (STRATA_SHELF_ONLY_DAILY, patch 77), so that no other chat goes onto the disk"""
+    theirs = {x.split("=")[0] for x in head} & {"--shelf", "--smooth"} or "RUSTING_SHELF" in {**os.environ, **p.get("env", {})}
+    head = head + ["--chat-modes", modes[0]]
+    if modes[1] and not theirs:
+        env["STRATA_SHELF_ONLY_DAILY"] = "1"
+        head += ["--shelf", "8"]
+    return head
+
+
+def launch(name, p, part, first_board, copies, shared=False, chats=None, modes=None):
     """(environment, command, chats it answers at once) of a model's server on these cores; {port} is replaced by "up". first_board: its first FPGA board, copies: how many,
     shared: other models have cores of this PC too, chats: (args) -> how many at once"""
     engine, host = p["engine"], "127.0.0.1"
@@ -565,6 +578,8 @@ def launch(name, p, part, first_board, copies, shared=False, chats=None):
         args = ["--vram", ",".join("CUDA%d=%d" % (i, p["vram"]) for i in range(len(mine)))] + args
     cut = args.index("--") if "--" in args else len(args)
     head, tail = args[:cut], args[cut:]
+    if modes:
+        head = with_modes(head, env, p, modes)
     behind = head + ["--port", "{port}"] + tail
     if engine == "strata":  # it picks its cards itself, by the numbers of nvidia-smi
         env["STRATA_INSTANCE"] = name  # one setup serves several models: each writes its own config and log
@@ -627,11 +642,12 @@ def plan(cfg, gpus, boards, phys):
     for name, p in pools.items():
         part, cards, many = parts[name], p.get("boards", 0), len(copies.get(name, []))
         alone = sum(q["engine"] not in SMALL for q in pools.values()) < 2
+        modes = pools_agents.modes(cfg, name)
         if name in together:
-            env, cmd, chats = over_pcs(cfg["pcs"], p, part, p.get("chats") or cfg.get("chats") or found_for(cfg["pcs"], p).get("users"))
+            env, cmd, chats = over_pcs(cfg["pcs"], p, part, p.get("chats") or cfg.get("chats") or found_for(cfg["pcs"], p).get("users"), modes)
             env["RUSTING_INSTANCE"] = name
         else:
-            env, cmd, chats = launch(name, p, part, board, many, len(pools) > 1, lambda args: pools_chats.chats_of(cfg, p, args, gpus, alone, ram_gib()))
+            env, cmd, chats = launch(name, p, part, board, many, len(pools) > 1, lambda args: pools_chats.chats_of(cfg, p, args, gpus, alone, ram_gib()), modes)
         out.append({"name": name, "engine": p["engine"], "split": name in together, "gpus": p.get("gpus", []), "boards": list(range(board, board + cards)),
                     "cpus": dual.cpu_list(part), "cores": len(part), "env": env, "cmd": cmd, "chats": chats,
                     "spec": dict({k: v for k, v in p.items() if k not in ("remote", "keep", "wanted")}, copies=many if p["engine"] != "rusting" else 0, chats=chats,

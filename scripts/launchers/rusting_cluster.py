@@ -64,6 +64,8 @@ usage: bin/bun-engine cluster --rusting [USER@]OTHER_PC [options]       Qwen4 (t
        --lossy-set NAME=VALUE   a switch for every PC with which answers can differ, such as STRATA_SK=4 ("cluster tune --lossy" writes these)
        --endless     a chat may grow longer than its window: at three quarters each attention layer keeps what was looked at most, on both PCs
                      beside the chat (patch 47, docs/long-chats.md; never run)
+       --chat-modes M  a request may name "chat_mode": normal, endless or daily; M: the mode of one that names none (patch 77, the pool sets it
+                     for a model whose agents have a mode). The model is loaded as with --endless, so not with --hand-over or --stages
        --trim-loops X  off: earlier thinking that looped is shown to the model again as it was (default: left out, as "rusting run" does)
        --kv-store [USER@]PC|off   one more PC that only keeps, on its card and in its RAM, the chats put aside that no longer fit in the
                      engine's RAM. By itself: a PC with an RTX 3060 that an earlier cluster named and that does not compute in this one (not a
@@ -192,6 +194,7 @@ def parser(deepseek):
         ap.add_argument("--first", metavar="[USER@]PC")
         ap.add_argument("--direct", action="store_true")
         ap.add_argument("--endless", action="store_true")
+        ap.add_argument("--chat-modes", choices=("normal", "endless", "daily"))
         ap.add_argument("--hand-over", action="store_const", const="auto")
         ap.add_argument("--hand-over-always", dest="hand_over", action="store_const", const="always")
         ap.add_argument("--else-split")  # the --split where --hand-over is left off ("cluster tune" found both)
@@ -210,7 +213,7 @@ def parser(deepseek):
 def for_flash(a, ctx_typed):
     """--other NAME: what was only made or measured for Qwen4 is refused where it was asked for by name, and is off where it would come by itself"""
     wrong = [flag for flag, asked in (("--model", a.model), ("--users above 1", (a.users or 1) > 1), ("--kv-store", a.kv_store not in (None, "off")), ("--stages", a.stages),
-                                      ("--hand-over", a.hand_over), ("--endless", a.endless), ("--trim-loops", a.trim_loops), ("--lossy-set", a.lossy_set),
+                                      ("--hand-over", a.hand_over), ("--endless", a.endless), ("--chat-modes", a.chat_modes), ("--trim-loops", a.trim_loops), ("--lossy-set", a.lossy_set),
                                       ("--split " + str(a.split), a.split in NAMED)) if asked]  # "lanes" and "memory" count Qwen4's 40 layers
     if wrong:
         rusting.die("not together with --other: %s" % ", ".join(wrong))
@@ -580,6 +583,7 @@ def engine_words(a, order, flags, split, taken):
     run += ["--parallel", str(a.users)] if a.users > 1 else []
     run += ["--split", split] if split else []
     run += ["--endless"] if a.endless else []
+    run += ["--chat-modes", a.chat_modes] if a.chat_modes else []
     run += ["--trim-loops", a.trim_loops] if a.trim_loops else []
     run += ["--model", a.model] if a.model and not a.dir else []  # with --dir the file is named below
     run += ["--other", a.flash] if a.flash else []
@@ -608,10 +612,10 @@ def qwen(a, use):
     named_once(a)
     if a.split and a.split not in NAMED and a.helper and len(a.split.split(",")) != len(a.helper) + 2:
         rusting.die("--split with %d helper(s) is %d numbers: the --first one if given, this PC, the helpers, the other PC" % (len(a.helper), len(a.helper) + 2))
-    if a.hand_over and (a.endless or a.split == "lanes"):
-        rusting.die("--hand-over does not work with --endless, and \"--split lanes\" is for writing without it")
-    if a.stages and (not a.helper or a.endless or a.hand_over):
-        rusting.die("--stages is for three PCs or more (--helper), and not with --endless or --hand-over")
+    if a.hand_over and (a.endless or a.chat_modes or a.split == "lanes"):  # with modes, too, chats outgrow the window
+        rusting.die("--hand-over does not work with --endless or --chat-modes, and \"--split lanes\" is for writing without it")
+    if a.stages and (not a.helper or a.endless or a.chat_modes or a.hand_over):
+        rusting.die("--stages is for three PCs or more (--helper), and not with --endless, --chat-modes or --hand-over")
     others = [helper(a, pc) for pc in a.helper]
     here = os.path.abspath(a.copy) if a.copy else rusting.STATE + "/other-pc"
     rusting.use_model(a.model)

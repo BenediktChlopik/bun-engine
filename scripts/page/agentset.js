@@ -167,7 +167,7 @@ function paintProfile() {
   $("profilesave").disabled = busy || !differs;
   $("profilecopy").disabled = busy || !profile || samePlace(startOf(), kept) && !own;
   $("profilenote").textContent = profile ? (own ? "These are the settings of the agent " + profile : "The agent " + profile + " has the settings of Global for Qwen4" + (differs ? "" : " until you save its own"))
-    + (differs ? ", with changes that are not saved." : ".") + " Starting Qwen4 is on Global. The Qwen4 settings are only kept with the agent and change nothing in the cluster: they hold for a whole model." : "";
+    + (differs ? ", with changes that are not saved." : ".") + " Starting Qwen4 is on Global. The Qwen4 settings are only kept with the agent and change nothing in the cluster: they hold for a whole model, as Fast mode, the precision of the chat memory, guessing words ahead and the window do. What an agent has of its own is in the tabs under \"This agent\"." : "";
 }
 
 // all of the agent goes to the tool: what is empty is gone
@@ -182,7 +182,8 @@ async function saveAgent() {
   }
   const start = set.start || !samePlace(startOf(), kept) ? startOf() : null;  // an agent without its own keeps following Global
   if (start) options.start = JSON.stringify(start);
-  if (await run(cmd("pool agent"), [name], { options })) { delete drafts[name]; paintProfile(); }
+  const sure = mine.chat_mode === undefined || confirm("A new chat mode can start the model anew, which ends running answers. Save?");
+  if (await run(cmd("pool agent"), [name], { options, sure })) { delete drafts[name]; paintProfile(); }
 }
 $("profilepick").onchange = () => showProfile($("profilepick").value);
 $("profilesave").onclick = saveAgent;

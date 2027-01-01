@@ -208,6 +208,12 @@ ROWS = [
                      such passages again. Also with several cards and with --rpc ("cluster --rusting PC --endless"), not with --deepseek. Never run
 """,
         opt("--endless", qwen=True, action="store_true")),
+    row("""       --chat-modes M  a request may name the mode of its chat, "chat_mode": normal (ends when the window is full), endless or daily (endless and
+                     on the shelf) (patch 77, STRATA_CHAT_MODES=M). M: the mode of one that names none. The model is loaded as with --endless. A named
+                     normal or endless chat is not written to --shelf. The pool sets it for a model whose agents have a mode. Not with --dflash or
+                     --deepseek. Never run on a card
+""",
+        opt("--chat-modes", qwen=True, choices=("normal", "endless", "daily"))),
     row("""       --drop-thinking   the opposite, to save the window: with your next message the thinking of earlier turns leaves the chat (the engine's
                      --preserve-thinking false). The model no longer knows it. What must be read again for that is read while you read the
                      answer (STRATA_READ_AHEAD=1, patch 44; set in any case, since a program can do the same. --set STRATA_READ_AHEAD=0: not)

@@ -121,6 +121,8 @@ def start_refusals(r):
             a.shelf = SMOOTH_SHELF
     if getattr(a, "endless", False) and (a.deepseek or a.dflash):
         die("--endless is for Qwen4, and not for --dflash or --deepseek")
+    if getattr(a, "chat_modes", None) and (a.deepseek or a.dflash):
+        die("--chat-modes is for Qwen4, and not for --dflash or --deepseek")
     skip = getattr(a, "draft_skip", None)
     if skip is not None and (not skip_range(skip) or bridge or specfit or sure is not None or a.mtp or (a.parallel or 1) > 1 or a.deepseek or a.rpc):
         die("--draft-skip is A-B with 1 <= A <= B for one chat of Qwen4 (20-35), and not with --mtp, --bridge, --specfit, --draft-min-p, --parallel, --rpc or --deepseek")
@@ -296,8 +298,12 @@ def start_drafts(r, env):
         mine["STRATA_SPECFIT"] = "1"
         if "STRATA_MTP_ADAPT" not in env:  # its rule (all drafts only after 11 right ones of 12) would decide before SpecFit does
             mine["STRATA_MTP_ADAPT"] = "0"
+    modes = getattr(a, "chat_modes", None)
+    if modes:
+        mine["STRATA_CHAT_MODES"] = modes
     if getattr(a, "endless", False):
         mine["STRATA_ENDLESS"] = "1"
+    if modes or getattr(a, "endless", False):  # the model is loaded for chats that outgrow the window
         if "STRATA_MTP_WINDOW" not in env:  # the draft layer has to count its own rows then
             mine["STRATA_MTP_WINDOW"] = LONG_ENV["STRATA_MTP_WINDOW"]
     if sure:
@@ -371,7 +377,8 @@ def start_environment(r):
         if qwen and a.tool_check:
             mine["STRATA_TOOL_CHECK"] = "1"
         mine.update(kept)
-        if smooth and kept and "STRATA_REST" not in env:  # ten minutes after the last request the chats are on the SSD only (51)
+        daily = getattr(a, "chat_modes", None) and env.get("STRATA_SHELF_ONLY_DAILY") == "1"  # the shelf of the pool's "daily" agents
+        if (smooth or daily) and kept and "STRATA_REST" not in env:  # ten minutes after the last request the chats are on the SSD only (51)
             mine["STRATA_REST"] = SMOOTH_REST
         if not a.plain and qwen and "STRATA_WARM" not in env:  # while nobody asks, the experts that the CPU needs are read into the RAM (51); nothing if the model fits
             mine["STRATA_WARM"] = "1"
@@ -415,6 +422,8 @@ def start_told(r):
                               "on, " + reader if reader else "off (bin/bun-engine download vision, 614 MB)"))
     if what == "run" and a.endless:
         print("endless : a chat may outgrow its window; what the model no longer looks at is dropped then (patch 47)")
+    if what == "run" and a.chat_modes:
+        print("modes   : a request may name \"chat_mode\" normal, endless or daily; without one it is %s (patch 77, never run on a card)" % a.chat_modes)
     if what == "run" and qwen and r.many > 1 and len(use) == 1 and 0 < r.size < LARGE and not r.rpc:
         value = lambda flag: next((cmd[i + 1] for i, x in enumerate(cmd[:-1]) if x == flag), None)
         fit = chats_fit(r.size, a.ctx, None if value("--kv-host") else value("--kv") or "f16")
@@ -465,10 +474,22 @@ def start(argv, what):
         die("no lens file at %s" % a.jlens)
     if what == "run" and qwen and reader not in (None, "none") and not os.path.isfile(reader):
         die("no image reader at %s: bin/bun-engine download vision" % reader)
+    if what == "run" and env.get("STRATA_SHELF_ONLY_DAILY") == "1" and "STRATA_SHELF" in r.mine:
+        shelf_for_daily(binary, env)
     folder = STATE + ("/pool-" + os.environ["RUSTING_INSTANCE"] if os.environ.get("RUSTING_INSTANCE") else "")  # one for each model of the pool
     os.makedirs(folder, exist_ok=True)
     os.chdir(folder)  # whatever the server writes lands here
     os.execve(binary, cmd, env)
+
+
+def shelf_for_daily(binary, env):
+    """the shelf that the pool added for "daily" agents alone (pools_plan.with_modes): a build from before patch 77 does not know
+    STRATA_SHELF_ONLY_DAILY and would write every chat to the SSD, unencrypted. Then there is no shelf"""
+    with open(binary, "rb") as f:
+        if b"STRATA_SHELF_ONLY_DAILY" in f.read():
+            return
+    env.pop("STRATA_SHELF", None)
+    print("warning : this engine is older than patch 77: no shelf, or every chat would go to the SSD. For \"daily\" chats: bin/bun-engine rusting build", flush=True)
 
 
 if __name__ == "__main__":

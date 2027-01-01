@@ -81,7 +81,9 @@ An [agent](pools.md) of the cluster has them as settings: on the page **Settings
   - `--tool-repair` does not act on a request whose `recall` or `math` the cluster answers.
 - **Sources** and **JEPA**: only for a program on this PC, and none while the cluster is open to the network (`Q4_HOST`). Every person whose key the agent takes gets them on this PC: give an agent with private sources to yourself (`--user`).
 - Vectors come from `start embed`; start it before the cluster, else text is found by its words.
-- **Not settings of an agent:** chat mode (endless, daily) and "show looped thinking" hold for a model and all its agents; `diet`, `door`, `thoughts` and `rusting ahead` as servers hold for the whole PC. The page **Agents** has them, named so.
+- **Engine switches of each request** (sub-tabs **Sampling** and **Behaviour**): [temperatures for thinking and answer, penalties against loops, starting a thought again](pools.md#engine-switches-of-an-agent). Never measured here.
+- **Chat mode** (sub-tab **Behaviour**, `--chat-mode normal|endless|daily`, Qwen4 on RustingStrata): [a mode for each agent](long-chats.md#a-chat-mode-for-each-agent). Never run on a card.
+- **Not settings of an agent:** "show looped thinking" holds for a model and all its agents; `diet`, `door`, `thoughts` and `rusting ahead` as servers hold for the whole PC. The page **Agents** has them, named so.
 
 ### With JEPA, for one model
 

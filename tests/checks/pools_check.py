@@ -147,6 +147,24 @@ job = own()
 check("the fpga engine without boards runs on the CPU alone", [job["env"][k] for k in ("BACKEND", "MODEL", "EXTRA_ARGS", "CARDS")] == ["host", "/m.gguf", "--no-lock-weights", "0"] and job["cmd"][-1] == "fg")
 job = own(boards=2)
 check("the fpga engine with boards uses them", [job["env"][k] for k in ("BACKEND", "MODEL", "CARDS")] == ["fpga", "/m.gguf", "2"] and "--fpga-first 0" in job["env"]["EXTRA_ARGS"])
+# a chat mode for each agent (patch 77)
+os.environ.pop("RUSTING_SHELF", None)
+def moded(*asked, **p):
+    cfg = {"pools": {"qwen": dict({"engine": "rusting", "gpus": [1]}, **p)}, "agents": {"a%d" % i: {"model": "qwen", "chat_mode": m} for i, m in enumerate(asked)}}
+    job = pools.plan(cfg, {0: 6144, 1: 6144}, 0, PHYS)[0][0]
+    return " ".join(job["cmd"]), job["env"]
+cmd, env = moded("endless")
+check("an agent with a chat mode: the model takes modes, requests without one keep the model's; no shelf without \"daily\"",
+      "--chat-modes normal " in cmd and "--shelf" not in cmd and "STRATA_SHELF_ONLY_DAILY" not in env and "--chat-modes" not in moded()[0], cmd)
+cmd, env = moded("daily", "normal", args=["--endless"])
+check("... a \"daily\" one brings a shelf, for such chats alone", "--chat-modes endless --shelf 8 " in cmd and env.get("STRATA_SHELF_ONLY_DAILY") == "1", cmd, env)
+cmd, env = moded("daily", args=["--shelf", "20"])
+check("... the user's own shelf stays as it is", "--shelf 20" in cmd and "--shelf 8" not in cmd and "STRATA_SHELF_ONLY_DAILY" not in env, cmd, env)
+check("... none for a model that is typed with --plain, --stages or --hand-over", not any("--chat-modes" in moded("daily", args=[x])[0] for x in ("--plain", "--stages", "--hand-over")))
+found = {"pcs": ["me@files", "me@old"], "handover": True, "stages": True, "split": "20,10,10"}
+split = lambda modes: " ".join(pools_plan.over_pcs({"files": "me@files", "helpers": ["me@old"]}, {"engine": "rusting", "gpus": [0], "over_pcs": found}, [0, 1], 4, modes)[1])
+check("... over several PCs: the modes, no shelf, and neither --hand-over nor --stages that \"cluster tune\" found", "--chat-modes normal" in split(("normal", True))
+      and not any(x in split(("normal", True)) for x in ("--shelf", "--hand-over", "--stages", "--else-split")) and "--hand-over" in split(None), split(("normal", True)), split(None))
 check("the fpga engine takes no graphics card", refused({"a": {"engine": "fpga", "gpus": [0]}}, "takes no GPU"))
 job = pools.plan({"pools": {"own": {"engine": "fpga", "boards": 1}, "q": {"engine": "rusting", "gpus": [0], "boards": 2}}}, {0: 6144}, 3, PHYS)[0][1]
 check("RustingStrata gets the boards that are left", " --boards 2 " in " ".join(job["cmd"]) and job["env"]["BUN_ENGINE_FPGA"].endswith("--fpga-first 1"))

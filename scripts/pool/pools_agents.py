@@ -15,13 +15,16 @@ PLACES = ("before", "instead", "missing")
 PRESERVE = ("on", "off")
 NUMBERS = {  # name: (least, most, whole numbers only)
     "temperature": (0, 2, False), "top_p": (0, 1, False), "top_k": (0, 1000, True), "min_p": (0, 1, False), "presence_penalty": (-2, 2, False), "frequency_penalty": (-2, 2, False),
-    "repeat_penalty": (0.5, 2, False), "max_tokens": (1, 262144, True), "thinking_budget": (0, 262144, True), "seed": (0, 2**31 - 1, True),
+    "repeat_penalty": (0.5, 2, False), "count_multiplier": (0, 5, False), "dry_multiplier": (0, 5, False), "dry_base": (1.01, 4, False), "dry_allowed_length": (1, 1000, True),
+    "think_temperature": (0, 2, False), "answer_temperature": (0, 2, False), "max_tokens": (1, 262144, True), "thinking_budget": (0, 262144, True), "seed": (0, 2**31 - 1, True),
     "max_seconds": (1, 86400, True), "day_tokens": (1, 10**9, True), "diet_budget": (2048, 262144, True), "trim_limit": (1000, 1000000, True),
     "source_window": (5, 60, True)}
 SAMPLING = [n for n in NUMBERS if n not in ("max_tokens", "thinking_budget", "max_seconds", "day_tokens", "diet_budget", "trim_limit", "source_window")]  # these go to the engine under their names
-CHOICES = {"format": ("text", "json"), "loop": ("off", "log", "act", "note", "end"), "images": ("off",)}
+CHAT_MODES = ("normal", "endless", "daily")
+RUSTING_ONLY = ("chat_mode", "think_temperature", "answer_temperature", "count_multiplier", "dry_multiplier", "dry_base", "dry_allowed_length")  # and "loop": "redraw"
+CHOICES = {"chat_mode": CHAT_MODES, "format": ("text", "json"), "loop": ("off", "log", "act", "redraw", "note", "end"), "images": ("off",)}
 LENS = {"layers": 8, "top": 50}  # "jlens" of the API (docs/rustingstrata.md, rusting-jlens): at most so many layers, and tokens of each
-LOOPS = {"off": False, "log": "log", "act": "act", "note": "act,note", "end": "act,note,end"}  # what the engine gets as "loop_guard"
+LOOPS = {"off": False, "log": "log", "act": "act", "redraw": "redraw", "note": "act,note", "end": "act,note,end"}  # what the engine gets as "loop_guard"
 NO_PICTURE = "[a picture was left out: this agent takes no pictures]"
 FLAGS = ("no_tools", "fixed", "usual", "off", "priority", "diet", "jepa", "trim", "recall", "tool_repair", "memory", "rerank", "math")
 LONGEST = 20000  # characters of the instructions
@@ -37,6 +40,7 @@ KINDS = {
     "translator": {"about": "Translates and changes nothing else", "thinking": "off", "temperature": 0.3, "no_tools": True,
                    "system": "Translate what the user sends: into English if it is in another language, else into German. Give the translation only."},
 }
+ENGINE_ONLY = "Qwen4 on RustingStrata only. Changes answers; not measured here. OpenAI chat requests: the engine does not take it over the Messages API (Claude Code)."
 # the settings of an agent, in the order of the page: name, its sub-tab of Settings ("group"), label, how it is typed, what it does
 FIELDS = [
     {"name": "about", "group": "behaviour", "label": "What it is for", "kind": "text", "help": "Only for you; the model does not see it."},
@@ -46,8 +50,10 @@ FIELDS = [
     {"name": "system", "group": "behaviour", "label": "Instructions", "kind": "long", "help": "What the model is told before every chat (the system prompt)."},
     {"name": "system_place", "group": "behaviour", "label": "If the program sends its own", "kind": "choice", "choices": [["", "Both, these first"], ["instead", "Only these"], ["missing", "Only the program's"]], "help": ""},
     {"name": "thinking", "group": "behaviour", "label": "Thinking", "kind": "choice", "choices": [["", "As the program asks"], ["off", "Off"], ["on", "On"], ["low", "Low"], ["high", "High"], ["xhigh", "Highest"]], "help": ""},
+    {"name": "chat_mode", "group": "behaviour", "label": "Chat mode", "kind": "choice", "choices": [["", "As the model"], ["normal", "Normal"], ["endless", "Endless"], ["daily", "Daily (all day)"]],
+     "help": "Qwen4 on RustingStrata. Normal: a chat ends when the window is full. Endless: the least used passages are dropped. Daily: endless, and the chat is also kept on the SSD, unencrypted (not over several PCs). The first mode, and the first \"daily\", start the model anew. Never run on a card."},
     {"name": "thinking_budget", "group": "behaviour", "label": "Thinking at most", "kind": "number", "unit": "tokens", "help": ""},
-    {"name": "loop", "group": "behaviour", "label": "When it goes in circles", "kind": "choice", "choices": [["", "As Qwen4 was started"], ["off", "Do nothing"], ["log", "Only write it to the log"], ["act", "Stop the repeating"], ["note", "Stop it and tell the model"],
+    {"name": "loop", "group": "behaviour", "label": "When it goes in circles", "kind": "choice", "choices": [["", "As Qwen4 was started"], ["off", "Do nothing"], ["log", "Only write it to the log"], ["act", "Stop the repeating"], ["redraw", "Start the thought again"], ["note", "Stop it and tell the model"],
      ["end", "Stop it, tell the model, then end the turn"]], "help": "For thinking and tool calls that repeat. Qwen4 on RustingStrata, OpenAI chat requests."},
     {"name": "preserve", "group": "behaviour", "label": "Preserve thinking", "kind": "choice", "choices": [["", "As the program asks"], ["on", "On: earlier thinking stays"], ["off", "Off: earlier thinking is dropped"]],
      "help": "Whether the model sees again what it thought before. Off saves window. On cannot bring back what a program does not send."},
@@ -64,6 +70,12 @@ FIELDS = [
     {"name": "repeat_penalty", "group": "sampling", "label": "Repeat penalty", "kind": "number", "unit": "0.5 to 2", "more": True, "help": ""},
     {"name": "presence_penalty", "group": "sampling", "label": "Presence penalty", "kind": "number", "unit": "-2 to 2", "more": True, "help": ""},
     {"name": "frequency_penalty", "group": "sampling", "label": "Frequency penalty", "kind": "number", "unit": "-2 to 2", "more": True, "help": ""},
+    {"name": "think_temperature", "group": "sampling", "label": "Temperature while thinking", "kind": "number", "unit": "0 to 2", "more": True, "help": ENGINE_ONLY},
+    {"name": "answer_temperature", "group": "sampling", "label": "Temperature of the answer", "kind": "number", "unit": "0 to 2", "more": True, "help": ENGINE_ONLY},
+    {"name": "count_multiplier", "group": "sampling", "label": "Against loops of short lines", "kind": "number", "unit": "0 to 5", "more": True, "help": "A penalty; 1 is a guess. " + ENGINE_ONLY},
+    {"name": "dry_multiplier", "group": "sampling", "label": "Against repeated passages (DRY)", "kind": "number", "unit": "0 to 5", "more": True, "help": "0: off. " + ENGINE_ONLY},
+    {"name": "dry_base", "group": "sampling", "label": "DRY: how fast the penalty grows", "kind": "number", "unit": "above 1, to 4", "more": True, "help": ""},
+    {"name": "dry_allowed_length", "group": "sampling", "label": "DRY: repeats that stay free", "kind": "number", "unit": "tokens", "more": True, "help": ""},
     {"name": "seed", "group": "sampling", "label": "Seed", "kind": "number", "unit": "", "more": True, "help": ""},
     {"name": "more", "group": "sampling", "label": "Further request fields (JSON)", "kind": "json", "more": True, "help": "Passed to the engine as they are, such as {\"dry_multiplier\": 0.5}."},
     {"name": "fixed", "group": "sampling", "label": "These settings win over the program's", "kind": "flag", "help": "Without it they count only where the program sets nothing. Many programs send a temperature of their own."},
@@ -179,12 +191,46 @@ def check(cfg):
             usual[a["user"]] = name
         if a["model"] not in cfg["pools"]:
             notes.append("agent %s: its model %s is not in the pool" % (name, a["model"]))
+        elif "chat_mode" in a and not takes_modes(cfg["pools"].get(cfg["pools"][a["model"]].get("like"), cfg["pools"][a["model"]])):
+            notes.append("agent %s: chat modes are for Qwen4 on RustingStrata without --plain, --dflash, --stages or --hand-over; %s answers as it is" % (name, a["model"]))
+        if a["model"] in cfg["pools"] and on_another_engine(cfg, a["model"]) and set(rusting_only(a)) - {"chat_mode"}:
+            notes.append("agent %s: %s is not on RustingStrata, so it does not get %s" % (name, a["model"], ", ".join(sorted(set(rusting_only(a)) - {"chat_mode"}))))
     return notes
 
 
+def takes_modes(p):
+    """whether the server of this model of the pool file can give each request a chat mode of its own (patch 77). A copy with "url" or "among" has none"""
+    flags = {x.split("=")[0] for x in p.get("args", [])}
+    refused = {"--muse", "--deepseek", "--plain", "--dflash", "--stages", "--hand-over", "--hand-over-always", "--other"}
+    return p.get("engine") == "rusting" and "url" not in p and "among" not in p and not flags & refused
+
+
+def modes(cfg, name):
+    """what the server of the model "name" has to be able to do for its agents: None if no agent names a chat mode, else (the model's own mode,
+    whether one of them wants "daily")"""
+    of_model = lambda n: cfg["pools"].get(n, {}).get("like", n)
+    asked = {a["chat_mode"] for a in of(cfg).values() if "chat_mode" in a and of_model(a["model"]) == name}
+    p = cfg["pools"].get(name, {})
+    if not asked or not takes_modes(p):
+        return None
+    args = p.get("args", [])
+    return "daily" if "--smooth" in args else "endless" if "--endless" in args else "normal", "daily" in asked
+
+
+def on_another_engine(cfg, model):
+    """does the pool file say that this model runs on another engine than RustingStrata? A server elsewhere ("url") and a group say nothing"""
+    p = cfg.get("pools", {}).get(model, {})
+    return cfg.get("pools", {}).get(p.get("like"), p).get("engine") not in (None, "rusting")
+
+
+def rusting_only(a):
+    """the settings of an agent that only RustingStrata gets"""
+    return [k for k in a if k in RUSTING_ONLY or k == "loop" and a[k] == "redraw"]
+
+
 def of(cfg):
-    """{name: its settings} of the agents that can be used"""
-    return {n: a for n, a in cfg.get("agents", {}).items() if not a.get("off")}
+    """{name: its settings} of the agents that can be used; without what their model's engine is not to get"""
+    return {n: {k: v for k, v in a.items() if not (on_another_engine(cfg, a.get("model")) and k in rusting_only(a))} for n, a in cfg.get("agents", {}).items() if not a.get("off")}
 
 
 def may(a, person):
@@ -351,6 +397,8 @@ def without_pictures(part):
 def settle(a, path, body, model):
     """the request as the model gets it: with the agent's settings, for the model behind it. The program's request stays as it is"""
     out, fixed = dict(body, model=model), a.get("fixed")
+    if "chat_mode" in a:  # the engine reads it (patch 77); one without the patch, or without modes, does not look at it
+        out["chat_mode"] = a["chat_mode"]
     with_system(a, path, out)
     with_language(a, path, out)
     with_answer(a, path, out)

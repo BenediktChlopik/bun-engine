@@ -174,6 +174,22 @@ A chat waits only if its window is full before that ends, which takes a quarter 
 - **In the cluster** the laptop decides when a chat is shortened; five numbers go over the network, and nobody waits for an answer. Each PC then moves its own blocks while it waits for the other one, which it does for a part of every token anyway. With `--users 2` a shortened chat still shares its steps with the other one, so both PCs stay busy.
 - Not with a separate draft model. A chat with pictures is not squeezed, and a squeezed chat does not go to the [SSD](#chats-on-the-ssd).
 
+### A chat mode for each agent
+
+[Patch 77](../RUSTING_PATCHES.md): one server holds chats of different modes side by side. Off unless a mode is set. **Never run on a real card.**
+
+| `"chat_mode"` of a request | Longer than the window | Kept on the SSD |
+|---|---|---|
+| `normal` | ends there, as without `--endless` | no |
+| `endless` | squeezed, as above | no |
+| `daily` | squeezed | yes, if there is a [shelf](#chats-on-the-ssd), **unencrypted** |
+
+- **In the pool:** `bin/bun-engine cluster agent ben-coder --chat-mode daily` (on the page **Settings**: the agent as the profile, sub-tab **Behaviour**; `--without chat_mode` takes it back). The pool puts the mode into the agent's requests. Requests without one get the model's own mode (`cluster chatmode`). The first agent with a mode, and the first with `daily`, start the model anew.
+- **The shelf:** for a `daily` agent the pool adds `--shelf 8` if the model has none. That shelf then holds daily chats alone; an engine that was built before patch 77 gets no shelf for it, since it would write every chat there (`bin/bun-engine rusting build`). A shelf that you asked for yourself (`--shelf`, `RUSTING_SHELF`, "All-day mode") also takes the requests that name no mode, as before; not those that name `normal` or `endless`.
+- **By hand:** `start rusting --chat-modes normal` (or `cluster --rusting PC --chat-modes normal`), then send `"chat_mode"` in a request. Any other value is refused with status 400.
+- The model is loaded as with `--endless`, so not with `--hand-over` or `--stages`, and not with `--dflash`, `--deepseek` or another model than Qwen4. A model of the pool that is typed with one of these gets no modes; its agents' settings say so.
+- **Checked on the simulated card only:** which chat is squeezed and which one goes to the shelf.
+
 ### Has somebody built this already?
 
 Yes, both halves, and the tricks come from there. No code was taken.

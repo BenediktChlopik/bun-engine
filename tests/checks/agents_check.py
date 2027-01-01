@@ -92,6 +92,26 @@ check("lists are typed with lines or commas", A.typed("stop", "a b\n###") == ["a
 out = got({"max_seconds": 5, "day_tokens": 100}, CHAT, messages=hi)
 check("the limits are the pool's: the engine does not see them", "max_seconds" not in out and "day_tokens" not in out, out)
 
+check("the chat mode goes into the request, over the program's own; without one of the agent's the program's stays",
+      got({"chat_mode": "daily"}, CHAT, messages=hi, chat_mode="normal")["chat_mode"] == "daily" and got({}, CHAT, messages=hi, chat_mode="endless")["chat_mode"] == "endless"
+      and "chat_mode" not in got({}, CHAT, messages=hi) and got({"chat_mode": "normal"}, ANTHROPIC, messages=hi)["chat_mode"] == "normal")
+with_mode = lambda **p: {"pools": {"q": dict({"engine": "rusting", "gpus": [0]}, **p), "c": {"like": "q"}}, "agents": {"x": {"model": "c", "chat_mode": "daily"}}}
+check("... the model of the agent, also one of its copies, then has to take modes", A.modes(with_mode(), "q") == ("normal", True) and A.modes(with_mode(args=["--smooth"]), "q")[0] == "daily"
+      and A.modes({"pools": {"q": {"engine": "rusting"}}}, "q") is None)
+check("... a model that takes none is said, and left as it is", A.modes(with_mode(engine="muse"), "q") is None and A.modes(with_mode(args=["--dflash"]), "q") is None
+      and any("chat modes are for" in n for n in A.check(with_mode(engine="muse"))) and not any("chat modes" in n for n in A.check(with_mode())))
+
+knobs = {"count_multiplier": 1, "dry_multiplier": 0.8, "dry_base": 1.75, "dry_allowed_length": 2, "think_temperature": 0.6, "answer_temperature": 0.9}
+check("the engine's switches per request go along under their names, and the program's own win unless fixed", {k: got(knobs, CHAT, messages=hi)[k] for k in knobs} == knobs
+      and got(knobs, CHAT, messages=hi, dry_multiplier=0)["dry_multiplier"] == 0 and got(dict(knobs, fixed=True), CHAT, messages=hi, dry_multiplier=0)["dry_multiplier"] == 0.8
+      and got({"loop": "redraw"}, CHAT, messages=hi)["loop_guard"] == "redraw")
+
+on = lambda engine, **p: {"pools": {"q": dict({"engine": engine}, **p)}, "agents": {"x": dict(knobs, model="q", loop="redraw", temperature=0.5)}}
+far = {"pools": {"q": {"url": "http://127.0.0.1:9"}}, "agents": on("rusting")["agents"]}
+check("... a model on another engine does not get them, and it is said; its other settings stay", A.of(on("muse"))["x"] == {"model": "q", "temperature": 0.5}
+      and A.of(on("rusting"))["x"] == on("rusting")["agents"]["x"] and A.of(far)["x"] == far["agents"]["x"] and any("not on RustingStrata" in n for n in A.check(on("muse")))
+      and not A.check(on("rusting")), A.of(on("muse")), A.check(on("muse")))
+
 with tempfile.TemporaryDirectory() as d:
     kept = pools_limits.Budget(d + "/t.json")
     kept.add("a\tanna", 70)
@@ -330,6 +350,8 @@ with tempfile.TemporaryDirectory() as d:
     check("... a change of the model to one without is refused too", r[0] == 1 and "known here" in r[1], r[1])
     check("... status --json says per model why not", [bool(m["no_jlens"]) for m in json.loads(cli("status", "--json")[1])["pool"]["models"]] == [True, False])
     cli("pool", "agent", "own", "--without", "jlens", "--model", "far")
+    r = cli("pool", "agent", "own", "--think-temperature", "0.4", "--count-multiplier", "1", "--dry-base", "1.5", "--loop", "redraw")
+    check("... and the engine's switches per request", r[0] == 0 and all(file()["own"].get(k) == v for k, v in (("think_temperature", 0.4), ("count_multiplier", 1), ("dry_base", 1.5), ("loop", "redraw"))), r[1])
     r, before = cli("pool", "agent", "own", "--top-p", "7"), file()
     check("a value that does not fit changes nothing", r[0] == 1 and "from 0 to 1" in r[1] and file() == before, r[1])
     cli("pool", "agent", "own", "--remove")
@@ -361,7 +383,7 @@ html = web.page()
 check("the Settings page keeps all of its settings, with a profile to pick above them", 'id="profilepick"' in html and 'id="settings"' in html and 'id="cats"' in html and 'id="find"' in html and 'id="agentsettings"' not in html)
 check("... every setting of an agent is in one sub-tab of that page, and there is no second form for them", all(f.get("group") in ("behaviour", "sampling", "limits", "rights", "context", "jepa") for f in A.FIELDS if not f.get("hidden") and f["name"] != "off")
       and "function newAgentForm" in html and "function agentForm" not in html and "function buildAgentTabs" in html and "editAgent(a.name)" in html)
-check("... they are saved by the same command, with the settings for Qwen4", 'run(cmd("pool agent"), [name], { options })' in html and "options.start = JSON.stringify(start)" in html)
+check("... they are saved by the same command, with the settings for Qwen4", 'run(cmd("pool agent"), [name], { options, sure })' in html and "options.start = JSON.stringify(start)" in html)
 ok_start = {"model": "far", "start": {"chosen": {"effort": "low", "fast": True}, "model": "", "further": "--set A=1"}}
 check("start settings of the page: kept in the agent, refused when they are not that shape", not wrong({"agents": {"a": ok_start}})
       and all("start" in wrong({"agents": {"a": {"model": "far", "start": v}}}) for v in ([], {"chosen": []}, {"chosen": {"x": 3}}, {"other": 1}, {"further": 5}, {"chosen": {"x": "y" * 30000}})))

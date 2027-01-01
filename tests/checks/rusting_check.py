@@ -200,6 +200,22 @@ with tempfile.TemporaryDirectory() as d:
     check("--endless: a chat may outgrow the window, and the draft layer counts its own rows", code == 0 and "STRATA_ENDLESS=1" in out and "STRATA_MTP_WINDOW=" in out, out)
     code, out = rusting("run", "--endless", "--rpc", "127.0.0.1:50060")
     check("... also with layers on another PC", code == 0 and "STRATA_ENDLESS=1" in out and "STRATA_MTP_WINDOW=" in out, out)
+    code, out = rusting("run", "--chat-modes", "normal", **free)
+    check("--chat-modes: requests name their mode; the model is loaded as for long chats, without making every chat one", code == 0 and "STRATA_CHAT_MODES=normal" in out
+          and "STRATA_MTP_WINDOW=" in out and "STRATA_ENDLESS" not in out and "patch 77" in out, out)
+    code, out = rusting("run", "--chat-modes", "normal", "--dflash", **free)
+    check("... not with --dflash", code != 0 and "--chat-modes is for Qwen4" in out, out)
+    script(d + "/old-engine", 'echo "got=$STRATA_SHELF"\n')
+    script(d + "/new-engine", '# STRATA_SHELF_ONLY_DAILY\necho "got=$STRATA_SHELF"\n')
+    os.makedirs(d + "/state/shelf")
+    with open(d + "/state/shelf/kept", "w") as f:
+        f.truncate(20 << 30)  # takes no room, and counts as kept: then there is a shelf on a full disk too
+    daily = lambda engine: rusting("run", "--chat-modes", "normal", "--shelf", "8", STRATA_SHELF_ONLY_DAILY="1", RUSTING_BIN=d + "/" + engine, **free)[1]
+    out = daily("old-engine")
+    check("the shelf of \"daily\" agents: none with an engine from before patch 77, which would write every chat there", "older than patch 77" in out and "got=\n" in out, out)
+    out = daily("new-engine")
+    check("... with one that knows the switch there is one", "older than patch 77" not in out and "got=%s/state/shelf" % d in out, out)
+    shutil.rmtree(d + "/state/shelf")
     code, out = rusting("run", "--keep-thinking")
     # a chat that loses its thinking is read again while nobody waits (patch 44)
     check("... a chat whose thinking is left out is read ahead; the thinking stays unless asked", "STRATA_READ_AHEAD=1" in out and "--preserve-thinking" not in out, out)

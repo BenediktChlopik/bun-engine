@@ -1,0 +1,570 @@
+bun-engine: STRATA_CHAT_MODES: a request names the mode of its chat in "chat_mode" (normal, endless or daily).
+
+One server serves programs and agents that want different things of the same model: a chat that ends at its window, one without an end (patch 47),
+and one that also goes to the SSD (patch 37). Until now that was a switch of the whole server. With STRATA_CHAT_MODES=M the model is loaded for
+long chats, and each chat follows its request: normal = no squeeze, not on the shelf; endless = squeeze, not on the shelf; daily = both. M is the
+mode of a request that names none; another word is refused (400). STRATA_SHELF_ONLY_DAILY=1: the shelf is there for daily chats alone, so one that
+names nothing is not written to it (the pool sets this where it adds --shelf by itself). The mode goes with the slot, with a parked state and with
+a plan to read ahead. Over --rpc the machine that writes decides; no protocol change. The idea of three modes is from bun-engine issue #130; the
+code is new. Unset: nothing changes, the field is not looked at.
+Checked: the engine's unit tests of gpu_model and shelf on the CPU (146 passed, 1 ignored), with new ones for which request gets which mode, that a
+normal chat does not grow past its window and that only a daily one is written to the shelf. Not run on the stand-in for the card as a server, and
+never on a real card. Ours.
+
+diff --git a/src/ahead.rs b/src/ahead.rs
+index 8cb532d6..edadc6d7 100644
+--- a/src/ahead.rs
++++ b/src/ahead.rs
+@@ -41,6 +41,8 @@ pub struct Ahead {
+     /// Whose chat it is.
+     pub owner: u64,
+     pub cvec: bool,
++    /// bun-engine: the chat mode of the request that the chat came with.
++    pub mode: crate::gpu_model::endless::ChatMode,
+ }
+ 
+ impl Ahead {
+diff --git a/src/gpu_model.rs b/src/gpu_model.rs
+index 78a7a147..da41f803 100644
+--- a/src/gpu_model.rs
++++ b/src/gpu_model.rs
+@@ -435,7 +435,7 @@ fn next_out(states: &[(usize, usize)], over: usize, short: usize) -> usize {
+ /// and copied, not taken, when a prompt starts from it, so several system prompts stay reusable across conversations.
+ #[derive(Clone)]
+ /// `sq`: rows given back and the positions before them (`endless`).
+-struct Parked { ids: Vec<u32>, owner: u64, parts: Vec<PartCopy>, sys: bool, cvec: bool, sq: (usize, usize), held: Option<std::sync::Arc<Held>> }
++struct Parked { ids: Vec<u32>, owner: u64, parts: Vec<PartCopy>, sys: bool, cvec: bool, sq: (usize, usize), held: Option<std::sync::Arc<Held>>, /** bun-engine: `ChatMode::disk`. */ disk: bool }
+ 
+ /// bun-engine, `STRATA_RPC_PARK=1`: what the workers keep of a parked state, under one number. Gone with the last copy of the
+ /// state: its number goes to `gone`, and the workers hear of it with the next message about parked states.
+@@ -1195,6 +1195,7 @@ fn adaptive_pause_after_miss(hits12: u32, hits6: u32, partially_resident: bool,
+ #[derive(Default)]
+ struct Seq { pos: usize, rope: i32, saved: Vec<(Buf, Buf)>, saved_pos: usize, saved_ids: Vec<u32>, saved_owner: u64, checkpoints: Vec<Checkpoint>, reply_kept: bool,
+              saved_cvec: bool,
++             chat: endless::ChatMode,
+              #[cfg(feature = "cvec")]
+              cvec_on: bool,
+              ple_prev: [i64; 2], saved_ple_prev: [i64; 2], ple_undo: ([i64; 2], Vec<u32>), reply_base: Vec<u32>, reply_mark: usize, head: HeadSeq }
+@@ -1456,6 +1457,9 @@ pub struct GpuModel<'a> {
+     /// The owner of the saved state.
+     saved_owner: u64,
+     saved_cvec: bool,
++    /// bun-engine: the chat mode of the request at hand (set by the server, as `query`), and of the chat that the current slot holds.
++    pub asked: endless::ChatMode,
++    chat: endless::ChatMode,
+     #[cfg(feature = "cvec")]
+     slot_cvec: bool,
+     #[cfg(feature = "cvec")]
+@@ -3393,7 +3397,7 @@ impl<'a> GpuModel<'a> {
+             }
+         }
+         let short = if dense_stream.is_some() && chunk > 0 { 2 } else { 32 };
+-        Ok(GpuModel { m, endless: None, x_of: None, query: false, away: vec![], pf_cpu_time: Duration::ZERO, rpc_early: Default::default(), rpc_rope_at: Default::default(), rpc_park_next: 1, rpc_park_gone: Default::default(), rpc_held: Default::default(), handover: None, skip: 0, guess: guess::Pace::from_env(), times: rpc_times::Times::from_env(), shelf: None, rpc_ahead: Default::default(), look_ahead: *RPC_AHEAD, stages: *RPC_STAGES, deep: *RPC_DEEP, jlens_cap: None, jlens_seen: Default::default(), keep_history: *RPC_HISTORY, own: Default::default(), blocks, card_cap, _expert_reg: expert_reg, _held: held, gpu, layers, output_norm, output_hc, output, ple_ring, qsa, ple_prev: [-1, -1], saved_ple_prev: [-1, -1], ple_undo: ([-1, -1], vec![]), bufs, x, worker, logits, amax, ids, slots, step_buf, ple_step, rope_buf, rope_offset: 0, hada, mrope: false, mrope_buf: gpu_mrope, pf_mrope: None, pf_mrope_buf: None, ctx, pos: 0, last_head: None, saved, saved_pos: 0, saved_ids: vec![], reply_base: vec![], reply_mark: 0, reply_kept: false, checkpoints: vec![], parked: vec![], owner: 0, saved_owner: 0, saved_cvec: false, #[cfg(feature = "cvec")] slot_cvec: false, #[cfg(feature = "cvec")] cvec: None, cache_ram: 0, ck_max: CK_DEFAULT, ck_step: CK_STEP, ck_next: 0, slot_used: vec![0; ns], use_tick: 1, cache, adapt_every, adapt_swaps, keep_decode_set, hits: 0, misses: 0, tokens: 0, mailbox_writes: Default::default(), mailbox_reads: Default::default(), pids, loops, dense_pf, host_exp, hc_defer: Default::default(), hc_pend: Default::default(), hc_cnt, cpu_time: Duration::ZERO, handoff_route_scratch: Default::default(), handoff_cpu_y: Default::default(), resumed: Default::default(), lora_applied: Default::default(), lora_down, lora_tmp, output_lora, output_lora_zero, output_lora_tmp, lora_host, lora_host_deltas: lora_host || std::env::var_os("STRATA_LORA_HOST").is_some(), drafts: (0, 0), split_time: Default::default(), k, nsnap, short, pf, pf_auto, pf_arena, prompt_cache_path: None, bt, mtp, dflash, ext_draft, ext_draft_pend: Vec::new(), drafts_off: None, mhc_ones, graph_tag: 0, ngram: None, first: range.start, next: None, rpc: Vec::new(), vram_margin,
++        Ok(GpuModel { m, endless: None, x_of: None, query: false, away: vec![], pf_cpu_time: Duration::ZERO, rpc_early: Default::default(), rpc_rope_at: Default::default(), rpc_park_next: 1, rpc_park_gone: Default::default(), rpc_held: Default::default(), handover: None, skip: 0, guess: guess::Pace::from_env(), times: rpc_times::Times::from_env(), shelf: None, rpc_ahead: Default::default(), look_ahead: *RPC_AHEAD, stages: *RPC_STAGES, deep: *RPC_DEEP, jlens_cap: None, jlens_seen: Default::default(), keep_history: *RPC_HISTORY, own: Default::default(), blocks, card_cap, _expert_reg: expert_reg, _held: held, gpu, layers, output_norm, output_hc, output, ple_ring, qsa, ple_prev: [-1, -1], saved_ple_prev: [-1, -1], ple_undo: ([-1, -1], vec![]), bufs, x, worker, logits, amax, ids, slots, step_buf, ple_step, rope_buf, rope_offset: 0, hada, mrope: false, mrope_buf: gpu_mrope, pf_mrope: None, pf_mrope_buf: None, ctx, pos: 0, last_head: None, saved, saved_pos: 0, saved_ids: vec![], reply_base: vec![], reply_mark: 0, reply_kept: false, checkpoints: vec![], parked: vec![], owner: 0, saved_owner: 0, saved_cvec: false, asked: Default::default(), chat: Default::default(), #[cfg(feature = "cvec")] slot_cvec: false, #[cfg(feature = "cvec")] cvec: None, cache_ram: 0, ck_max: CK_DEFAULT, ck_step: CK_STEP, ck_next: 0, slot_used: vec![0; ns], use_tick: 1, cache, adapt_every, adapt_swaps, keep_decode_set, hits: 0, misses: 0, tokens: 0, mailbox_writes: Default::default(), mailbox_reads: Default::default(), pids, loops, dense_pf, host_exp, hc_defer: Default::default(), hc_pend: Default::default(), hc_cnt, cpu_time: Duration::ZERO, handoff_route_scratch: Default::default(), handoff_cpu_y: Default::default(), resumed: Default::default(), lora_applied: Default::default(), lora_down, lora_tmp, output_lora, output_lora_zero, output_lora_tmp, lora_host, lora_host_deltas: lora_host || std::env::var_os("STRATA_LORA_HOST").is_some(), drafts: (0, 0), split_time: Default::default(), k, nsnap, short, pf, pf_auto, pf_arena, prompt_cache_path: None, bt, mtp, dflash, ext_draft, ext_draft_pend: Vec::new(), drafts_off: None, mhc_ones, graph_tag: 0, ngram: None, first: range.start, next: None, rpc: Vec::new(), vram_margin,
+                       cur: 0, seqs, kv_cap: if grow { vec![kv0; ns] } else { vec![] }, kv0, kv_ready: steps.map_or(vec![], |n| vec![n; ns]), kv_first: steps.unwrap_or(0),
+                       kv_win: if grow { vec![0; ns] } else { vec![] }, kv_drop: vec![0; ns.max(1)],
+                       kv_window_on: std::env::var_os("STRATA_KV_WINDOW").is_some_and(|v| v != "0"), rows: vec![], row_keys: HashMap::new(), row_tokens: 0, cpu_frac: 0.5, cpu_unsampled: 0, kv_stage, stage_rows: 0, pf_total: 0, pf_nested: false, mid_wave: false, ahead: None, ahead_at: Default::default(), ahead_log: None, pf_new: 0, pf_all_cpu: false, pinned_host, hand: Vec::new(), stream: dense_stream, ledger, host_kv_bytes: kv_mapped_host, paged_kv_pinned_bytes, kvrt, ptables, kv_pl,
+@@ -3589,6 +3593,7 @@ impl<'a> GpuModel<'a> {
+         // `sys` counts the rows before the first image, which are plain text ids, so their cache keys are the ids.
+         let sys = if keep > 0 && sys <= keep && p.images.first().map_or(true, |s| s.start >= sys) { sys } else { 0 };
+         let reused = self.cache_begin(&keys, keep)?;
++        self.chat = self.asked;  // bun-engine: as `prefill_cached`
+         // No squeeze begins before the picture: its rows and the ones before it have to stay in order (`endless`).
+         self.hold_squeezes();
+         crate::term::reused(reused);
+@@ -3723,6 +3728,9 @@ impl<'a> GpuModel<'a> {
+     /// Slots (`load_slots`).
+     pub fn slots(&self) -> usize { self.seqs.len() }
+ 
++    /// bun-engine: the chat mode of the chat in the current slot.
++    pub fn slot_chat_mode(&self) -> endless::ChatMode { self.chat }
++
+     /// Make slot `s` current: `prefill`, `prefill_cached`, `step`, `reset` and the rest then use its state.
+     pub fn use_slot(&mut self, s: usize) {
+         if let Some(n) = self.next.as_mut() { n.use_slot(s); }
+@@ -3736,6 +3744,7 @@ impl<'a> GpuModel<'a> {
+         std::mem::swap(&mut self.saved_owner, &mut q.saved_owner);
+         std::mem::swap(&mut self.checkpoints, &mut q.checkpoints);
+         std::mem::swap(&mut self.saved_cvec, &mut q.saved_cvec);
++        std::mem::swap(&mut self.chat, &mut q.chat);
+         #[cfg(feature = "cvec")]
+         std::mem::swap(&mut self.slot_cvec, &mut q.cvec_on);
+         std::mem::swap(&mut self.reply_kept, &mut q.reply_kept);
+@@ -4101,7 +4110,7 @@ impl<'a> GpuModel<'a> {
+     fn kv_room(&mut self, nt: usize) -> anyhow::Result<()> {
+         self.reply_room(nt)?;
+         let (s, upto) = (self.cur, self.pos + nt);
+-        ensure!(self.kv_cap.is_empty() || upto <= self.limit(), "context full ({} tokens; raise --ctx)", self.ctx);
++        ensure!(self.kv_cap.is_empty() || upto <= self.capacity(), "context full ({} tokens; raise --ctx)", self.ctx);
+         self.kv_reserve(upto)?;
+         let Some(&cap) = self.kv_cap.get(s) else { return Ok(()) };
+         let (w, drop) = (self.kv_win[s], self.kv_drop[s]);
+@@ -5845,7 +5854,7 @@ impl<'a> GpuModel<'a> {
+         let rows = Self::squeezed_rows(n, sq);
+         let sq = if rows == n { (0, 0) } else { sq };
+         let parts = self.copy_parts(n, rows)?;
+-        let mut pk = Parked { ids: self.saved_ids.clone(), owner: self.saved_owner, parts, sys: false, cvec: self.saved_cvec, sq, held: None };
++        let mut pk = Parked { ids: self.saved_ids.clone(), owner: self.saved_owner, parts, sys: false, cvec: self.saved_cvec, sq, held: None, disk: self.chat.disk };
+         if !self.rpc.is_empty() {
+             let Some(held) = self.rpc_hold(rows)? else { return Ok(None) };
+             pk.held = Some(std::sync::Arc::new(held));
+@@ -6005,7 +6014,7 @@ impl<'a> GpuModel<'a> {
+             let kv = q.kv_bufs().iter().map(|(k, r)| q.gpu.get::<u8>(k, 0, k.len() / r * n).map(Rows::from)).collect::<anyhow::Result<_>>()?;
+             parts.push(PartCopy { ple_prev: part.ple_prev, slot: part.data.clone(), kv, head: None });
+         }
+-        Ok(Some(Parked { ids: c.ids.clone(), owner: c.owner, parts, sys: false, cvec: c.cvec, sq: (0, 0), held: None }))
++        Ok(Some(Parked { ids: c.ids.clone(), owner: c.owner, parts, sys: false, cvec: c.cvec, sq: (0, 0), held: None, disk: self.chat.disk }))
+     }
+ 
+     /// bun-engine, `STRATA_SHELF=DIR` (`shelf.rs`): what is read of a chat also goes to the SSD, and a prompt that goes on from there is not
+@@ -6096,13 +6105,13 @@ impl<'a> GpuModel<'a> {
+ 
+     /// `shelf_put` for the saved state of the current slot. A shelf that fails costs no answer.
+     pub(super) fn shelf_saved(&self, start: bool, least: usize) {
+-        if self.shelf.is_none() || self.saved_ids.is_empty() || self.saved_pos != self.saved_ids.len() || self.shuffled(self.cur) { return; }
++        if self.shelf.is_none() || !self.chat.disk || self.saved_ids.is_empty() || self.saved_pos != self.saved_ids.len() || self.shuffled(self.cur) { return; }
+         if let Err(e) = self.shelf_put(&self.saved_ids, self.saved_owner, self.saved_cvec, start, least, None) { crate::say!("shelf: {e:#}"); }
+     }
+ 
+     /// `shelf_put` for a parked state, before it is gone.
+     fn shelf_parked(&self, p: &Parked) {
+-        if self.shelf.is_none() || p.sq.0 > 0 || !self.parked_fits(p) { return; }
++        if self.shelf.is_none() || !p.disk || p.sq.0 > 0 || !self.parked_fits(p) { return; }
+         if let Err(e) = self.shelf_put(&p.ids, p.owner, p.cvec, p.sys, crate::shelf::LEAST, Some(p)) { crate::say!("shelf: {e:#}"); }
+     }
+ 
+@@ -6563,7 +6572,7 @@ impl<'a> GpuModel<'a> {
+                 }
+                 parts.push(PartCopy { ple_prev: [p0, p1], slot, kv, head: None });
+             }
+-            loaded.push(Parked { ids, owner, parts, sys, cvec, sq: (0, 0), held: None });
++            loaded.push(Parked { ids, owner, parts, sys, cvec, sq: (0, 0), held: None, disk: true });
+         }
+         Ok(loaded)
+     }
+@@ -6581,7 +6590,7 @@ impl<'a> GpuModel<'a> {
+             let kv = k.kv.iter().zip(q.kv_bufs()).map(|(d, (b, r))| d.first(b.len() / r * rows)).collect();
+             PartCopy { ple_prev: c.ple_prev, slot: c.data.clone(), kv, head: k.head.clone() }
+         }).collect();
+-        Ok(Some(Parked { ids: s.ids.clone(), owner: pk.owner, parts, sys: false, cvec: s.cvec, sq: if n <= pk.sq.1 { (0, 0) } else { pk.sq }, held: None }))
++        Ok(Some(Parked { ids: s.ids.clone(), owner: pk.owner, parts, sys: false, cvec: s.cvec, sq: if n <= pk.sq.1 { (0, 0) } else { pk.sq }, held: None, disk: pk.disk }))
+     }
+ 
+     /// Write slot `s`'s saved state (its cached prompt) to `path` (`serve --slot-save-path`); returns its tokens and
+@@ -9752,7 +9761,7 @@ mod tests {
+     #[test]
+     fn parked_shape_is_the_buffers_not_the_token_count() {
+         // `kv` is each copy's length in bytes, as `snapshot_saved` writes it (`one row per token`).
+-        let parked = |ids: usize, slot: &[usize], kv: &[usize]| super::Parked { ids: vec![0; ids], owner: 0, sys: false, cvec: false, sq: (0, 0), held: None,
++        let parked = |ids: usize, slot: &[usize], kv: &[usize]| super::Parked { ids: vec![0; ids], owner: 0, sys: false, cvec: false, sq: (0, 0), held: None, disk: true,
+             parts: vec![super::PartCopy { head: None, ple_prev: [0, 0], slot: slot.iter().map(|&n| vec![0u8; n]).collect(),
+                 kv: kv.iter().map(|&n| vec![0u8; n].into()).collect() }] };
+         let base = parked(10, &[4], &[80]);
+diff --git a/src/gpu_model/endless.rs b/src/gpu_model/endless.rs
+index cdef2564..120708c5 100644
+--- a/src/gpu_model/endless.rs
++++ b/src/gpu_model/endless.rs
+@@ -46,8 +46,49 @@ pub const LIMIT: usize = 1 << 24;
+ /// Whether the loaded model lets chats grow past the window, for the server's own checks of a prompt's length.
+ static ON: AtomicBool = AtomicBool::new(false);
+ pub fn on() -> bool { ON.load(Relaxed) }
+-/// `STRATA_ENDLESS=1`.
+-pub fn asked() -> bool { std::env::var("STRATA_ENDLESS").is_ok_and(|v| v.trim() == "1") }
++/// `STRATA_ENDLESS=1`, or `STRATA_CHAT_MODES`: a request may then ask for it.
++pub fn asked() -> bool { std::env::var("STRATA_ENDLESS").is_ok_and(|v| v.trim() == "1") || modes_default().is_some() }
++
++/// bun-engine, `STRATA_CHAT_MODES=normal|endless|daily`: a request may name its chat's mode in "chat_mode"; the value is the mode of one that
++/// names none. Unset: the field is not looked at.
++pub fn modes_default() -> Option<String> { std::env::var("STRATA_CHAT_MODES").ok().map(|v| v.trim().to_string()).filter(|v| !v.is_empty()) }
++
++/// What one chat may do of what the server was started with. The default is all of it: the workers of `--rpc` never set it, the first part decides.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub struct ChatMode {
++    /// It may grow past its window, if the model was loaded for that.
++    pub squeeze: bool,
++    /// It is written to the shelf, if there is one.
++    pub disk: bool,
++}
++
++impl Default for ChatMode { fn default() -> Self { ChatMode { squeeze: true, disk: true } } }
++
++impl ChatMode {
++    /// The mode of a request that has `asked` in "chat_mode", on a server with `default` in `STRATA_CHAT_MODES`. `only_daily`
++    /// (`STRATA_SHELF_ONLY_DAILY=1`): the shelf is there for daily chats alone; else a request that names no mode goes on it as without the modes.
++    pub fn of(default: Option<&str>, asked: Option<&str>, only_daily: bool) -> anyhow::Result<ChatMode> {
++        let Some(default) = default else { return Ok(ChatMode::default()) };
++        let named = |m| Ok(match m {
++            "normal" => ChatMode { squeeze: false, disk: false },
++            "endless" => ChatMode { squeeze: true, disk: false },
++            "daily" => ChatMode { squeeze: true, disk: true },
++            other => anyhow::bail!("\"chat_mode\" is \"normal\", \"endless\" or \"daily\", not \"{other}\""),
++        });
++        match asked {
++            Some(m) => named(m),
++            None => named(default).map(|m| ChatMode { disk: m.disk || !only_daily, ..m }),
++        }
++    }
++
++    /// `of` for the JSON body of a request, with this process's switches.
++    pub fn of_request(body: &[u8]) -> anyhow::Result<ChatMode> {
++        let Some(default) = modes_default() else { return Ok(ChatMode::default()) };
++        let asked = serde_json::from_slice::<serde_json::Value>(body).ok().and_then(|v| v.get("chat_mode").filter(|m| !m.is_null()).cloned());
++        let asked = asked.map(|m| m.as_str().map_or_else(|| m.to_string(), str::to_string));
++        ChatMode::of(Some(&default), asked.as_deref(), std::env::var("STRATA_SHELF_ONLY_DAILY").is_ok_and(|v| v.trim() == "1"))
++    }
++}
+ /// Whether a machine of `--rpc` that waits for the other one works on its squeezes. Off, they move on with the tokens only, and two runs
+ /// are alike to the bit (tests).
+ pub static GAPS: AtomicBool = AtomicBool::new(true);
+@@ -160,7 +201,13 @@ impl GpuModel<'_> {
+     pub fn window_rows(&self) -> usize { self.kv_row(self.pos) }
+ 
+     /// The most positions a chat may have.
+-    pub fn limit(&self) -> usize { if self.endless.is_some() { LIMIT } else { self.ctx } }
++    pub fn limit(&self) -> usize { self.limit_of(self.chat) }
++
++    /// `limit` for a chat of this mode.
++    pub fn limit_of(&self, chat: ChatMode) -> usize { if chat.squeeze { self.capacity() } else { self.ctx } }
++
++    /// The most positions that any chat of this model may have.
++    pub(super) fn capacity(&self) -> usize { if self.endless.is_some() { LIMIT } else { self.ctx } }
+ 
+     /// Whether rows of slot `s` were given back: its rows are not its positions.
+     pub(super) fn squeezed(&self, s: usize) -> bool { self.kv_win.get(s).is_none_or(|&w| w == 0) && self.kv_drop.get(s).is_some_and(|&d| d > 0) }
+@@ -266,6 +313,7 @@ impl GpuModel<'_> {
+     /// Room for the next `nt` positions of a reply. Only a window that is full before its squeeze has ended waits here.
+     pub(super) fn reply_room(&mut self, nt: usize) -> anyhow::Result<()> {
+         let Some(e) = &self.endless else { return Ok(()) };
++        if !self.chat.squeeze { return Ok(()); }
+         let full = |s: &Self| s.most_rows() + nt > s.ctx;
+         if !full(self) { return Ok(()); }
+         if e.led { while self.slice(self.cur, true)? {} } else {
+@@ -307,7 +355,7 @@ impl GpuModel<'_> {
+             if self.busy(s) || self.slot_position(s) - self.kv_drop[s] < self.mark() { continue; }
+             self.in_slot(s, |q| {
+                 // Next to nothing (the saved state is in the way) is not worth it before the window is full.
+-                if q.own() >= NOTED && q.plan(false).is_some_and(|p| p.give >= q.ctx / 8) { q.start(false)?; }
++                if q.chat.squeeze && q.own() >= NOTED && q.plan(false).is_some_and(|p| p.give >= q.ctx / 8) { q.start(false)?; }
+                 Ok(())
+             })?;
+         }
+@@ -608,6 +656,17 @@ mod tests {
+         let (l, reused) = gm2.prefill_cached(&next2, 100, next2.len() - 1).unwrap();
+         assert!(reused == next.len() - 1 && gm2.squeeze_state() == (drop, head), "{reused} reused");
+         assert!(l == want, "a chat that was put aside comes back changed");
++        // A request that asks for a normal chat keeps the window: no squeeze where an endless one has its, and its end is the window's.
++        let mut gm3 = load();
++        gm3.set_endless().unwrap();
++        gm3.asked = ChatMode { squeeze: false, disk: false };
++        let normal = [&sys[..], &long[..300]].concat();
++        gm3.prefill_cached(&normal, 100, normal.len() - 1).unwrap();
++        assert!(gm3.limit() == CTX && gm3.squeeze_state() == (0, 0) && !gm3.squeezing(0));
++        assert!(gm3.prefill_cached(&draw(CTX + 100), 0, CTX + 99).is_err(), "a normal chat grew past the window");
++        // The next chat of the slot asks for an endless one again.
++        gm3.asked = ChatMode::default();
++        assert!(gm3.prefill_cached(&huge_of(&sys, &mut draw), 100, 100 + 1399).is_ok() && gm3.limit() == LIMIT && gm3.squeeze_state().0 > 0);
+         // Two windows and a half at once, and a reply behind it.
+         let huge = [&sys[..], &draw(1400)].concat();
+         let l = gm2.prefill_cached(&huge, 100, huge.len() - 1).unwrap().0;
+@@ -616,6 +675,22 @@ mod tests {
+         for _ in 0..5 { let l = gm2.step(t).unwrap(); assert!(l.iter().all(|x| x.is_finite())); t = crate::ops::argmax(&l) as u32; }
+     }
+ 
++    fn huge_of(sys: &[u32], draw: &mut impl FnMut(usize) -> Vec<u32>) -> Vec<u32> { [sys, &draw(1300)[..]].concat() }
++
++    #[test]
++    fn a_request_names_its_chat_mode() {
++        let m = |d, a, only| ChatMode::of(d, a, only).map(|m| (m.squeeze, m.disk)).ok();
++        // Without the switch the field is not looked at.
++        assert_eq!((m(None, None, false), m(None, Some("normal"), false), m(None, Some("nonsense"), false)), (Some((true, true)), Some((true, true)), Some((true, true))));
++        // A named mode is that mode, whatever the server's own is.
++        assert_eq!((m(Some("daily"), Some("normal"), false), m(Some("normal"), Some("endless"), false), m(Some("normal"), Some("daily"), true)), (Some((false, false)), Some((true, false)), Some((true, true))));
++        assert_eq!(m(Some("daily"), Some("nonsense"), false), None);
++        // A request that names none: the server's mode; its shelf, if the user asked for one, takes it as before.
++        assert_eq!((m(Some("normal"), None, false), m(Some("endless"), None, false), m(Some("daily"), None, false)), (Some((false, true)), Some((true, true)), Some((true, true))));
++        // The shelf that is there for daily chats alone does not take it.
++        assert_eq!((m(Some("normal"), None, true), m(Some("endless"), None, true), m(Some("daily"), None, true)), (Some((false, false)), Some((true, false)), Some((true, true))));
++    }
++
+     #[test]
+     fn rows_of_a_squeezed_state() {
+         for (n, rows) in [(10, 10), (20, 20), (300, 172)] { assert_eq!(GpuModel::squeezed_rows(n, (128, 20)), rows); }
+diff --git a/src/gpu_model/prefill.rs b/src/gpu_model/prefill.rs
+index 4c13a188..0c129d8e 100644
+--- a/src/gpu_model/prefill.rs
++++ b/src/gpu_model/prefill.rs
+@@ -459,7 +459,7 @@ impl GpuModel<'_> {
+     ///
+     /// bun-engine: as much at a time as the window has room for (`endless`), each piece through `prefill_part`.
+     fn prefill_with_ckpt(&mut self, tokens: &[u32], prompt: Option<&[u32]>, between: &mut dyn FnMut(&mut Self) -> anyhow::Result<()>) -> anyhow::Result<Vec<f32>> {
+-        if self.endless.is_none() || tokens.is_empty() { return self.prefill_part(tokens, prompt, between); }
++        if self.endless.is_none() || !self.chat.squeeze || tokens.is_empty() { return self.prefill_part(tokens, prompt, between); }
+         anyhow::ensure!(self.pos + tokens.len() <= self.limit(), "context full ({} tokens)", self.limit());
+         let (mut at, mut logits) = (0, vec![]);
+         while at < tokens.len() {
+@@ -932,6 +932,8 @@ impl GpuModel<'_> {
+         self.note_short_tokens(tokens);
+         if let Some(e) = self.endless.as_mut() { e.fixed[self.cur] = sys; }
+         let reused = self.cache_begin(tokens, keep)?;
++        // bun-engine: from here on the slot holds this request's chat; the one before was put aside with its own mode.
++        self.chat = self.asked;
+         let reused = self.shelf_begin(tokens, keep, reused)?;
+         crate::term::reused(reused);
+         if !self.pf_nested { self.pf_total = tokens.len(); }
+@@ -2768,7 +2770,7 @@ mod tests {
+         assert_eq!(gm.ck_bytes_at(64), 256);
+         assert_eq!((gm.ck_max, gm.ck_step), (8, 4096), "on by default: 8 per slot, 4096 tokens apart");
+         // Distinct id ranges: a parked state that continues another one replaces it (`insert_parked`).
+-        let parked = |base: u32, n: usize, bytes: usize| super::super::Parked { sq: (0, 0), held: None,
++        let parked = |base: u32, n: usize, bytes: usize| super::super::Parked { sq: (0, 0), held: None, disk: true,
+             ids: (base..base + n as u32).collect(), owner: 0, sys: false, cvec: false,
+             parts: vec![super::super::PartCopy { ple_prev: [-1, -1], slot: vec![vec![0u8; bytes]], kv: vec![], head: None }],
+         };
+@@ -3264,6 +3266,35 @@ mod tests {
+     }
+ 
+     /// bun-engine, `shelf`: another process goes on from a chat that this one has read, with every byte of its state and rows.
++    #[test]
++    fn only_a_chat_that_may_goes_on_the_shelf() {
++        let path = write_tiny_mtp_gguf("shelf_mode", 0);
++        let gg = Gguf::open(&path.0).unwrap();
++        let m = Model::load(&gg).unwrap();
++        let dir = std::env::temp_dir().join(format!("strata_shelf_mode_{}", std::process::id()));
++        let _ = std::fs::remove_dir_all(&dir);
++        let ids: Vec<u32> = (0..2700u32).map(|i| i.wrapping_mul(7919) % m.cfg.n_vocab as u32).collect();
++        let mut gm = GpuModel::load(&m, StubBackend::new(), 4096, 64, 0, 0).unwrap();
++        (gm.short, gm.cache_ram) = (1, 64 << 20);
++        gm.open_shelf_in(&dir, 1 << 30).unwrap();
++        gm.save_state().unwrap();
++        gm.kv_need(0, 2700).unwrap();
++        gm.pos = 2500;
++        (gm.saved_ids, gm.saved_pos) = (ids[..2500].to_vec(), 2500);
++        fn count(d: &std::path::Path) -> u64 { std::fs::read_dir(d).unwrap().map(|e| e.unwrap().path()).map(|p| if p.is_dir() { count(&p) } else { std::fs::metadata(p).unwrap().len() }).sum() }
++        let files = || count(&dir);
++        let empty = files();
++        gm.chat = super::super::endless::ChatMode { squeeze: true, disk: false };
++        gm.shelf_all();
++        let pk = gm.snapshot_saved(usize::MAX).unwrap().unwrap();
++        gm.shelf_parked(&pk);
++        assert_eq!(files(), empty, "a chat that is not to be on the SSD was written there");
++        gm.chat = Default::default();
++        gm.shelf_all();
++        assert!(files() > empty);
++        let _ = std::fs::remove_dir_all(&dir);
++    }
++
+     #[test]
+     fn the_shelf_gives_a_chat_back_after_a_restart() {
+         for k in [0, 2] {
+diff --git a/src/gpu_model/rpc.rs b/src/gpu_model/rpc.rs
+index 4c3f4261..5878b8b0 100644
+--- a/src/gpu_model/rpc.rs
++++ b/src/gpu_model/rpc.rs
+@@ -951,7 +951,7 @@ impl GpuModel<'_> {
+         self.settle()?;
+         if self.saved_pos == 0 || self.windowed(self.cur) || rows == 0 || rows > self.saved_pos { return Ok(0); }
+         let parts = self.copy_parts(self.saved_pos, rows)?;
+-        let pk = Parked { ids: vec![], owner: 0, parts, sys: false, cvec: false, sq: (self.saved_pos, 0), held: None };
++        let pk = Parked { ids: vec![], owner: 0, parts, sys: false, cvec: false, sq: (self.saved_pos, 0), held: None, disk: true };
+         let bytes = pk.bytes();
+         self.rpc_held.insert(id, pk);
+         Ok(bytes)
+diff --git a/src/main.rs b/src/main.rs
+index 1a5c73da..38cdf742 100644
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -3720,7 +3720,7 @@ fn run(cmd: Cmd) -> anyhow::Result<()> {
+             };
+             let t1 = Instant::now();
+             let (cpu0, split0) = (r.cpu_secs(), r.split_secs());
+-            let cap = room(&engine, n_prompt, n);
++            let cap = room(&engine, n_prompt, n, true);
+             let tpl = Template::detect(g.meta.get("tokenizer.chat_template").and_then(|v| v.as_str()));
+             let think_cap = Some((prompt.trim_end().ends_with("<think>"), engine.thinking_budget, tpl.think_close_newlines()));
+             let (out, _) = decode(&mut r, &tok, engine.mtp() > 0, &mut engine.sampler(), logits, cap, think_cap, None, &mut |t| { print!("{t}"); std::io::stdout().flush()?; Ok(false) })?;
+@@ -4349,7 +4349,7 @@ fn run(cmd: Cmd) -> anyhow::Result<()> {
+                 let dim = term::out();
+                 if dim && think_cap.is_some_and(|c| c.0) { print!("\x1b[2m"); }
+                 let (h0, t0) = (r.expert_summary(), Instant::now());
+-                let cap = room(&engine, ids.len(), n);
++                let cap = room(&engine, ids.len(), n, true);
+                 let (out, _) = decode(&mut r, &tok, engine.mtp() > 0, &mut smp, logits, cap, think_cap, None, &mut |t| {
+                     if dim { print!("{}", t.replace("<think>", "\x1b[2m<think>").replace("</think>", "</think>\x1b[0m")); } else { print!("{t}"); }
+                     std::io::stdout().flush()?;
+@@ -6588,10 +6588,10 @@ fn interface_args(input: &mut impl BufRead, mut models: Vec<(String, PathBuf, u6
+ }
+ 
+ /// Tokens left for a reply: `n`, capped by the context after a `used`-token prompt.
+-fn room(e: &Engine, used: usize, n: usize) -> usize {
++fn room(e: &Engine, used: usize, n: usize, squeeze: bool) -> usize {
+     use rusting_strata::gpu_model::endless;
+     // bun-engine: a chat that may outgrow the window has room for a reply of half of it.
+-    if endless::on() { return n.min(e.ctx / 2).min(endless::LIMIT.saturating_sub(used)); }
++    if endless::on() && squeeze { return n.min(e.ctx / 2).min(endless::LIMIT.saturating_sub(used)); }
+     n.min(e.ctx.saturating_sub(used))
+ }
+ 
+@@ -6702,7 +6702,7 @@ fn read_ahead(g: &mut GpuModel, plans: &mut ahead::Plans, used: &[u64], come: &d
+     if !g.may_stop() { plans.0.clear(); }
+     while !plans.0.is_empty() && !come() {
+         let left = |a: &ahead::Ahead| a.keep - g.known_prefix(&a.ids[..a.keep], a.owner);
+-        let Some(i) = (0..plans.0.len()).filter(|&i| left(&plans.0[i]) >= ahead::least() && plans.0[i].ids.len() < g.limit()).max_by_key(|&i| left(&plans.0[i])) else { plans.0.clear(); return };
++        let Some(i) = (0..plans.0.len()).filter(|&i| left(&plans.0[i]) >= ahead::least() && plans.0[i].ids.len() < g.limit_of(plans.0[i].mode)).max_by_key(|&i| left(&plans.0[i])) else { plans.0.clear(); return };
+         let a = plans.0.swap_remove(i);
+         #[cfg(feature = "cvec")]
+         let cv = a.cvec;
+@@ -6710,7 +6710,7 @@ fn read_ahead(g: &mut GpuModel, plans: &mut ahead::Plans, used: &[u64], come: &d
+         let cv = false;
+         if let Some(sl) = (0..used.len()).max_by_key(|&s| (g.slot_match(s, &a.ids, a.keep, a.owner, cv), std::cmp::Reverse(used[s]))) { g.use_slot(sl); }
+         let t = Instant::now();
+-        (g.owner, g.query) = (a.owner, false);
++        (g.owner, g.query, g.asked) = (a.owner, false, a.mode);
+         #[cfg(feature = "cvec")]
+         if g.has_cvec() && let Err(e) = g.set_cvec_enabled(a.cvec) { say!("read ahead: {e:#}"); continue; }
+         match g.prefill_cached_with(&a.ids, a.sys, a.keep, &mut |g| if come() && g.may_stop() { Err(ahead::Asked.into()) } else { Ok(()) }) {
+@@ -6927,9 +6927,9 @@ fn gguf_file(p: &Path) -> anyhow::Result<()> {
+ enum Job {
+     /// `prefill_cached` in a free slot; answers the logits, the tokens reused, the slot and when the prefill began.
+     /// `gone` is set when the client leaves while the chat waits for a slot; the chat is then dropped.
+-    Chat { ids: Vec<u32>, sys: usize, keep: usize, owner: u64, query: bool, #[cfg(feature = "cvec")] cvec: bool, came: Instant, gone: std::sync::Arc<std::sync::atomic::AtomicBool>, back: std::sync::mpsc::Sender<anyhow::Result<(Vec<f32>, usize, usize, Instant)>> },
++    Chat { ids: Vec<u32>, sys: usize, keep: usize, owner: u64, query: bool, mode: rusting_strata::gpu_model::endless::ChatMode, #[cfg(feature = "cvec")] cvec: bool, came: Instant, gone: std::sync::Arc<std::sync::atomic::AtomicBool>, back: std::sync::mpsc::Sender<anyhow::Result<(Vec<f32>, usize, usize, Instant)>> },
+     /// `prefill_image_with` in a free slot, answered as `Chat`.
+-    Image { p: vision::Prompt, embs: Vec<Vec<Vec<f32>>>, hashes: Vec<u64>, sys: usize, keep: usize, owner: u64, #[cfg(feature = "cvec")] cvec: bool, came: Instant, gone: std::sync::Arc<std::sync::atomic::AtomicBool>, back: std::sync::mpsc::Sender<anyhow::Result<(Vec<f32>, usize, usize, Instant)>> },
++    Image { p: vision::Prompt, embs: Vec<Vec<Vec<f32>>>, hashes: Vec<u64>, sys: usize, keep: usize, owner: u64, mode: rusting_strata::gpu_model::endless::ChatMode, #[cfg(feature = "cvec")] cvec: bool, came: Instant, gone: std::sync::Arc<std::sync::atomic::AtomicBool>, back: std::sync::mpsc::Sender<anyhow::Result<(Vec<f32>, usize, usize, Instant)>> },
+     /// One decode step in a slot the request holds; answers the greedy next token and the logits if `logits`.
+     /// bun-engine: with `draft` (the request's sampler, the most tokens it still takes) it may be a step with drafts (`GpuModel::draft_step`):
+     /// then the answer has the drafts that were right, the next token is the sampler's, and there are no logits.
+@@ -6974,19 +6974,20 @@ fn slot_action(g: &mut GpuModel, id: usize, action: &str, file: Option<(String,
+ /// A request's handle on the model under `--parallel`; dropping it frees the slot.
+ /// `conn` is the request's connection, watched while the chat waits for a slot; `started` is when the model took
+ /// the chat, after that wait.
+-struct Client { tx: std::sync::mpsc::Sender<Job>, slot: Option<usize>, owner: u64, #[cfg(feature = "cvec")] cvec: bool, conn: Option<TcpStream>, started: Option<Instant>, drafts: bool, /** `GpuModel::query`. */ query: bool }
++struct Client { tx: std::sync::mpsc::Sender<Job>, slot: Option<usize>, owner: u64, #[cfg(feature = "cvec")] cvec: bool, conn: Option<TcpStream>, started: Option<Instant>, drafts: bool, /** `GpuModel::query`. */ query: bool, /** `GpuModel::asked`. */ mode: rusting_strata::gpu_model::endless::ChatMode }
+ 
+ impl Client {
+     fn chat(&mut self, ids: &[u32], sys: usize, keep: usize) -> anyhow::Result<(Vec<f32>, usize)> {
+         let ids = ids.to_vec();
+         #[cfg(feature = "cvec")] let cvec = self.cvec;
+-        let query = self.query;
+-        self.submit(|owner, gone, back| Job::Chat { ids, sys, keep, owner, query, #[cfg(feature = "cvec")] cvec, came: Instant::now(), gone, back })
++        let (query, mode) = (self.query, self.mode);
++        self.submit(|owner, gone, back| Job::Chat { ids, sys, keep, owner, query, mode, #[cfg(feature = "cvec")] cvec, came: Instant::now(), gone, back })
+     }
+     fn chat_image(&mut self, p: &vision::Prompt, embs: &[Vec<Vec<f32>>], hashes: &[u64], sys: usize, keep: usize) -> anyhow::Result<(Vec<f32>, usize)> {
+         let (p, embs, hashes) = (p.clone(), embs.to_vec(), hashes.to_vec());
+         #[cfg(feature = "cvec")] let cvec = self.cvec;
+-        self.submit(|owner, gone, back| Job::Image { p, embs, hashes, sys, keep, owner, #[cfg(feature = "cvec")] cvec, came: Instant::now(), gone, back })
++        let mode = self.mode;
++        self.submit(|owner, gone, back| Job::Image { p, embs, hashes, sys, keep, owner, mode, #[cfg(feature = "cvec")] cvec, came: Instant::now(), gone, back })
+     }
+     /// Send a prompt job and wait for its slot.
+     fn submit(&mut self, job: impl FnOnce(u64, std::sync::Arc<std::sync::atomic::AtomicBool>, std::sync::mpsc::Sender<anyhow::Result<(Vec<f32>, usize, usize, Instant)>>) -> Job)
+@@ -7153,12 +7154,14 @@ impl Sched {
+             let cvr = false;
+             let Some(sl) = (0..self.held.len()).filter(|i| !self.held[*i] && !taken.contains(i))
+                 .max_by_key(|&i| (g.slot_match(i, ids, *keep, *owner, cvr), std::cmp::Reverse(self.freed[i]))) else { return };
+-            let Some(Job::Chat { ids, sys, keep, owner, gone, back, .. }) = self.chats.remove(j) else { return };
++            let Some(Job::Chat { ids, sys, keep, owner, mode, gone, back, .. }) = self.chats.remove(j) else { return };
+             if gone.load(Relaxed) { continue; }
+             room -= left;
+             stats.lock().unwrap().slot_list[sl].begin(owner, ids.len());
+             let started = Instant::now();
++            let was = std::mem::replace(&mut g.asked, mode);
+             let r = g.prefill_nested(sl, owner, &ids, sys, keep);
++            g.asked = was;
+             if let Some(q) = &mut self.queue { q.read(left, started.elapsed()); }
+             self.answer(g, sl, owner, r, started, &back, stats);
+         }
+@@ -7375,7 +7378,7 @@ impl Serving {
+                             let (tx, tok, tpl, jinja, name, target, next, live, last) = (tx.clone(), &**tok, *tpl, *jinja, name.clone(), target.clone(), &next, &live, &last);
+                             sc.spawn(move || {
+                                 let chat = self.wants_model(&q);
+-                                let mut l = Loaded { r: Runner::Slot(Client { tx, slot: None, owner: 0, #[cfg(feature = "cvec")] cvec: self.cvec_on.load(Relaxed), conn: None, started: None, drafts, query: false }), tok, tpl, jinja, name, target, ahead: Default::default() };
++                                let mut l = Loaded { r: Runner::Slot(Client { tx, slot: None, owner: 0, #[cfg(feature = "cvec")] cvec: self.cvec_on.load(Relaxed), conn: None, started: None, drafts, query: false, mode: Default::default() }), tok, tpl, jinja, name, target, ahead: Default::default() };
+                                 let (mut nx, tell) = (None, ahead::asked().then(|| match &l.r { Runner::Slot(c) => c.tx.clone(), _ => unreachable!() }));
+                                 // A panic still gives back the counts below, so the model thread can switch models.
+                                 let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| handle(c, q, Some(&mut l), e, self, i, &mut nx)))
+@@ -7526,7 +7529,9 @@ impl Serving {
+                             let prefill_res = (|| -> anyhow::Result<_> {
+                                 let mut list = Vec::with_capacity(adm.len());
+                                 for (sl, c) in &adm {
+-                                    let Job::Chat { ids, sys, keep, owner, #[cfg(feature = "cvec")] cvec, .. } = c else { unreachable!() };
++                                    let Job::Chat { ids, sys, keep, owner, mode, #[cfg(feature = "cvec")] cvec, .. } = c else { unreachable!() };
++                                    // Models with a batched forward have no sparse attention: one mode for all.
++                                    g.asked = *mode;
+                                     #[cfg(feature = "cvec")]
+                                     g.set_slot_cvec(*sl, *cvec)?;
+                                     list.push((*sl, *owner, &ids[..], *sys, *keep));
+@@ -7539,18 +7544,18 @@ impl Serving {
+                             }
+                         } else {
+                             match &adm[0] {
+-                                (sl, Job::Chat { ids, sys, keep, owner, query, #[cfg(feature = "cvec")] cvec, .. }) => {
++                                (sl, Job::Chat { ids, sys, keep, owner, query, mode, #[cfg(feature = "cvec")] cvec, .. }) => {
+                                     g.use_slot(*sl);
+-                                    (g.owner, g.query) = (*owner, *query);
++                                    (g.owner, g.query, g.asked) = (*owner, *query, *mode);
+                                     #[cfg(feature = "cvec")]
+                                     let r = g.set_slot_cvec(*sl, *cvec).and_then(|()| g.prefill_cached_with(ids, *sys, *keep, &mut between));
+                                     #[cfg(not(feature = "cvec"))]
+                                     let r = g.prefill_cached_with(ids, *sys, *keep, &mut between);
+                                     vec![r]
+                                 }
+-                                (sl, Job::Image { p, embs, hashes, sys, keep, owner, #[cfg(feature = "cvec")] cvec, .. }) => {
++                                (sl, Job::Image { p, embs, hashes, sys, keep, owner, mode, #[cfg(feature = "cvec")] cvec, .. }) => {
+                                     g.use_slot(*sl);
+-                                    g.owner = *owner;
++                                    (g.owner, g.asked) = (*owner, *mode);
+                                     #[cfg(feature = "cvec")]
+                                     let r = g.set_slot_cvec(*sl, *cvec).and_then(|()| g.prefill_image_cached_with(p, embs, hashes, *sys, *keep, &mut between));
+                                     #[cfg(not(feature = "cvec"))]
+@@ -8541,7 +8546,12 @@ fn handle(mut w: TcpStream, q: anyhow::Result<serve::Request>, l: Option<&mut Lo
+             if anth && anthropic_refused(&mut w, &l.r) { return Ok(()); }
+             let mut _live = term::Live::start();
+             let (r, tok, tpl, jinja, name) = (&mut l.r, &l.tok, l.tpl, l.jinja, l.name.as_str());
+-            match r { Runner::Gpu(g) => g.owner = who.id, Runner::Slot(c) => (c.owner, c.conn) = (who.id, w.try_clone().ok()), _ => {} }
++            // bun-engine, `STRATA_CHAT_MODES`: what this request's chat may do.
++            let chat_mode = match rusting_strata::gpu_model::endless::ChatMode::of_request(&body) {
++                Ok(m) => m,
++                Err(err) => return send(&mut w, "400 Bad Request", json!({"error": {"message": format!("{err:#}"), "type": "invalid_request_error"}})),
++            };
++            match r { Runner::Gpu(g) => (g.owner, g.asked) = (who.id, chat_mode), Runner::Slot(c) => (c.owner, c.conn, c.mode) = (who.id, w.try_clone().ok(), chat_mode), _ => {} }
+             let mut req = match if anth { serve::messages_body(&body) } else { Ok(body.clone()) }.and_then(|b| serve::chat_request(&b)) {
+                 Ok(q) => q,
+                 Err(err) => return send(&mut w, "400 Bad Request", json!({"error": {"message": format!("{err:#}"), "type": "invalid_request_error"}})),
+@@ -8675,7 +8685,7 @@ fn handle(mut w: TcpStream, q: anyhow::Result<serve::Request>, l: Option<&mut Lo
+                     let cut = |kept: &[replies::Span]| rayon::join(|| replies::encode(&prompt, kept, |t| tok.encode(t)), || replies::encode(&history, kept, |t| tok.encode(t)));
+                     let (mut ids, mut h) = cut(&kept);
+                     // Thinking that the program left out comes back only while an eighth of the window stays free.
+-                    if !rusting_strata::gpu_model::endless::on() && kept.iter().any(|s| s.restored) && ids.as_ref().is_ok_and(|i| i.len() > e.ctx - e.ctx / 8) {
++                    if !(rusting_strata::gpu_model::endless::on() && chat_mode.squeeze) && kept.iter().any(|s| s.restored) && ids.as_ref().is_ok_and(|i| i.len() > e.ctx - e.ctx / 8) {
+                         kept.retain(|s| !s.restored);
+                         (ids, h) = cut(&kept);
+                     }
+@@ -8785,7 +8795,7 @@ fn handle(mut w: TcpStream, q: anyhow::Result<serve::Request>, l: Option<&mut Lo
+                     Err(err) => say!("tool check off for this request: {err:#}"),
+                 }
+             }
+-            let n = room(e, ids.len(), req.max_tokens.unwrap_or(usize::MAX).min(s.max_tokens));
++            let n = room(e, ids.len(), req.max_tokens.unwrap_or(usize::MAX).min(s.max_tokens), chat_mode.squeeze);
+             if n == 0 { return send(&mut w, "400 Bad Request", json!({"error": {"message": serve::too_long(ids.len(), e.ctx), "type": "invalid_request_error"}})); }
+             let id = format!("chatcmpl-{i}");
+             let chunk = |delta: serde_json::Value, finish: Option<&str>| json!({"id": id, "object": "chat.completion.chunk", "created": created, "model": name,
+@@ -9056,7 +9066,7 @@ fn handle(mut w: TcpStream, q: anyhow::Result<serve::Request>, l: Option<&mut Lo
+                         let cvec = match r { Runner::Gpu(g) => g.cvec_enabled(), Runner::Slot(c) => c.cvec, _ => false };
+                         #[cfg(not(feature = "cvec"))]
+                         let cvec = false;
+-                        l.ahead.0.push(ahead::Ahead { text, history, system: system.clone(), spans, owner: who.id, cvec, ..Default::default() });
++                        l.ahead.0.push(ahead::Ahead { text, history, system: system.clone(), spans, owner: who.id, cvec, mode: chat_mode, ..Default::default() });
+                     }
+                 }
+             }
+@@ -11756,7 +11766,7 @@ mod loop_guard_tests {
+                 let _ = back.send(Ok(Stepped { next, logits: logits(next), drafts: None, smp: None }));
+             } }
+         });
+-        let mut r = Runner::Slot(Client { tx, slot: Some(0), owner: 0, #[cfg(feature = "cvec")] cvec: false, conn: None, started: None, drafts: false, query: Default::default() });
++        let mut r = Runner::Slot(Client { tx, slot: Some(0), owner: 0, #[cfg(feature = "cvec")] cvec: false, conn: None, started: None, drafts: false, query: Default::default(), mode: Default::default() });
+         let mut text = String::new();
+         let (out, stopped) = decode(&mut r, &tok, false, &mut Sampler::greedy(), first, most, Some((thinks, 0, false)), guard, &mut |t| { text += t; Ok(false) }).unwrap();
+         (out, stopped, text)
