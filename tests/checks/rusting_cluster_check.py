@@ -451,7 +451,7 @@ with tempfile.TemporaryDirectory() as d:
           and other.poll() is None, r.stdout)
     other.kill()
     other.wait()
-    # chats put aside on one more PC (#122): an engine with patch 70, and one PC with an RTX 3060 that an earlier cluster named
+    # chats put aside on one more PC (#122): an engine with patch 70, and one PC with an RTX 3060 that an earlier cluster named, taken only with --kv-store
     script(d + "/engine70", ENGINE + "# STRATA_KV_STORE\n")
     with open(d + "/store-pcs.json", "w") as f:
         json.dump(["me@gaming:bun-engine"], f)
@@ -466,18 +466,22 @@ with tempfile.TemporaryDirectory() as d:
           all(code == 0 and "store   : none: " in out and "STRATA_KV_STORE" not in out for code, out, _ in none), none)
     stored = dict(env, POOL_PCS=d + "/store-pcs.json", CLUSTER_LOOK="1", CLUSTER_BACK="1")
     words = (*q, "--copy", home + "/q4")
-    out, did, left, code = live(*words, POOL_PCS=d + "/store-pcs.json")
+    asked = (*words, "--kv-store", "me@gaming")
+    out, did, left, code = live(*words, POOL_PCS=d + "/store-pcs.json", RUSTING_BIN=d + "/engine70")
+    check("rusting without --kv-store: no store, also with a known 3060 PC", "store   : " not in out and "STRATA_KV_STORE" not in did and "kv_store.py" not in did
+          and "me@gaming" not in did and not left, out + did)
+    out, did, left, code = live(*asked, POOL_PCS=d + "/store-pcs.json")
     check("rusting with an engine without patch 70: no store, it says so, and no other PC is asked for one",
           "store   : none: the engine here is without patch 70" in out and "STRATA_KV_STORE" not in did and "me@gaming" not in did and not left, out + did)
-    out, did, left, code = live(*words, "--helper", "me@gaming", POOL_PCS=d + "/store-pcs.json", RUSTING_BIN=d + "/engine70")
-    check("rusting: a 3060 PC that is a helper computes and keeps no store", "store   : none: no other PC with an RTX 3060 is known" in out
+    out, did, left, code = live(*asked, "--helper", "me@gaming", POOL_PCS=d + "/store-pcs.json", RUSTING_BIN=d + "/engine70")
+    check("rusting: a PC that is a helper computes and keeps no store", "store   : none: me@gaming computes in this cluster" in out
           and "STRATA_KV_STORE" not in did and "kv_store.py" not in did and not left, out + did)
     with socket.create_server(("127.0.0.1", 50070)):
-        out, did, left, code = live(*words, POOL_PCS=d + "/store-pcs.json", RUSTING_BIN=d + "/engine70")
+        out, did, left, code = live(*asked, POOL_PCS=d + "/store-pcs.json", RUSTING_BIN=d + "/engine70")
     check("rusting: with the store's port taken on the other PC the cluster starts without it, and says so", "store   : none: port 50070 is taken on me@laptop" in out
           and "ready   : " in out and "STRATA_KV_STORE" not in did and not left, out + did)
     open(log, "w").close()
-    p = subprocess.Popen([ROOT + "/bin/bun-engine", "cluster", "--port", port, *words], env=dict(stored, RUSTING_BIN=d + "/engine70"),
+    p = subprocess.Popen([ROOT + "/bin/bun-engine", "cluster", "--port", port, *asked], env=dict(stored, RUSTING_BIN=d + "/engine70"),
                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, start_new_session=True)
     watchdog = threading.Timer(60, end_all, (log, []))
     watchdog.start()
@@ -491,7 +495,7 @@ with tempfile.TemporaryDirectory() as d:
     out += p.communicate(timeout=30)[0]
     watchdog.cancel()
     left = subprocess.run(["pgrep", "-f", d + "/(engine|store)"], stdout=subprocess.PIPE, text=True).stdout
-    check("rusting: the known 3060 PC keeps the store without any option; a game there changes its room only; its end is no \"again\", it is started again, Ctrl-C ends it",
+    check("rusting --kv-store: that PC keeps the store; a game there changes its room only; its end is no \"again\", it is started again, Ctrl-C ends it",
           running and name in did and "8.0 GiB more for chats put aside (RAM only)" in out and "store   : gone: " not in out.partition("card taken back")[0]
           and "store   : gone: error: the stand-in ends" in out and out.count("store   : there, 11.0 GiB more for chats put aside (card and RAM)") >= 3 and "again   : " not in out
           and sum(x.startswith("serve") for x in did.splitlines()) == 1 and p.returncode == 0 and not left, out + did + left)

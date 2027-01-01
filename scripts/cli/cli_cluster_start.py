@@ -108,7 +108,7 @@ def rusting_fields():
         flag("download", "Fetch the model on the other PC first", "Up to 28 GB (Flash-Next: 76 GB) onto the other PC's disk, if it is not there. The page asks before. Not with a model folder.",
              "--download --yes", confirm="Fetch the model (up to 28 GB, Flash-Next up to 76 GB) onto the other PC's disk if it is not there, then start?", rare=True),
         text("kvstore", "PC that keeps chats put aside", "[USER@]PC: it keeps the chats that no longer fit in RAM and computes nothing; \"off\": none. Never run on real PCs.",
-             "--kv-store", PC, "a PC with an RTX 3060 that an earlier cluster named", rare=True),
+             "--kv-store", PC, "none", rare=True),
         text("lossy", "Switches with which answers can differ", "STRATA_NAME=VALUE for every PC, several with spaces between, as \"cluster tune --lossy\" writes them.",
              "--lossy-set", r"STRATA_[A-Z0-9_]+=\w+(?:,\w+)*", "none", many=16, rare=True),
         number("handovertokens", "Prompts read together from", "Tokens, with writing on the second PC.", "STRATA_RPC_HANDOVER", 2, 1000000, "2048", rare=True),

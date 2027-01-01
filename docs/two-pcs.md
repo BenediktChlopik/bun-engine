@@ -173,10 +173,9 @@ bin/bun-engine start rusting --model abliterated
 - <a id="kv-store"></a>**Chats put aside on one more PC** ([#122](https://github.com/BenediktChlopik/bun-engine/issues/122)). A chat that is put aside and would be dropped because the RAM for such chats (`--cache-ram`) is full
   goes to an RTX 3060 in one more Linux PC and comes back when its next prompt arrives, without being read again. That PC computes nothing and needs no model: only this repository (`git pull` there), the NVIDIA driver and a key login from the server.
   It keeps the chats on its card (all but 1 GiB) and in its RAM (at most 8 GiB, leaving 4 GiB available); the data goes through the server, through SSH, and the store listens on 127.0.0.1 only (port 50070).
-  - **By itself:** the start takes a PC with an RTX 3060 that an earlier `cluster --rusting` named and that does not compute in this one (not a helper, not the laptop, not one whose card `share` or the pool uses).
-    No other address is asked. A helper keeps computing: to make it the store instead, take it out of the helpers (`cluster pcs me@laptop`).
-  - **By hand:** `cluster --rusting me@laptop --kv-store me@gaming` names one and it is remembered; `--kv-store off` starts without.
-  - **All engines of the cluster need [patches 70 and 110](../RUSTING_PATCHES.md)** (`rusting build`). Without it, with `--hand-over`, with port 50070 taken on the laptop, or with no such PC, the cluster starts as before and one line `store   : none:` says why. In a pool: `"args": ["--kv-store", "off"]`.
+  - **Only where you name it:** `cluster --rusting me@laptop --kv-store me@gaming`, at every start; in a pool `"args": ["--kv-store", "me@gaming"]`. It must not compute in this cluster
+    (not a helper, not the laptop). Without `--kv-store` no store is started, also not on a PC that an earlier cluster named: the engine's side of it has never run.
+  - **All engines of the cluster need [patches 70 and 110](../RUSTING_PATCHES.md)** (`rusting build`). Without it, with `--hand-over`, with port 50070 taken on the laptop, or with a PC that cannot keep them, the cluster starts without a store and one line `store   : none:` says why.
   - **A game there** takes the card: the chats stay as far as they fit in RAM, and after the game they go back to the card. **The loss of that PC stops nothing:** its chats are read again, and once it has answered for two minutes the store is started anew.
     The start says `store   : there, N GiB more for chats put aside`, later `store   : gone:` with the reason if it ends.
   - **Did it help:** `bin/bun-engine logs --day` says how much long chats still read anew (`anew`) and how many chats went to the store and came back (`store`).

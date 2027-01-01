@@ -68,10 +68,10 @@ usage: bin/bun-engine cluster --rusting [USER@]OTHER_PC [options]       Qwen4 (t
                      for a model whose agents have a mode). The model is loaded as with --endless, so not with --hand-over or --stages
        --trim-loops X  off: earlier thinking that looped is shown to the model again as it was (default: left out, as "rusting run" does)
        --kv-store [USER@]PC|off   one more PC that only keeps, on its card and in its RAM, the chats put aside that no longer fit in the
-                     engine's RAM. By itself: a PC with an RTX 3060 that an earlier cluster named and that does not compute in this one (not a
-                     helper, not the other PC, not one whose card "share" or the pool uses). It computes nothing and needs no model, only this
-                     repository. A game there takes the card, not the chats in its RAM; the loss of that PC stops nothing: its chats are read
-                     again. Not with --hand-over, and only if all engines of the cluster have patch 70. Never run on real PCs
+                     engine's RAM. Only where you name it, never by itself. It computes nothing and needs no model, only this repository, and
+                     it must not be the other PC or a helper. A game there takes the card, not the chats in its RAM; the loss of that PC
+                     stops nothing: its chats are read again. Not with --hand-over, and only if all engines of the cluster have patch 70.
+                     Never run, also not on real PCs
      DeepSeek:
        --helper [USER@]PC   one more PC that computes layers in the middle, as for Qwen4 (--docker too); give it once for each. Without
                      the five model files (104 GB) in its models/deepseek it reads its layers over the network, through this PC, with
@@ -96,7 +96,6 @@ import subprocess
 import sys
 import threading
 import time
-import urllib.parse
 import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -116,7 +115,6 @@ from launchlib import DEEPSEEK_FILES, FLASH_NEXT, gpu_speed
 
 PORT = standard.WORKER  # of the worker, on 127.0.0.1 of both PCs
 STORE = standard.KVSTORE  # of the store for chats put aside (--kv-store), on 127.0.0.1 of its PC, this one and the other one
-STORE_CARD = "RTX 3060"  # the card of a PC that keeps the store without --kv-store
 DOCKER = {}  # a PC whose engine runs only in a Docker container (an Unraid host): {"root@192.0.2.10": ("bun-qwen4", "/work/repo")}
 DOCKER_FILE = os.environ.get("CLUSTER_DOCKER") or os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))) + "/runs/cluster-docker.json"
 ADDRESS = "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}"
@@ -441,27 +439,6 @@ def has_store_there(x):
     return "kvstore=1" in r.stdout, "taken=1" not in r.stdout
 
 
-def pool_hosts():
-    """the hosts of the pool's addresses ("cluster add --url", "cluster remote"): PCs that you let compute, so their cards are taken"""
-    try:
-        with open(binaries.POOLS) as f:
-            models = json.load(f)["pools"].values()
-        return {urllib.parse.urlsplit(u).hostname for m in models for u in (m.get("url"), m.get("remote")) if u}
-    except (OSError, ValueError, KeyError, AttributeError, TypeError):
-        return set()
-
-
-def named_before(computing):
-    """[(PC, its repository there)] of the PCs that earlier clusters named (runs/pool-pcs.json) and whose hosts are not in COMPUTING. No other PC is ever asked"""
-    try:
-        with open(binaries.PCS) as f:
-            named = [x.partition(":") for x in json.load(f) if isinstance(x, str) and not x.startswith("-")]
-    except (OSError, ValueError):
-        return []
-    found = {host_of(pc): (pc, repo or "bun-engine") for pc, _, repo in named}
-    return [x for host, x in found.items() if host not in computing and x[0] not in DOCKER]
-
-
 def probe(x):
     """what the PC of X says that could keep the store: {"card": its name, "old": its repository has no store, "shares": "share" runs there}; None: no answer"""
     line = ("cd %s && echo card=$(nvidia-smi --query-gpu=name --format=csv,noheader | head -n 1) && { test -f scripts/servers/kv_store.py || echo old=1; "
@@ -480,68 +457,32 @@ def without_store(why):
 
 
 def store_for(a, cluster_pcs):
-    """the PC that keeps the chats put aside that no longer fit in RAM, as A with that PC as .other, or None after a line that says why. CLUSTER_PCS: A for
-    each PC of the cluster but this one. Whatever is missing, the cluster starts as it would without a store"""
-    if a.kv_store == "off":
+    """the PC that "--kv-store" names to keep the chats put aside that no longer fit in RAM, as A with that PC as .other, or None, after a line that says
+    why if one was named. Never by itself: the engine's side of it (patches 70 and 110) has not run yet. CLUSTER_PCS: A for each PC whose engine computes
+    (this one, the helpers, the other)"""
+    if a.kv_store in (None, "off"):
         return None
     if a.hand_over:
         return without_store("not with --hand-over (untested)")
     computing = {host_of(pc) for pc in [a.other, *getattr(a, "computing", a.helper)]}  # also a helper that is left out now
-    if a.kv_store:
-        if host_of(a.kv_store) in computing:
-            return without_store("%s computes in this cluster, so it keeps no chats" % a.kv_store)
-        if a.kv_store in DOCKER:
-            return without_store("a PC of --docker cannot keep them")
-        candidates = [helper(a, a.kv_store)]
-    else:
-        candidates = [argparse.Namespace(**dict(vars(a), other=pc, repo=repo)) for pc, repo in named_before(computing)]
+    if host_of(a.kv_store) in computing:
+        return without_store("%s computes in this cluster, so it keeps no chats" % a.kv_store)
+    if a.kv_store in DOCKER:
+        return without_store("a PC of --docker cannot keep them")
+    found = helper(a, a.kv_store)
     if a.dry_run:
-        if a.kv_store:
-            return candidates[0]
-        if candidates:
-            print("store   : --dry-run asks no PC; a start looks for an %s on %s" % (STORE_CARD, ", ".join(x.other for x in candidates)), flush=True)
-        return None
-    nobody = "no other PC with an %s is known (--kv-store [USER@]PC names one)" % STORE_CARD
-    if not candidates:
-        return without_store(nobody)
+        return found
     if not has_store():
         return without_store("the engine here is without patch 70 (\"bin/bun-engine rusting build\")")
-    file = rusting.STATE + "/store-cards.json"  # {PC: its card}, so that a 3060 PC that is off at a start is still waited for
-    try:
-        with open(file) as f:
-            cards = dict(json.load(f))
-    except (OSError, ValueError, TypeError):
-        cards = {}
-    found, why, pool = None, [], pool_hosts()
-    for x in candidates:
-        if not a.kv_store and host_of(x.other) in pool:
-            why.append("%s answers for the pool" % x.other)
-            continue
-        said = probe(x)
-        if said:
-            cards[x.other] = said["card"]
-        if not a.kv_store and STORE_CARD not in cards.get(x.other, ""):
-            why += [] if said else ["%s does not answer" % x.other]
-        elif said and "old" in said:
-            why.append("%s has no kv_store.py yet (\"git pull\" there)" % x.other)
-        elif said and "shares" in said and not a.kv_store:
-            why.append("%s shares its card" % x.other)
-        else:  # also one that does not answer now: the store is started once it does
-            found = x
-            break
-    os.makedirs(rusting.STATE, exist_ok=True)
-    with open(file, "w") as f:
-        json.dump(cards, f)
-    if not found:
-        return without_store("; ".join(why) or nobody)
+    said = probe(found)  # None: it does not answer now, and the store is started once it does
+    if said and "old" in said:
+        return without_store("%s has no kv_store.py yet (\"git pull\" there)" % found.other)
     for x in cluster_pcs:
         patched, free = has_store_there(x)
         if not patched:
             return without_store("the engine on %s is without patch 70 (\"bin/bun-engine rusting build\")" % x.other)
         if x.other == a.other and not free:  # the connection to the engine there would fail as a whole on it
             return without_store("port %d is taken on %s" % (STORE, x.other))
-    if a.kv_store:
-        binaries.remember("%s:%s" % (found.other, found.repo))  # the next start finds it by itself
     return found
 
 
