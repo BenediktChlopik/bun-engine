@@ -45,6 +45,7 @@ PCS = os.environ.get("POOL_PCS") or ROOT + "/runs/pool-pcs.json"  # ["me@laptop:
 POOLS = os.environ.get("BUN_ENGINE_POOLS") or ROOT + "/runs/pools.json"
 NOTE = "bun-engine-build.json"  # beside the program: what it was made of
 TIMES = os.environ.get("BUN_ENGINE_BUILD_TIMES") or ROOT + "/runs/build-times.jsonl"  # one line per compile on this PC
+CPUINFO = os.environ.get("BUN_ENGINE_CPUINFO") or "/proc/cpuinfo"  # another file: for the check, which makes up the CPUs of its PCs
 START = b"bun-engine: the files follow\n"  # nix-shell may print something before
 # source: the folder in third_party/ and patches/. whole: everything in the folder belongs to the build. shell: for NixOS
 ENGINES = {
@@ -78,7 +79,7 @@ def say(text):
 def cpu():
     """the instructions of this CPU that matter here"""
     try:
-        with open("/proc/cpuinfo") as f:
+        with open(CPUINFO) as f:
             flags = next((line.split(":", 1)[1].split() for line in f if line.startswith("flags")), [])
     except OSError:
         flags = []

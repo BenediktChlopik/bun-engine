@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """what "rusting build" and "rusting run" share with other PCs (scripts/binaries.py), with a stand-in for ssh and small scripts as engines: who gets a build, who does not and why.
-The "other PC" is this one with other folders. Nothing is compiled, no network, no GPU.
+The "other PC" is this one with other folders, its CPU is made up (an x86 one, so that the check also passes on ARM). Nothing is compiled, no network, no GPU.
 Also which CUDA code "llama build [--rtx20]" asks cmake for, with a made-up nvidia-smi, and which PC may have the build."""
 import io
 import json
 import os
+import platform
 import subprocess
 import sys
 import tarfile
@@ -28,13 +29,21 @@ def script(path, text):
     os.chmod(path, 0o755)
 
 
+def made_up_cpu(d):
+    """a /proc/cpuinfo of an x86 CPU that runs a build for every CPU: the CPU of this PC must not decide what the check finds"""
+    with open(d + "/cpuinfo", "w") as f:
+        f.write("flags\t\t: abm aes avx avx2 bmi1 bmi2 cx16 f16c fma movbe popcnt sse4_1 sse4_2 ssse3 xsave\n")
+    return d + "/cpuinfo"
+
+
 with tempfile.TemporaryDirectory() as d:
     os.makedirs(d + "/home")
     os.symlink(ROOT, d + "/home/bun-engine")
     # ssh ... HOST SCRIPT: HOST is the name of a folder of builds
     script(d + "/bin/ssh", '#!/bin/sh\nfor last; do host=$line; line=$last; done\ncase "$host" in *off*) exit 255;; esac\n'
            'cd "$HOME" && RUSTING_DIR=%s/${host#me@} exec sh -c "$line"\n' % d)
-    env = dict(os.environ, PATH=d + "/bin:" + os.environ["PATH"], HOME=d + "/home", RUSTING_DIR=d + "/here", POOL_PCS=d + "/pcs.json", BUN_ENGINE_POOLS=d + "/pools.json", IN_NIX_SHELL="1")
+    env = dict(os.environ, PATH=d + "/bin:" + os.environ["PATH"], HOME=d + "/home", RUSTING_DIR=d + "/here", POOL_PCS=d + "/pcs.json", BUN_ENGINE_POOLS=d + "/pools.json", IN_NIX_SHELL="1",
+               BUN_ENGINE_CPUINFO=made_up_cpu(d))
     for name in ("RUSTING_BIN", "RUSTING_SRC", "BUN_ENGINE_PIN"):
         env.pop(name, None)
 
@@ -80,7 +89,8 @@ b.build("rusting", compile, %r)""" % again)
     check("without other PCs it compiles for this CPU, as before", code == 0 and "COMPILED any_cpu=False" in out, out)
     pcs("me@laptop")
     code, out = rusting_build(again=True)
-    check("with another PC: compiled once for both, and handed over", code == 0 and out.count("COMPILED any_cpu=True") == 1 and os.access(engine("laptop"), os.X_OK)
+    shared = "COMPILED any_cpu=%s" % (platform.machine() == "x86_64")  # "for every CPU" there is only on x86
+    check("with another PC: compiled once for both, and handed over", code == 0 and out.count(shared) == 1 and os.access(engine("laptop"), os.X_OK)
           and note("laptop").get("taken") is True, out)
     code, out = rusting_build()
     check("the next build has nothing to do", code == 0 and "COMPILED" not in out and "got it" not in out, out)
@@ -211,7 +221,7 @@ print("result=" + json.dumps(r))
 with tempfile.TemporaryDirectory() as d:
     script(d + "/bin/nvidia-smi", '#!/bin/sh\ncat "%s/smi"\n' % d)
     script(d + "/bin/nvcc", "#!/bin/sh\n")
-    p = subprocess.run([sys.executable, "-c", LLAMA_BUILD, ROOT, d], env=dict(os.environ, PATH=d + "/bin:" + os.environ["PATH"]),
+    p = subprocess.run([sys.executable, "-c", LLAMA_BUILD, ROOT, d], env=dict(os.environ, PATH=d + "/bin:" + os.environ["PATH"], BUN_ENGINE_CPUINFO=made_up_cpu(d)),
                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     r = next((json.loads(x[7:]) for x in p.stdout.splitlines() if x.startswith("result=")), None)
     check("llama build runs with made-up cards", r is not None, p.stdout)

@@ -4,6 +4,7 @@ One line per change; every single commit is in the [history](https://github.com/
 
 ## 2027-01-01
 
+- **Checks:** `binaries` and `strata_drafts` no longer need an x86 PC (ARM only simulated, not run on one).
 - **Checks:** `vectors` passes without numpy, as on GitHub, where it was red; what the JEPA heuristic does after learning is then not checked.
 - **[One script for the points that only real PCs can measure](docs/benchmarking.md#points-that-need-real-pcs)** (`benchmarks/pc_points.py`, #136): voice, one to three PCs on the same prompt, `--split`, stages, chat stores, checkpoints, one card; with `vmstat` and the card's clock beside each step, `--dry-run` shows the plan. Only tried with stand-ins: nothing is measured yet.
 - **Three PCs: the last helper can get its next step earlier** (patch 73, #129): `--stages -- --set STRATA_RPC_STAGES=2`, off unless set; the where-the-time-goes report (patch 71) now counts that waiting as the helper's. `rusting build` on the writing PC. Not run on real PCs.

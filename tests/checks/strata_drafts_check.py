@@ -20,7 +20,7 @@ def main():
     source = ROOT + "/runs/update/strata-cpu"
     build = source + "-build"
     engines.checkout("strata", source)
-    for command in (["cmake", "-S", source + "/engine", "-B", build, "-DSTRATA_ENABLE_CUDA=OFF"],
+    for command in (["cmake", "-S", source + "/engine", "-B", build, "-DSTRATA_ENABLE_CUDA=OFF", "-DSTRATA_BUILD_TESTS=ON"],  # off on ARM unless asked for
                     ["cmake", "--build", build, "-j", str(os.cpu_count() or 2), "--target", *TESTS]):
         if subprocess.run(command).returncode:
             return 1
