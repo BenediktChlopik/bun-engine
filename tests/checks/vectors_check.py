@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Check of the sources as embedding databases: the words of "bun-engine sources" (scripts/servers/sources_more.py), search and the JEPA connector over
 HTTP (diet_vectors.py), their settings, and what the web page may do with them (page "Vectors"). The chat model and the embedding model are stand-ins.
+Without numpy (as on GitHub) the connector can only say so: what it does after it has learned is not checked then.
 python3 tests/checks/vectors_check.py"""
+import importlib.util
 import json
 import os
 import subprocess
@@ -23,6 +25,7 @@ import sources_check as stand  # noqa: E402  the stand-in of the embedding model
 
 check, port, request = diet_check.check, diet_check.port, stand.request
 SECRET = "quetzal"  # stands in documents and questions, and must be in no log
+NUMPY = importlib.util.find_spec("numpy") is not None  # diet_jepa.py needs it
 
 
 def tool(env, *args, text=None):
@@ -131,7 +134,7 @@ def search_checks(base, key, env):
 def connector_silent(base, key):
     code, got = asked(base, "jepa", {"texts": ["install packages"], "query": "lighthouse keeper"}, key)
     check("jepa: names itself a heuristic and is silent before it has learned; the search goes on", code == 200 and "not a trained JEPA" in got["method"] and got["ready"] is False
-          and got["next"] is None and got["state"].startswith("learning") and got["hits"][0]["source"] == "keeper.md", got)
+          and got["next"] is None and got["state"].startswith("learning" if NUMPY else "needs numpy") and got["hits"][0]["source"] == "keeper.md", got)
     code, got = asked(base, "jepa", {"texts": ["install packages"]}, key)
     check("... without a question nothing is guessed at", code == 200 and got["hits"] == [] and got["by"] == "none", got)
     for bad in ({}, {"texts": []}, {"texts": "a"}, {"texts": [""]}, {"texts": ["a"] * 65}, {"texts": ["a"], "query": ""}):
@@ -142,6 +145,9 @@ def connector_at_work(base, key, env):
     for doc, text in (("a-test.md", "atlas port test results"), ("b-conf.md", "atlas port configure settings"), ("far.md", "configure settings only")):
         tool(env, "put", "notes", "--doc=" + doc, "--stdin", text=text)
     stand.embedded(env["SOURCES_DIR"])
+    if not NUMPY:
+        asked(base, "jepa", {"texts": ["install packages " + SECRET], "query": "atlas port?"}, key)  # the caller checks that nothing of it is kept
+        return print("--    jepa at work: not checked, numpy is missing")
     before = asked(base, "search", {"query": "atlas port?"}, key)[1]["hits"]
     texts = ["install packages " + SECRET]
     code, got = asked(base, "jepa", {"texts": texts, "query": "atlas port?"}, key)
@@ -173,7 +179,8 @@ def diet_checks(model, env, d):
         connector_silent(base, key)
     finally:
         out = stand.stop(p)
-    taught(d, env)
+    if NUMPY:
+        taught(d, env)
     p, base = stand.start(env, model, "--db", d + "/memory.sqlite")
     try:
         questions = kept(env)

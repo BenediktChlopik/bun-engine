@@ -4,6 +4,7 @@ One line per change; every single commit is in the [history](https://github.com/
 
 ## 2027-01-01
 
+- **Checks:** `vectors` passes without numpy, as on GitHub, where it was red; what the JEPA heuristic does after learning is then not checked.
 - **[One script for the points that only real PCs can measure](docs/benchmarking.md#points-that-need-real-pcs)** (`benchmarks/pc_points.py`, #136): voice, one to three PCs on the same prompt, `--split`, stages, chat stores, checkpoints, one card; with `vmstat` and the card's clock beside each step, `--dry-run` shows the plan. Only tried with stand-ins: nothing is measured yet.
 - **Three PCs: the last helper can get its next step earlier** (patch 73, #129): `--stages -- --set STRATA_RPC_STAGES=2`, off unless set; the where-the-time-goes report (patch 71) now counts that waiting as the helper's. `rusting build` on the writing PC. Not run on real PCs.
 - **[Shorter tool results, memory across chats, recall, repaired tool calls, reranking, mathematics](docs/long-chats.md#shorter-tool-results-memory-repaired-calls-reranking)**, each off unless its switch is given, for `start diet` (`--trim`, `--memory`, `--recall`, `--tool-repair`, `--rerank`) and [per agent](docs/extras.md#per-agent-on-the-web-page) (the same and `--math`). `--memory` keeps the text of your chats on this PC, **not encrypted** (`sources chats`). `download rerank` for the reranker. Only tried with stand-ins: never run with a real model.
