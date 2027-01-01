@@ -24,7 +24,7 @@ What stays as it is, by design: an engine opened with `Q4_HOST=0.0.0.0` has **no
 crosses the home network unencrypted, and with it servers can be started and stopped. In order were: the web page on this PC (key, `Host` check, no foreign scripts), the downloads (all with a checksum), the files of the keys
 (readable by you only), two PCs as one model (everything through SSH) and the rights of the GitHub job; a search for keys in the files and the history found none.
 
-## FreeLLM: the one way out to the internet for chats (1 January 2027)
+## FreeLLM: chats to providers on the internet (1 January 2027)
 
 <a id="freellm"></a>[FreeLLM](freellm.md) sends chats to providers on the internet, with code of others (kaiser-data/free-llm-proxy-router v0.1.24, Go) that holds
 your keys while it runs. Its code was read for configuration, keys, access, logs and fallback, not line by line; tried with a stand-in only, nothing was attacked.
@@ -40,9 +40,6 @@ your keys while it runs. Its code was read for configuration, keys, access, logs
 | A changed version | held at the recorded commit (`follow = off`); Go checks every module against `go.sum`; no release binaries, no install scripts |
 | Answers are a stranger's text | not dealt with: a tool call in an answer is run by your program as from any model |
 | A provider's error text in the log | can hold 200 characters, maybe a part of your prompt; `telemetry` does not send this log |
-
-
-**Claude Confidence** (1 January 2027, off unless switched on; not part of the review above). [`cluster judge`](pools.md#claude-confidence) is the first thing here that sends the text of chats to a service of others (Anthropic): on the
 
 **Claude Confidence and Remote Control** (1 January 2027, both off unless switched on; not part of the review above). [`cluster judge`](pools.md#claude-confidence) is the first thing here that sends the text of chats to a service of others (Anthropic): on the
 subscription only the owner's requests, with an API key everybody's who uses the pool. The sent text is data: `claude` gets no tools, and a verdict is only shown. Whoever has the key of the web page can switch the way and read the sent excerpts.
