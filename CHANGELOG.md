@@ -4,6 +4,7 @@ One line per change; every single commit is in the [history](https://github.com/
 
 ## 2027-01-01
 
+- **"ready" only once the model is loaded** (#127 A5): `cluster --rusting` waits for the engine's `/health`, and the pool's `/health` says `true` only for a loaded model (the others stand in `"loading"`). Not run on real PCs.
 - **The night shift takes a cluster that a systemd service of your own runs** (`pool up`): it stops that service for a slice and starts it again (#101). Off: `nightshift off`. Tried with a made-up service only.
 - **Two more night tests** (`cardtest` FT-KV and FT-HANDOVER): chats that RAM drops come back from a KV store on this PC; a hand-over writes the same tokens as one PC. Never run on a card.
 - **The night shift writes down more for #101**: `runs/idletest/DAY.md` (`logs --day` and the models at `/v1/models`), and the idle report names each card's PCIe link, temperature and the programs that hold memory on it. Tried with stand-ins only.

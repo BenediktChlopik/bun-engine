@@ -392,10 +392,16 @@ class Desk:
         """is the model of this name loaded and ready?"""
         return name not in self.off and dict(self.like).get(name, name) in self.ready
 
-    def answering(self):
-        """{every name: does it answer?}"""
-        out = {**self.alive, **{c: self.alive.get(m, False) for c, m in dict(self.like).items()}}
+    def answering(self, runs=None):
+        """{every name: does it answer?} runs: {server: bool} in place of "it runs" (alive)"""
+        runs = self.alive if runs is None else runs
+        out = {**runs, **{c: runs.get(m, False) for c, m in dict(self.like).items()}}
         return {**out, **{n: any(out.get(x) for x in names) for n, names in dict(self.among).items()}}
+
+    def loaded(self):
+        """answering(), but a model of this PC, also one over several PCs, counts only once its engine said that it is loaded (pools.py, check()), or
+        while the other PC of it takes its requests"""
+        return self.answering({n: bool(on and (n in self.ready or not isinstance(self.ports.get(n), int)) or self.there(n)) for n, on in dict(self.alive).items()})
 
     def there(self, name):
         """does the other PC of this model (remote.py) take requests?"""
@@ -498,12 +504,19 @@ class Handler(BaseHTTPRequestHandler):
         """under this name the tokens of the request are counted: the agent's, for this person"""
         return "%s\t%s" % (self.agent[0], self.person or "")
 
+    def pools_health(self):
+        """the part of /health about the models: "pools" {name: ready?} and "loading" [names that run, but cannot answer yet]. A gate for one model
+        (share.py) runs only once that model is loaded"""
+        runs = self.desk.answering()
+        ready = runs if self.only else self.desk.loaded()
+        return {"pools": ready, "loading": sorted(n for n, on in runs.items() if on and not ready.get(n))}
+
     def do_GET(self):
         path = self.address()
         if front.shut(self, self.open_door, refuse=type(self).refuse):
             return None
         if path == "/health":
-            return self.answer(200, {"status": "ok", "quiet": self.desk.quiet(), **self.about(), "pools": self.desk.answering()})
+            return self.answer(200, {"status": "ok", "quiet": self.desk.quiet(), **self.about(), **self.pools_health()})
         if not self.allowed():
             return self.refuse(401, "unknown key")
         if path == "/v1/cluster":  # what every server does now, and the lines of the log from ?log=N on

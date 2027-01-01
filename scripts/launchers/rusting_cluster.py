@@ -739,13 +739,21 @@ def listening(worker, messages, pc="here ", busy=None, word="listening on "):
     return True
 
 
+def loaded(url):
+    """does the engine behind URL (.../v1) say on /health that its model is loaded? It listens, and answers /v1/models, many minutes before that"""
+    try:
+        with urllib.request.urlopen(url.removesuffix("/v1") + "/health", timeout=5) as r:
+            got = json.load(r)
+        return got.get("status", "ok") == "ok" and got.get("loaded", True) is not False
+    except (OSError, ValueError, AttributeError):  # 503 while it loads is an OSError too
+        return False
+
+
 def tell_ready(url, link):
     while link.poll() is None:
-        try:
-            urllib.request.urlopen(url + "/models", timeout=5).read()
+        if loaded(url):
             return print("ready   : %s" % url, flush=True)
-        except OSError:
-            time.sleep(2)
+        time.sleep(2)
 
 
 def unmount(here):

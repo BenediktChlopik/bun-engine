@@ -55,6 +55,7 @@ A Qwen4 on RustingStrata is then **one model**, its layers divided among the car
 **This is the cluster's standard.** Once `cluster pcs` names other PCs, `cluster run` and `start cluster` (also while the pool file has no model) start Qwen4 over them with RustingStrata, as `cluster --rusting` does; `cluster --rusting` without a PC
 takes the same ones. llama.cpp: `--llama`, or one of its own options (`--mtp`, `--rpc`, `--dflash`, ...), `CLUSTER_MODEL` or `CARDS`. Without `cluster pcs` it is llama.cpp on this PC, and a note says so.
 
+- **A start takes a while** (17 minutes were seen with three PCs after an update, [#101](https://github.com/BenediktChlopik/bun-engine/issues/101)). Until the model is loaded, `GET /health` of the pool says `false` for it and names it under `"loading"`.
 - **One model at a time** runs over all PCs; `cluster switch` changes it. The others (`muse`, `embed`, `--llama`, `--engine strata`) stay on this PC, and so does a model added with `--local`.
 - **A game on a helper:** the model starts anew without that PC, and takes it back later. A request waits meanwhile and is computed again, or goes on where it stopped; that takes as long as a start.
 - **Copies** (each PC its own whole model: `--url`, `--among`, `cluster remote`, [`cluster tune --copies`](#tune-copies)) work as before. They keep answering when a PC is off; one model over all PCs has to start anew then.
