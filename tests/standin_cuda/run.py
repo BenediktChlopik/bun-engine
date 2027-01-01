@@ -32,7 +32,7 @@ usage: run.py plan ENGINE [--mem MB] [--used MB] [--ctx N] [--prompt N] [--chats
        run.py restart ENGINE [-- engine options]
            its server with STRATA_SHELF (patch 37): two turns of a chat with a system prompt, then the server ends, and another one goes on with
            the third turn and with a new chat behind the same system prompt. Beside it the same requests to one server without the shelf:
-           how many tokens each reads, and whether the answers are the same
+           how many tokens each reads, and whether the answers are the same. Fails unless they are
        run.py gone ENGINE [-- engine options]
            its server, where a program hangs up while its long prompt is being read, and another one while it waits (patch 39). Says how long the
            next chat waited and how much of the long prompt the second try still read. The same answers as with ONLY=calm, where nobody
@@ -51,7 +51,11 @@ usage: run.py plan ENGINE [--mem MB] [--used MB] [--ctx N] [--prompt N] [--chats
            answers and the tokens read are the same and a chat went to the store and came back. 5 minutes
        run.py rest ENGINE [-- engine options]
            its server with STRATA_REST (patch 51): three turns of a chat with a pause between them, in which it leaves the RAM for the SSD.
-           Beside it the same turns without: how many tokens each reads, and whether the answers are the same
+           Beside it the same turns without: how many tokens each reads, and whether the answers are the same. Fails unless they are
+       run.py warm ENGINE [-- engine options]
+           its server with STRATA_WARM (patch 51): while nobody asks it reads the experts that are not on the card into the RAM, in quarters by use,
+           each quarter in the order of the file (patch 62). warm.cpp, loaded into the engine, says that none of them is cached and notes what the
+           warm-up asks for. Fails unless that is the order of patch 62 and the answer is the same as without STRATA_WARM
        run.py ahead ENGINE [-- engine options]
            its server and a chat with a loop of "tools" whose thinking disappears with the user's next message (patch 44), once because the
            request says preserve_thinking false, once because the program leaves it out; then the same with a title asked in between, and with
@@ -63,10 +67,12 @@ usage: run.py plan ENGINE [--mem MB] [--used MB] [--ctx N] [--prompt N] [--chats
        run.py cycles ENGINE [-- engine options]
            its server and an agent that calls the same tool again and again with the same result, turn after turn (patch 43, STRATA_LOOP_GUARD). Says for
            off, log, note and end, each from the second round on, what the server noticed, how many tokens each turn read, and how it ended with "end" in every form
-           of reply. "read" must stay small with note and end as well: the notes to the model must not cost what was read before them
+           of reply. "read" must stay small with note and end as well: the notes to the model must not cost what was read before them. Fails if
+           log gives other answers than off
        run.py drafts ENGINE [-- engine options]
            its server and two turns without drafts, with DFlash2, and with DFlash2 that keeps the last 64 positions (patch 46,
-           STRATA_DFLASH_WINDOW), which is all its tiny model looks back at: the same replies, and the same drafts with the window as without
+           STRATA_DFLASH_WINDOW), which is all its tiny model looks back at: the same replies, and the same drafts with the window as without.
+           Fails if not
        run.py pictures ENGINE [-- engine options]
            its server with a tiny image reader (projector.py), which the card runs too: a picture, the same one again, the next turn, another
            picture of that size, a bigger one behind other text, text alone, the first picture once more; with "--parallel 2" also a picture
@@ -283,6 +289,7 @@ def restart(program, model, env, options):
     two = ask(dict(env, STRATA_SHELF=OUT + "/shelf", STRATA_SHELF_EVERY="256"), [[0, 1], [2, None]])
     for name, a, b in zip(("turn 1", "turn 2", "turn 3", "new chat"), one, two):
         print("%-8s one server read %d of %d tokens, with a restart before turn 3: %d of %d. %s" % (name, *a[:2], *b[:2], "The same answer" if a[2] == b[2] else "ANOTHER ANSWER"))
+    sys.exit(any(a[2] != b[2] for a, b in zip(one, two)))
 
 
 def waits(program, model, env, options):
@@ -331,6 +338,44 @@ def rest(program, model, env, options):
     for i, (a, b) in enumerate(zip(one, two)):
         print("turn %d   always in RAM: read %d of %d tokens, with a rest before it: %d of %d. %s" % (i + 1, *a[:2], *b[:2], "The same answer" if a[2] == b[2] else "ANOTHER ANSWER"))
     print("".join(x for x in open(OUT + "/rest.log") if "rest:" in x or "shelf:" in x), end="")
+    sys.exit(any(a[2] != b[2] for a, b in zip(one, two)))
+
+
+def in_quarters(read):
+    """whether these addresses, in the order in which they were asked for, are what patch 62 makes of them: four parts of one size (the last one
+    the rest), each in the order of the file, and not all of them in one"""
+    quarter = max(-(-len(read) // 4), 1)
+    return all(read[i] <= read[i + 1] for i in range(len(read) - 1) if (i + 1) % quarter) and read != sorted(read)
+
+
+def warm(program, model, env, options):
+    shim, noted = OUT + "/warm.so", OUT + "/warm.txt"
+    if not newer(shim, HERE + "/warm.cpp"):
+        subprocess.run(compiler() + ["-O2", "-std=c++17", "-shared", "-fPIC", HERE + "/warm.cpp", "-o", shim, "-lpthread"], check=True)
+    env.setdefault("STRATA_WARMUP", "0")
+    env["STRATA_PRELOAD"] = "0"  # as with a model that does not fit in RAM, else there is nothing to warm
+    if os.path.exists(noted):
+        os.remove(noted)
+    said = []
+    for name, more in (("warm-without", {}), ("warm", {"STRATA_WARM": "1", "LD_PRELOAD": shim, "FK_WARM_LOG": noted})):
+        with server(program, model, dict(env, **more), options, name, 4096) as send:
+            a = send("/v1/chat/completions", {"messages": [{"role": "user", "content": "tide"}], "max_tokens": 4, "temperature": 0, "ignore_eos": True,
+                                              "chat_template_kwargs": {"enable_thinking": False}})
+            said.append(a["choices"][0]["message"])
+            size, since, end = -1, time.time(), time.time() + 120
+            while more and time.time() < end and (size <= 0 or time.time() - since < 5):  # until it has asked for nothing more for a while
+                now = os.path.getsize(noted) if os.path.exists(noted) else 0
+                if now != size:
+                    size, since = now, time.time()
+                time.sleep(0.5)
+    rows = [x.split() for x in open(noted)] if os.path.exists(noted) else []
+    read = [int(x[1]) for x in rows if x[0] == rows[-1][0]]  # the last warm-up: one that a request stopped is not a whole list
+    # fewer than 64 say nothing: one of each of the model's 8 layers in turn, as it was before patch 62, ascends for 8 in a row too
+    ordered = len(read) >= 64 and in_quarters(read)
+    down = sum(a > b for a, b in zip(read, read[1:]))
+    print("the warm-up asked for %d experts, %d times back in the file: %s" % (len(read), down, "in quarters, each in the order of the file" if ordered else "NOT as patch 62 reads"))
+    print("with and without STRATA_WARM %s" % ("the same answer" if said[0] == said[1] else "ANOTHER ANSWER"))
+    sys.exit(not (ordered and said[0] == said[1]))
 
 
 def long(program, model, env, options):
@@ -500,6 +545,7 @@ def cycles(program, model, env, options):
                     r = urllib.request.Request(url + path, json.dumps(what).encode(), {"Content-Type": "application/json"})
                     print("the end as %s:\n%s" % (name, urllib.request.build_opener(urllib.request.ProxyHandler({})).open(r, timeout=60).read().decode().strip()))
     print("only told, the answers are the same: %s" % (answers[0] == answers[1]))
+    sys.exit(answers[0] != answers[1])
 
 
 def drafts(program, model, env, options):
@@ -525,6 +571,7 @@ def drafts(program, model, env, options):
     first = next((i for i, (x, y) in enumerate(zip(guessed[1], guessed[2])) if x != y), None)
     if first is not None:
         print("first difference, draft %d:\n  %s  %s" % (first, guessed[1][first], guessed[2][first]))
+    sys.exit(not (said[0] == said[1] == said[2] and guessed[1] == guessed[2]))
 
 
 def pictures(program, model, env, options):
@@ -692,7 +739,7 @@ def users(program, model, env, options, cluster=False):
 
 
 def main():
-    if len(sys.argv) < 3 or sys.argv[1] not in ("plan", "sessions", "users", "cluster", "turns", "restart", "ahead", "scores", "gone", "cycles", "long", "drafts", "pictures", "waits", "rest", "parks", "test", "calls", "store", "stages"):
+    if len(sys.argv) < 3 or sys.argv[1] not in ("plan", "sessions", "users", "cluster", "turns", "restart", "ahead", "scores", "gone", "cycles", "long", "drafts", "pictures", "waits", "rest", "parks", "test", "calls", "store", "stages", "warm"):
         sys.exit(__doc__)
     what, program, rest = sys.argv[1], os.path.abspath(sys.argv[2]), sys.argv[3:]
     if what == "calls":
@@ -702,7 +749,7 @@ def main():
         return users(program, model, env, rest[1:] if rest[:1] == ["--"] else rest, int(os.environ.get("WORKERS", "1")))
     if what == "parks":
         return parks(program, model, env, rest[1:] if rest[:1] == ["--"] else rest, int(os.environ.get("WORKERS", "0")))
-    if what in ("users", "turns", "restart", "ahead", "gone", "cycles", "long", "drafts", "pictures", "waits", "rest", "calls", "store", "stages"):
+    if what in ("users", "turns", "restart", "ahead", "gone", "cycles", "long", "drafts", "pictures", "waits", "rest", "calls", "store", "stages", "warm"):
         return globals()[what](program, model, env, rest[1:] if rest[:1] == ["--"] else rest)
     if what == "test":
         env.setdefault("STRATA_FIXED_EXPERTS", "1")

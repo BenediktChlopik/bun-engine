@@ -23,7 +23,7 @@ With random-weight models of the real shape, simulated boards and CPU processes 
 python3 tests/run_checks.py   # every check of checks/ without model, GPU or board; --quick: what GitHub runs on every push
 python3 tests/engines_check.py && python3 tests/update_engine_check.py   # submodules, patches, the update script
 python3 tests/standin_cuda/run.py plan runs/rusting/target/release/rustingstrata -- --chunk dynamic --kv q8 --kv-host all --mtp 1   # RustingStrata's memory plan for 6 GB without a card (clang, numpy)
-python3 tests/standin_cuda/run.py waits runs/rusting/target/release/rustingstrata   # a short message behind a long prompt (patch 50); "rest": chats that leave the RAM (51)
+python3 tests/standin_cuda/run.py waits runs/rusting/target/release/rustingstrata   # a short message behind a long prompt (patch 50); "rest": chats that leave the RAM (51), "warm": the order in which it reads experts back (62)
 python3 tests/standin_cuda/run.py test BINARY qwen4   # one model on two PCs (patches 29, 35, 36) against two cards in one PC, about an hour. BINARY: the line "Executable tests/rpc.rs" of "cargo test --test rpc --no-run" in third_party/rustingstrata
 python3 tests/checks/muse_draft_check.py --bin /path/llama.cpp/build/bin --work /tmp/muse-draft   # muse --draft-alpha and --lookup, tiny models (the engine of "llama build", numpy)
 python3 tests/checks/iq3_kernel_check.py   # the faster IQ3 kernel against llama.cpp's own (needs the llama.cpp sources of "llama build")
