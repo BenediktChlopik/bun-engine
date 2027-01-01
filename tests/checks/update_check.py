@@ -256,7 +256,7 @@ def releases(c):
 
 
 def by_itself(c):
-    old = c.git(c.pc, "rev-parse", "HEAD")
+    old, program, _ = c.has()  # as the checks before left the PC; what cargo compiled for them is read and done with
     commit = c.patch("good-v7")
     newer = c.patch("good-v8")
     c.release(commit, "unused")
@@ -265,13 +265,13 @@ def by_itself(c):
     r = c.tool("autoupdate", "run")
     busy.kill()
     busy.wait()
-    check("autoupdate: waits while a model runs", "llama-server runs" in r.stdout and c.has() == (old, "good-v6", []), r.stdout + r.stderr)
+    check("autoupdate: waits while a model runs", "llama-server runs" in r.stdout and c.has() == (old, program, []), r.stdout + r.stderr)
     note = c.pc + "/runs/rusting/target/release/bun-engine-build.json"
     with open(note) as f:
         kept = f.read()
     write(note, json.dumps(dict(json.loads(kept), key="0" * 64)))  # as after a "git pull" without a build
     r = c.tool("autoupdate", "run")
-    check("autoupdate: a program older than the code waits for the user", "is not made of this code" in r.stdout and c.has() == (old, "good-v6", []), r.stdout + r.stderr)
+    check("autoupdate: a program older than the code waits for the user", "is not made of this code" in r.stdout and c.has() == (old, program, []), r.stdout + r.stderr)
     write(note, kept)
     r = c.tool("autoupdate", "run")
     check("autoupdate: goes to the released commit, not beyond", r.returncode == 0 and c.has() == (commit, "good-v7", ["good-v7"]) and commit != newer, r.stdout + r.stderr)
