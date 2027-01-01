@@ -5,6 +5,7 @@ import os
 import shutil
 
 import cli_voice
+import embed_models
 import file_hash
 from cli_base import die, MINICPM_O, pools_module, qwen4_files, ROOT, RUSTING, say
 from cli_build import (
@@ -143,6 +144,29 @@ def fetch_small(name, get, verify_only):
     check_sha256(folder + "/" + file, wanted)
 
 
+def fetch_embedding(name, verify_only):
+    """a further embedding model or reranker of scripts/tools/embed_models.py, at the commit and with the checksum that are written there"""
+    entry = embed_models.MODELS[name]
+    if "file" not in entry:
+        die("%s cannot be fetched: %s" % (name, entry.get("missing") or entry["note"]))
+    folder = "%s/%s" % (embed_models.models_dir(), entry["folder"])
+    files = [(entry["file"], entry["bytes"], entry["sha256"])] + ([entry["mmproj"]] if "mmproj" in entry else [])
+    if not verify_only:
+        os.makedirs(folder, exist_ok=True)
+        need, free = sum(size for file, size, _ in files if not os.path.isfile(folder + "/" + file)), shutil.disk_usage(folder).free
+        if need > free:
+            die("%s needs %.1f GB more in %s, only %.1f GB are free" % (name, need / 1e9, folder, free / 1e9))
+    say("license : %s (https://huggingface.co/%s)" % (entry["license"], entry["repo"]))
+    for file, _, wanted in files:
+        to = folder + "/" + file
+        if not verify_only and (not os.path.isfile(to) or os.path.exists(to + ".aria2")):
+            fetch(entry["repo"], file, folder, entry["revision"])
+        if os.path.isfile(to) and file_hash.sha256(to) != wanted:  # a server would load what is at this name
+            os.replace(to, to + ".wrong")
+            die("wrong checksum: set aside as %s.wrong; download it again" % to)
+        check_sha256(to, wanted)
+
+
 def download(args):
     cards()
     name = args[0] if args else ""
@@ -150,8 +174,10 @@ def download(args):
         python("speak.py", ["download"] + args)
     if name == "voice":
         python("voice.py", ["download"] + args[1:])
-    need_submodule()
     verify_only = args[1:2] == ["--verify-only"]
+    if name in embed_models.MODELS and name not in ("rerank", "qwen3-0.6b"):  # those two as "embed" and "rerank" always were
+        return fetch_embedding(name, verify_only)
+    need_submodule()
 
     def get(repo, file, folder=MUSE_DIR):
         if not verify_only:
@@ -188,8 +214,8 @@ def download(args):
         fetch_flash_next(name, verify_only)
     elif name == "minicpm-o":  # for "start minicpm-o"
         fetch_minicpm_o(verify_only)
-    elif name in ("embed", "rerank"):  # the small models of "diet"
-        fetch_small(name, get, verify_only)
+    elif name in ("embed", "rerank", "qwen3-0.6b"):  # the small models of "diet"
+        fetch_small("embed" if name == "qwen3-0.6b" else name, get, verify_only)
     elif name == "aitherzeal":  # the checksum is the one of configs/models/qwen4-35b-a3b-mote.yaml
         folder = ROOT + "/models/qwen4-ternary"
         get("Aitherium/AitherZeal-35B-v2-PTQ1_0-MoTE", "AitherZeal-35B-v2-PTQ1_0-MoTE.gguf", folder)
@@ -243,8 +269,11 @@ def models():
     from launchlib import FLASH_NEXT
     flash_next = {n: ("Qwen3.8-Flash-Next %s (%.1f GB), on RustingStrata, untested on a card" % (FLASH_NEXT[n][0], sum(p[1] for p in flash_next_parts(n)) / 1e9),
                       all(qwen4_files().whole(p[0]) for p in flash_next_parts(n)) and ready, [["download", n]] + engine) for n in FLASH_NEXT}
+    further = {n: ("%s (%.1f GB)" % (m["title"], m["bytes"] / 1e9), embed_models.here(n, m) and engine_built(), [["download", n]] + build)
+               for n, m in embed_models.MODELS.items() if embed_models.startable(m) and n != embed_models.STANDARD["dense"]}
     return {
         **flash_next,
+        **further,
         "qwen": ("Qwen4 on RustingStrata (about 28 GB)", qwen and ready, ([] if qwen else [["download", env("QUANT_NAME", "UD-IQ3_XXS")]]) + engine),
         "muse": ("Muse Glimmer 1.5 30B, ternary hybrid (11.7 GB), on RustingStrata", os.path.isfile(muse_file()) and ready, [["download", "muse"]] + engine),
         "deepseek": ("DeepSeek-V4.1-Flash (214 GB), on RustingStrata", deepseek_here() and ready, [["download", "deepseek"]] + engine),

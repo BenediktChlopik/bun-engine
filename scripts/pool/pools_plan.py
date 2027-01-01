@@ -26,7 +26,7 @@ STANDARD = "rusting"  # the engine of a Qwen4 in the pool, if nobody names anoth
 ENGINES = (STANDARD, "strata", "cluster", "muse", "ternary", "board", "fpga", "embed", "speak")
 GPU_ENGINES, BOARD_ENGINES = ("strata", "rusting", "cluster", "muse", "ternary", "embed"), ("cluster", "muse", "board", "fpga", "rusting")
 SMALL = ("embed", "speak")  # under 1 GB of RAM or so: they do not count as a further model
-GENERATE = ("/v1/chat/completions", "/v1/completions", "/v1/messages", "/v1/responses", "/v1/embeddings", "/v1/audio/speech")
+GENERATE = ("/v1/chat/completions", "/v1/completions", "/v1/messages", "/v1/responses", "/v1/embeddings", "/v1/rerank", "/embedding", "/v1/audio/speech")
 EXAMPLE = {"port": standard.POOL, "gpu_pools": {"big": {"gpus": [0]}, "small": {"gpus": [1]}}, "pools": {
     "qwen": {"engine": STANDARD, "gpus": "big"},
     "qwen2": {"engine": STANDARD, "gpus": "small"},

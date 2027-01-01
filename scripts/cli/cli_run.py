@@ -6,6 +6,7 @@ import re
 import subprocess
 import sys
 
+import embed_models
 import ports
 from cli_base import die, POOLS, read_json, ROOT, say
 from cli_build import (
@@ -282,24 +283,37 @@ def small_caches():
 
 
 def embed(args):
-    """a small embedding model beside the chat model: llama-server with --embeddings, on the CPU so that the card stays with the chat model"""
+    """an embedding model or reranker beside the chat model: llama-server, on the CPU so that the card stays with the chat model
+    (scripts/tools/embed_models.py; without --model the one that "embeddings use" chose, at first Qwen3-Embedding-0.6B)"""
     cards()
-    gpu, port, more, i = None, "8081", [], 0
+    gpu, port, name, count, batch, more, i = None, None, None, None, None, [], 0
     while i < len(args):
         word, value = args[i], args[i + 1] if i + 1 < len(args) else ""
-        if word in ("--gpu", "--port"):
+        if word in ("--gpu", "--port", "--threads", "--batch"):
             if not value.isdigit():
-                die("--gpu wants the card's number" if word == "--gpu" else "--port wants a number")
-            gpu, port = (value, port) if word == "--gpu" else (gpu, value)
+                die("--gpu wants the card's number" if word == "--gpu" else word + " wants a number")
+            gpu, port = value if word == "--gpu" else gpu, value if word == "--port" else port
+            count, batch = value if word == "--threads" else count, int(value) if word == "--batch" else batch
+            i += 2
+        elif word == "--model" and value:
+            name = value
             i += 2
         elif word == "--":
             more = args[i + 1:]
             break
         else:
             die("embed: unknown option %s (llama-server's options go behind \"--\")" % word)
-    model = env("EMBED_MODEL") or ROOT + "/models/embed/Qwen3-Embedding-0.6B-Q8_0.gguf"
-    if not os.path.isfile(model):
-        die("model not found: %s (bun-engine download embed, or set EMBED_MODEL)" % model)
+    known = embed_models.every()
+    name = name or embed_models.chosen()
+    entry = known.get(name)
+    if not entry or not embed_models.startable(entry):
+        die("%s: %s" % (name, "cannot be started: %s" % entry["missing"] if entry and "missing" in entry else
+                        "no such model: %s" % ", ".join(n for n, m in known.items() if embed_models.startable(m))))
+    model = embed_models.file_of(name, entry)
+    for file in [model] + [x for x in [embed_models.mmproj_of(entry)] if x]:
+        if not os.path.isfile(file):
+            die("model not found: %s (bun-engine download %s%s)" % (file, entry.get("download", name),
+                                                                  ", or set EMBED_MODEL" if name == embed_models.STANDARD["dense"] else ""))
     binary = llama_bin()
     if not executable(binary + "/llama-server"):
         die("no llama-server: bun-engine llama build")
@@ -309,11 +323,14 @@ def embed(args):
     else:
         os.environ["CUDA_VISIBLE_DEVICES"] = ""  # a CUDA program takes a few hundred MiB of a card just by looking at it
         place = ["--device", "none", "-ngl", "0"]
+    tuned = embed_models.read("tune.json").get(name, {})  # "embeddings tune": only what leaves the vectors as they are
+    port = port or str(entry.get("port") or embed_models.MODELS.get(entry.get("like"), {}).get("port") or ports.EMBED)
     host = env("Q4_HOST", "127.0.0.1")
-    say("embeddings on http://%s:%s/v1/embeddings (%s)" % (host, port, "card " + gpu if gpu is not None else "CPU"))
-    # one request at a time, a text of up to 8192 tokens, computed 512 at a time: the same vectors as in one pass, with 0.4 GB less RAM
-    become([binary + "/llama-server", "-m", model, "--embeddings", "--pooling", "last", "-c", "8192", "-b", "8192", "-ub", "512", "-np", "1", "--cache-ram", "0",
-            "-t", threads(), *place, "--host", host, "--port", port, *more])
+    say("%s on http://%s:%s%s (%s, %s)" % ("reranker" if entry["category"] == "rerank" else "embeddings", host, port, embed_models.path_of(entry), name,
+                                          "card " + gpu if gpu is not None else "CPU"))
+    # Qwen3: one request at a time, a text of up to 8192 tokens, computed 512 at a time: the same vectors as in one pass, with 0.4 GB less RAM
+    become([binary + "/llama-server", "-m", model, *embed_models.server_options(name, entry, count or tuned.get("threads") or threads(), batch or tuned.get("batch")),
+            *place, "--host", host, "--port", port, *more])
 
 
 def worker(args):

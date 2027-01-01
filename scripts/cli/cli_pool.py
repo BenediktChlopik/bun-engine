@@ -13,6 +13,7 @@ import time
 
 import kept_logs
 import ports
+import embed_models
 from cli_base import (
     address, alive, die, endpoint, engine_choice, forget, health, live_module, load, one_at_a_time, path, pool_state, POOLS, pools_module,
     rel, ROOT, RUSTING, say, server_runs, SERVERS, signal_server, STATE, STOP_WAIT, tail)
@@ -142,7 +143,8 @@ def on_request(cfg, idle=None, wait=None):
     here, there, said = models(), cfg["pools"], []
     cards = list(pools_module().this_pc()[0] or [])
     for name, m in (("qwen", {"engine": "rusting", "gpus": cards[:1]}), ("muse", {"engine": "rusting", "gpus": cards[1:2] or cards[:1], "args": ["--muse"]}),
-                    ("embed", {"engine": "embed", "cores": 1}), ("speak", {"engine": "speak"})):
+                    ("embed", {"engine": "embed", "cores": 1}), ("speak", {"engine": "speak"}),
+                    *((m, {"engine": "embed", "cores": 1, "args": ["--model", m]}) for s, m in embed_models.SERVED.items() if s != "embed")):
         if name not in there and here[name][1] and (cards or "gpus" not in m):
             there[name] = dict(m, off=True)
             said.append("added   : %s%s" % (name, ", GPU %d" % m["gpus"][0] if "gpus" in m else ""))

@@ -271,7 +271,7 @@ def six(argv, typed=False):
     if keys is not None:
         return start_with_keys(name, keys, args)
     TYPED[name] = [w for w in args if w not in ("--no-wait", "--foreground")]
-    gpu = option(args, "--gpu") if name != "embed" else None
+    gpu = option(args, "--gpu") if SERVERS.get(name, {}).get("run", [""])[0] != "embed" else None  # "embed" takes it itself
     several = gpu is not None and (gpu == "all" or "," in gpu and all(x.isdigit() for x in gpu.split(",")))
     if gpu is not None and not gpu.isdigit() and not several:
         die("--gpu wants the card's number")

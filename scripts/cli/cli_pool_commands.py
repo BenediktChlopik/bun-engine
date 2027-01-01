@@ -5,6 +5,7 @@ import os
 import shutil
 import sys
 
+import embed_models
 from cli_base import alive, before_dashes, die, engine_choice, load, ON_GPU, path, POOLS, pools_module, rel, ROOT, RUSTING, say, server_runs
 import cli_judge
 from cli_build import become, env
@@ -140,6 +141,8 @@ def pool_reload(names, got, extra):
 
 def usual_engine(name):
     """the engine of a model that is added under this name, if --engine does not say"""
+    if name in embed_models.SERVED or embed_models.startable(embed_models.every().get(name, {})):
+        return "embed"
     return {"muse": "muse", "embed": "embed", "speak": "speak", "fpga": "fpga", "aitherzeal": "fpga"}.get(name) or (pools_module().STANDARD if name.startswith("qwen") else None)
 
 
@@ -191,6 +194,10 @@ def engine_of(cfg, name, got, extra):
             say("engine  : llama.cpp, because of %s" % " ".join(theirs))
         else:
             engine, extra = pools_module().STANDARD, ["--muse"] + extra
+    if engine == "embed" and name != "embed" and "--model" not in extra:  # "cluster add bge-m3": the model of that name
+        model = embed_models.SERVED.get(name, name)
+        if model in embed_models.every():
+            extra = ["--model", model] + extra
     if not engine:
         die("which engine? --engine %s; Qwen4 on llama.cpp: --llama" % ", ".join(pools_module().ENGINES))
     return engine, extra

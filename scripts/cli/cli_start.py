@@ -12,6 +12,7 @@ import sys
 import time
 
 import kept_logs
+import embed_models
 import ports
 from rusting_tuned import marks_of
 from cli_base import (
@@ -290,6 +291,9 @@ def terminal_server(argv):
         return "fpga" if rest else None
     if first == "run":
         return "bantam"
+    if first == "embed" and "--model" in rest[:-1]:  # a further embedding model has a server of its own name
+        model = rest[rest.index("--model") + 1]
+        return next((s for s, m in embed_models.SERVED.items() if model in (m, s) or embed_models.MODELS.get(model, {}).get("like") == m), "embed")
     return first if first in ("muse", "embed", "speak", "voice", "diet", "door", "thoughts") else None
 
 

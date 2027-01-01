@@ -36,6 +36,8 @@ dflash2          a small draft model for "rusting run --dflash" and "cluster --d
 vision           pictures for "start rusting": Qwen4's image reader (614 MB, checksum checked)
 loops            two small adapters (47 MB, MIT) for "start rusting --loops 2" and "--loops 3"
 embed            the embedding model of "embed"
+NAME             a further embedding model or reranker, as "bun-engine embeddings" lists them (bge-m3, qwen3-4b, colbert, ...): license named,
+                 checksum checked
 rerank           a small reranker for "diet --rerank" and agents with "rerank" (about 640 MB, on the CPU)
 deepseek         DeepSeek V4.1 Flash for "rusting run --deepseek": 214 GB, checksums checked
 flash-next-iq2xs, flash-next-iq3xxs      Qwen3.8-Flash-Next GSQ-RCO (68 / 76 GB, FLASH_NEXT_DIR=/folder for another disk), checksums checked;
@@ -76,7 +78,9 @@ run --loops 2: every token twice through the middle layers, shorter thinking for
 run --cards all: one model on every card, as "start rusting --gpu all"; one on each: "cluster mode per-card --engine rusting"
 (bun-engine rusting -h: every option)""",
     "embed": """bun-engine embed [--gpu N] [--port 8081]   embeddings (OpenAI /v1/embeddings) from a small model, on the CPU by default
-("download embed" first; llama-server options go behind "--"; EMBED_MODEL = another file)""",
+("download embed" first; llama-server options go behind "--"; EMBED_MODEL = another file)
+--model NAME     another model of "bun-engine embeddings", or a .gguf file of yours in models/embed, models/rerank, models/multivector
+--threads N, --batch N   as "embeddings tune" keeps them by itself""",
     "voice": """bun-engine voice setup | measure | save, start voice [--engine URL] [--voice auto|thorsten|neutts|neutts-mini] [--language de] [--lan] [--rest MINUTES]
 "voice save --tts neutts-mini ..." (or the web page "Voice") keeps settings; they are the standard from then on.
 talk with the model that runs: a page with the microphone at http://127.0.0.1:8083. Hearing (Parakeet) and speaking (Thorsten, or the voices of "speak") run on
@@ -205,7 +209,7 @@ SHORT = """  bun-engine status               what runs, what is installed, what 
   bun-engine jspace               J-Space (the J-Lens): what is there; also jspace convert LENS.pt, jspace read TEXT
   bun-engine freellm              free models on the internet, off until you switch a provider on; WHAT IS ASKED THERE LEAVES THIS PC (docs/freellm.md)
 
-MODEL: qwen, muse, deepseek, minicpm-o, embed, speak, voice, aitherzeal or a GGUF file.
+MODEL: qwen, muse, deepseek, minicpm-o, embed, embed-bge-m3 and the other embed-... servers, rerank, speak, voice, aitherzeal or a GGUF file.
 start: --ctx N, --port N, --fast (muse: a smaller 3-bit file with drafting; qwen: smaller KV cache and more drafts, answers can differ), --gpu N,
 --users N, --keys FILE, --lora FILE (qwen), --engine NAME, --foreground, --dry-run,
 the engine's own behind "--". Without --engine it is the one that was faster in "bench MODEL --report".
