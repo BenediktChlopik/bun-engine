@@ -13,7 +13,7 @@
   [docs/muse.md](docs/muse.md#--fast-drafting-with-a-small-model)). The ternary hybrid stays the default file.
 - **Secondary:** the ternary AitherZeal path (`third_party/tritfabric`, ternary bitstream). Keep it building and its tests passing.
 - **LoRA adapters** ([docs/lora.md](docs/lora.md)) belong to the 3-bit path. The coding adapter to try is the ready-made
-  [DeepSeek-distilled one](https://huggingface.co/banyohavlusu23/Qwen4-35B-A3B-DeepSeek-V4.1-Flash-Coding-Distilled-GGUF) (issue #2); nothing is trained on the FABLE-5 traces. Which data may not be used: [research_notes/fable5_lora](research_notes/fable5_lora/README.md).
+  [DeepSeek-distilled one](https://huggingface.co/banyohavlusu23/Qwen4-35B-A3B-DeepSeek-V4.1-Flash-Coding-Distilled-GGUF) (issue #2); nothing is trained on the FABLE-5 traces. Which data may not be used: in [#139](https://github.com/BenediktChlopik/bun-engine/issues/139) (`research_notes/fable5_lora/README.md`).
 - The invariants below were written for the ternary path (ADR 0006) and bind that path only. In particular, "no GPU dependency" does not apply to the 3-bit path.
 
 ## Target machine: NixOS, GTX 1660 (sometimes RTX 2060), 16 GB of RAM
@@ -46,7 +46,7 @@
   `bun-engine...`; C++ namespace, include folder and libraries: `bun_engine`; environment variables and CMake options:
   `BUN_ENGINE_...`.
 - **TritFabric** now only means the original project by flufy3d: licence, credits, links,
-  TritFabric's own README and what was measured there (`reports/m2b`-`m7`, `reports/quality-benchmarks.md`;
+  TritFabric's own README and what was measured there (`reports/m2b`-`m7`, `reports/quality-benchmarks.md`, now in [#140](https://github.com/BenediktChlopik/bun-engine/issues/140);
   `tritfabric.exe` in them is `bun-engine` here).
 - `tf_` stays in the names of the hardware design, because the finished bitstream is called `tf_shell`.
 
@@ -81,7 +81,7 @@
 - `docs/architecture.md` — dataflow, 4.5 GiB DDR4 map, PCIe protocol, host/FPGA blocks.
 - `docs/decisions/` — active architecture decision records (`0006`, `0007`, `0008`).
 - `docs/server.md` — `bun-engine-server` (OpenAI-compatible API in `third_party/tritfabric/host/src/server/`): endpoints, reasoning efforts, image input, prefix cache, tuning.
-- `reports/` — measured milestone reports (`m2b`–`m7`).
+- Reports, research notes and testers' logs go into GitHub issues, not into files. Earlier ones: [#139](https://github.com/BenediktChlopik/bun-engine/issues/139) (research), [#140](https://github.com/BenediktChlopik/bun-engine/issues/140) (milestone reports `m2b`–`m7`), [#142](https://github.com/BenediktChlopik/bun-engine/issues/142) (handoff, testers' hardware, logs).
 - `configs/` — hardware and model manifests.
 - `third_party/` — no engine code of ours or others is in this repository: the engines are git submodules, fetched at the recorded commit (below).
   `tritfabric` is bun-engine's own engine: `host/` (C++20, incl. the vision tower and the plugin that gives llama.cpp the boards), `fpga/` (Arria 10
@@ -125,10 +125,10 @@
   key; keep it that way. The home network gets in only if the owner asks for it with `web install --lan`, never by default, and the key stays needed.
   `web install` makes it a systemd service of the user (`scripts/servers/web_service.py`).
 - `tests/` — Python checks of the launchers and tools (`checks/`, `ternary/`); the C++ tests are in `third_party/tritfabric/host/tests/`.
-- `research_notes/` — research behind the open work: notes and reports on single questions.
+- `research_notes/` — only the research prototypes that have code and tests (`jepa_vla`, `stepjepa`, `luckyspec`).
 - **Security** ([what was found](docs/security.md#security)): a server of ours that stands in front of an engine passes only the API on and says that it forwards, because to the engine it looks like
   the owner at the PC itself; one that asks for no key turns away what is not a program of this PC. All of that is in `scripts/servers/front.py`, once: a new server calls `front.shut()` first in every request, `front.key_name()` for keys and `front.pass_back()` (or sends `front.forwarded()`), and writes none of it again. A program from another PC is run only if the user named that PC (`binaries.trusted`).
-  `logs/` holds testers' logs: mask the addresses of their networks before a commit, and never commit keys or the text of chats.
+  Testers' logs in an issue: mask the addresses of their networks first, and never post or commit keys or the text of chats.
 - `models/` and `runs/` are **git-ignored**; never commit checkpoints, secrets,
   build outputs, bitstreams, or logs.
 
