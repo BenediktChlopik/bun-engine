@@ -1,0 +1,347 @@
+bun-engine: STRATA_DRAFT_PRELOAD=T (or T,MB): draft T tokens more than are checked, and ask the drive ahead for the experts the drafts will likely need.
+
+#141 point 5 (H-OPT, arXiv 2612.35846: draft further than the check, to load experts early). After its drafts the draft head goes on for T more
+tokens (at most 16) that are never checked; before each check the experts guessed (patch 82's table) for all drafts, checked or not, and for
+those STRATA_DRAFT_CUT left out, that are not on the card are asked for with MADV_WILLNEED from the thread the engine already has for that, at most
+MB a step of what is not in RAM (32). The log (every 256 checks) says how many were named, how many were not in RAM, the MB, and how many a
+check needed on the CPU within 4 checks.
+Only from the drive into RAM: nothing is copied to the card (H-OPT fills a cache on the card; the engine computes a missed expert on the CPU,
+and moving experts between the two changes which of them computes, so the last bits of an answer), so the answers are the same. It helps only
+where the experts do not all fit in RAM. The extra drafts cost a run of the head each. Only the draft head (--mtp) drafts further; DFlash2 and
+text drafts only load for their own drafts. Linux only (mincore; for a model file this user may not write, Linux says "all in RAM": then the
+asking is still done but counted and limited by nothing). Off unless set: rusting run --set STRATA_DRAFT_PRELOAD=4.
+Checked on the simulated card (run.py experts: same drafts and replies; there every expert is in RAM, so no read from a drive was tried) and by
+unit tests. Never run on a real card, drive or model, nothing measured. No code of others.
+Ours, for RustingStrata 1.9.3 by Vasyl Trefilov (RustingStrata License 1.0: LICENSE-RustingStrata, next to this patch; the patch is under the
+same licence).
+
+diff --git a/src/gpu_model.rs b/src/gpu_model.rs
+index e28e2a0ed15d8cdbb28400a2d9a81a2ba6aac2e9..cbedd9546bbcec7c570d8c5e1e8c3c31484b4c19 100644
+--- a/src/gpu_model.rs
++++ b/src/gpu_model.rs
+@@ -8076,6 +8076,7 @@ impl<'a> GpuModel<'a> {
+             }
+         }
+         let draft_secs = drafted.then(|| t_draft.elapsed().as_secs_f64());
++        if drafted && toks.len() > 1 { self.draft_beyond(toks[toks.len() - 1], hid)?; }  // bun-engine: `STRATA_DRAFT_PRELOAD`
+         let mut heads_chain = drafted;
+         if drafted && bridge {
+             let chain = self.ngram.as_ref().map(|ng| crate::draftbridge::chain(&ng.history, t, &toks[1..], &p, most, ng.eos()));
+diff --git a/src/gpu_model/draft_watch.rs b/src/gpu_model/draft_watch.rs
+index 1a1c90e0359f6580e5a7fafeb84f56ba14912336..d9054c46d94448093a35a9ac1eb04917c9c5cee5 100644
+--- a/src/gpu_model/draft_watch.rs
++++ b/src/gpu_model/draft_watch.rs
+@@ -9,15 +9,26 @@
+ //! first. With R the share of a step that goes into missed experts, that is where a draft still brings tokens faster than none.
+ //! `STRATA_DRAFT_EXPERTS` measures a guess of the experts a draft will need before it is checked, because a drafted token names none
+ //! (H-OPT, arXiv 2612.35846, trains a model for it; this is a table): those the same token took the last time, layer by layer.
++//! `STRATA_DRAFT_PRELOAD=T` (or `T,MB`) loads them ahead, as H-OPT does: the draft head drafts T tokens more than are checked, and
++//! before each check the drive is asked for the guessed experts of all drafts, checked or not (and of those the cut left out), that
++//! are not on the card: at most MB of what is not in RAM (32). Only from the drive into RAM (`MADV_WILLNEED`, as the engine asks for
++//! other experts): nothing is copied to the card, so what is computed where, and the answers, stay. The extra drafts of the head
++//! cost a run of it each, and it learns nothing from them that a check uses.
+ use super::GpuModel;
++use anyhow::Context;
+ use crate::ops::Sampler;
+-use std::collections::HashMap;
++use std::collections::{HashMap, HashSet};
+ 
+ /// Places of a block that are counted: the token already decided and 31 drafts.
+ const PLACES: usize = 32;
+ /// Experts of a token at a layer that are kept, and (layer, token) pairs (40 MB at most).
+ const PICKS: usize = 16;
+ const TABLE: usize = 1 << 19;
++/// `STRATA_DRAFT_PRELOAD`: the most drafts beyond the check, the MB a step without a number, and the checks in which an expert asked
++/// for counts as used.
++const MOST_BEYOND: usize = 16;
++const PRELOAD_MB: usize = 32;
++const SOON: u64 = 4;
+ /// `STRATA_DRAFT_MISSES=1`: a report every so many checks with drafts.
+ const EVERY: u64 = 256;
+ /// The cut rule: a place is judged after it was seen this often, and every so many drafts are all checked to keep it seen.
+@@ -71,6 +82,60 @@ impl Hits {
+     }
+ }
+ 
++/// `STRATA_DRAFT_PRELOAD`: experts asked for while not in RAM, their bytes, and how many a check missed on the card soon after.
++#[derive(Default, Clone, Copy)]
++struct Loads { named: u64, asked: u64, bytes: u64, used: u64 }
++
++impl Loads {
++    fn sum(self, o: Loads) -> Loads { Loads { named: self.named + o.named, asked: self.asked + o.asked, bytes: self.bytes + o.bytes, used: self.used + o.used } }
++
++    fn report(&self) -> String {
++        format!("experts of drafts loaded ahead: {} named that were not on the card, {} of them not in RAM and asked of the drive ({} MB), \
++            {} of those needed within {SOON} checks", self.named, self.asked, self.bytes >> 20, self.used)
++    }
++}
++
++/// `STRATA_DRAFT_PRELOAD` for this part: the (layer, expert) asked of the drive and not yet needed, with the check that asked.
++#[derive(Default)]
++struct Preload {
++    check: u64,
++    open: HashMap<(usize, usize), u64>,
++    loads: Loads,
++}
++
++impl Preload {
++    /// A new check: what was asked for `SOON` checks ago is no longer waited for.
++    fn next(&mut self) {
++        self.check += 1;
++        let from = self.check.saturating_sub(SOON);
++        self.open.retain(|_, asked| *asked > from);
++    }
++
++    /// A layer's routing: what was asked for and is needed now.
++    fn needed(&mut self, il: usize, picks: &[(i32, f32, i32)]) {
++        if self.open.is_empty() { return; }
++        for &(e, _, slot) in picks {
++            if slot < 0 && usize::try_from(e).is_ok_and(|e| self.open.remove(&(il, e)).is_some()) { self.loads.used += 1; }
++        }
++    }
++
++    /// Of the experts `named` for layer `il` (not on the card), those to ask the drive for: all that are in RAM (asking costs
++    /// nothing then), and of the others while `room` bytes last. `size`: an expert's bytes and whether they are in RAM.
++    fn choose(&mut self, il: usize, named: Vec<usize>, room: &mut usize, size: impl Fn(usize) -> (usize, bool)) -> Vec<usize> {
++        self.loads.named += named.len() as u64;
++        named.into_iter().filter(|&e| {
++            let (bytes, cached) = size(e);
++            if cached { return true; }
++            if self.open.contains_key(&(il, e)) || bytes > *room { return false; }
++            *room -= bytes;
++            self.open.insert((il, e), self.check);
++            self.loads.asked += 1;
++            self.loads.bytes += bytes as u64;
++            true
++        }).collect()
++    }
++}
++
+ /// This part's layers: the experts each token took last, and the first token of the last check took.
+ #[derive(Default)]
+ struct Guess {
+@@ -82,6 +147,14 @@ struct Guess {
+ impl Guess {
+     fn key(il: usize, token: u32) -> u64 { u64::from(token) << 16 | il as u64 }
+ 
++    /// The experts the tokens took at layer `il` the last time, each once.
++    fn named(&self, il: usize, tokens: &[u32]) -> Vec<usize> {
++        let mut seen = HashSet::new();
++        tokens.iter().filter_map(|&t| self.table.get(&Self::key(il, t)))
++            .flat_map(|row| row.iter().filter(|&&e| e != u16::MAX).map(|&e| usize::from(e)))
++            .filter(|&e| seen.insert(e)).collect()
++    }
++
+     /// One layer's routing of a check: first every draft is guessed with what was known before it, then the rows are learnt.
+     fn layer(&mut self, il: usize, tokens: &[u32], picks: &[(i32, f32, i32)]) {
+         let k = picks.len() / tokens.len();
+@@ -105,7 +178,13 @@ impl Guess {
+ pub(super) struct Watch {
+     /// `STRATA_DRAFT_MISSES` asked for its report; `STRATA_DRAFT_EXPERTS` for the guess.
+     misses: bool,
++    experts: bool,
+     guess: Option<Box<Guess>>,
++    /// `STRATA_DRAFT_PRELOAD`: drafts beyond the check, bytes a step, the drafts not checked of this step, and what was asked.
++    more: usize,
++    room: usize,
++    beyond: Vec<u32>,
++    preload: Preload,
+     every: u64,
+     /// The tokens of the check that runs (empty: none).
+     block: Vec<u32>,
+@@ -139,17 +218,29 @@ fn every_asked(v: Option<&str>) -> u64 {
+ /// `R` of `STRATA_DRAFT_CUT`: above 0, at most 100; anything else is off.
+ fn cut_asked(v: Option<&str>) -> f64 { v.and_then(|v| v.trim().parse::<f64>().ok()).filter(|r| *r > 0.0 && *r <= 100.0).unwrap_or(0.0) }
+ 
++/// `T` or `T,MB` of `STRATA_DRAFT_PRELOAD`: drafts beyond the check (at most `MOST_BEYOND`) and bytes a step. (0, _): off.
++fn preload_asked(v: Option<&str>) -> (usize, usize) {
++    let mut parts = v.unwrap_or_default().split(',').map(|x| x.trim().parse::<usize>().ok());
++    let more = parts.next().flatten().unwrap_or(0).min(MOST_BEYOND);
++    let mb = match parts.next() { None => PRELOAD_MB, Some(mb) => mb.unwrap_or(0).min(4096) };
++    if mb == 0 { (0, 0) } else { (more, mb << 20) }
++}
++
+ impl Watch {
+     pub(super) fn from_env() -> Option<Box<Watch>> {
+         let var = |name| std::env::var(name).ok();
+         let misses = every_asked(var("STRATA_DRAFT_MISSES").as_deref());
+         let experts = every_asked(var("STRATA_DRAFT_EXPERTS").as_deref());
+         let cut = cut_asked(var("STRATA_DRAFT_CUT").as_deref());
+-        let every = if misses > 0 { misses } else { experts };
+-        let guess = (experts > 0).then(Box::default);
+-        (every > 0 || cut > 0.0).then(|| Box::new(Watch { misses: misses > 0, guess, every, cut, ..Default::default() }))
++        let (more, room) = preload_asked(var("STRATA_DRAFT_PRELOAD").as_deref());
++        let every = match (misses, experts) { (0, 0) if more > 0 => EVERY, (0, n) => n, (n, _) => n };
++        let guess = (experts > 0 || more > 0).then(Box::default);
++        (every > 0 || cut > 0.0).then(|| Box::new(Watch { misses: misses > 0, experts: experts > 0, guess, every, cut, more, room, ..Default::default() }))
+     }
+ 
++    /// Drafts that are not checked: with `STRATA_DRAFT_PRELOAD` their experts are asked for before the next check.
++    fn beyond(&mut self, tokens: &[u32]) { if self.more > 0 { self.beyond.extend_from_slice(tokens); } }
++
+     /// How many of `len` drafts to check. All of them while a place is little known, every `LOOK` time, and while the decided token
+     /// itself misses less than one expert (then experts hardly cost anything).
+     fn cut_len(&mut self, len: usize) -> usize {
+@@ -174,6 +265,7 @@ impl Watch {
+         let n = self.block.len();
+         if n == 0 || picks.is_empty() || picks.len() % n != 0 { return; }
+         if let Some(g) = self.guess.as_mut() { g.layer(il, &self.block, picks); }
++        self.preload.needed(il, picks);
+         let mut before: Vec<i32> = Vec::new();
+         for (place, row) in picks.chunks(picks.len() / n).enumerate().take(PLACES) {
+             for &(e, _, slot) in row {
+@@ -189,7 +281,7 @@ impl Watch {
+ 
+     /// The check is through: of its `tokens - 1` drafts the first `kept` were right. `now`, `hits`: the counts of all parts.
+     /// The report, if due.
+-    fn checked(&mut self, now: &[(u32, u32); PLACES], hits: Hits, tokens: usize, kept: usize) -> Option<String> {
++    fn checked(&mut self, now: &[(u32, u32); PLACES], (hits, loads): (Hits, Loads), tokens: usize, kept: usize) -> Option<String> {
+         let drafts = tokens.saturating_sub(1).min(PLACES - 1);
+         for (place, &(missed, fresh)) in now.iter().enumerate().take(drafts + 1) {
+             self.rows[place] += 1;
+@@ -210,7 +302,8 @@ impl Watch {
+         (self.every > 0 && self.blocks % self.every == 0).then(|| {
+             let mut lines = Vec::new();
+             if self.misses { lines.push(self.report()); }
+-            if self.guess.is_some() { lines.push(hits.report()); }
++            if self.experts { lines.push(hits.report()); }
++            if self.more > 0 { lines.push(loads.report()); }
+             lines.join("\n")
+         })
+     }
+@@ -238,13 +331,56 @@ impl<'a> GpuModel<'a> {
+     pub(super) fn cut_drafts(&mut self, chain: &mut Vec<u32>, lead: usize, least: usize) {
+         let n = chain.len().saturating_sub(lead);
+         let keep = lead + self.cut_len(n).max(least.min(n));
++        if let Some(w) = self.watch.as_mut().filter(|_| keep < chain.len()) { w.beyond(&chain[keep..]); }
+         chain.truncate(keep);
+     }
+ 
++    /// `STRATA_DRAFT_PRELOAD`: the draft head goes on after `last`, its newest draft, whose hidden row is at `hid`. What it drafts
++    /// here is never checked: the next step makes the head's rows anew, as it does after any rejected draft.
++    pub(super) fn draft_beyond(&mut self, mut last: u32, mut hid: u64) -> anyhow::Result<()> {
++        let more = self.watch.as_ref().map_or(0, |w| w.more);
++        for _ in 0..more {
++            let limit = self.limit();
++            if self.tail().mtp.as_ref().is_none_or(|h| h.eagle.is_some() || h.pos >= limit) { break; }
++            last = self.mtp_run(&[last], hid, true)?;
++            hid = self.tail().mtp.as_ref().context("the draft head is gone")?.x.addr();
++            if let Some(w) = self.watch.as_mut() { w.beyond(&[last]); }
++        }
++        Ok(())
++    }
++
++    /// Before a check of `tokens`: ask the drive for the experts guessed for its drafts and for those not checked.
++    fn draft_preload(&mut self, tokens: &[u32]) {
++        let Some((mut ahead, mut room)) = self.watch.as_mut().filter(|w| w.more > 0).map(|w| (std::mem::take(&mut w.beyond), w.room)) else { return };
++        ahead.splice(0..0, tokens.iter().skip(1).copied());
++        let mut part = Some(self);
++        while let Some(p) = part {
++            let (m, first, n) = (p.m, p.first, p.layers.len());
++            let mut ranges = Vec::new();
++            if let (Some(w), Some(cache)) = (p.watch.as_mut(), p.cache.as_ref()) {
++                w.preload.next();
++                for il in first..first + n {
++                    if cache.layer(il).is_none() { continue; }
++                    let Some(g) = w.guess.as_ref() else { break };
++                    let named: Vec<usize> = g.named(il, &ahead).into_iter().filter(|&e| e < m.cfg.n_expert && cache.slot(il, e) < 0).collect();
++                    let size = |e| {
++                        let r = crate::expert_cache::ranges(m, il, &[e]);
++                        (r.iter().map(|x| x.1).sum(), r.iter().all(|&(p, n)| crate::weights::cached(p, n)))
++                    };
++                    let chosen = w.preload.choose(il, named, &mut room, size);
++                    ranges.extend(crate::expert_cache::ranges(m, il, &chosen));
++                }
++            }
++            crate::weights::ask(ranges);
++            part = p.next.as_deref_mut();
++        }
++    }
++
+     /// Before a check of `tokens` (the decided one and its drafts): every part notes them for `after_experts`.
+     pub(super) fn watch_block(&mut self, tokens: &[u32]) {
+         // Drafting steps of the model itself (`STRATA_CACHE_DRAFT`) are not checks: they miss nothing by design.
+         if self.watch.is_none() || self.own.on.get() { return; }
++        self.draft_preload(tokens);
+         let mut part = Some(self);
+         while let Some(p) = part {
+             if let Some(w) = p.watch.as_mut() {
+@@ -259,13 +395,14 @@ impl<'a> GpuModel<'a> {
+     /// After that check, of whose drafts the first `kept` were right.
+     pub(super) fn watch_kept(&mut self, kept: usize) {
+         if self.watch.is_none() { return; }
+-        let (mut now, mut tokens, mut hits) = ([(0, 0); PLACES], 0, Hits::default());
++        let (mut now, mut tokens, mut hits, mut loads) = ([(0, 0); PLACES], 0, Hits::default(), Loads::default());
+         let mut part = Some(&mut *self);
+         while let Some(p) = part {
+             if let Some(w) = p.watch.as_mut() {
+                 for (sum, x) in now.iter_mut().zip(w.now) { *sum = (sum.0 + x.0, sum.1 + x.1); }
+                 tokens = tokens.max(w.block.len());
+                 if let Some(g) = &w.guess { hits = hits.sum(g.hits); }
++                loads = loads.sum(w.preload.loads);
+                 w.block.clear();
+             }
+             part = p.next.as_deref_mut();
+@@ -273,7 +410,7 @@ impl<'a> GpuModel<'a> {
+         if tokens == 0 { return; }
+         // A model with no expert cache (a draft model of its own) has nothing to report.
+         let cached = self.parts().any(|p| p.cache.is_some());
+-        if let Some(lines) = self.watch.as_mut().and_then(|w| w.checked(&now, hits, tokens, kept)).filter(|_| cached) { crate::say!("{lines}"); }
++        if let Some(lines) = self.watch.as_mut().and_then(|w| w.checked(&now, (hits, loads), tokens, kept)).filter(|_| cached) { crate::say!("{lines}"); }
+     }
+ 
+     /// `verify_spec_sampled_inner`, watched.
+@@ -317,7 +454,7 @@ mod tests {
+         w.layer(1, &[p(5, 0), p(1, 0), p(5, -1), p(1, 0), p(5, -1), p(1, 0)]);
+         assert_eq!(w.now[..3], [(1, 1), (3, 2), (2, 0)]);
+         let now = w.now;
+-        let line = w.checked(&now, Hits::default(), 3, 0).unwrap();
++        let line = w.checked(&now, Default::default(), 3, 0).unwrap();
+         assert!(line.contains("decided token 1.00 (1.00) in 1 tokens; draft 1 3.00 (2.00) in 1 tokens, right 0% of 1; draft 2 2.00 (0.00) in 1 tokens, right 0% of 0"), "{line}");
+     }
+ 
+@@ -333,7 +470,7 @@ mod tests {
+         let mut now = [(0, 0); PLACES];
+         now[0] = (10, 10);
+         for (i, &x) in first.iter().enumerate() { now[i + 1] = (x, x); }
+-        for _ in 0..40 { w.checked(&now, Hits::default(), 4, 3); }
++        for _ in 0..40 { w.checked(&now, Default::default(), 4, 3); }
+         w
+     }
+ 
+@@ -383,6 +520,35 @@ mod tests {
+         assert!(line.contains("guessed from the draft token: 17% of the experts the drafts needed (33% of those not on the card), 50% of the 2 named"), "{line}");
+     }
+ 
++    #[test]
++    fn preload_wants_drafts_and_room() {
++        assert_eq!(preload_asked(None), (0, PRELOAD_MB << 20));
++        assert_eq!(preload_asked(Some("0")).0, 0);
++        assert_eq!(preload_asked(Some("4")), (4, PRELOAD_MB << 20));
++        assert_eq!(preload_asked(Some("99, 8")), (MOST_BEYOND, 8 << 20));
++        assert_eq!(preload_asked(Some("4,0")), (0, 0));
++        assert_eq!(preload_asked(Some("4,x")), (0, 0));
++    }
++
++    #[test]
++    fn the_drive_is_asked_within_the_room_and_use_is_counted() {
++        let mut p = Preload::default();
++        p.next();
++        let mut room = 25;
++        // expert 1 is in RAM; 2 and 3 fit, 4 no longer does
++        let chosen = p.choose(5, vec![1, 2, 3, 4], &mut room, |e| (10, e == 1));
++        assert_eq!((chosen, room), (vec![1, 2, 3], 5));
++        assert_eq!((p.loads.named, p.loads.asked, p.loads.bytes), (4, 2, 20));
++        // asked for before and still on its way: not again
++        assert_eq!(p.choose(5, vec![2], &mut 100, |_| (10, false)), Vec::<usize>::new());
++        // one on the card does not count, one missed does, once
++        p.needed(5, &[self::p(3, 0), self::p(2, -1), self::p(2, -1)]);
++        assert_eq!(p.loads.used, 1);
++        for _ in 0..SOON { p.next(); }
++        p.needed(5, &[self::p(3, -1)]);
++        assert_eq!(p.loads.used, 1, "too late");
++    }
++
+     #[test]
+     fn a_layer_of_another_shape_is_left_out() {
+         let mut w = Watch { block: vec![1, 2], ..Default::default() };
