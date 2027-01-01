@@ -307,3 +307,5 @@ dialog pre { margin-top: 8px; max-height: 70vh; }
 #vectorlist label.filepick { display: inline-flex; color: var(--onaccent); font-size: inherit; }
 #vectorlist pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 14rem; overflow: auto; }
 #vectorlist summary { overflow-wrap: anywhere; }
+#chatrows .line { flex-wrap: wrap; }
+#chatrows .line > .grow, #chatrows .line > .dim { flex-basis: 100%; overflow-wrap: anywhere; }

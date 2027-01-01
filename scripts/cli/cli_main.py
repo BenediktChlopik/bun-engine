@@ -4,12 +4,13 @@ import os
 import re
 import sys
 
-# The order of these seven is the order of the help text and of the web page's buttons: each adds its commands to the table when it is read.
+# The order of these eight is the order of the help text and of the web page's buttons: each adds its commands to the table when it is read.
 import cli_commands  # noqa: F401
 import cli_pool_commands  # noqa: F401
 import cli_agents  # noqa: F401
 import cli_job_commands  # noqa: F401
 import cli_sources  # noqa: F401
+import cli_checks  # noqa: F401
 import cli_terminal  # noqa: F401
 import cli_short  # noqa: F401
 import cli_help  # noqa: F401

@@ -27,7 +27,7 @@ from cli_chats import chats_now, with_games
 from cli_cluster import cluster_info, cluster_words, other_pcs
 from cli_loaded import loaded_info
 from cli_logs import gather, places_from, places_text, pool_logs, show_all
-from cli_jobs import card_job, job_info, JOBS, job_words, night_gives_way, nightshift_on
+from cli_jobs import card_job, job_info, JOBS, job_words, night_gives_way, nightshift_lossy, nightshift_on
 from cli_qwen4 import qwen4_info
 
 
@@ -174,7 +174,7 @@ def status(names, got, extra):
         chats = chats_now(services, cluster)
         far = cli_cards.shown(STATE + "/cards.json", other_pcs(services), every=cli_cards.BUSY_EVERY if chats else cli_cards.EVERY)
         return say(json.dumps({"version": version(), "services": services, "pool": pool_info(), "cards": with_games(cards), "pc_cards": far, "cluster": cluster, "chats": chats, "loaded": loaded_info(services, cards, cluster), "foreign": foreign, "autostart": autostart_info(),
-                               "jobs": job_info(), "nightshift": nightshift_on(), "autoupdate": cli_autoupdate.info(), "releases": releases_info(), **opt_ins(), "qwen4": qwen4_info(),
+                               "jobs": job_info(), "nightshift": nightshift_on(), "nightshift_lossy": nightshift_lossy(), "autoupdate": cli_autoupdate.info(), "releases": releases_info(), **opt_ins(), "qwen4": qwen4_info(),
                                "voice": cli_voice.info(load("voice")["time"] if alive("voice") else None)}))
     for name, i in services.items():
         if i["state"] == "broken":

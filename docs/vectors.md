@@ -93,6 +93,12 @@ A program such as SolveSpace can use the same database and the same connector as
 
 The model gets at most `start diet --source-tokens` (1,000) from all databases together. For a tool that is asked (`--url`), `--least` is on the tool's own score.
 
+## The diet's switches and the memory across chats on the page
+
+- Page **Tools**, "Context diet", "Switches": the address of the model, then `--trim`, `--recall`, `--tool-repair`, `--memory` (asks first: kept unencrypted), `--rerank`, `--jepa`,
+  `--no-sources`, `--source-tokens`, `--source-least`, and "Start". What each does: [long chats](long-chats.md#shorter-tool-results-memory-repaired-calls-reranking). The switch on the page "Agents" starts the diet without any.
+- Page **Vectors**, "Memory across chats": the chats that are kept, view, delete one, forget all (`bin/bun-engine sources chats list | show ID | delete ID | forget`).
+
 ## Who gets in
 
 - The diet answers only programs of this PC, checks `Host` and `Origin` (a web page of another site is refused), and asks for the key of the database. A diet that is open to the network (`Q4_HOST`) serves no database.

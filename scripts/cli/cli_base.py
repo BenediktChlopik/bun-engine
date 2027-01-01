@@ -116,7 +116,7 @@ ON_GPU = tuple(n for n, s in SERVERS.items() if s.get("gpu"))
 
 # the servers that can stand in front of the cluster, for the page Agents: none of them is a setting of an agent. {url}: the cluster's address without /v1
 FRONT = [
-    {"server": "diet", "label": "Context diet", "extra": "--url {url}/v1", "help": "Shortens long chats and adds your sources, for every program that uses its address."},
+    {"server": "diet", "label": "Context diet", "extra": "--url {url}/v1", "help": "Shortens long chats and adds your sources, for every program that uses its address. Started here without switches; with them: page Tools."},
     {"server": "door", "label": "Front door", "extra": "--engine {url}", "help": "Requests wait while the cluster loads or restarts."},
     {"server": "thoughts", "label": "Thinking in circles", "extra": "--engine {url}", "help": "Notices the same thought in new words (only counts). Needs Embeddings."},
     {"server": "ahead", "label": "Reading ahead", "extra": "--engine {url}", "help": "Reads tool results early. Made for RustingStrata alone; never run against the engine."},

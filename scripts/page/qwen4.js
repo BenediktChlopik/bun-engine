@@ -371,6 +371,7 @@ function paintTune() {
   function startTuning() {
     const words = [...tune.items.filter(i => isSet(i, tune.store) && !against(i, i.choices ? choiceOf(i, tune.store[i.id]) : null, tune.store, tune.items)).flatMap(i => wordsOf(i, tune.store)),
       ...all.filter(i => i.tune && isSet(i, chosen)).flatMap(i => wordsOf(i, chosen)), ...(modelNow() !== state.qwen4.usual ? ["--model", modelNow()] : [])];
+    if (words.includes("--lossy") && !confirm("Answers can differ: this tuning also takes settings that change what the model writes, where faster. Start it?")) return;
     job("tune", "", { extra: words.map(quote).join(" "), options: name ? { restart: true } : {} });
   }
 }
@@ -455,20 +456,28 @@ function paintJobs() {
 // ---- what stands beside Qwen4
 function buildBeside() {
   $("beside").append(...spec.qwen4.beside.map(b => {
-    const act = el("div", { className: "line" }), node = el("div", { className: "file" }, el("span", {}, b.label, about(b.help)), act);
+    const act = el("div", { className: "line" }), lossy = el("input", { type: "checkbox" }), form = b.fields ? dietForm(b.fields) : null;
+    const node = el("div", { className: "file" }, el("span", {}, b.label, about(b.help), b.lossy ? el("label", { className: "check" }, lossy, "Also settings with which answers can differ") : null, form && form.node,
+      b.shows ? el("div", { className: "line" }, ...b.shows.map(words => button(cmd(words).label, () => read(words).then(text => view(b.label, text)).catch(e => tell(e.message, true)), "small"))) : null), act);
+    const startJob = (more = "") => {
+      if (lossy.checked && !confirm("Answers can differ: this tuning also takes settings that change what the model writes, where faster. Start it?")) return;
+      job(b.job, "", { options: b.restart ? { restart: true } : {}, extra: [more, lossy.checked ? "--lossy" : ""].filter(Boolean).join(" ") });
+    };
     b.update = () => {
+      if (form) form.update();
       if (b.switch) {
-        const s = b.switch === "nightshift" ? { on: state.nightshift, note: state.nightshift && (state.jobs.night || {}).state === "running" ? "running" : "" } : state[b.switch];
+        const s = b.switch === "nightshift" ? { on: state.nightshift, note: state.nightshift && (state.jobs.night || {}).state === "running" ? "running" : "" } : b.words ? { on: state[b.switch] } : state[b.switch];
+        const [word, ...more] = b.words || [b.switch];
         return redraw(act, [s.on, s.note], () => el("label", { className: "toggle" },
-          el("input", { type: "checkbox", aria: { role: "switch" }, checked: s.on, onchange: e => run(cmd(b.switch), [e.target.checked ? "on" : "off"]) }),
+          el("input", { type: "checkbox", aria: { role: "switch" }, checked: s.on, onchange: e => run(cmd(word), [...more, e.target.checked ? "on" : "off"]) }),
           el("span", { textContent: (s.on ? "On" : "Off") + (s.note ? ", " + s.note : "") })));
       }
       const jobNow = b.job && Object.entries(state.jobs).find(([, j]) => j.kind === b.job && j.state === "running"), on = b.server ? runs(state.services[b.server]) : Boolean(jobNow);
       const extra = b.needs && !state.qwen4.extras[b.needs] ? spec.qwen4.extras[b.needs] : null, ready = b.once && b.needs && !extra;
       redraw(act, [on, extra, ready, jobNow && jobNow[0]], () => extra && b.server ? getExtra(extra, true) : ready ? el("span", { className: "dim", textContent: "Ready" })
         : on ? button("Stop", () => b.server ? run(cmd("stop"), [b.server], { sure: true }) : run(cmd("job stop"), [jobNow[0]]), "danger")
-        : [button(b.once ? (extra ? "Set up" : "Run") : "Start", () => b.server ? run(cmd("start"), [b.server]) : job(b.job, "", b.restart ? { options: { restart: true } } : {})),
-          b.also ? button(b.also.label, () => job(b.job, "", { extra: b.also.extra, options: b.restart ? { restart: true } : {} })) : null]);
+        : [button(b.once ? (extra ? "Set up" : "Run") : "Start", () => form ? startDiet(form) : b.server ? run(cmd("start"), [b.server]) : startJob()),
+          b.also ? button(b.also.label, () => startJob(b.also.extra)) : null]);
     };
     return node;
   }));

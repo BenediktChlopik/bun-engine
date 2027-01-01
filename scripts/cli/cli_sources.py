@@ -24,6 +24,13 @@ def declare(words, help, **more):
     command(words, help, own=True, **more)(run(word, flags=("doc", "hits", "least", "tokens", "embed-port")))
 
 
+def chats(names, got, extra):
+    import diet_sources
+    diet_sources.main(["chats"] + (names or ["list"]) + (["--json"] if "json" in got else []))
+
+
+command("sources chats", "the chats that \"diet --memory\" and agents with \"memory\" keep on this PC, NOT ENCRYPTED: list | show ID | delete ID | forget",
+        args=[arg("WHAT", hint="list", required=False), arg("ID", required=False)], options=[JSON], own=True, label="Chats")(chats)
 NAME = [arg("NAME", hint="code")]
 declare("sources add", "a new source: a database your tool writes into (prints its key), or with --url a tool of yours that is asked", args=NAME,
         options=[opt("url", "URL", "Asked at", hint="http://127.0.0.1:9000/search"), opt("least", "X", "Leave out what the tool scores below")], label="New source")

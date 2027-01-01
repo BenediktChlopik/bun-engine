@@ -13,6 +13,7 @@ function paint() {
   paintJepa();
   paintJSpace();
   paintVectors();
+  paintChats();
   paintMore();
   paintClusterStart();
   paintAgents();
