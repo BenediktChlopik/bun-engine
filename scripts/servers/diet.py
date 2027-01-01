@@ -613,7 +613,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def passed_on(self):
         return {k: v for k, v in self.headers.items() if k.lower() in ("content-type", "accept", "authorization", "x-api-key", "anthropic-version", "anthropic-beta")} \
-            | front.forwarded(self.client_address[0])
+            | front.forwarded(self.client_address[0], self.headers)
 
     def converse(self, body, answer, sent):
         """a shortened request whose answer may ask for left-out text (diet_recall.py)"""

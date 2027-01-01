@@ -32,7 +32,7 @@ direct, through = ask(e.port, STREAM), ask(port, STREAM, x_api_key="k", X_Forwar
 head = {k.lower(): v for k, v in e.asked[-1][1].items()}
 check("ready: a stream comes through byte by byte as from the engine", through[0] == 200 and through[2] == direct[2] and through[1]["Transfer-Encoding"] == "chunked" and not through[4], through)
 check("... the engine gets the same request, the key too, and the word that it came through a server", e.asked[-1][2] == STREAM and e.asked[-1][0] == "/v1/chat/completions"
-      and head["x-api-key"] == "k" and head["x-forwarded-for"] == "127.0.0.1", head)
+      and head["x-api-key"] == "k" and head["x-forwarded-for"] == "1.2.3.4, 127.0.0.1", head)  # who was before stays: a server behind sees them all
 got = ask(port, CHAT)
 check("... an answer in one piece keeps its headers", got[0] == 200 and b"hello" in got[2] and got[1]["X-Engine"] == "stand-in", got)
 check("... a refusal of the engine stays what it is", ask(port, dict(STREAM, no=1))[0] == 400)

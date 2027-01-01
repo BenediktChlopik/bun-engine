@@ -30,6 +30,7 @@ from urllib.parse import urlsplit
 
 import script_folders  # noqa: E402,F401  every folder of scripts/ is on the import path from here on (scripts/script_folders.py)
 import ports  # noqa: E402  every standard port, in one place
+import front  # noqa: E402  what the servers in front of an engine share
 import status_helper  # noqa: E402
 
 SELF = os.path.abspath(__file__)
@@ -286,7 +287,8 @@ class Handler(BaseHTTPRequestHandler):
         """the page "Voice": what it sends goes on to "start voice" on this PC, and the answer comes back as it is made"""
         c = http.client.HTTPConnection("127.0.0.1", voice_port(), timeout=600)
         try:
-            c.request("GET" if data is None else "POST", "/voice/state" if data is None else "/voice/turn", data, {"Content-Type": "application/json"})
+            came = front.forwarded(self.client_address[0], self.headers)  # --lan: a server behind keeps your sources and memory from another device
+            c.request("GET" if data is None else "POST", "/voice/state" if data is None else "/voice/turn", data, dict(came, **{"Content-Type": "application/json"}))
             r = c.getresponse()
             if r.status != 200:
                 return self.refuse(502, r.read(300).decode(errors="replace"))

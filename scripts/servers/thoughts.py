@@ -133,7 +133,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def headers_on(self, body):
         kept = {k: v for k, v in self.headers.items() if k.lower() not in HOP | {"x-forwarded-for", "accept-encoding", "content-length", "host"}}
-        kept.update(front.forwarded(self.client_address[0]), **{"Host": "%s:%d" % self.server.engine, "Connection": "close"})
+        kept.update(front.forwarded(self.client_address[0], self.headers), **{"Host": "%s:%d" % self.server.engine, "Connection": "close"})
         if body is not None:
             kept["Content-Length"] = str(len(body))
         return kept

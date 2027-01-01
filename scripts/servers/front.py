@@ -81,9 +81,11 @@ def passes(path):
     return p in ("/health", "/props") or p.startswith("/v1/")
 
 
-def forwarded(client):
-    """the header that tells an engine a request came through a server: RustingStrata then keeps its owner's pages shut"""
-    return {"X-Forwarded-For": client}
+def forwarded(client, headers=None):
+    """the header that tells an engine a request came through a server: RustingStrata then keeps its owner's pages shut. headers: those of the request,
+    so that the addresses of servers before this one stay: from_this_pc() of a server behind sees them all"""
+    before = headers.get_all("X-Forwarded-For") or [] if headers else []
+    return {"X-Forwarded-For": ", ".join([*before, client])}
 
 
 def given_key(headers):

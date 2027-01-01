@@ -122,15 +122,16 @@ class Engine:
         finally:
             c.close()
 
-    def write(self, connection, messages):
-        """the pieces of its answer. Ends early if the browser hangs up: closing the connection then stops the engine"""
+    def write(self, connection, messages, came=None):
+        """the pieces of its answer. Ends early if the browser hangs up: closing the connection then stops the engine. came: the addresses the browser
+        came from (front.forwarded): a server behind keeps your sources and memory from another device"""
         name = self.model()
         if not name:
             raise front.NoAnswer("no model answers at port %d. Start one: bin/bun-engine start qwen" % self.port)
         c = self.kind(self.host, self.port, timeout=600)
         try:
             c.request("POST", self.base + "/chat/completions", json.dumps({"model": name, "messages": messages, "stream": True, "max_tokens": 1000,
-                                                                          "chat_template_kwargs": {"enable_thinking": False}}), self.headers)
+                                                                          "chat_template_kwargs": {"enable_thinking": False}}), dict(self.headers, **{"X-Forwarded-For": came or "unknown"}))
             r = front.answer_for(connection, c)
             if r is None:
                 return
@@ -225,7 +226,7 @@ class House:
             self.said += 1
             return ready[self.said % len(ready)]
 
-    def turn(self, connection, body, send):
+    def turn(self, connection, body, send, came=None):
         """one turn of the talk: what was heard, the answer's text, and its sound as it is made. send(dict) returns when the browser has it"""
         began, first = time.monotonic(), None
         heard = body.get("text")
@@ -249,7 +250,7 @@ class House:
                     first = first or time.monotonic() - began
                     send({"sound": base64.b64encode(sound).decode(), "rate": mouth.rate})
 
-        for piece in self.engine.write(connection, messages):
+        for piece in self.engine.write(connection, messages, came):
             word = word or time.monotonic() - began
             text, rest = text + piece, rest + piece
             send({"text": piece})
@@ -461,7 +462,7 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.flush()
 
         try:
-            self.house.turn(self.connection, body, send)
+            self.house.turn(self.connection, body, send, front.forwarded(self.client_address[0], self.headers)["X-Forwarded-For"])
         except front.NoAnswer as e:
             send({"error": str(e)})
         except RuntimeError as e:  # a voice that fails

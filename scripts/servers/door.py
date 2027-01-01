@@ -229,7 +229,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def whole_request(self, data):
         """the program's request as the engine gets it: the same, but for the headers of the connection itself, and the word that it came through a server"""
         kept = [(k, v) for k, v in self.headers.items() if k.lower() not in HOP | {"x-forwarded-for", LATER.lower()}]
-        kept += list(front.forwarded(self.client_address[0]).items()) + [("Host", "%s:%d" % self.server.engine), ("Content-Length", str(len(data))), ("Connection", "close")]
+        kept += list(front.forwarded(self.client_address[0], self.headers).items()) + [("Host", "%s:%d" % self.server.engine), ("Content-Length", str(len(data))), ("Connection", "close")]
         return ("%s %s HTTP/1.1\r\n%s\r\n" % (self.command, self.path, "".join("%s: %s\r\n" % x for x in kept))).encode("latin-1") + data
 
     def task(self, data):
