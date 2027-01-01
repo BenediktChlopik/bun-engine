@@ -700,9 +700,12 @@ Two ways, and only you switch between them (`cluster judge route abo|api`); noth
 | Automatic checks | none | off unless `cluster judge auto on`: every 50th answer |
 | Limits | 20 calls a day; 1 % of a usage window a day (below) | 20 calls a day; 1 $ a month (`cluster judge set usd_month X`) |
 
-Check: `claude-haiku-5-5`, at most 150 tokens of reply. "Claude's answer" (a button on a check): `claude-sonnet-5-6` (`set answer_model claude-haiku-5-5`).
-Tokens per day and month can be limited too (`set day_tokens N`, `set month_tokens N`; no limit unless set). Dollars are computed from the list prices of 2027-01-01
-(Haiku 5.5: $0.10 in, $0.50 out per million), not read from a bill.
+Check: `claude-haiku-5-5`, at most 150 tokens of reply. "Claude's answer" (a button on a check): `claude-sonnet-5-6`. Models and their list prices (dollars per million tokens in / out,
+read on 2027-01-01): `claude-haiku-5-5` 0.10 / 0.50 (prompts over 100,000 tokens: 0.50 / 2.50), `claude-sonnet-5-6` 2 / 10, `claude-opus-5-6` 4 / 20, `claude-fable-5-2` 8 / 40. Choose with
+`cluster judge set check_model M` (API only; the subscription's checks stay on Haiku), `set answer_model M`, `set chat_model M`, or on the page. The larger models think before they answer, which
+is paid as output: their check may use up to 1,000 tokens. A model without a known price is never asked.
+Tokens per day and month can be limited too (`set day_tokens N`, `set month_tokens N`; no limit unless set). Dollars are computed from the list prices of 2027-01-01,
+for global routing (which each API request asks for), not read from a bill.
 
 **Who "you" are, for the subscription.** At the pool's address, a request counts as yours only if it brought the pool key that you named (`cluster judge owner NAME`) and a program on this PC sent it
 (connection, forwarding addresses, no proxy header, Host all local). **Without pool keys nothing there goes to the subscription**: a tunnel (`ssh -L`) or a reverse proxy looks like a program on this PC.
@@ -727,6 +730,8 @@ Choose one by name at the pool's `/v1/chat/completions`, as `"model"`, or chat o
 
 - `claude-abo` answers you alone, by the same rule as the checks (your pool key, from a program on this PC; not there without pool keys). `/v1/models` names it only to you.
 - `claude-api` can be chosen by everybody who may use your pool, at your cost: `cluster judge set chat_usd_month 1` (1 $ usual).
+- By the API each model also has a name of its own: `claude-api-haiku-5-5`, `claude-api-sonnet-5-6`, `claude-api-opus-5-6`, `claude-api-fable-5-2`. So whoever may use `claude-api` may also
+  choose the dearest one; the chat's monthly limit holds for all of them together. With a very small `max_tokens`, a model that thinks may answer nothing.
 - Both: 50 calls a day (`set chat_per_day N`), model `claude-sonnet-5-6` (`set chat_model claude-haiku-5-5`). Tokens are shown apart; chats count neither for the checks' limits nor for their 1 %.
   They use your subscription as usual, and a chat at the same time as a check makes that 1 % guard stop sooner. No text of a chat is kept.
 

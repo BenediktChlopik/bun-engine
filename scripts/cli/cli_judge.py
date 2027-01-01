@@ -23,9 +23,8 @@ SENDS = {"abo": "Sent to Anthropic: an excerpt of one of YOUR requests and its a
 SHARE_NOTE = ("At most 1 % of a usage window a day. \"claude -p /usage\" shows whole percents of the whole account, so a single check cannot be measured reliably: "
               "no automatic checks, and the button stops once a window was seen to move during our calls. A coarse guard, not a guarantee.")
 NUMBERS = ("every", "per_day", "usd_month", "day_tokens", "month_tokens", "chat_per_day", "chat_usd_month")
-MODEL_KEYS = ("answer_model", "chat_model")
 CHAT_SENDS = {"abo": "claude-abo: what you type there (the whole conversation) goes to Anthropic through your own \"claude -p\"; it answers you alone and uses your subscription.",
-              "api": "claude-api: the whole conversation goes to Anthropic with your API key and costs money. Everybody who may use your pool can choose it, until the chat's cost limit."}
+              "api": "claude-api (and claude-api-opus-5-6 and so on, one name a model): the whole conversation goes to Anthropic with your API key and costs money. Everybody who may use your pool can choose it, until the chat's cost limit."}
 
 
 def info():
@@ -40,7 +39,7 @@ def info():
                       "refused": judge.may_send(c, cfg, keys)}
     return {"config": cfg, "way": WAYS[cfg["route"]], "sends": SENDS[cfg["route"]], "key": key, "key_file": judge.home() + "/api-key", "claude": bool(ask.claude_program()),
             "people": sorted(keys.values()), "share_note": SHARE_NOTE, "usage": judge.state().get("usage"), "taken": judge.share_taken(calls),
-            "paused": judge.over(cfg, calls, 0), "sums": judge.sums(calls), "prices_of": judge.PRICES_OF, "candidates": [mine(c) for c in judge.kept("candidates")],
+            "paused": judge.over(cfg, calls, 0), "sums": judge.sums(calls), "prices_of": judge.PRICES_OF, "prices": {m: [p[0], p[3]] for m, p in judge.PRICES.items()}, "candidates": [mine(c) for c in judge.kept("candidates")],
             "checks": [dict({k: c.get(k) for k in ("id", "at", "kind", "why", "route", "model", "cli", "request", "state", "tokens", "usd", "verdict", "reply", "sent", "error")},
                             refused=judge.may_send(c, cfg, keys)) for c in judge.kept("checks")[:20]],
             "url": DOC, "chat_sends": CHAT_SENDS, "chat": judge.summed([c for c in calls if c.get("kind") == "chat" and time.strftime("%Y-%m", time.localtime(c["at"])) == time.strftime("%Y-%m")])}
@@ -69,6 +68,8 @@ def overview(as_json=False):
     say("Claude Confidence: %s" % words())
     say("way     : %s: %s" % (cfg["route"], got["way"]))
     say("limits  : %d calls a day; %.2f $ a month (API); tokens a day %s, a month %s" % (cfg["per_day"], cfg["usd_month"], cfg["day_tokens"] or "no limit", cfg["month_tokens"] or "no limit"))
+    say("models  : check %s, Claude's answer %s, chat %s" % (cfg["check_model"] if cfg["route"] == "api" else judge.CHECK_MODEL, cfg["answer_model"], cfg["chat_model"]))
+    say("          by name in the pool: claude-api%s" % "".join(", " + n for n, (_, m) in claude_chat.MODELS.items() if m))
     if cfg["route"] == "abo":
         say("          %s" % SHARE_NOTE)
         if got["usage"]:
@@ -126,10 +127,10 @@ def set_value(action, values):
         if not 0 <= number < 10**12:
             die("%s needs a number from 0 on" % values[0])
         judge.save_config(**{values[0]: number})
-    elif action == "set" and len(values) == 2 and values[0] in MODEL_KEYS and values[1] in judge.PRICES:
+    elif action == "set" and len(values) == 2 and values[0] in judge.MODEL_KEYS and values[1] in judge.PRICES:
         judge.save_config(**{values[0]: values[1]})
     else:
-        die("cluster judge auto on|off | route abo|api | owner [NAME of a key] | chat abo|api on|off | set %s NUMBER | set %s %s" % ("|".join(NUMBERS), "|".join(MODEL_KEYS), "|".join(judge.PRICES)))
+        die("cluster judge auto on|off | route abo|api | owner [NAME of a key] | chat abo|api on|off | set %s NUMBER | set %s %s" % ("|".join(NUMBERS), "|".join(judge.MODEL_KEYS), "|".join(judge.PRICES)))
     say("saved")
 
 

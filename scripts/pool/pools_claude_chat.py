@@ -1,5 +1,5 @@
 """Claude as a model that can be chosen for a chat (issue #138): "claude-abo" (your own "claude -p") and "claude-api" (your API key), at the pool's
-OpenAI-compatible address and on the web page "Claude". Each is off unless "cluster judge chat abo|api on". Only a request that names one of them goes
+OpenAI-compatible address and on the web page "Claude". "claude-api-opus-5-6" and so on choose the API's model by name. Each is off unless "cluster judge chat abo|api on". Only a request that names one of them goes
 there: nothing ever falls back to Claude, and from one way to the other nothing either. No tools: Claude only writes text.
 
 "claude-abo" answers the owner alone, by the same gate as the checks (pools_judge.may_send), and unclear means no. Its use and that of "claude-api" are
@@ -13,7 +13,8 @@ import pools_judge_call as ask
 import users
 from pools_judge_capture import origin, text_of
 
-MODELS = {"claude-abo": "abo", "claude-api": "api"}
+# name -> (way, model; None: the one that "set chat_model" names). By the API each model has a name of its own too
+MODELS = {"claude-abo": ("abo", None), "claude-api": ("api", None), **{"claude-api" + m[len("claude"):]: ("api", m) for m in judge.PRICES}}
 SYSTEM = ("You are Claude, asked through the user's own local chat setup. The conversation so far is given to you; answer its last message. You have no tools. "
           "Lines in [system] are the instructions of the program that asks.")
 MOST_TEXT = 200_000  # characters of a whole conversation
@@ -32,7 +33,7 @@ def on(way):
 
 def chosen(handler, name):
     """is this request for Claude? Only in the pool that "up" starts, by exactly this name, switched on, and no model of the pool is called so"""
-    return bool(name in MODELS and handler.desk.judge and not handler.only and handler.own is None and on(MODELS[name]) and not handler.desk.knows(name))
+    return bool(name in MODELS and handler.desk.judge and not handler.only and handler.own is None and on(MODELS[name][0]) and not handler.desk.knows(name))
 
 
 def conversation(body):
@@ -82,14 +83,16 @@ def by_api(model, turns, most):
     return ask.api_reply(body)
 
 
-def reply_to(way, body, agent=None):
-    """-> (the reply, the ledger's entry with tokens). The caller has checked who asks"""
+def reply_to(way, body, agent=None, model=None):
+    """-> (the reply, the ledger's entry with tokens). The caller has checked who asks. model: None for the one set"""
     cfg = judge.config()
     if not cfg["chat_" + way]:
         raise Refused(403, "the chat with claude-%s is off (cluster judge chat %s on)" % (way, way))
-    turns, model, asked = conversation(body), cfg["chat_model"], body.get("max_completion_tokens") or body.get("max_tokens")
+    turns, model, asked = conversation(body), model or cfg["chat_model"], body.get("max_completion_tokens") or body.get("max_tokens")
     most = min(asked, MOST_TOKENS) if type(asked) is int and asked > 0 else USUAL_TOKENS
     reserve = judge.price(model, {"cache_write": sum(len(t.encode()) for _, t in turns) + 1500, "output": most}) if way == "api" else 0.0
+    if reserve is None:
+        raise Refused(400, "no price is known for %s, so the cost limit cannot be kept: nothing is sent" % model)
     with judge.locked():
         if why := over(cfg, way, reserve):
             raise Refused(429, why)
@@ -137,18 +140,18 @@ def allowed(handler, way):
 
 def listed(handler):
     """the names for /v1/models"""
-    return [name for name, way in MODELS.items() if on(way) and allowed(handler, way)]
+    return [name for name, (way, _) in MODELS.items() if on(way) and allowed(handler, way)]
 
 
 def serve(handler, name, body):
     """a request of the pool that names one of these models"""
-    way = MODELS[name]
+    way, model = MODELS[name]
     try:
         if handler.path.split("?")[0] != "/v1/chat/completions":
             raise Refused(404, "%s answers at /v1/chat/completions only" % name)
         if not allowed(handler, way):
             raise Refused(403, "claude-abo answers the owner of this PC only (a subscription must not be used for others)")
-        reply, entry = reply_to(way, body)
+        reply, entry = reply_to(way, body, model=model)
     except Refused as e:
         return handler.refuse(e.code, str(e))
     t = entry["tokens"] or {}

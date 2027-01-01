@@ -25,15 +25,20 @@ KEEP_DAYS = 7
 CANDIDATES = 10
 ROUTES = ("abo", "api")
 DEFAULTS = {"on": False, "auto": False, "route": "abo", "owner": "", "every": 50, "per_day": 20, "usd_month": 1.0, "day_tokens": 0, "month_tokens": 0,
-            "answer_model": "claude-sonnet-5-6",
+            "check_model": "claude-haiku-5-5", "answer_model": "claude-sonnet-5-6",
             # Claude as a chat model (pools_claude_chat.py): off, and with limits of its own
             "chat_abo": False, "chat_api": False, "chat_usd_month": 1.0, "chat_per_day": 50, "chat_model": "claude-sonnet-5-6"}
 CHECK_MODEL = "claude-haiku-5-5"
 SHARE = 1  # percent of a usage window of the subscription that a day's calls may be seen to take
 NO_AUTO = ("with the subscription there are no automatic checks: the share of its limit that a check takes cannot be measured reliably "
            "(\"claude -p /usage\" shows whole percents of the whole account)")
-# USD per million tokens: input, cache write, cache read, output. platform.claude.com/docs/en/about-claude/pricing, read on 2027-01-01 (Haiku: up to 100,000 tokens)
-PRICES = {"claude-haiku-5-5": (0.10, 0.125, 0.01, 0.50), "claude-sonnet-5-6": (2.0, 2.5, 0.10, 10.0)}
+# the models that can be chosen, and their list price in USD per million tokens: input, cache write, cache read, output. Global routing, no fast mode.
+# platform.claude.com/docs/en/about-claude/pricing and .../models/overview, read on 2027-01-01. A model without a price here is never asked
+PRICES = {"claude-haiku-5-5": (0.10, 0.125, 0.01, 0.50), "claude-sonnet-5-6": (2.0, 2.5, 0.10, 10.0),
+          "claude-opus-5-6": (4.0, 5.0, 0.20, 20.0), "claude-fable-5-2": (8.0, 10.0, 0.20, 40.0)}
+LONG = {"claude-haiku-5-5": (0.50, 0.625, 0.05, 2.50)}  # for a request whose prompt (cache reads and writes too) is over LONG_FROM tokens
+LONG_FROM = 100_000
+MODEL_KEYS = ("check_model", "answer_model", "chat_model")
 PRICES_OF = "2027-01-01"
 PARTS = (("question", 2500), ("context", 2500), ("answer", 3000))  # characters: together about 2,000 tokens
 SECRETS = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)|\b(?:sk|rk)-[\w-]{16,}|\bgh[pousr]_\w{20,}|\bgithub_pat_\w{20,}|"
@@ -85,8 +90,8 @@ def config():
         value = said.get(key, usual) if isinstance(said, dict) else usual
         fits = isinstance(value, (int, float)) and not isinstance(value, bool) and value >= 0 if type(usual) in (int, float) else type(value) is type(usual)
         got[key] = value if fits else usual
-    if got["route"] not in ROUTES or got["answer_model"] not in PRICES or got["chat_model"] not in PRICES:
-        got.update(on=False, auto=False, route="abo", answer_model=DEFAULTS["answer_model"], chat_abo=False, chat_api=False, chat_model=DEFAULTS["chat_model"])
+    if got["route"] not in ROUTES or any(got[k] not in PRICES for k in MODEL_KEYS):
+        got.update({k: DEFAULTS[k] for k in MODEL_KEYS}, on=False, auto=False, route="abo", chat_abo=False, chat_api=False)
     got["auto"] = got["auto"] and got["route"] == "api"
     return got
 
@@ -300,4 +305,6 @@ def price(model, tokens):
     """USD by the list price; None if the tokens are not known"""
     if tokens is None or model not in PRICES:
         return None
-    return sum(tokens.get(k, 0) * p for k, p in zip(("input", "cache_write", "cache_read", "output"), PRICES[model])) / 1e6
+    long = sum(tokens.get(k, 0) for k in ("input", "cache_write", "cache_read")) > LONG_FROM
+    rates = LONG.get(model, PRICES[model]) if long else PRICES[model]
+    return sum(tokens.get(k, 0) * p for k, p in zip(("input", "cache_write", "cache_read", "output"), rates)) / 1e6

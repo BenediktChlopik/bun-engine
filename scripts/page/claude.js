@@ -20,6 +20,15 @@ function claudeField(label, value, save, hint) {
   return form;
 }
 
+// one of the models with a known price; by: "check_model", "answer_model" or "chat_model"
+function claudeModel(d, label, by) {
+  const pick = el("select", { aria: { label }, disabled: busy },
+    ...Object.entries(d.prices).map(([m, [input, output]]) => el("option", { value: m, textContent: m + " (" + input + " $ in, " + output + " $ out per million)" })));
+  pick.value = d.config[by];
+  pick.onchange = () => judgeRun("set", by, pick.value);
+  return el("div", { className: "line" }, el("span", { className: "grow", textContent: label }), pick);
+}
+
 function claudeSettings(d) {
   const c = d.config, api = c.route === "api";
   const owner = el("select", { aria: { label: "Owner (whose pool key is yours)" }, disabled: busy }, el("option", { value: "", textContent: "not named" }),
@@ -37,6 +46,8 @@ function claudeSettings(d) {
     !api && d.people.length ? el("div", { className: "line" }, el("span", { className: "grow", textContent: "Your own pool key" }), owner) : null,
     api ? el("div", { className: "line" }, el("span", { className: "grow", textContent: "Automatic checks: " + (c.auto ? "every " + c.every + "th answer" : "off") }),
       button(c.auto ? "Automatic off" : "Automatic on", () => judgeRun("auto", c.auto ? "off" : "on"))) : el("p", { className: "dim", textContent: d.share_note }),
+    api ? claudeModel(d, "Model of the checks", "check_model") : null,
+    claudeModel(d, "Model of Claude's answer", "answer_model"),
     claudeFold("limits", "Limits",
       claudeField("Calls a day", c.per_day, v => judgeRun("set", "per_day", v)),
       api ? claudeField("Check every Nth answer", c.every, v => judgeRun("set", "every", v)) : null,
@@ -133,6 +144,8 @@ function claudeChatPaint(d) {
       el("p", { textContent: "Also a model of the cluster's OpenAI address: \"claude-abo\" and \"claude-api\". Only when chosen by name; never in place of a local model. No tools." }),
       ...["abo", "api"].map(w => el("div", { className: "line" }, el("span", { className: "grow", textContent: "claude-" + w + ": " + (c["chat_" + w] ? "on" : "off") }),
         button(c["chat_" + w] ? "Switch off" : "Switch on", () => (c["chat_" + w] || confirm(d.chat_sends[w])) && judgeRun("chat", w, c["chat_" + w] ? "off" : "on")))),
+      claudeModel(d, "Model of the chat", "chat_model"),
+      el("p", { className: "dim", textContent: "In the cluster's OpenAI address each model also has its own name by the API: " + Object.keys(d.prices).map(m => m.replace("claude", "claude-api")).join(", ") + "." }),
       el("p", {}, el("b", { textContent: "Chats this month (not part of the checks' limits): " }), spent(d.chat)),
       claudeFold("chatlimits", "Chat limits", claudeField("Chat calls a day", c.chat_per_day, v => judgeRun("set", "chat_per_day", v)),
         claudeField("Chat dollars a month (API)", c.chat_usd_month, v => judgeRun("set", "chat_usd_month", v))),

@@ -21,6 +21,7 @@ os.environ.update(BUN_ENGINE_JUDGE=HOME + "/judge", USERS_FILE=HOME + "/users.tx
 sys.path.insert(0, ROOT + "/scripts")
 import script_folders  # noqa: E402,F401
 import pools  # noqa: E402
+import pools_claude_chat as claude_chat  # noqa: E402
 import pools_judge as judge  # noqa: E402
 import pools_judge_call as ask  # noqa: E402
 import pools_judge_capture as capture  # noqa: E402
@@ -282,6 +283,14 @@ def chat(port):
     code, text = ask_pool("claude-api", {"X-Forwarded-For": "192.168.1.9"}, max_tokens=50)
     check(code == 200 and API[-1][1]["max_tokens"] == 50 and API[-1][1]["model"] == "claude-sonnet-5-6", "chat: claude-api, also for others (%s)" % code)
     check("hello claude" not in open(judge.home() + "/ledger.jsonl").read(), "chat: no text in the ledger")
+    code, text = ask_pool("claude-api-opus-5-6")
+    check(code == 200 and API[-1][1]["model"] == "claude-opus-5-6" and "thinking" not in API[-1][1] and API[-1][1]["inference_geo"] == "global"
+          and abs(judge.ledger()[-1]["usd"] - 0.006) < 1e-9, "chat: a model by its name, at its price (%s)" % code)
+    check(set(names()) >= {"claude-api-fable-5-2", "claude-api-opus-5-6", "claude-api-sonnet-5-6", "claude-api-haiku-5-5"}, "chat: each API model is listed")
+    judge.save_config(chat_usd_month=0.05)
+    n = len(API)
+    check(ask_pool("claude-api-fable-5-2", max_tokens=2000)[0] == 429 and len(API) == n and ask_pool("claude-api-haiku-5-5")[0] == 200, "chat: the limit by each model's price")
+    judge.save_config(chat_usd_month=1.0)
     judge.save_config(chat_per_day=1)
     check(ask_pool("claude-api")[0] == 429, "chat: its calls a day")
     judge.save_config(chat_per_day=50)
@@ -289,6 +298,35 @@ def chat(port):
                          capture_output=True, text=True, timeout=60)
     check(got.returncode == 0 and json.loads(got.stdout)["reply"], "chat: the page's command (%s)" % got.stderr.strip()[-200:])
     judge.save_config(chat_abo=False, chat_api=False)
+
+
+def models():
+    """the model of the checks, prices of every model, and no call without a price"""
+    held = judge.load("candidates", "latest")
+    judge.save_config(route="api", on=True, per_day=100, check_model="claude-fable-5-2")
+    record, why = ask.call("check", held, "button")
+    body = API[-1][1]
+    check(record is not None and body["model"] == "claude-fable-5-2" and body["max_tokens"] == 1000 and "thinking" not in body
+          and abs(record["usd"] - 0.012) < 1e-9, "a check by the chosen model, with room to think, at its price (%s)" % why)
+    long = {"input": 50_000, "cache_read": 60_000, "output": 1000}
+    check(abs(judge.price("claude-haiku-5-5", long) - 0.0305) < 1e-9 and abs(judge.price("claude-haiku-5-5", {"input": 100_000}) - 0.01) < 1e-9, "Haiku: long prompts cost more")
+    price = judge.PRICES.pop("claude-fable-5-2")
+    n = len(API)
+    off = judge.config()
+    check(not off["on"] and off["check_model"] == "claude-haiku-5-5", "a set model without a price leaves the feature off")
+    try:
+        claude_chat.reply_to("api", {"messages": [{"role": "user", "content": "q"}]}, model="claude-fable-5-2")
+        refused = ""
+    except claude_chat.Refused as e:
+        refused = str(e)
+    judge.save_config(chat_api=True, chat_per_day=100)
+    try:
+        claude_chat.reply_to("api", {"messages": [{"role": "user", "content": "q"}]}, model="claude-unknown-1")
+    except claude_chat.Refused as e:
+        refused = str(e)
+    check("no price" in refused and len(API) == n, "no price: nothing is sent")
+    judge.PRICES["claude-fable-5-2"] = price
+    judge.save_config(chat_api=False, route="abo", check_model="claude-haiku-5-5")
 
 
 def old_ones():
@@ -365,6 +403,7 @@ def main():
         subscription()
         api(port, said)
         chat(port)
+        models()
         old_ones()
         shapes()
         remote()
