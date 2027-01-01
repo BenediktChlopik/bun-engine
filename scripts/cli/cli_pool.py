@@ -10,6 +10,7 @@ import subprocess
 import sys
 import time
 
+import kept_logs
 import ports
 from cli_base import (
     address, alive, die, endpoint, engine_choice, forget, health, live_module, load, one_at_a_time, path, pool_state, POOLS, pools_module,
@@ -106,7 +107,9 @@ def start_pool(waits, llama=False):
         free_to_start("pool", cfg.get("port", ports.POOL))
         door_elsewhere(cfg)
         for old in glob.glob(glob.escape(STATE) + "/pool-*.log"):  # of the models that ran the last time
-            os.remove(old)
+            kept_logs.keep(old)
+            if os.path.isfile(old):
+                os.remove(old)
         p, s = spawn("pool", [sys.executable, ROOT + "/scripts/pool/pools.py", "up"] + ["--llama"] * llama + [POOLS], cfg.get("port", ports.POOL), POOLS_STATE=path("pool", "state.json"), POOLS_LOGS=STATE)
     names = [j["name"] for j in jobs]
     if not names:

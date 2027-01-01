@@ -77,6 +77,7 @@ import script_folders  # noqa: E402,F401  every folder of scripts/ is on the imp
 
 import ports as standard
 import dual
+import kept_logs
 import pools_agents
 import pools_chats
 import pools_log
@@ -247,7 +248,10 @@ class Running:
         env = dict(os.environ, **{k: v.replace("{port}", fill) for k, v in job["env"].items()})
         cmd = ["taskset", "-c", job["cpus"]] + [a.replace("{port}", fill) for a in job["cmd"]]
         logs = os.environ.get("POOLS_LOGS")  # "start pool": a log for each model, so that one can tell whose line it is
-        out = open("%s/pool-%s.log" % (logs, log_name(name)), "w") if logs else None
+        log = "%s/pool-%s.log" % (logs, log_name(name)) if logs else None
+        if log:
+            kept_logs.keep(log)  # a model that is loaded anew: what it wrote before stays for "logs --day"
+        out = open(log, "w") if log else None
         proc = subprocess.Popen(cmd, env=env, stdout=out, stderr=out, start_new_session=True)  # Ctrl-C reaches only this script
         if out:
             out.close()

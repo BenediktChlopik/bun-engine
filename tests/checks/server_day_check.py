@@ -7,6 +7,8 @@ import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, ROOT + "/benchmarks")
+sys.path.insert(0, ROOT + "/scripts/tools")
+import kept_logs  # noqa: E402
 import server_day  # noqa: E402
 
 ok = True
@@ -102,6 +104,30 @@ with tempfile.TemporaryDirectory() as d:
     check("--json", r.returncode == 0 and '"requests": 6' in r.stdout and '"pauses": null' in r.stdout, r.stdout + r.stderr)
     r = subprocess.run([sys.executable, ROOT + "/bin/bun-engine", "logs", "--day"], capture_output=True, text=True, env=dict(os.environ, BUN_ENGINE_STATE=d + "/none"))
     check("bin/bun-engine logs --day knows the option", "unknown" not in (r.stdout + r.stderr).lower() and "unrecognized" not in (r.stdout + r.stderr).lower(), r.stdout + r.stderr)
+
+with tempfile.TemporaryDirectory() as d:
+    log = d + "/qwen.log"
+
+    def start(text):
+        kept_logs.keep(log)
+        with open(log, "w") as file:
+            file.write(text)
+
+    start(STRATA)
+    start("it did not start\n")  # a start with requests before: kept
+    start(RUSTING)  # the failed start: not kept
+    start("loading\n")
+    names = [os.path.basename(x) for x in kept_logs.with_kept([log])]
+    check("a restart keeps the logs with requests, the oldest first", names == ["qwen.log.2", "qwen.log.1", "qwen.log"], names)
+    r = subprocess.run([sys.executable, ROOT + "/bin/bun-engine", "logs", "qwen", "--day"], capture_output=True, text=True, env=dict(os.environ, BUN_ENGINE_STATE=d))
+    check("logs --day counts them too", r.returncode == 0 and r.stdout.startswith("requests : 9,"), r.stdout + r.stderr)
+    os.utime(log + ".2", (1, 1))
+    check("... not one that was last written more than a day before", len(kept_logs.with_kept([log])) == 2)
+    for n in range(8):
+        start(RUSTING)
+    check("... and only the last %d" % kept_logs.KEPT, not os.path.exists(log + ".%d" % (kept_logs.KEPT + 1)) and os.path.exists(log + ".%d" % kept_logs.KEPT))
+two = server_day.joined([server_day.pauses(TIMED), None, server_day.pauses(CLOCKED)])
+check("pauses of several starts are added, the time between the starts is none", two["span_s"] == 3760 + 1270 and sum(x["pauses"] for x in two["sizes"]) == 4, two)
 
 print("[%s] server_day" % ("PASS" if ok else "FAIL"))
 raise SystemExit(not ok)

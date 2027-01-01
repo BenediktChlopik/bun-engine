@@ -11,6 +11,7 @@ import subprocess
 import sys
 import time
 
+import kept_logs
 import ports
 from rusting_tuned import marks_of
 from cli_base import (
@@ -225,6 +226,7 @@ def spawn(name, cmd, port, url=None, **env):
     if name not in ("web", "harness"):  # the log of "harness" holds what an agent wrote
         import telemetry
         telemetry.keep_before_overwrite(name, path(name, "log"))  # only if "telemetry metrics" is on
+    kept_logs.keep(path(name, "log"))
     with open(path(name, "log"), "w") as log:
         p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True, env=env)
     s = {"pid": p.pid, "start": stat(p.pid)[2], "boot": boot(), "port": port, "url": url or url_of_server(name, port), "time": time.time(), "command": shlex.join(cmd),
@@ -321,6 +323,7 @@ def note_server(argv, name=None, refuse=None):
             os.environ[MARK] = mark = secrets.token_hex(8)
             if name == "pool":
                 os.environ["POOLS_STATE"] = path("pool", "state.json")  # "cluster load" reaches it then
+            kept_logs.keep(path(name, "log"))
             with open(path(name, "log"), "w") as log:
                 log.write("%s runs in a terminal (process %d): its output is there\n" % (name, os.getpid()))
             write_state(name, {"pid": os.getpid(), "start": stat(os.getpid())[2], "boot": boot(), "port": port, "url": url_of_server(name, port), "time": time.time(),

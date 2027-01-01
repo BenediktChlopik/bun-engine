@@ -11,6 +11,7 @@ import time
 
 import cli_autoupdate
 import cli_voice
+import kept_logs
 import ports
 from cli_base import (
     address, alive, boot, die, endpoint, forget, health, live_module, load, ON_GPU, one_at_a_time, path, POOLS, port_words, read_json, rel, ROOT, say,
@@ -325,7 +326,8 @@ def logs(names, got, extra):
     if name not in have:
         die("no log yet: nothing was started%s" % (" as " + name if name else ""))
     if "day" in got:  # from the lines that Strata and RustingStrata write for every request (issue #48)
-        sys.exit(subprocess.call([sys.executable, os.path.join(ROOT, "benchmarks", "server_day.py"), path(name, "log")] + (list(pool_logs().values()) if name == "pool" else [])))
+        logs_of = [path(name, "log")] + (list(pool_logs().values()) if name == "pool" else [])
+        sys.exit(subprocess.call([sys.executable, os.path.join(ROOT, "benchmarks", "server_day.py")] + kept_logs.with_kept(logs_of)))
     with open(path(name, "log"), errors="replace") as f:
         lines = f.read().splitlines(True)
         sys.stdout.write("".join(lines[-n:] if n else []))

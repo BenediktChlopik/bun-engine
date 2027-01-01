@@ -217,16 +217,28 @@ def report(f):
     return out
 
 
+def joined(found):
+    """the pauses() of several starts of a server as one: the time between two starts is in no log, and no pause"""
+    found = [p for p in found if p]
+    if not found:
+        return None
+    sizes = [dict(rows[0], pauses=sum(r["pauses"] for r in rows), seconds=sum(r["seconds"] for r in rows)) for rows in zip(*(p["sizes"] for p in found))]
+    return {"span_s": sum(p["span_s"] for p in found), "free_s": sum(p["free_s"] for p in found), "sizes": sizes}
+
+
 def main(argv):
     paths = [a for a in argv if not a.startswith("--")]
     if not paths or "-h" in argv or "--help" in argv:
         print(__doc__.strip())
         return 0 if paths or argv else 2
-    text = ""
+    text, starts = "", {}
     for p in paths:
         with open(p, errors="replace") as f:
-            text += f.read() + "\n"
-    found = dict(figures(requests(text)), loops=loops(text), pauses=pauses(text))
+            part = f.read() + "\n"
+        text += part
+        kept = re.search(r"\.log\.(\d+)$", p)  # an earlier start (scripts/tools/kept_logs.py)
+        starts[kept[1] if kept else ""] = starts.get(kept[1] if kept else "", "") + part
+    found = dict(figures(requests(text)), loops=loops(text), pauses=joined([pauses(t) for t in starts.values()]))
     print(json.dumps(found, indent=1) if "--json" in argv else "\n".join(report(found)))
     return 0
 
