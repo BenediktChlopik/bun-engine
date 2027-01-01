@@ -4,6 +4,7 @@ One line per change; every single commit is in the [history](https://github.com/
 
 ## 2027-01-01
 
+- **[`later` works against a cluster with several models](docs/quiet-hours.md#tasks-for-later-the-model-works-while-you-do-not)** (#136): before, every task failed with "model must be one of". It asks for the name for the most PCs (`--model NAME`: another), so tasks at once go to several. New: [what may run while nobody watches](docs/quiet-hours.md#unattended), a proposal. Tried with stand-ins only.
 - **[The pool's status says where each PC's time goes](docs/pools.md#times)** (#136): `"times"` per server in `/v1/cluster` and `status --json` (waiting, reading, writing, share of the time busy). Data only, the web page does not show it yet. Tried with stand-ins.
 - **[A name for several PCs asks them all](docs/pools.md#why-one-pc)** (#136): a PC without a measured speed gets new chats until it is measured (before, a fast measured one got every chat that came alone), a PC that answers 503 "degraded" is still asked, and the pool's log says for each PC it could not ask why. Read from the code; tried with stand-ins, not on the PCs that showed it.
 - **[`/v1/models` of the pool says what each name is](docs/pools.md#v1-models)** (`kind`: model, copy, remote, group or agent; `state`), and with `cluster auto on` no longer offers a model whose start failed (#136). Tried with stand-ins.

@@ -112,7 +112,7 @@ so that the engine does not read it again (bun-engine door -h; docs/quiet-hours.
     "preserve": """bun-engine preserve | preserve on|off|auto [N]
 Does the model go on seeing its thinking of earlier turns? For one chat, from its next message on. The same in the chat itself: a line "#preserve off".
 Needs the front door ("start door"), with your program behind it (bun-engine preserve -h; docs/long-chats.md)""",
-    "later": """bun-engine later "TASK" [--file F] | list | show N | drop N | run [--quiet 120] [--stay] [--at-once N]
+    "later": """bun-engine later "TASK" [--file F] | list | show N | drop N | run [--quiet 120] [--stay] [--at-once N] [--model NAME]
 Tasks for the model that run only after --quiet seconds in which nobody asked, and end at once when somebody does. Needs the front door ("start door").
 Only text is written: no commands, no changed files (bun-engine later -h; docs/quiet-hours.md)""",
     "night": """bun-engine night [--tests] [--quiet 30] [--minutes 20] [--no-lossy] [--dry-run] [-- options of "rusting tune"]

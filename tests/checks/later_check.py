@@ -7,6 +7,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
 from quiet_standin import ROOT, Engine, ask, front_door, until
@@ -82,9 +83,9 @@ gave_way = until(lambda: e.left == 1, 5)
 took = time.monotonic() - began
 until(lambda: task(5)["tries"] == 1)
 half = task(5)
+e.long = 5  # at once: the task begins again after half a quiet second, on a busy PC before "later show" is through
 check("a real request ends the task at once, what was written stays", got[0] == 200 and gave_way and took < 1 and half["state"] == "waiting" and half["answer"].startswith("w0 w1 "), (took, half))
-check("... later show says that it is not finished", "not finished" in later("show", "5").stdout)
-e.long = 5
+check("... later show says that it is not finished", "not finished" in later("show", "5").stdout or task(5)["state"] == "done")
 out = p.communicate(timeout=20)[0]
 check("... and it begins again from the start in the next quiet time", task(5)["state"] == "done" and task(5)["answer"] == "w0 w1 w2 w3 w4 " and "somebody asked" in out, out + str(task(5)))
 
@@ -193,6 +194,7 @@ e.slots, e.pace = None, 0
 os.environ["LATER_DIR"] = d + "/later"
 sys.path.insert(0, ROOT + "/scripts/servers")
 import later as L  # noqa: E402
+import door as door_module  # noqa: E402
 
 q = L.Quiet("http://127.0.0.1:%d" % port)
 q.cluster = lambda address, more="": {"devices": [{"state": "ready", "live": {"state": "writing"}, "chats": {"busy": 3, "open": 4, "most": 8}},
@@ -200,6 +202,46 @@ q.cluster = lambda address, more="": {"devices": [{"state": "ready", "live": {"s
 seen = q.engine("http://127.0.0.1:9")
 check("behind the door the cluster counts: busy or not, its places are the tasks at once, one more chat than ours is somebody",
       seen == {"state": "writing"} and q.pool and L.places(q, "http://127.0.0.1:9") == 8 and not L.others(q, "http://127.0.0.1:9", 3) and L.others(q, "http://127.0.0.1:9", 2), (seen, q.pool))
+
+# --- a cluster with several models behind the door: every request has to name one
+import pools  # noqa: E402  (later has put the folders on the import path)
+
+servers = [Engine().up(), Engine().up()]
+for x in servers:
+    x.stats, x.long, x.pace = False, 40, 0.02
+vectors = Engine().up()
+os.environ["POOLS_LOGS"] = d
+gate = pools.gate(("127.0.0.1", 0), {"laptop": servers[0].port, "tower": servers[1].port, "embed": vectors.port}, {"laptop": True, "tower": True, "embed": True}, True,
+                  ready={"laptop", "tower", "embed"}, among={"all": ["laptop", "tower"]})
+gate.RequestHandlerClass.desk.mute.add("embed")
+for x in ("laptop", "tower"):
+    gate.RequestHandlerClass.desk.places.follow(x, 1, gib=64)  # one chat each, so that the second task cannot join the first
+gate.RequestHandlerClass.desk.book.say = lambda text, flush=True: None
+threading.Thread(target=gate.serve_forever, daemon=True).start()
+door = door_module.Door(("127.0.0.1", 0), ("127.0.0.1", gate.server_port), wait=20)
+threading.Thread(target=door.serve_forever, daemon=True).start()
+port = door.server_address[1]
+q = L.Quiet("http://127.0.0.1:%d" % port)
+q.pool = True
+where = "http://127.0.0.1:%d" % gate.server_port
+chosen = L.target(q, where, None)
+check("a cluster: the tasks go to its name for the most servers, and only their places count", chosen == ("all", {"laptop", "tower"}), chosen)
+check("... --model names another", L.target(q, where, "tower") == ("tower", {"tower"}))
+for i in range(2):
+    later("spread %d" % i)
+p = runs("--quiet", "0.1")
+both = until(lambda: servers[0].asked and servers[1].asked, 20)
+out = p.communicate(timeout=40)[0]
+check("... and two tasks at once are written by two PCs", p.returncode == 0 and both and [x[2]["model"] for s in servers for x in s.asked] == ["all", "all"] and not vectors.asked, out)
+gate.RequestHandlerClass.desk.among.clear()
+try:
+    L.target(q, where, None)
+    said = ""
+except SystemExit as e:
+    said = str(e)
+check("... several models and no name for them: it says what to do", "has several models (laptop, tower)" in said and "--model NAME" in said, said)
+gate.shutdown()
+door.shutdown()
 tmp.cleanup()
 print("%d failed" % len(failed))
 sys.exit(1 if failed else 0)

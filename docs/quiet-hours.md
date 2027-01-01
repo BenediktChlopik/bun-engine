@@ -49,10 +49,27 @@ bin/bun-engine later show 1
 ```
 
 - **Several at once:** as many tasks as the server answers chats: with the [cluster](pools.md#one-model-over-all-pcs-rpc) its places (up to 8), a RustingStrata with several slots its slots, else one. `--at-once N` sets a limit. A task that ended although nobody asked runs alone the next time.
+- **Over several PCs:** with [copies](pools.md#three-copies) behind one name (`cluster add all --among ...`) the tasks ask for that name, and tasks at once go to different PCs; `--model NAME` names another model or agent. A cluster with several models and no such name says so and does nothing. Before (up to 1 January 2027) every task failed there with "model must be one of". One model over several PCs (`cluster pcs`) needs nothing: its places are counted. The front door has to lead to the cluster: `start door --engine http://127.0.0.1:8000`. **Tried with stand-ins only, not on real PCs.**
 - **A real request comes first.** It ends the running tasks at once, and each begins from the start in the next quiet time. `later` does not go on with a half answer. What was written stays readable with `later show`.
 - **It only writes text.** No command is run, no file of yours is changed, and the model gets no tools.
 - `later run` needs the front door, with your programs behind it (with the cluster: the door leads to the cluster, as `start door` does by itself). It ends when the list is done; `--stay` waits for new tasks.
 - The list is in `runs/later/`, for your eyes only. A task with `--file` holds a copy of that text.
+
+<a id="unattended"></a>
+## What may run while nobody watches
+
+A list to decide by; what it says about "today" is what the code does, the last column is a proposal. Whether filling quiet hours with tasks pays off on your PCs is not measured.
+
+| What | Today | Unattended? |
+|---|---|---|
+| `later` tasks | only after you start `later run`; text only, no tools, no file of yours is changed | yes: the worst is a wrong text |
+| `idletest` | part of the night shift; only watches | yes |
+| `cardtest`, `fieldtest`, `featuretest` | part of the night shift; download and build nothing, write no default | yes, the server is away for hours |
+| `rusting tune`, `cluster tune` | night shift (switch on by default); writes the settings the server then starts with, **by default also ones that change answers** (`nightshift lossy off`) | yes without `--lossy`; with it your decision |
+| [Updates](install.md) | on by default (`autoupdate off`): runs the code of a newer release, builds it | your decision: nobody looks at the code before it runs |
+| `telemetry send` | off | only after you switched it on: it pushes to the repository |
+| Downloads, terms of a model, system changes (kernel, power, unlock), removing models or files | never by itself | no |
+| Programs that give a model tools (agents with a shell, `harness`) | not started by the night shift or by `later` | no: a wrong call changes files |
 
 ## The night shift: tuning and tests while nobody asks
 

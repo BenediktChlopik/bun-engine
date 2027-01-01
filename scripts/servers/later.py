@@ -5,10 +5,12 @@ usage: bin/bun-engine later "TASK" [--file F]... [--tokens N]    put a task on t
        bin/bun-engine later list                                 what is on it
        bin/bun-engine later show N                               the answer, or what there is of it
        bin/bun-engine later drop N                               off the list, its answer too
-       bin/bun-engine later run [--quiet 120] [--stay] [--at-once N] [--door http://127.0.0.1:8092]
+       bin/bun-engine later run [--quiet 120] [--stay] [--at-once N] [--model NAME] [--door http://127.0.0.1:8092]
               does the tasks only after --quiet seconds in which nobody asked, as many at once as the server answers chats (the cluster, a server with
               several slots; else one after the other; --at-once: at most N). It needs the front door ("bin/bun-engine start door") with your programs behind
               it, or behind the cluster. Ends when the list is done; --stay: waits for new ones. Ctrl-C stops, the list stays
+              A cluster with several models is asked by name: --model NAME, else its name for the most of them ("cluster add all --among ..."), which
+              spreads tasks at once over those PCs
 
 A real request ends the running tasks at once: the door hangs up on them, and RustingStrata stops behind the token or the piece of the prompt it is at. What
 was written until then is kept ("later show N"), but the task begins from the start the next time: `later` does not go on with a half answer.
@@ -25,6 +27,7 @@ import signal
 import sys
 import threading
 import time
+import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import script_folders  # noqa: E402,F401  every folder of scripts/ is on the import path from here on (scripts/script_folders.py)
@@ -180,13 +183,13 @@ class Refused(Exception):
     """the engine does not want this request: trying again would change nothing"""
 
 
-def answer(task, where, open_):
+def answer(task, where, open_, model=None):
     """the model's answer to the task, piece by piece into task["answer"] of the file. Raises Ended or Refused. open_: {number: [socket, somebody asked]}
     of the tasks that run, for the watch of run()"""
     host, port = door.split(where)
     keys = users.load_keys()
     headers = {"Content-Type": "application/json", door.LATER: "1"} | ({"Authorization": "Bearer " + next(iter(keys))} if keys else {})
-    body = {"messages": [{"role": "user", "content": task["text"]}], "stream": True, "max_tokens": task["tokens"]}
+    body = {"messages": [{"role": "user", "content": task["text"]}], "stream": True, "max_tokens": task["tokens"]} | ({"model": model} if model else {})
     c, got, finish, mine = http.client.HTTPConnection(host, port, timeout=7200), "", None, [None, False]
 
     try:
@@ -255,11 +258,48 @@ class Quiet(night.ClusterQuiet):
         return (night.ClusterQuiet if self.pool else door.Quiet).asked_last(self, address)
 
 
-def places(quiet, address):
-    """chats that the server there answers at once; one that does not say it: 1. The cluster opens its places as the chats come ("most")"""
+def listed(address):
+    """{name: its line} of the cluster's /v1/models; {} if it does not say"""
+    keys = users.load_keys()
+    headers = {"Authorization": "Bearer " + next(iter(keys))} if keys else {}
+    try:
+        with live.LOCAL.open(urllib.request.Request(address + "/v1/models", headers=headers), timeout=5) as r:
+            return {m["id"]: m for m in json.load(r)["data"]}
+    except (OSError, ValueError, KeyError, TypeError):
+        return {}
+
+
+def target(quiet, address, wanted):
+    """(the "model" that the requests of the tasks name, the servers of the cluster that answer it). One engine needs no name and has no such list:
+    (wanted, None). A cluster with several models answers no request without one: without --model it is the name for the most of them (--among), so
+    that tasks at once go to several PCs, or the one model it has"""
+    lines = listed(address) if quiet.pool else {}
+    if not lines:
+        return wanted, None
+    name = wanted
+    if name and name.split(":")[0] not in lines:
+        die("the cluster has no %s. It has: %s" % (name, ", ".join(lines)))
+    if not name:
+        groups = [m for m in lines.values() if m.get("kind") == "group"]
+        models = [m for m in lines.values() if m.get("kind", "model") in ("model", "remote") and m.get("text", True)]
+        if not groups and len(models) != 1:
+            die("the cluster has several models (%s) and no name for all of them: later run --model NAME, or first bin/bun-engine cluster add all --among A,B"
+                % ", ".join(m["id"] for m in models))
+        name = max(groups, key=lambda m: len(m.get("among", ())))["id"] if groups else models[0]["id"]
+    line = lines[name.split(":")[0]]
+    if line.get("kind") == "agent":
+        line = lines.get(line.get("model"), {"id": line.get("model")})
+    members = line.get("among") or [line.get("of") or line.get("id")]
+    return name, {lines.get(x, {}).get("of") or x for x in members}
+
+
+def places(quiet, address, members=None):
+    """chats that the server there answers at once; one that does not say it: 1. The cluster opens its places as the chats come ("most"); members: only
+    those of its servers count"""
     try:
         if quiet.pool:
-            n = sum(x["chats"]["most"] for x in quiet.cluster(address)["devices"] if x["state"] == "ready" and x.get("chats"))
+            n = sum(x["chats"]["most"] for x in quiet.cluster(address)["devices"]
+                    if x["state"] == "ready" and x.get("chats") and (members is None or x.get("name") in members))
         else:
             n = door.engine_health(door.split(address))[1].get("slots")
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
@@ -279,11 +319,11 @@ def others(quiet, address, mine):
     return (isinstance(line, int) and line > mine) or (live.of(address) or {}).get("chats", 0) > mine
 
 
-def do(task, where, open_, quiet):
+def do(task, where, open_, quiet, model=None):
     """one task, to its end"""
     began, at = time.monotonic(), time.time()
     try:
-        finish = answer(task, where, open_)
+        finish = answer(task, where, open_, model)
         set_(task, state="done", ended=time.time(), finish=finish)
         print("later   : task %d is done after %.0f s%s: bin/bun-engine later show %d" % (task["n"], time.monotonic() - began, ", cut at --tokens" if finish == "length" else "", task["n"]), flush=True)
     except Ended as e:
@@ -306,9 +346,10 @@ def run(argv):
     ap.add_argument("--quiet", type=float, default=120)
     ap.add_argument("--stay", action="store_true")
     ap.add_argument("--at-once", type=int, default=AT_ONCE)
+    ap.add_argument("--model")
     ap.add_argument("--door", default="http://127.0.0.1:%d" % ports.DOOR)
     a = ap.parse_args(argv)
-    quiet, told = Quiet(a.door), None
+    quiet, told, model = Quiet(a.door), None, None
 
     def stop(*_):
         raise KeyboardInterrupt
@@ -344,7 +385,8 @@ def run(argv):
                     if not there:  # the door closed between two questions
                         continue
                     address = there["address"]
-                    most = max(min(places(quiet, address), a.at_once), 1)
+                    model, members = target(quiet, address, a.model)
+                    most = max(min(places(quiet, address, members), a.at_once), 1)
                     told, since, seen, passed, more = None, time.time(), 0, False, True
                 else:
                     seen = seen + 1 if others(quiet, address, len(open_)) else 0
@@ -359,9 +401,9 @@ def run(argv):
                     # one that was lost before runs alone: it may be what ends the engine
                     if len(running) >= most or (running and (t.get("lost") or any(x.get("lost") for x in running.values()))):
                         break
-                    print("later   : task %d: %s" % (t["n"], " ".join(t["task"].split())[:70]), flush=True)
+                    print("later   : task %d%s: %s" % (t["n"], " (model %s)" % model if model else "", " ".join(t["task"].split())[:70]), flush=True)
                     set_(t, state="running")
-                    thread = threading.Thread(target=do, args=(t, a.door, open_, quiet), daemon=True)
+                    thread = threading.Thread(target=do, args=(t, a.door, open_, quiet, model), daemon=True)
                     running[thread] = t
                     thread.start()
                 if running:
