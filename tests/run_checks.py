@@ -23,6 +23,7 @@ PARTS = {"cluster-tune": ("pool_tune_rpc",), "rusting": ("rusting",), "slow": ("
 
 
 os.environ["BUN_ENGINE_AUTOUPDATE"] = "0"  # a check that starts the web page's server must not update this checkout
+os.environ["PYTHONUNBUFFERED"] = "1"  # of a check that is ended after LIMIT, what it had printed shows where it hung
 
 
 def run(name):
@@ -30,8 +31,8 @@ def run(name):
     try:
         r = subprocess.run([sys.executable, FOLDER + name + "_check.py"], stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace", timeout=LIMIT)
         code, out = r.returncode, r.stdout + r.stderr
-    except subprocess.TimeoutExpired:
-        code, out = 1, "not done after %d s" % LIMIT
+    except subprocess.TimeoutExpired as e:  # its output comes as bytes here, also with text=True
+        code, out = 1, "".join(x.decode(errors="replace") for x in (e.stdout, e.stderr) if x) + "\nnot done after %d s" % LIMIT
     return name, code, out, time.time() - start
 
 
@@ -39,7 +40,10 @@ def show(out):
     """what a failed check said: its first failed lines with what follows, else the end"""
     lines = out.splitlines()
     shown = [i for i, x in enumerate(lines) if x.startswith(("FAIL", "[FAIL]", "Traceback"))]
-    print("\n".join("     | " + x[:300] for i in shown[:5] for x in lines[i:i + 6]) or "\n".join("     | " + x[:300] for x in lines[-15:]))
+    picked = [x for i in shown[:5] for x in lines[i:i + 6]]
+    if not picked or lines[-1].startswith("not done after"):  # a hang: the end says where it stands
+        picked += lines[-15:]
+    print("\n".join("     | " + x[:300] for x in picked))
 
 
 def main():
