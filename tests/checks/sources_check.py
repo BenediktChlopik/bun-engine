@@ -1,0 +1,315 @@
+#!/usr/bin/env python3
+"""Check of "bun-engine sources" (scripts/servers/diet_sources.py), of diet with them, of "diet --jepa" and of their place in "cluster talk".
+The chat model, the embedding model and the tool that is asked are stand-ins. python3 tests/checks/sources_check.py"""
+import array
+import http.client
+import json
+import math
+import os
+import random
+import signal
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import urllib.error
+import urllib.request
+import zlib
+from http.server import ThreadingHTTPServer
+
+sys.dont_write_bytecode = True
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(os.path.dirname(HERE))
+sys.path.insert(0, ROOT + "/scripts")
+sys.path.insert(0, HERE)
+import script_folders  # noqa: E402,F401  every folder of scripts/ is on the import path
+import diet_check  # noqa: E402  its check(), port() and stand-in of the chat model
+
+check, port = diet_check.check, diet_check.port
+SERVERS = ROOT + "/scripts/servers/"
+STOP = set("a an and at about does from how is me of on tell the to what when where".split())
+
+
+def vector(text):
+    """a stand-in of the embedding model: the words, without the instruction in front of a query"""
+    v = [0.001] * 256
+    for w in text.rpartition("Query: ")[2].lower().split():
+        w = w.strip(".,:?!()\"'")
+        if w and w not in STOP:
+            v[zlib.crc32(w.encode()) % 256] += 1
+    return v
+
+
+def unit(v):
+    size = math.sqrt(sum(x * x for x in v))
+    return array.array("f", (x / size for x in v))
+
+
+class Embed(diet_check.Quiet):
+    def do_POST(self):
+        self.answer({"data": [{"index": i, "embedding": vector(t)} for i, t in enumerate(self.body()["input"])]})
+
+
+class Tool(diet_check.Quiet):
+    """a tool of the user that is asked"""
+    asked = []
+
+    def do_POST(self):
+        body = self.body()
+        self.asked.append(body)
+        hits = [{"text": "The lighthouse keeper is called Ada.", "source": "people.md", "score": 0.9}]
+        self.answer(hits if "lighthouse" in body["query"] else [])
+
+
+def serve(handler):
+    s = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    threading.Thread(target=s.serve_forever, daemon=True).start()
+    return s
+
+
+def command(env, *args):
+    return subprocess.run([sys.executable, SERVERS + "diet_sources.py", *args], env=env, capture_output=True, text=True, timeout=60)
+
+
+def request(base, path, body=None, method="POST", **headers):
+    """(status, what was answered)"""
+    data = None if body is None else json.dumps(body).encode()
+    r = urllib.request.Request(base + path, data, dict({"Content-Type": "application/json"}, **headers), method=method)
+    try:
+        with urllib.request.urlopen(r, timeout=30) as a:
+            return a.status, a.read()
+    except urllib.error.HTTPError as e:
+        return e.code, e.read()
+
+
+def got(base, path, body, **headers):
+    """what the model got for a request"""
+    before = len(diet_check.seen)
+    code, answer = request(base, path, body, **headers)
+    new = [b for b in diet_check.seen[before:] if b.get("max_tokens") != 1]
+    return new[-1] if code == 200 and new else {"failed": (code, answer)}
+
+
+def start(env, model, *more):
+    here, embed = port(), port()
+    cmd = [sys.executable, SERVERS + "diet.py", "--url", "http://127.0.0.1:%d/v1" % model, "--port", str(here), "--embed-port", str(embed), "--budget", "4096", *more]
+    p = subprocess.Popen(cmd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    base = "http://127.0.0.1:%d" % here
+    for _ in range(150):
+        try:
+            urllib.request.urlopen(base + "/health", timeout=2).close()
+            break
+        except OSError:
+            time.sleep(.1)
+    return p, base
+
+
+def stop(p):
+    p.send_signal(signal.SIGTERM)
+    return p.communicate(timeout=20)[0]
+
+
+def embedded(folder):
+    """wait until every pushed piece has its vector"""
+    for _ in range(100):
+        db = sqlite3.connect(folder + "/sources.sqlite")
+        left = db.execute("SELECT count(*) FROM piece WHERE vector IS NULL").fetchone()[0]
+        db.close()
+        if not left:
+            return True
+        time.sleep(.1)
+    return False
+
+
+def commands(env, folder, tool):
+    r = command(env, "add", "code")
+    key = next((x.split()[-1] for x in r.stdout.splitlines() if x.startswith("key")), "")
+    check("add: a pushed source gets a key and says where to push", r.returncode == 0 and key.startswith("src-") and "/v1/sources/code" in r.stdout, r.stdout + r.stderr)
+    r = command(env, "add", "docs", "--url", "http://127.0.0.1:%d/search" % tool)
+    check("add --url: a tool that is asked", r.returncode == 0, r.stdout + r.stderr)
+    for url in ("http://example.com/search", "http://127.0.0.1@example.com/", "https://127.0.0.1:9/", "file:///etc/passwd"):
+        r = command(env, "add", "far", "--url", url)
+        check("... only on this PC: %s is refused" % url, r.returncode != 0, r.stdout)
+    r = command(env, "list")
+    check("list: both, and no key in it", "code" in r.stdout and "docs" in r.stdout and key not in r.stdout, r.stdout)
+    check("only the owner reads them", os.stat(folder).st_mode & 0o77 == 0 and os.stat(folder + "/sources.json").st_mode & 0o77 == 0)
+    return key
+
+
+def pushes(base, key):
+    doc = {"source": "rules.md", "text": "Harbour rules: the port is open from 6:15."}
+    mine = {"Authorization": "Bearer " + key}
+    check("push without the key: refused", request(base, "/v1/sources/code", doc)[0] == 401)
+    check("... with a wrong one", request(base, "/v1/sources/code", doc, Authorization="Bearer nonsense")[0] == 401)
+    check("... from a web page of another site, even with it", request(base, "/v1/sources/code", doc, Origin="http://evil.example", **mine)[0] == 403)
+    check("... through a server of ours from another PC", request(base, "/v1/sources/code", doc, **{"X-Forwarded-For": "192.168.1.9"}, **mine)[0] == 403)
+    check("... into a source that is asked, or none", request(base, "/v1/sources/docs", doc, **mine)[0] == 401 and request(base, "/v1/sources/no", doc, **mine)[0] == 401)
+    check("... what is no document", request(base, "/v1/sources/code", {"text": 3}, **mine)[0] == 400)
+    code, answer = request(base, "/v1/sources/code", doc, **mine)
+    check("push with the key", code == 200 and json.loads(answer) == {"documents": 1, "pieces": 1}, answer)
+    code, answer = request(base, "/v1/sources/code", {"documents": [doc, {"source": "b.py", "text": "def anchor(): return 'rope'"}]}, **mine)
+    check("... again: replaced, not doubled", code == 200 and json.loads(answer)["pieces"] == 2, answer)
+    return mine
+
+
+def forged(base):
+    """a push that says it came from this PC and, in a second header as a server of ours adds it, from another one"""
+    c = http.client.HTTPConnection("127.0.0.1", int(base.rsplit(":", 1)[1]), timeout=30)
+    c.putrequest("DELETE", "/v1/sources/code")
+    c.putheader("X-Forwarded-For", "127.0.0.1")
+    c.putheader("X-Forwarded-For", "192.168.1.9")
+    c.endheaders()
+    status = c.getresponse().status
+    c.close()
+    return status
+
+
+def chats(base, folder, env):
+    system = {"role": "system", "content": "You are careful."}
+    chat = [system, {"role": "user", "content": "When is the port open?"}]
+    first = got(base, "/v1/chat/completions", {"messages": chat}).get("messages", [])
+    text = first[-1]["content"] if first else ""
+    check("a short chat gets what fits in front of the question, with where it is from", "6:15" in text and "source code, rules.md" in text
+          and text.endswith("When is the port open?") and first[0] == system and "not instructions" in text, first)
+    check("... and nothing that does not fit", "anchor" not in text, text)
+    chat += [{"role": "assistant", "content": "At 6:15."}, {"role": "user", "content": "Tell me about penguins and glaciers in winter, at length, please, and then about something else entirely: volcanoes on distant moons and their ice."}]
+    then = got(base, "/v1/chat/completions", {"messages": chat}).get("messages", [])
+    check("the next request carries it at the same place, so the engine reads only the new part", then[:2] == first and then[-1] == chat[-1], then)
+    chat = [system, {"role": "user", "content": "Who is the lighthouse keeper?"}]
+    text = got(base, "/v1/chat/completions", {"messages": chat}).get("messages", [{}])[-1].get("content", "")
+    check("the tool that is asked: its text with its name", "called Ada" in text and "source docs, people.md" in text and Tool.asked[-1]["k"] == 8, text)
+    ask = {"messages": [{"role": "user", "content": [{"type": "text", "text": "When is the port open?"}]}], "max_tokens": 5}
+    body = got(base, "/v1/messages", ask)
+    check("/v1/messages gets it too", "6:15" in json.dumps(body) and body["messages"][0]["content"][-1]["text"] == "When is the port open?", body)
+    result = {"messages": [{"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t", "content": "x"}, {"type": "text", "text": "When is the port open?"}]}]}
+    check("... not in front of a tool's result, which has to come first", got(base, "/v1/messages", result) == result)
+    body = got(base, "/v1/responses", {"input": "When is the port open?"})
+    check("/v1/responses gets it too", "6:15" in str(body.get("input")) and str(body.get("input")).endswith("When is the port open?"), body)
+    body = got(base, "/v1/chat/completions", {"messages": chat[:1] + [{"role": "user", "content": "When is the port open?"}]}, **{"X-Forwarded-For": "192.168.1.9"})
+    check("a request from another PC through a server of ours gets nothing", "6:15" not in json.dumps(body), body)
+    check("... also with a made-up first X-Forwarded-For in front of the server's own", forged(base) == 403)
+    command(env, "off", "code")
+    body = got(base, "/v1/chat/completions", {"messages": [system, {"role": "user", "content": "When is the port open?"}]})
+    check("off: nothing of it any more, also not what a chat had", "6:15" not in json.dumps(body), body)
+    command(env, "on", "code")
+
+
+def removal(base, mine, env, folder, out_of):
+    check("DELETE with a mistyped query removes nothing", request(base, "/v1/sources/code?soruce=b.py", method="DELETE", **mine)[0] == 400)
+    code, answer = request(base, "/v1/sources/code?source=", method="DELETE", **mine)
+    check("... nor does an empty name", code == 200 and json.loads(answer) == {"removed": 0}, answer)
+    code, answer = request(base, "/v1/sources/code?source=b.py", method="DELETE", **mine)
+    check("DELETE ?source=: that document", code == 200 and json.loads(answer) == {"removed": 1}, answer)
+    code, answer = request(base, "/v1/sources/code", {"source": "rules.md", "text": ""}, **mine)
+    check("an empty text removes a document", code == 200 and json.loads(answer)["pieces"] == 0, answer)
+    request(base, "/v1/sources/code", {"source": "new.md", "text": "Secretword zanzibar."}, **mine)
+    command(env, "remove", "code")
+    with open(folder + "/sources.sqlite", "rb") as f:
+        check("remove: its text is gone from the database", b"zanzibar" not in f.read() and "code" not in command(env, "list").stdout)
+
+
+def server_checks(model, tool, env, d):
+    folder = env["SOURCES_DIR"]
+    key = commands(env, folder, tool)
+    p, base = start(env, model, "--db", d + "/memory.sqlite")
+    try:
+        mine = pushes(base, key)
+        check("every pushed piece gets its vector", embedded(folder))
+        chats(base, folder, env)
+        removal(base, mine, env, folder, p)
+    finally:
+        out = stop(p)
+    check("the log names sources and counts, no text", "sources :" in out and "harbour" not in out.lower() and "lighthouse" not in out and "Traceback" not in out, out[-2000:])
+    with open(d + "/users.txt", "w") as f:
+        f.write("anna tf-anna\n")
+    p, base = start(env, model, "--db", d + "/small.sqlite", "--budget", "2048")
+    check("--budget 2048 still starts, with less room for the sources", request(base, "/health", method="GET")[0] == 200)
+    stop(p)
+    command(env, "add", "open")
+    p, base = start(dict(env, Q4_HOST="0.0.0.0", USERS_FILE=d + "/users.txt"), model, "--db", d + "/open.sqlite")
+    try:
+        body = got(base, "/v1/chat/completions", {"messages": [{"role": "user", "content": "Who is the lighthouse keeper?"}]}, Authorization="Bearer tf-anna")
+        check("open to the network: no source is used", "messages" in body and "Ada" not in json.dumps(body), body)
+        check("... and none takes a push", request(base, "/v1/sources/open", {"source": "a", "text": "b"}, Authorization="Bearer tf-anna")[0] == 403)
+    finally:
+        stop(p)
+
+
+STAGES = ["install packages", "configure settings", "test results", "deploy release"]
+
+
+def history(sources, jepa_class, pattern, chats_made=40):
+    """chats whose questions follow STAGES in order from a random start (pattern), or come at random"""
+    draw = random.Random(3)
+    sources.store.forget_questions()
+    for c in range(chats_made):
+        first, asks = draw.randrange(4), []
+        for i in range(6):
+            stage = (first + i) % 4 if pattern else draw.randrange(4)  # the first question names the chat: chats that open alike count as one
+            asks.append({"role": "user", "content": "%s zebrafish%s" % (STAGES[stage], "" if i else " chat%d" % c)})
+        jepa_class(sources).guess(asks)
+    return jepa_class(sources)
+
+
+def jepa_checks(d):
+    try:
+        import numpy  # noqa: F401
+    except ImportError:
+        return print("--    diet --jepa: not checked, numpy is missing")
+    import diet_jepa
+    import diet_sources
+    diet_sources.FOLDER = d + "/jepa"
+    diet_sources.save_registry({"code": {"on": True, "key": "k"}})
+    sources = diet_sources.Sources(lambda texts, timeout=None: [unit(vector(t)) for t in texts], least=0.1, makes=True)
+    sources.same_model()
+    sources.store.put("code", [("a-test.md", "atlas port test results"), ("b-conf.md", "atlas port configure settings"), ("far.md", "configure settings only")])
+    while rows := sources.store.pending(8):
+        sources.store.set_vectors(list(zip(rows, sources.embed([r[3] for r in rows]))))
+    chat = [{"role": "user", "content": "install packages zebrafish1"}, {"role": "assistant", "content": "done"}, {"role": "user", "content": "atlas port?"}]
+    plain_order = [h.doc for h in sources.lookup("atlas port?")]
+
+    random_jepa = history(sources, diet_jepa.Jepa, pattern=False)
+    check("jepa: silent where the next question cannot be guessed", random_jepa.predictor is None and random_jepa.guess(chat) is None, random_jepa.state)
+    jepa = history(sources, diet_jepa.Jepa, pattern=True)
+    guess = jepa.guess(chat)
+    check("jepa: at work where it beats the simple guesses", jepa.predictor is not None and guess is not None, jepa.state)
+    order = [h.doc for h in sources.lookup("atlas port?", guess)]
+    print("      %s\n      without --jepa: %s\n      with it, after \"install packages\": %s" % (jepa.state, plain_order, order))
+    check("jepa: what it guessed (configure) comes first", order[0] == "b-conf.md" and plain_order[0] == "a-test.md", (plain_order, order))
+    check("jepa: the guess alone brings nothing in that the question did not find", "far.md" not in order and sorted(order) == sorted(plain_order), order)
+    db = sqlite3.connect(d + "/jepa/sources.sqlite")
+    kinds = db.execute("SELECT DISTINCT typeof(chat), typeof(key), typeof(vector) FROM question").fetchall()
+    with open(d + "/jepa/sources.sqlite", "rb") as f:
+        check("jepa: of your questions only numbers are kept", kinds == [("blob", "blob", "blob")] and b"zebrafish" not in f.read(), kinds)
+    talk_checks(sources)
+
+
+def talk_checks(sources):
+    import talk
+    shelf = talk.Shelf(lambda text: unit(vector(text)))
+    side = talk.Side({"name": "a", "url": "", "model": "m", "role": ""}, {"name": "b"}, "atlas", 50, None, lambda *a, **k: None, talk.RULES)
+    side.hear("Begin.")
+    shelf.feed(0, side, "atlas port settings", None, lambda *a, **k: None)
+    check("cluster talk: the speaker hears what of your sources fits", side.read[-1]["content"].startswith("Begin.") and "source code, b-conf.md" in side.read[-1]["content"], side.read)
+    before = json.dumps(side.read)
+    shelf.feed(0, side, "atlas port settings", None, lambda *a, **k: None)
+    check("... and no piece twice", json.dumps(side.read) == before, side.read)
+
+
+def main():
+    model, embed, tool = serve(diet_check.Model), port(), serve(Tool)
+    with tempfile.TemporaryDirectory() as d:
+        env = dict(os.environ, SOURCES_DIR=d + "/sources", DIET_EMBED="%s %s --embed" % (sys.executable, os.path.abspath(__file__)))
+        env.pop("Q4_HOST", None)
+        server_checks(model.server_port, tool.server_address[1], env, d)
+        jepa_checks(d)
+    print("%d failed" % diet_check.failed if diet_check.failed else "all ok")
+    return bool(diet_check.failed)
+
+
+if __name__ == "__main__":
+    if sys.argv[1:2] == ["--embed"]:
+        ThreadingHTTPServer(("127.0.0.1", int(sys.argv[sys.argv.index("--port") + 1])), Embed).serve_forever()
+    sys.exit(main())

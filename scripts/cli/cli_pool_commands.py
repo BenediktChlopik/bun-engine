@@ -534,7 +534,8 @@ def talk_sides(names):
                   opt("join", label="say something after each message", web=False), opt("turns", "N", "Messages", hint="8"), opt("words", "N", "Words per message", hint="120"), opt("with", "A,B", "Which two models", hint="qwen,qwen2"),
                   opt("role-a", "TEXT", "What the first one does", hint="brings ideas"), opt("role-b", "TEXT", "What the second one does", hint="examines them"),
                   opt("text", label="pass messages on as text"), opt("mix", "PERCENT", "Prediction in the vectors, %", hint="what the check found"),
-                  opt("check", label="only check again whether the vectors are understood"), opt("no-jepa", label="without the listener")], label="Let them talk")
+                  opt("check", label="only check again whether the vectors are understood"), opt("no-jepa", label="without the listener"),
+                  opt("no-sources", label="without your sources"), opt("sources-jepa", label="JEPA's guess orders your sources")], label="Let them talk")
 def pool_talk(names, got, extra):
     two = got["with"].split(",") if "with" in got else []
     if two and len(two) != 2:
@@ -557,7 +558,7 @@ def pool_talk(names, got, extra):
     cmd += ["--%s=%s" % (k, got[k]) for k in ("turns", "words") if k in got]
     if "mix" in got:
         cmd.append("--mix=%g" % (int(got["mix"]) / 100))
-    cmd += ["--" + k for k in ("text", "check", "task", "continue", "join") if k in got]
+    cmd += ["--" + k for k in ("text", "check", "task", "continue", "join", "no-sources", "sources-jepa") if k in got]
     if "check" in got:
         become(cmd)
     if "no-jepa" in got:

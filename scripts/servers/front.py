@@ -66,6 +66,14 @@ def this_pc(headers):
     return (host is None or local(host)) and (origin is None or (origin.startswith(("http://", "https://")) and local(origin.split("//", 1)[1])))
 
 
+def from_this_pc(handler):
+    """a request of a program on this PC to a server that listens on this PC only, also through servers of ours in front of it (every X-Forwarded-For
+    counts, so that one a client made up does not help). For what others must not reach even with a key: your sources (diet_sources.py)"""
+    came = [handler.server.server_address[0], handler.client_address[0]]
+    came += [a.strip() for v in handler.headers.get_all("X-Forwarded-For") or [] for a in v.split(",") if a.strip()]
+    return all(a.startswith("127.") or a == "::1" for a in came) and this_pc(handler.headers)
+
+
 def passes(path):
     """May a server of ours in front of an engine pass this on? Only the API. To the engine a request from such a server looks like one of its
     owner at the PC itself, and its own pages (tools, the sandbox that runs commands, saved chats) are for the owner alone"""

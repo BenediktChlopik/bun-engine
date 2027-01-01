@@ -5,6 +5,7 @@ One line per change; every single commit is in the [history](https://github.com/
 ## 2027-01-01
 
 - **`start door --engine URL` works now** (also `thoughts`, `ahead`): `start` took that option for the engine of a model and refused it. Only tried with stand-ins.
+- **[Your own tools' text in front of the question it fits](docs/extras.md#your-own-sources)** (`sources`, through `start diet`): as many named sources as you like, pushed or asked at a local URL, in all three APIs; `diet --jepa` (off) lets a small predictor order what was found. A heuristic, not a trained JEPA. Only tried with stand-ins: never run with a real model.
 - **[StepJEPA, repaired, run on a CPU](research_notes/stepjepa/results-2027-01-01.md)** (#67): preliminary, one seed to 2,400 of 6,000 steps, not the three seeds asked for. Level with answering directly, far behind Chain-of-Thought.
 - **[`swarm`: several small models of the pool instead of one](docs/swarm.md)** (#67): a router names the roles, their models answer, a judge makes one answer. Off until the pool file has a `"swarm"` part. Tested only with stand-ins; not measured against one large model.
 - **[New FPGA core: two parts of the sparse attention](docs/new-fpga-core.md#sparse-attention)** (#67, patch 08): choice of the KV cells and softmax, simulated only, too slow as they are. Sequencer, weight packer and second PCIe window stay open.

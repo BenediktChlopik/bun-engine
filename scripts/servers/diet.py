@@ -16,13 +16,20 @@ the latest messages word for word. The program keeps its whole chat and notices 
   --db FILE     the database (runs/diet/memory.sqlite where the embedding model runs): vectors and checksums, no text
   --no-embed    find passages by their words only, without the embedding model
   --no-ahead    prepare nothing ahead (below)
+  --no-sources  without the sources of your tools ("bin/bun-engine sources"). With sources that are on, what fits a question goes in front of it,
+                also in short chats, and /v1/messages and /v1/responses get it too
+  --source-tokens N  at most so much of it in front of one question (1000)
+  --source-least X   how near a pushed piece has to be (0.55)
+  --jepa        a small predictor guesses from the earlier questions what the next one is about and moves the found pieces by it (diet_jepa.py).
+                Silent until it has learned from your chats and beats simple guesses; needs numpy
   Q4_HOST=ADDRESS opens it to the network, then with a key (bin/bun-engine users add NAME)
 
 What is shortened stays the same from one request to the next, and new messages are only added behind it: so the engine reads just the new ones. When the
 budget is full it is put together anew, and read once from the system prompt on. That happens ahead: from three quarters of the budget on the next
 version is put together after an answer and given to the model to read, while you read the answer; your next message then finds it read. A message that
 comes earlier goes on with the old version, and stops the reading if the model takes one chat at a time ("cluster --users 1" cannot stop: --no-ahead). The model does not see what was left out; the text in front of the
-passages says so (--recall: and can ask for it).  Only /v1/chat/completions is shortened; everything else goes through.
+passages says so (--recall: and can ask for it).  Only /v1/chat/completions is shortened; everything else goes through (what your sources
+add aside).
 """
 import argparse
 import array
@@ -54,9 +61,10 @@ import users  # noqa: E402  keys, hung-up clients
 import front  # noqa: E402  what the servers in front of an engine share
 import ports  # noqa: E402  every standard port, in one place
 import diet_recall  # noqa: E402  --recall
+import diet_sources  # noqa: E402  "bun-engine sources"
+from diet_sources import PIECE, own_words  # noqa: E402
 
 EMBED = shlex.split(os.environ.get("DIET_EMBED", "")) or [ROOT + "/bin/bun-engine", "embed"]  # the tests replace it
-PIECE = 1200  # characters of a passage, about 300 tokens
 KEPT = 200000  # vectors in the database, the longest unused ones go: about 400 MB
 CHATS = 200  # shortened chats remembered
 AHEAD = 0.75  # share of the budget from which on the next version is prepared
@@ -108,19 +116,8 @@ Piece = collections.namedtuple("Piece", "key at role text")
 
 def pieces_of(messages, start):
     """the passages of messages[start:]; whole lines where they are not too long"""
-    out = []
-    for at, m in enumerate(messages[start:], start):
-        part = ""
-        for line in text_of(m).splitlines(True) + [None]:
-            if part and (line is None or len(part) + len(line) > PIECE):
-                if part.strip():
-                    out.append(Piece(hashlib.sha256(part.strip().encode()).digest()[:16], at, m.get("role") or "", part.strip()))
-                part = ""
-            while line and len(line) > PIECE:
-                out.append(Piece(hashlib.sha256(line[:PIECE].encode()).digest()[:16], at, m.get("role") or "", line[:PIECE]))
-                line = line[PIECE:]
-            part += line or ""
-    return out
+    return [Piece(diet_sources.key_of(part), at, m.get("role") or "", part)
+            for at, m in enumerate(messages[start:], start) for part in diet_sources.split(own_words(text_of(m)))]
 
 
 # ---- the memory: a vector for every passage
@@ -266,7 +263,7 @@ class Diet:
     @staticmethod
     def questions(messages, texts, asks):
         """what passages are looked for"""
-        out = [texts[i][-2000:] for i in asks[-1:]]
+        out = [own_words(texts[i])[-2000:] for i in asks[-1:]]
         said = next((t for m, t in zip(reversed(messages), reversed(texts)) if m.get("role") == "assistant" and t.strip()), "")
         if said and (not asks or messages[-1].get("role") != "user"):  # in the middle of its work: what it does now counts too
             out.append(said[-1500:])
@@ -416,11 +413,11 @@ class Diet:
 class Model:
     """the model's server behind the diet: where it is, and the reading ahead, which stops as soon as somebody asks"""
 
-    def __init__(self, url, diet, ahead=True):
+    def __init__(self, url, diet, ahead=True, sources=None):
         to = urllib.parse.urlsplit(url)
         if to.scheme not in ("http", "https") or not to.hostname:
             die("--url looks like http://127.0.0.1:8000/v1")
-        self.url, self.to, self.diet, self.ahead = url, to, diet, ahead
+        self.url, self.to, self.diet, self.ahead, self.sources = url, to, diet, ahead, sources
         self.base = to.path.rstrip("/").removesuffix("/v1")
         self.reading, self.one_at_a_time = {}, threading.Lock()  # "up": the connection over which the model reads a version ahead, "many": it takes several chats at once
 
@@ -503,6 +500,41 @@ class Handler(BaseHTTPRequestHandler):
     def allowed(self):
         return self.open_door or front.key_name(self.headers, users.load_keys()) is not None
 
+    def for_sources(self):
+        """may this request see or change your sources? Only one of this PC, and none while the diet is open to the network"""
+        return bool(self.model.sources) and self.open_door and front.from_this_pc(self)
+
+    def change_source(self):
+        if not self.for_sources():
+            return self.refuse(403, "sources are for programs on this PC, and off with --no-sources or while the diet is open to the network")
+        n = self.headers.get("Content-Length") or ("0" if self.command == "DELETE" else "")
+        if not n.isdigit() or int(n) > users.MAX_BODY:
+            return self.refuse(413, "a Content-Length of at most %d bytes is needed" % users.MAX_BODY)
+        code, answer = self.model.sources.request(self.command, self.path, self.headers, lambda: self.rfile.read(int(n)))
+        data = json.dumps(answer).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def with_sources(self, messages):
+        """messages with what your sources have for them; as they are if that fails: a chat goes on without"""
+        if not self.for_sources():
+            return messages
+        try:
+            return self.model.sources.add(messages)
+        except (OSError, ValueError, TypeError, KeyError, AttributeError, sqlite3.Error) as e:
+            print("sources : not used this time (%s)" % type(e).__name__, flush=True)
+            return messages
+
+    def do_DELETE(self):
+        if self.shut():
+            return
+        if not self.path.startswith("/v1/sources/"):
+            return self.refuse(404, "only a source can be removed here (/v1/sources/NAME)")
+        self.change_source()
+
     def shut(self):
         """True, and the refusal sent, for what this server does not pass on: a web page of another site while no key is asked for, and
         everything of the engine but its API (to the engine we look like its owner at the PC itself)"""
@@ -524,6 +556,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if self.shut():
             return
+        if self.path.startswith("/v1/sources/"):  # the source's own key, not a user's
+            return self.change_source()
         if not self.allowed():
             return self.refuse(401, "unknown key")
         n = self.headers.get("Content-Length", "")
@@ -533,18 +567,19 @@ class Handler(BaseHTTPRequestHandler):
         if self.path.split("?")[0].endswith("/chat/completions"):
             try:
                 body = json.loads(data)
-                messages = body["messages"]
+                given = body["messages"]
                 t0 = time.monotonic()
                 with self.model.diet.lock:
                     self.model.reading["asking"] = self.model.reading.get("asking", 0) + 1
                 counted = True
                 self.model.asks_now()
                 recall = self.model.diet.recall and self.path.split("?")[0] == "/v1/chat/completions" and diet_recall.offered(body)
+                messages = self.with_sources(given)
                 less, what, layout = self.model.diet.shorten(messages, recall)
                 onward = body
-                if less is not messages:
+                if less is not given:
                     onward = dict(body, messages=less)
-                    if recall:
+                    if recall and less is not messages:
                         onward = diet_recall.with_tool(onward)
                         again = onward, lambda arguments: self.model.diet.recalled(messages, layout, arguments)
                     data = json.dumps(onward).encode()
@@ -552,6 +587,8 @@ class Handler(BaseHTTPRequestHandler):
                 print("diet    : %d messages, %s (%.1f s)" % (len(messages), what, time.monotonic() - t0), flush=True)
             except (ValueError, KeyError, TypeError, AttributeError):  # not a chat: the model's server says what is wrong
                 messages = None
+        elif self.path.split("?")[0] in ("/v1/messages", "/v1/responses") and self.for_sources():
+            data = self.model.sources.rewrite(self.path.split("?")[0], data)
         try:
             if again:
                 self.converse(*again, sent)
@@ -611,8 +648,8 @@ class Server(ThreadingHTTPServer):
     daemon_threads = True
 
 
-def server(address, port, url, diet, open_door, ahead=True):
-    return Server((address, port), type("Handler", (Handler,), {"model": Model(url, diet, ahead), "open_door": open_door}))
+def server(address, port, url, diet, open_door, ahead=True, sources=None):
+    return Server((address, port), type("Handler", (Handler,), {"model": Model(url, diet, ahead, sources), "open_door": open_door}))
 
 
 def embedding(port):
@@ -650,7 +687,8 @@ def elsewhere(a):
     there = a.port + 10000  # the model's address, as seen from there
     words = ["bin/bun-engine", "diet", "--url", "http://127.0.0.1:%d%s" % (there, to.path), "--port", str(a.port), "--budget", str(a.budget), "--share", str(a.share),
              "--embed-port", str(a.embed_port)] + (["--db", a.db] if a.db else []) + (["--no-embed"] if a.no_embed else []) + (["--no-ahead"] if a.no_ahead else []) \
-        + (["--recall"] if a.recall else [])
+        + (["--recall"] if a.recall else []) + (["--no-sources"] if a.no_sources else []) + (["--jepa"] if a.jepa else []) \
+        + ([] if a.source_tokens is None else ["--source-tokens", str(a.source_tokens)]) + ([] if a.source_least is None else ["--source-least", str(a.source_least)])
     line = " ".join(map(shlex.quote, words))
     script = "cd %s && if [ -e /etc/NIXOS ] && [ -z \"$IN_NIX_SHELL\" ]; then exec nix-shell --run %s; else exec %s; fi" % (shlex.quote(folder or "bun-engine"), shlex.quote("exec " + line), line)
     listen = os.environ.get("Q4_HOST") or "127.0.0.1"
@@ -658,6 +696,24 @@ def elsewhere(a):
         die("--on listens on this PC only; without --on, Q4_HOST opens it to the network with a key")
     return ["ssh", "-tt", "-o", "BatchMode=yes", "-o", "ExitOnForwardFailure=yes", "-o", "ServerAliveInterval=15",
             "-L", "127.0.0.1:%d:127.0.0.1:%d" % (a.port, a.port), "-R", "127.0.0.1:%d:%s:%d" % (there, to.hostname, to.port or 80), host, script]
+
+
+def own_sources(a, memory, this_pc_only):
+    """what "bun-engine sources" has, or None"""
+    if a.no_sources or not this_pc_only:
+        return None
+    tokens = a.source_tokens or min(diet_sources.TOKENS, a.budget // 4)
+    least = diet_sources.LEAST if a.source_least is None else a.source_least
+    got = diet_sources.Sources(memory.embed if memory.url else None, tokens, least, makes=True, chain=chain, window=int(a.budget / 4 * 3.5))
+    if got.embed:
+        threading.Thread(target=got.work, daemon=True).start()
+    if on := got.on():
+        print("sources : %s (bin/bun-engine sources list)" % ", ".join(sorted(on)), flush=True)
+    if a.jepa:
+        import diet_jepa
+        got.jepa = diet_jepa.Jepa(got)
+        print("jepa    : %s" % got.jepa.state, flush=True)
+    return got
 
 
 def main(argv):
@@ -671,11 +727,19 @@ def main(argv):
     ap.add_argument("--no-embed", action="store_true")
     ap.add_argument("--no-ahead", action="store_true")
     ap.add_argument("--recall", action="store_true")
+    ap.add_argument("--no-sources", action="store_true")
+    ap.add_argument("--source-tokens", type=int)
+    ap.add_argument("--source-least", type=float)
+    ap.add_argument("--jepa", action="store_true")
     ap.add_argument("--embed-port", type=int, default=ports.EMBED)
     ap.add_argument("--dry-run", action="store_true")
     a = ap.parse_args(argv)
     if a.budget < 2048 or not 0 <= a.share <= 75:
         die("--budget from 2048 on, --share 0 to 75")
+    if a.source_tokens is not None and not 200 <= a.source_tokens <= a.budget // 4:
+        die("--source-tokens from 200 to a quarter of --budget")
+    if a.jepa and (a.no_sources or a.no_embed):
+        die("--jepa needs the sources and the embedding model")
     if a.on:
         cmd = elsewhere(a)
         print("there   : " + shlex.join(cmd), flush=True)
@@ -692,7 +756,7 @@ def main(argv):
     helper = None if a.no_embed else embedding(a.embed_port)
     try:
         memory = Memory(db, None if a.no_embed else "http://127.0.0.1:%d/v1/embeddings" % a.embed_port)
-        s = server(address, a.port, a.url, Diet(memory, a.budget, a.share, a.recall), open_door, not a.no_ahead)
+        s = server(address, a.port, a.url, Diet(memory, a.budget, a.share, a.recall), open_door, not a.no_ahead, own_sources(a, memory, open_door))
         print("ready   : http://%s:%d/v1" % (address, a.port), flush=True)
         s.serve_forever()
     except KeyboardInterrupt:

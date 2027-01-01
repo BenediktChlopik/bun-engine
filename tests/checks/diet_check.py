@@ -308,6 +308,7 @@ def main():
         here, embed = port(), port()
         env = dict(os.environ, DIET_EMBED="%s %s --embed" % (sys.executable, os.path.abspath(__file__)))
         env.pop("Q4_HOST", None)
+        env["SOURCES_DIR"] = d + "/sources"  # not the sources of this PC
         cmd = [sys.executable, DIET, "--url", "http://127.0.0.1:%d/v1" % model.server_port, "--port", str(here), "--embed-port", str(embed), "--budget", "4096",
                "--db", d + "/memory.sqlite"]
         p = subprocess.Popen(cmd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)

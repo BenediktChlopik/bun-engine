@@ -346,7 +346,7 @@ def diet(t):
         t.told("the embedding model", "cannot run without %s, so passages are only found by their words" % missing)
     budget, port = 6000, free_port()
     with t.engine(ctx=32768) as e:
-        with t.program(["diet", "--url", "http://127.0.0.1:%d/v1" % e.port, "--port", str(port), "--budget", str(budget), "--db", t.path("memory.sqlite"), "--embed-port", str(free_port())]
+        with t.program(["diet", "--url", "http://127.0.0.1:%d/v1" % e.port, "--port", str(port), "--budget", str(budget), "--db", t.path("memory.sqlite"), "--embed-port", str(free_port()), "--no-sources"]
                        + ([] if embed else ["--no-embed"]), port, "diet", limit=300):
             d, (thing, number) = Client(t, port), secret("diet")
             d.model = e.model

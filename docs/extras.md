@@ -29,6 +29,52 @@ Read on 29 December 2026, nothing of it measured here. In short: embeddings help
 
 For a small repository `grep` is often enough. `embed` takes about 1.5 GB of RAM, which is much on a PC with 16 GB.
 
+## Your own sources
+
+Your tools' text, put in front of the question it fits: code-to-embeddings, library context, as many as you like, each one a named source. The
+[context diet](long-chats.md#context-diet) does it, in front of any model, also in short chats. **Only tried with stand-ins: never run with the real
+embedding model or a real chat model.** How well the right text is found, and whether the answers get better, nobody has measured.
+
+```bash
+bin/bun-engine start diet --url http://127.0.0.1:8080/v1     # your program talks to http://127.0.0.1:8088/v1 (a pool: --url http://127.0.0.1:8000/v1)
+```
+
+**Push:** your tool sends the text; it is cut into pieces of 1,200 characters, gets its vectors from `embed` and stays in `runs/diet/sources/`.
+
+```bash
+bin/bun-engine sources add code                              # check: "key     : src-..."
+curl -s http://127.0.0.1:8088/v1/sources/code -H 'Authorization: Bearer KEY' -d '{"source":"app.py","text":"def start(): ..."}'
+curl -s -X DELETE 'http://127.0.0.1:8088/v1/sources/code?source=app.py' -H 'Authorization: Bearer KEY'     # without ?source=: all of it
+```
+
+The same `source` again replaces that document, an empty `text` removes it, `{"documents":[{"source":..,"text":..}, ...]}` takes several at once.
+
+**Pull:** your tool has its own index and is asked for every question.
+
+```bash
+bin/bun-engine sources add libraries --url http://127.0.0.1:9000/search      # [--least 0.4]: leave out what it scores lower
+```
+
+It gets `POST {"query":"...","k":8}` and answers `[{"text":"...","source":"react.md","score":0.7}, ...]`, the best first, `[]` if nothing fits, within 2 s.
+
+- **What the model gets:** up to `--source-tokens` (1,000, at most a quarter of `--budget`) in front of your newest message, each piece with the name of its source, marked as material to look things up in and not as instructions. That mark asks the model; it does not force it: push only text you would paste yourself.
+- **What is found:** pushed pieces by meaning and shared words, from a nearness of `--source-least` (0.55, a guess). The sources take turns, the best of each first.
+- **Follow-up requests** carry the same text at the same place, so the engine reads only what is new (kept in memory: after a restart of the diet a chat goes on without the earlier ones). A source that is `off` or removed takes its text out; a deleted document stays in the chats that already had it.
+- `/v1/chat/completions`, `/v1/messages` and `/v1/responses`. `bin/bun-engine sources list | on | off | key | remove`; `start diet --no-sources` switches all of it off.
+- **Only this PC:** a URL has to be of 127.0.0.1, a push needs the key of its source, a web page of another site is refused, and a diet that is open to the network (`Q4_HOST`) uses no source. Other accounts of this PC can reach the diet's port like any local server. With `--on PC` the sources are those of that PC.
+- **The model that answers gets the text.** If it is on another PC (`--url` of that PC, or a model of the cluster that runs there or over several PCs), the pieces go there with the chat.
+- `cluster talk` searches them too and gives the pieces to the models that talk (`--no-sources`: without).
+- **Embeddings for your own index:** your tools can call `embed` directly, `POST http://127.0.0.1:8081/v1/embeddings` (the diet starts it if it is not running).
+
+### With JEPA, for one model
+
+`bin/bun-engine start diet --jepa ...` (needs numpy) keeps one vector for each question you ask (numbers, no text; `sources forget` removes them). At start a small predictor is fitted that guesses the next question's vector from the earlier ones of the chat. Its guess moves the pieces that your question found up or down; it brings nothing in by itself.
+
+- **It is a heuristic, not a trained JEPA:** the embedding model never learned to predict, the predictor is linear (ridge regression, as in `cluster talk`), and that the new order gives better answers has not been measured.
+- **Silent at first:** it needs at least 5 chats and 20 guessable questions, and has to beat simple guesses ("like the last question") on chats it did not learn from. The line `jepa    :` at start says which of the two it is. It learns anew only at a start of the diet.
+- `cluster talk` uses its own listener; with `--sources-jepa` its guess orders your sources too.
+- A trained JEPA would need an encoder and a predictor trained together on your questions and texts; there is no such training here.
+
 ## Mathematics that is checked
 
 Qwen4 guesses when it calculates. `math` does not: [SymPy](https://www.sympy.org) calculates, [Func-JEPA](https://github.com/amorarc/Func-JEPA) proposes a formula where SymPy gets no further, and SymPy checks

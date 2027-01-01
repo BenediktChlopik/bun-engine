@@ -21,10 +21,14 @@ The predictor learns from the talks in runs/talk/ at every start, in a moment an
 did not learn from, and stays silent until it beats simple guesses there. Until then only what was said counts. Without "embed" the models
 talk all the same, without JEPA.
 
+Your sources ("bun-engine sources") that are on are searched with what was said last, and the speaker gets what fits, in front of its turn
+(--no-sources: without; --sources-jepa: JEPA's guess moves those pieces up or down).
+
 Do not expect better answers from the vectors: in a benchmark of December 2026 no way of passing latents came up to text (arXiv:2612.03355). An
 older paper with vectors much like these found 0.5 to 5 % more right answers in debates (CIPHER, arXiv:2310.06272).
 """
 import argparse
+import array
 import base64
 import difflib
 import json
@@ -40,6 +44,7 @@ sys.dont_write_bytecode = True
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, ROOT + "/scripts")
 import script_folders  # noqa: E402,F401  every folder of scripts/ is on the import path from here on (scripts/script_folders.py)
+import diet_sources  # noqa: E402  "bun-engine sources": your own tools' text
 import users  # noqa: E402  the keys of an address that has some
 
 try:
@@ -221,6 +226,25 @@ class Listener:
         return {"latent": pack(z), "again": again, "expected": expected, "news": max(again or -1.0, expected or -1.0) < self.same}
 
 
+# ---- your sources in a talk
+
+class Shelf:
+    """before a message the speaker gets what of your sources fits what was said last; neither gets a piece twice. jepa: what the predictor
+    guessed before moves the pieces up or down"""
+
+    def __init__(self, encoder, jepa=False):
+        embed = (lambda texts, timeout=None: [array.array("f", encoder(t)) for t in texts]) if encoder else None
+        self.sources, self.jepa, self.seen = diet_sources.Sources(embed), jepa, [set(), set()]
+
+    def feed(self, who, side, said, guess, show):
+        """speaker WHO (0 or 1) hears what fits `said`; it stays in what it has read, so that the engine keeps its cache"""
+        hits = self.sources.lookup(said, guess.tolist() if self.jepa and guess is not None else None, skip=self.seen[who])
+        if hits:
+            self.seen[who] |= {h.key for h in hits}
+            side.hear(diet_sources.block(hits))
+            show("  [%d pieces of your sources]" % len(hits), end="")
+
+
 # ---- the talk
 
 def answer(url, model, messages, words, show=lambda text: None, mix=None, warm=0.7):
@@ -309,10 +333,9 @@ def ended(text):
     return re.sub(r"\W", "", text.strip().split("\n")[-1]) == "END"
 
 
-def talk(topic, sides, turns, words, listener=None, show=say, save=lambda messages, outcome: None, mix=None, work=False, old=(), note="", join=None):
-    """sides: two of {"name", "url", "model", "role"}; mix: vectors with this much prediction, None: text; work: a result in the end, not a
-    conversation; old: messages of a talk that goes on; note: what the human has to say to both; join(): asks him after each message.
-    -> (messages, outcome, why it ended)"""
+def talk(topic, sides, turns, words, listener=None, show=say, save=lambda messages, outcome: None, mix=None, work=False, old=(), note="", join=None, shelf=None):
+    """sides: two of {"name", "url", "model", "role"}; mix: vectors with this much prediction, None: text; work: a result in the end, not a conversation; old: messages
+    of a talk that goes on; note: what the human has to say to both; join(): asks him after each message; shelf: Shelf. -> (messages, outcome, why)"""
     pair = [Side(s, o, topic, words, mix, show, WORK if work else RULES) for s, o in (sides, sides[::-1])]
     pair[0].hear("Begin.")
     messages, dull, told = list(old), 0, mix is None
@@ -337,6 +360,7 @@ def talk(topic, sides, turns, words, listener=None, show=say, save=lambda messag
             push = CIRCLES if dull >= 2 else AHEAD if listener and listener.ahead() else ""
             if push:  # it stays in what the model has read, so that the engine can keep its cache
                 me.hear(push)
+            shelf and shelf.feed(i % 2, me, topic + "\n" + (messages[-1]["text"][-1500:] if messages else ""), listener.guess if listener and dull < 2 else None, show)
             show("\n%s:" % me.name, end=" ")
             text, latent = me.speak()
             show("")
@@ -527,6 +551,8 @@ def main():
     ap.add_argument("--task", action="store_true", help="the topic is a task: one works, the other reviews, a result in the end")
     ap.add_argument("--continue", dest="go_on", action="store_true", help="the last talk goes on; a topic is then a word to both")
     ap.add_argument("--join", action="store_true", help="you can say something after each message")
+    ap.add_argument("--no-sources", action="store_true", help="without your sources (bun-engine sources)")
+    ap.add_argument("--sources-jepa", action="store_true", help="what JEPA guesses moves the pieces of your sources up or down")
     a = ap.parse_args()
     if len(a.side) != 2 or not (a.topic.strip() or a.check or a.go_on) or len(a.role) > 2:
         ap.error("a topic and two sides are needed")
@@ -567,7 +593,11 @@ def main():
             with open(file + ".tmp", "w") as f:
                 json.dump(value, f, indent=1, ensure_ascii=False)
             os.replace(file + ".tmp", file)
-        talk(topic, sides, turns, words, listener, say, save, mix, work, old["messages"], note, join if a.join else None)
+        shelf = None
+        if not a.no_sources and (on := diet_sources.switched_on()):
+            shelf = Shelf(listener.encoder if listener else None, a.sources_jepa)
+            say("sources : %s, found by %s" % (", ".join(sorted(on)), "meaning and words" if listener else "their words"))
+        talk(topic, sides, turns, words, listener, say, save, mix, work, old["messages"], note, join if a.join else None, shelf)
         say("\nsaved   : %s   (go on: bun-engine cluster talk --continue)" % os.path.relpath(file, ROOT))
     except TalkError as e:
         raise SystemExit("\ntalk: %s" % e)

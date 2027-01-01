@@ -117,7 +117,8 @@ Your program then talks to `http://127.0.0.1:8088/v1`. A chat of up to `--budget
 - **What it costs:** the model does not see the rest. A text in front of the passages says how many messages are missing, so that it asks instead of guessing. A list or a file that is spread over many passages may come back with holes.
 - **The database** (`runs/diet/memory.sqlite`, or `--db FILE`) holds vectors and checksums, no text. New passages get their vector while the model answers; one without a vector yet is found by its words. The oldest unused ones go beyond 200,000 vectors, about 400 MB.
 - **`--on PC`** needs an SSH key (`ssh me@laptop true` asks for nothing) and this repository there, in `~/bun-engine` or `--on me@laptop:DIR`. The chat goes through SSH, encrypted.
-- `/v1/messages` and `/v1/responses` go through unchanged; only `/v1/chat/completions` is shortened.
+- `/v1/messages` and `/v1/responses` are not shortened; only `/v1/chat/completions` is.
+- **[Your own sources](extras.md#your-own-sources)** of your tools go in front of the question they fit, in all three, also in short chats. Without a source nothing is added.
 
 **`--recall`** (off; `bin/bun-engine start diet --recall ...`): the model can ask for what was left out. A shortened request gets one more tool, `recall`: `query` searches the left-out messages, `message` (and `part`)
 reads one of them. The diet answers the call itself and lets the model go on; your program sees one answer, streamed or not, and nothing of the call. The text comes from the chat that the request brought, so no program reaches another one's.

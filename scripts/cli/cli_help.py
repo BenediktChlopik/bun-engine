@@ -88,6 +88,10 @@ tool for Qwen4 ("math connect"; bun-engine math -h; docs/extras.md)""",
 A server between a program and its model: of a chat longer than --budget tokens the model gets the latest messages, and older passages that the
 embedding model finds, which always fill --share per cent. --on: embedding model and database on that PC. --recall: the model can ask for text that was
 left out, and the diet answers it itself (bun-engine diet -h; docs/long-chats.md)""",
+    "sources": """bun-engine sources add NAME [--url http://127.0.0.1:PORT/search [--least X]] | list | on NAME | off NAME | key NAME | remove NAME | forget
+Your own tools' text. A tool pushes it to the running diet (POST /v1/sources/NAME with the key that "add" prints), or it is asked at its URL.
+What fits a question goes in front of it: "bun-engine start diet --url http://127.0.0.1:8080/v1", and your program talks to port 8088. Also
+"cluster talk" (docs/extras.md#your-own-sources)""",
     "thoughts": """bun-engine thoughts [--port 8093] [--engine http://127.0.0.1:8080] [--act] [--similar 0.92] [--times 4] [--window 25]
 Thinking that comes back to the same thought in new words. In front of a model that runs, with "start embed" for the meanings. Without --act it only
 counts (GET /thoughts, logs thoughts); with it such thinking ends and the answer is asked for with thinking off (bun-engine thoughts -h)""",
