@@ -149,7 +149,7 @@ with tempfile.TemporaryDirectory() as d:
     check("256K on a 6 GB card: the window in RAM, prompts borrow the experts' room", "--ctx 262144" in out and "--kv q8 --kv-host all --chunk dynamic" in out, out)
     check("6 GB card: the switches of our patches", all(x in out for x in ("STRATA_SAVED_HOST=1", "STRATA_IQ3_FAST=1", "STRATA_ROW_PF=1568", "STRATA_HC_FUSE=1", "STRATA_KEEP_TURNS=1", "STRATA_KV_STEPS=1",
           "STRATA_MTP_WINDOW=32768", "STRATA_PF_LEND=1", "STRATA_PF_PARK_MB=0", "STRATA_CHUNK_MAX=2048")) and not any(x in out for x in ("QSA_F16", "TURING_I8", "QSA_TC", "QSA_PAR", "PARALLEL_DRAFTS")), out)
-    check("6 GB card: one draft; with much RAM the engine's own limit for chats put aside", "--mtp 1" in out and "--cache-ram" not in out, out)
+    check("6 GB card: one draft; with much RAM 8 GB for chats put aside", "--mtp 1" in out and "--cache-ram 8192" in out, out)
     check("earlier replies keep the model's own tokens", "STRATA_KEEP_THINKING=1" in out, out)
     # nothing idles: the CPU helps to read, and a second free card joins
     check("6 GB card: the CPU computes a part of a prompt's experts, and the start says that answers can differ", out.count("--prefill-cpu") == 2 and "--no-prefill-cpu" in out and "differ" in out, out)
@@ -241,7 +241,7 @@ with tempfile.TemporaryDirectory() as d:
     code, out = rusting("run", "--", "--prompt-cache", "/tmp/x")
     check("not with a cache on the disk, which outlives the tokens", "KEEP_THINKING" not in out, out)
     code, out = rusting("run", RUSTING_RAM_GIB="15.5")
-    check("16 GB of RAM: the window in 4 bits, 2 GB for chats put aside", "--kv q4 --kv-host all" in out and "--cache-ram 2048" in out, out)
+    check("16 GB of RAM: the window in 4 bits; a model that takes none of it leaves 8 GB for chats put aside", "--kv q4 --kv-host all" in out and "--cache-ram 8192" in out, out)
     code, out = rusting("run", "--smooth", RUSTING_RAM_GIB="15.5")
     check("--smooth: chats on the SSD, less RAM for those put aside, and they leave the RAM after ten minutes", code == 0 and "shelf   :" in out and "endless :" in out
           and "--cache-ram 512" in out and "STRATA_REST=600" in out and "STRATA_ENDLESS=1" in out, out)
@@ -414,7 +414,7 @@ with tempfile.TemporaryDirectory() as d:
     code, out = rusting("run", "--", "--cache-ram", "3000", RUSTING_RAM_GIB="13", RUSTING_MODEL=big)
     check("... your own --cache-ram wins", "--cache-ram 256" not in out and "--cache-ram 3000" in out and "chats put aside get" not in out, out)
     code, out = rusting("run", RUSTING_RAM_GIB="31", RUSTING_MODEL=big)
-    check("... nothing of it with 32 GB", "ram     :" not in out and "--cache-ram" not in out, out)
+    check("... with 32 GB no warning, and 8 GB for chats put aside", "ram     :" not in out and "--cache-ram 8192" in out, out)
     code, out = rusting("run", "--kv-host", "none")
     check("--kv-host none leaves the window on the card", "--kv q8 --chunk dynamic" in out and "--kv-host" not in out and "STRATA_PF_LEND" not in out, out)
 

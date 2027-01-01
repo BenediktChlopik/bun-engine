@@ -596,6 +596,21 @@ def engine_words(a, order, flags, split, taken):
     return run
 
 
+def cache_words(a, others, memory, order, split, flags):
+    """["--cache-ram", MB] for the engine where all PCs have the room for more than its own 4096 MB (#148), else nothing. OTHERS: what the other PC and
+    the helpers said; MEMORY, ORDER: as in shares(). With --hand-over "rusting run" sees to it itself; in a pool, another model may come beside it"""
+    given = any(x.split("=")[0] == "--cache-ram" for x in a.more)
+    if given or a.hand_over or a.flash or "--plain" in a.more or os.environ.get("RUSTING_INSTANCE"):
+        return []
+    said = others[0]
+    pcs = [(*rusting.ram_now(), memory[0]), *((t.get("ram"), t.get("avail"), t.get("mib")) for t in others[1:] + [said])]
+    mb = rusting.cluster_cache([pcs[i] for i in order], split, a.ctx * a.users, dict(flags).get("--kv", "f16"), said.get("size"))
+    if not mb:
+        return []
+    print("ram     : chats put aside get %d MB of RAM, each PC its layers' part (yours wins: -- --cache-ram MB)" % mb, flush=True)
+    return ([] if "--" in a.more else ["--"]) + ["--cache-ram", str(mb)]
+
+
 def kernel_env(flags, pc=None):
     """what keeps the CUDA kernels of a PC's engine from being compiled more often than needed. A worker compiles them when it starts, before it has
     taken its "--kv", and again when the other PC connects: with STRATA_KV (of FLAGS) the first are already those of the second, one compile instead of
@@ -669,7 +684,7 @@ def qwen(a, use):
                                                *on(a, x.other, window)]))
     worker = [rusting.BIN, "rpc-worker", "--backend", "cuda", "--device", "0", "--addr", "127.0.0.1:%d" % PORT, "--model", here + "/" + name]
     worker += on(a, "here", window)
-    run = engine_words(a, order, flags, split, tuned[-1])
+    run = engine_words(a, order, flags, split, tuned[-1]) + cache_words(a, [said] + theirs, memory, order, split, flags)
     # --dir: the folder may be given from the home folder on; the engine there wants all of it
     first = "RUSTING_MODEL=$(cd %s && pwd)/%s && export RUSTING_MODEL && " % (shlex.quote(a.dir), shlex.quote(name)) if a.dir else ""
     if a.dir and a.flash:  # its name is looked up in FLASH_NEXT_DIR there

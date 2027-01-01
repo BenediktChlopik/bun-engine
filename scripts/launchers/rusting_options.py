@@ -51,6 +51,9 @@ SHELF_CACHE = 512  # MB for chats put aside with --shelf and little RAM: what do
 # the chat (patch 14), so WINDOW_COUNTED tokens of it count. SYSTEM_RAM is for the system itself. UD-IQ3_XXS, 6 GB card, 16 GB of RAM: 12 of 14 GiB
 CARD_REST, SYSTEM_RAM, WINDOW_COUNTED = 1.8, 1.5, 65536
 KV_BYTES = {"q4": 5200, "q8": 10400, "f16": 20800}
+# --cache-ram, MB of RAM for the chats put aside (#148): up to MORE_CACHE where CACHE_FREE GiB stay free beside it, so that the PC does not swap;
+# ENGINE_CACHE is what the engine takes by itself
+MORE_CACHE, CACHE_FREE, ENGINE_CACHE = 8192, 2.0, 4096
 # What the chats of --parallel take of the card, by the engine's own rule (load_part in gpu_model.rs): half of what is left beside the weights, the buffers and other programs
 # (CARD_TAKEN MiB) is for chats, the other half for experts. A chat needs SLOT_STATE MiB, SLOT_INDEX bytes a token for the search of its window, and the window if it lies
 # there. The engine lowers --parallel to what fits without a word: at 256K on 12 GB to one. The numbers give the same as 12 plans on the simulated card
@@ -310,6 +313,40 @@ def ram_plan(file, cards, tokens, kv, in_ram, size=None, now=None):
 def window_grows(tokens, kv, in_ram):
     """GiB that the window still takes beside what ram_plan counts, once the chats fill it"""
     return max(tokens - WINDOW_COUNTED, 0) * KV_BYTES.get(kv, KV_BYTES["f16"]) / 2**30 if in_ram else 0
+
+
+def more_cache(spare, share=1.0):
+    """MB of --cache-ram that fit into SPARE GiB, CACHE_FREE of them left free: at most MORE_CACHE, in steps of 256. SHARE: this PC holds that part"""
+    return min(MORE_CACHE, max(int((spare - CACHE_FREE) / share * 1024) // 256 * 256, 0))
+
+
+def chats_ram(total, spare, grows, shelf, pool):
+    """(MB of --cache-ram for the chats put aside, the usual figure where they get less than it, else 0); (0, 0): the engine's own limit.
+    total: GiB of RAM; spare, grows: ram_plan and window_grows; shelf: chats leave for the SSD anyway; pool: another model may run beside"""
+    more = 0 if shelf or pool else more_cache(spare - grows)
+    if total >= FEW_RAM:
+        return (more if more > ENGINE_CACHE else 0), 0
+    most = SHELF_CACHE if shelf else 1024 if pool else 2048
+    whole = lambda gib: min(most, max(256, int(gib * 1024) // 256 * 256))
+    # A full window wants its room too; for a chat that far the ones put aside give way, but not below 1 GB as long as the model fits
+    cache = max(whole(spare - grows), min(whole(spare), 1024), more)
+    return cache, most if cache < most else 0
+
+
+def cluster_cache(pcs, split, tokens, kv, size):
+    """MB of --cache-ram for one model on several PCs that each hold their own layers, and so their share of the chats put aside (--cache-ram counts
+    all of it, patch 55): more than ENGINE_CACHE only where every PC has the room, else 0, the engine's own. pcs: (GiB of RAM, GiB free, MiB of card) in the
+    order of their layers; split: "--split" as numbers; tokens: the window of all chats; size: bytes of the model file. Something unknown: 0"""
+    parts = [float(x) for x in split.split(",")] if split and split[0].isdigit() else []
+    if len(parts) != len(pcs) or not size or not all(x for pc in pcs for x in pc) or min(parts) <= 0:
+        return 0
+    most = MORE_CACHE
+    for (total, free, mib), part in zip(pcs, parts):
+        share = part / sum(parts)
+        rows, in_ram = int(tokens * share), mib <= SMALL  # its layers' part of each token's rows
+        spare = ram_plan(None, mib, rows, kv, in_ram, size=size * share, now=(total, free))[1]
+        most = min(most, more_cache(spare - window_grows(rows, kv, in_ram), share))
+    return most if most > ENGINE_CACHE else 0
 
 
 def ram_words(need, spare):

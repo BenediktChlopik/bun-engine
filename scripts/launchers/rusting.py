@@ -87,15 +87,15 @@ from rusting_files import (
     ANY, any_build, BIN, board_env, BOARDS, cards, deepseek, die, FLASH_NEXT, flash_next_file, image_reader, LOOPS, model, muse, muse_env, MUSE_MARGIN, MUSE_WINDOW, OTHER_WINDOW, STATE,
     use_model)
 from rusting_options import (
-    card_env, chats_fit, chats_in_ram, CPU_READS, cpu_reads, DFLASH_DRAFTS, dflash_file, DFLASH_WINDOW, FEW_RAM, join_free, LARGE, LONG_ENV, long_window, network,
+    card_env, chats_fit, chats_in_ram, chats_ram, CPU_READS, cpu_reads, DFLASH_DRAFTS, dflash_file, DFLASH_WINDOW, FEW_RAM, join_free, LARGE, LONG_ENV, long_window, network,
     our_switches, own_names, picked, QWEN_ONLY, ram_gib, ram_plan, ram_words, ready_to_run, RPC_CHUNK, RPC_ENV, RPC_OFF, RPC_ONE,
-    rpc_pieces, run_parser, settings, shelf, SHELF_CACHE, skip_range, SLOT_DRAFTS, slot_drafts, SMALL, SMOOTH_REST, SMOOTH_SHELF, SWITCHES,
+    rpc_pieces, run_parser, settings, shelf, skip_range, SLOT_DRAFTS, slot_drafts, SMALL, SMOOTH_REST, SMOOTH_SHELF, SWITCHES,
     VALUES, window_grows, window_size)
 
 # what others take from this file by its name
 from rusting_lookup import lookup  # noqa: F401
 from rusting_files import build, build_any, build_boards, native_build, ROOT, say  # noqa: F401
-from rusting_options import LONG, cluster_chats, rpc_settings  # noqa: F401
+from rusting_options import LONG, cluster_cache, cluster_chats, ram_now, rpc_settings  # noqa: F401
 from rusting_table import help_text
 
 __doc__ = __doc__.replace("@OPTIONS@", help_text())  # the part of -h about the options of "run"
@@ -348,16 +348,13 @@ def start_environment(r):
             ram_says = ram_words(need, spare)
             # Chats put aside and the checkpoints of the one in use: the engine's 4096 MB is much of 16 GB, and less still where the model leaves no room
             # for them, because the experts would go to the SSD instead (issue #45: 4 to 5 GiB of swap in use on a laptop with 15.4 GiB)
-            if ram_gib() < FEW_RAM and not given("--cache-ram"):
-                most = 1024 if os.environ.get("RUSTING_INSTANCE") else 2048  # less in the pool, where another model may run beside it
-                if kept:
-                    most = SHELF_CACHE
-                whole = lambda gib: min(most, max(256, int(gib * 1024) // 256 * 256))
-                # A full window wants its room too; for a chat that far the ones put aside give way, but not below 1 GB as long as the model fits
-                cache = max(whole(spare - window_grows(a.ctx * many, value("--kv"), given("--kv-host"))), min(whole(spare), 1024))
-                cmd += ["--cache-ram", str(cache)]
-                if cache < most:
-                    ram_says += "%schats put aside get %d instead of %d MB of RAM, so that the model keeps its own (yours wins: -- --cache-ram MB)" % ("; " if ram_says else "", cache, most)
+            if not given("--cache-ram"):
+                grows = window_grows(a.ctx * many, value("--kv"), given("--kv-host"))
+                cache, usual_cache = chats_ram(ram_gib(), spare, grows, kept, os.environ.get("RUSTING_INSTANCE"))
+                if cache:
+                    cmd += ["--cache-ram", str(cache)]
+                if usual_cache:
+                    ram_says += "%schats put aside get %d instead of %d MB of RAM, so that the model keeps its own (yours wins: -- --cache-ram MB)" % ("; " if ram_says else "", cache, usual_cache)
         # Earlier replies keep the model's own tokens, so their thinking is not read again; 2: also where the program leaves it out. Not with a
         # cache on the disk: after a restart the tokens are gone, and the state there would not fit the text
         if (a.keep_thinking or not a.plain and not given("--prompt-cache")) and qwen and "STRATA_KEEP_THINKING" not in env:
