@@ -55,7 +55,7 @@ Die Einordnung ist eine Lesart des Textes. Die übrigen der 740 offenen Kästche
 | 1050 | FT-CLUSTER | nur zwei PCs | Measure the cluster path (`cluster --rusting`) on the three PCs. Ideas, none tried: route by size, ... |
 | 1057 | CL-DRY |  | `cluster tune --dry-run` leaves every PC out: the error from that PC is now shown (fbe2c14); the ... |
 | 1060 | N-CLUSTER |  | `cluster tune` and `pool tune` now report CPU, RAM, disks, network and card per PC (66603cd). ... |
-| 1066 | N-CLUSTER | `rusting build` auf allen PCs bleibt offen | To measure on real PCs: `git pull && bin/bun-engine rusting build` on all three (tower: inside the ... |
+| 1066 | N-CLUSTER | `rusting build` auf allen PCs bleibt offen | To measure on real PCs: `git pull && bin/bun-engine rusting build` on all three (PC 2: inside the ... |
 | 1078 | N-TUNE |  | Experts fixed in RAM (`STRATA_RAM_SET`, patch 49): faster? Others measured 8-48 %; reading past the ... |
 | 1085 | FT-AHEAD |  | One agent: `start rusting --shelf 8` and `rusting ahead` (also in #95) |
 | 1086 | RS-USERS |  | Several tasks: `start qwen --users 4` (others: 1.2-1.3 times the total on an RTX 3060; no figure ... |

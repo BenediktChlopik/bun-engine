@@ -11,7 +11,7 @@ modified for Strata: a shared header, a call instead of inline code, and the int
 is under RustingStrata License 1.0 (LICENSE-RustingStrata, next to this patch), the rest is MIT as Strata is.
 
 tests/strata_tu11x_check.py runs the header on the CPU against plain matrix products (against the PTX fragment layout,
-not against a GPU). The whole engine builds with nvcc for sm_75 (12.4 by gredo11dev, who found and fixed a link error in it,
+not against a GPU). The whole engine builds with nvcc for sm_75 (12.4 by a tester, who found and fixed a link error in it,
 issue 28; 12.8 here). Never run on a GPU by us: the speed is unknown. A binary built with it is slower on a card that has tensor cores (RTX 20).
 
 diff --git a/engine/CMakeLists.txt b/engine/CMakeLists.txt

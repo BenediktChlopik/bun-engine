@@ -60,8 +60,8 @@ no_from = [{"Host": "evil.example"}, {"Host": "127.0.0.1.evil.example"}, {"Host"
            {"Host": "127.0.0.1", "Origin": "null"}, {"Host": "127.0.0.1", "Origin": "http://127.0.0.1.evil.example"}, {"Origin": "https://evil.example"}]
 check("the gates without a key: a program of this PC is let in, a web page of another site is not, under whatever name it comes",
       all(U.this_pc(h) for h in ok_from) and not any(U.this_pc(h) for h in no_from), [h for h in ok_from if not U.this_pc(h)] + [h for h in no_from if U.this_pc(h)])
-os.environ["BUN_ENGINE_ALLOWED_HOSTS"] = "my-pc.lan, tower"
-check("BUN_ENGINE_ALLOWED_HOSTS names this PC otherwise", U.this_pc({"Host": "my-pc.lan:8080"}) and U.this_pc({"Host": "tower"}) and not U.this_pc({"Host": "evil.example"}))
+os.environ["BUN_ENGINE_ALLOWED_HOSTS"] = "my-pc.lan, pc2"
+check("BUN_ENGINE_ALLOWED_HOSTS names this PC otherwise", U.this_pc({"Host": "my-pc.lan:8080"}) and U.this_pc({"Host": "pc2"}) and not U.this_pc({"Host": "evil.example"}))
 del os.environ["BUN_ENGINE_ALLOWED_HOSTS"]
 check("in front of an engine only its API goes on, never its owner's pages",
       all(U.passes(p) for p in ("/v1/chat/completions", "/v1/models?x=1", "/v1/messages", "/health", "/props"))

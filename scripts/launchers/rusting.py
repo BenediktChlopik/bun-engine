@@ -68,7 +68,7 @@ The source is third_party/rustingstrata (a git submodule) with patches/rustingst
 The server has no key and no web page. It listens on 127.0.0.1; Q4_HOST=0.0.0.0 opens it to the network (trusted LAN only).
 It answers under this PC's own names and addresses; another name, such as that of the PC around a container: STRATA_ALLOWED_HOSTS=NAME,NAME.
 The version is 1.9.3 with patches/rustingstrata, never run on a card with them. On a card below 24 GB their switches are set; one of them
-off: STRATA_...=0 (--set or the environment), all off: --plain. gredo11dev measured 1.9.0 on a GTX 1660 with 31 GiB of RAM: 28-32 tok/s, prompts 343-366 (issue #23). With 16 GB expect less: the model does not fit the RAM then.
+off: STRATA_...=0 (--set or the environment), all off: --plain. A tester measured 1.9.0 on a GTX 1660 with 31 GiB of RAM: 28-32 tok/s, prompts 343-366 (issue #23). With 16 GB expect less: the model does not fit the RAM then.
 """
 
 import os

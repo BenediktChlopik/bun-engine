@@ -199,7 +199,7 @@ The main path: a GTX 1660 (6 GB, no tensor cores), with Qwen4 first and then [a 
 Self-contained: follow this section and the ground rules in [the ground rules](#ground-rules-for-the-agent). Needs no FPGA board, but Rust 1.95 and the CUDA toolkit.
 [`bin/bun-engine`](commands.md#bun-engine-start-stop-status-and-a-web-page) is the one command line: it downloads, sets up and runs the servers.
 
-**What was tested,** all by one user, gredo11dev: on a GTX 1660 with 31 GiB of RAM RustingStrata 1.9.0 (28-32 tok/s) and Strata with chats of up to 206,523 tokens
+**What was tested,** all by one user: on a GTX 1660 with 31 GiB of RAM RustingStrata 1.9.0 (28-32 tok/s) and Strata with chats of up to 206,523 tokens
 ([33 tok/s](results.md#11-qwen4-35b-a3b-on-a-gtx-1660-27-and-28-december)); on an RTX 2060 with 15.4 GB of RAM RustingStrata 1.9.1 with our patches 01 to 24 ([36 tok/s](results.md#rtx-2060-measured)). **Not tested:** our patches on a GTX 1660, a GTX 1660 with
 16 GB of RAM, patches 25 to 65 on any card, RustingStrata 1.9.3 (held now) on a card, Qwen4 on NixOS with a card. We ourselves tested only with stand-ins for the cards.
 
@@ -568,7 +568,7 @@ Settings are the same env vars as `scripts/start_server.sh` (`-e CARDS=3 -e GPU=
 Notes: the server listens on 0.0.0.0 inside the container, so set `API_KEY` before publishing the port beyond localhost.
 Hugepages / the host's IOMMU setup stay on the host. **The image was written but not built or run in this session**; report the first build error verbatim.
 
-**A long-running container for Strata** (reported by gredo11dev from Unraid, [#26](https://github.com/BenediktChlopik/bun-engine/issues/26); not
+**A long-running container for Strata** (reported by a tester from Unraid, [#26](https://github.com/BenediktChlopik/bun-engine/issues/26); not
 reproduced here):
 
 - Start it with `docker run --init ...`. Without an init that collects ended processes (`sleep infinity` as the first process), a killed server

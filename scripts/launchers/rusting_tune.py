@@ -109,9 +109,9 @@ def tune(argv):
         raise
 
 
-# where "tune" starts on a small card with a long window: the best values gredo11dev measured on a GTX 1660 (issue #23: 1.9.0, q8 window
+# where "tune" starts on a small card with a long window: the best values a tester measured on a GTX 1660 (issue #23: 1.9.0, q8 window
 # in RAM, 512 tokens at once). --kv and --kv-host are what "rusting run" sets there anyway. Only the start: everything is still tried
-GREDO = {"--chunk": "512"}
+TESTED = {"--chunk": "512"}
 
 
 def tune_all(argv):
@@ -122,7 +122,7 @@ def tune_all(argv):
         # That PC had 31 GiB of RAM. With less, a part of the model lies on the SSD and every piece of a prompt reads it again, so smaller pieces cost more
         # there: both 16 GB PCs that were measured read faster with bigger ones (issue #45, 218 -> 275 tok/s; qwen4-gtx1660). Then "rusting run"'s own start
         if os.environ.get("TUNE_START") != "engine" and R.ram_gib() >= R.FEW_RAM:  # the tests: their stand-in's speeds are made for the engine's usual start
-            first["args"].update(GREDO)
+            first["args"].update(TESTED)
     fill = min(22500 if a.fill is None else a.fill, max(a.ctx - 8192, 0))
     far = 0 if a.quick or min(a.far, a.ctx - 8192) < 80000 else min(a.far, a.ctx - 8192)
     dry = tries(Tries(a, first, "tune", counting=True), card, fill)

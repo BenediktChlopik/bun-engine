@@ -1,9 +1,9 @@
-# Benchmark-Artefakt: qwen4-slow auf Unraid Tower (GTX 1660)
+# Benchmark-Artefakt: qwen4-slow auf einem Unraid-Server (GTX 1660)
 
 Stand: 27.12.2026. Ziel: ≥15 tok/s Decode bei 256K-Kontext. **Beide Profile erreicht.**
 
 ## System
-- Unraid "Tower" (\<PC-B>), Linux 6.18.38-Unraid, AMD Ryzen 5 2600 (6C/12T),
+- Unraid-Server (PC 2), Linux 6.18.38-Unraid, AMD Ryzen 5 2600 (6C/12T),
   31 GiB RAM + 15 GiB Swap, /mnt/cache = 466 G SATA-SSD.
 - GPU: NVIDIA GeForce GTX 1660 (6144 MiB, sm_75/Turing), Driver 615.78.08, CUDA UMD 13.4.
 - Container `strata-qwen4` (nvidia/cuda:12.4.1-devel-ubuntu22.04, `--gpus all`,
@@ -63,7 +63,7 @@ RustingStrata 256K auf 6 GB erfordert `--kv q8 --kv-host all --chunk 512` (KV 27
 
 ## Reproduktion
 ```bash
-# auf dem Tower (Container strata-qwen4 muss laufen, Strata-Packs auf USB-Backup):
+# auf dem Server (Container strata-qwen4 muss laufen, Strata-Packs auf USB-Backup):
 cd /mnt/cache/strata/bun-engine
 ./benchmarks/gtx1660-strata/run.sh --profile balanced --tokens 256   # holt Packs von USB, startet Server (Port 8992),
                                                   # misst, stoppt Server, legt Packs zurück

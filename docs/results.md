@@ -8,7 +8,7 @@ projects this one builds on. Setups differ in card, model file, RAM and prompt, 
 
 | Section | Who measured | Hardware | Checked by us |
 |---|---|---|---|
-| [1](#1-user-reports-gredo11dev) | gredo11dev (a user of this repository) | [GTX 1660](#11-qwen4-35b-a3b-on-a-gtx-1660-27-and-28-december), [RTX 2060](#rtx-2060-measured), [RTX 3060](#12-muse-glimmer-30b-on-an-rtx-3060-25-december) | no |
+| [1](#1-user-reports) | A tester (a user of this repository) | [GTX 1660](#11-qwen4-35b-a3b-on-a-gtx-1660-27-and-28-december), [RTX 2060](#rtx-2060-measured), [RTX 3060](#12-muse-glimmer-30b-on-an-rtx-3060-25-december) | no |
 | [2](#2-tritfabric-fpga-board-and-i7-5820k) | TritFabric, the project the board engine comes from | i7-5820K, with and without one FPGA 1768 | no |
 | [3](#3-this-fork-cpu-only) | this fork | cloud CPU, no card | own runs |
 | [4](#4-bantam-gtx-1660-super) | Bantam's author | GTX 1660 SUPER | no |
@@ -16,13 +16,13 @@ projects this one builds on. Setups differ in card, model file, RAM and prompt, 
 
 "Decode" is writing the answer, "prefill" is reading the prompt, both in tokens per second (tok/s).
 
-## 1. User reports (gredo11dev)
+## 1. User reports
 
 ### 1.1 Qwen4-35B-A3B on a GTX 1660, 27 and 28 December
 
 Unraid, Ryzen 5 2600, 31 GiB RAM + 15 GiB swap, GTX 1660 6 GB, SATA SSD, 256K window. Sources: issues
 [#23](https://github.com/BenediktChlopik/bun-engine/issues/23), [#24](https://github.com/BenediktChlopik/bun-engine/issues/24),
-[#25](https://github.com/BenediktChlopik/bun-engine/issues/25), [#30](https://github.com/BenediktChlopik/bun-engine/issues/30), [#31](https://github.com/BenediktChlopik/bun-engine/issues/31), [#39](https://github.com/BenediktChlopik/bun-engine/issues/39) and gredo11dev's files in [`bench/`](../benchmarks/gtx1660-strata/qwen4-slow-gtx1660.md) (results, log, `run.sh`).
+[#25](https://github.com/BenediktChlopik/bun-engine/issues/25), [#30](https://github.com/BenediktChlopik/bun-engine/issues/30), [#31](https://github.com/BenediktChlopik/bun-engine/issues/31), [#39](https://github.com/BenediktChlopik/bun-engine/issues/39) and the tester's files in [`bench/`](../benchmarks/gtx1660-strata/qwen4-slow-gtx1660.md) (results, log, `run.sh`).
 
 | Engine and model file | MTP | Decode | Prefill, cold | First token, warm | RAM | VRAM |
 |---|---|---:|---:|---:|---:|---:|
@@ -147,7 +147,7 @@ MEASURE_DIR=runs/measure/rusting bin/bun-engine measure rusting --ctx 262144 --o
 <a id="rtx-2060-measured"></a>
 ### 1.1b Qwen4-35B-A3B on an RTX 2060, 28 December
 
-From gredo11dev's laptop ([#45](https://github.com/BenediktChlopik/bun-engine/issues/45)): RTX 2060 6 GB, Debian, 15.4 GB RAM, UD-IQ3_XXS, RustingStrata 1.9.1 with our patches as of `2fcb32f` (01 to 24), CUDA 13.1.
+From the tester's laptop ([#45](https://github.com/BenediktChlopik/bun-engine/issues/45)): RTX 2060 6 GB, Debian, 15.4 GB RAM, UD-IQ3_XXS, RustingStrata 1.9.1 with our patches as of `2fcb32f` (01 to 24), CUDA 13.1.
 **The first numbers of our patched RustingStrata on a real card.** `tune` with a 256K window: 105 tries, 4 hours 7 minutes.
 
 | | writes | reads |
@@ -216,7 +216,7 @@ was read at 151 to 384 tok/s whatever was set, so take them as hints:
 <a id="gtx-1660-server-day"></a>
 ### 1.1c A day of a coding agent in the server's log: GTX 1660, 28 December
 
-From gredo11dev's raw logs ([#48](https://github.com/BenediktChlopik/bun-engine/issues/48), branch [`logs/rawdata-20261229`](https://github.com/BenediktChlopik/bun-engine/tree/logs/rawdata-20261229), `tower/run.log`):
+From the tester's raw logs ([#48](https://github.com/BenediktChlopik/bun-engine/issues/48), branch [`logs/rawdata-20261229`](https://github.com/BenediktChlopik/bun-engine/tree/logs/rawdata-20261229), the server's `run.log`):
 the server of 1.1 while a coding agent worked with it. GTX 1660, **31 GiB of RAM**, Strata (our build), 256K window with 8,192 tokens of it on the card. 242 requests between 28 December 01:31 and
 29 December 02:41, 4.8 hours of work in all. Counted with [`bin/bun-engine logs --day`](../benchmarks/server_day.py), which does the same for your log.
 **Not measured: 16 GB of RAM, and RustingStrata,** the standard engine now.
@@ -288,7 +288,7 @@ Writing did not depend on the chat's length (answers of 200 tokens and more, med
 <a id="rtx-2060-server-day"></a>
 ### 1.1d An RTX 2060 as a server for agents, a tune and the first pool tune: 29 and 30 December
 
-gredo11dev's logs of 30 December ([#48](https://github.com/BenediktChlopik/bun-engine/issues/48), branch `logs/rawdata-20261230`), counted on 30 December. His measurements; we have no card.
+The tester's logs of 30 December ([#48](https://github.com/BenediktChlopik/bun-engine/issues/48), branch `logs/rawdata-20261230`), counted on 30 December. The tester's measurements; we have no card.
 
 **The server, 30 December 02:29 to 03:58.** RTX 2060, 15 GiB of RAM, RustingStrata, an abliterated file, `--parallel 8 --kv q4 --kv-host all --cache-ram 768`, no drafts, agents with 31 to 53 tools. Counted by `logs --day`:
 

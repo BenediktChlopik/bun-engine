@@ -2,7 +2,7 @@
 
 **The standard engine since 29 December 2026** for `start qwen`, `start muse`, `start share` and the [pool](pools.md#pool-engines).
 [RustingStrata](https://github.com/RustingStudio/RustingStrata) 1.9.3 (by Vasyl Trefilov, [its own licence](../patches/rustingstrata/LICENSE-RustingStrata)) is
-written in Rust and takes the same model files. On gredo11dev's GTX 1660 (31 GiB of RAM) version 1.9.0 wrote about as fast as Strata with a third of the RAM. **With our patches 01 to 24 it ran on their RTX 2060;
+written in Rust and takes the same model files. On a tester's GTX 1660 (31 GiB of RAM) version 1.9.0 wrote about as fast as Strata with a third of the RAM. **With our patches 01 to 24 it ran on their RTX 2060;
 on a GTX 1660, and with patches 25 to 65, it has not run yet.** Those runs were with 1.9.1 and 1.9.0: 1.9.3 has not run on a card, and its speed is not measured. [What each patch does](../RUSTING_PATCHES.md) · [what is set by itself](#set-by-itself)
 
 <a id="set-by-itself"></a>**What `start qwen` sets by itself** (`--dry-run` shows it, your own options win, `--plain` leaves our switches out):
@@ -285,7 +285,7 @@ bin/bun-engine measure qwen --only =strata --fill 22500
   `--rpc` and in the pool it stays on one card, because nothing else was tried with two simulated cards. `rusting tune` measures each card alone against both and keeps the faster.
 - **Model files elsewhere:** the [usual folders](install.md#qwen4-on-a-gtx-1660-16-gb-ram-256k-window) are searched. Otherwise `Q4_MODELS=/folder` (it holds `UD-IQ3_XXS/`), or `RUSTING_MODEL=/path/file.gguf`.
 - **256K is the default.** What that needs on your card is set by itself ([table](rusting-research.md#all-three-cards-best-settings-several-users-window)): on 8 GB or less `--kv-host all --chunk dynamic` (the window in RAM, in 4 bits below 24 GB of RAM, else in 8), below 24 GB
-  `--kv q8 --chunk dynamic`, on both one MTP draft and the switches of [our patches](../patches/rustingstrata/README.md). Your own values win. `--plain` leaves our switches out and takes `--chunk 512`, what gredo11dev measured
+  `--kv q8 --chunk dynamic`, on both one MTP draft and the switches of [our patches](../patches/rustingstrata/README.md). Your own values win. `--plain` leaves our switches out and takes `--chunk 512`, what a tester measured
   ([#24](https://github.com/BenediktChlopik/bun-engine/issues/24)): try it if the engine does not start or a prompt ends in an error.
 - **The CPU helps to read** on every card below 24 GB (the engine's `--prefill-cpu`, set since 29 December; [why](https://github.com/BenediktChlopik/bun-engine/issues/83)). Answers can differ a little with it, also between two runs.
   Without: `start rusting --no-prefill-cpu`. `--plain` and `--boards` leave it out too.
@@ -306,7 +306,7 @@ bin/bun-engine measure qwen --only =strata --fill 22500
   RAM on a PC with less than 24 GB (`-- --cache-ram N` in MB). MTP drafts then help only while a single chat writes ([patch 33](../RUSTING_PATCHES.md)): set on an RTX 3060, elsewhere with `--mtp 1`. A chat's last reply is not read again ([patch 29](../RUSTING_PATCHES.md)).
 - **From another PC:** `Q4_HOST=0.0.0.0 bin/bun-engine rusting run`. There is no key and no encryption: trusted LAN only. The line `network :` shows the
   address for the other PC. Since 29 December the launcher tells the engine this PC's own names and addresses; before, it answered `403 bad Host header`
-  ([#46](https://github.com/BenediktChlopik/bun-engine/issues/46)). In a container or behind a proxy it cannot know the name you use: `STRATA_ALLOWED_HOSTS=192.168.1.20,tower` before the command.
+  ([#46](https://github.com/BenediktChlopik/bun-engine/issues/46)). In a container or behind a proxy it cannot know the name you use: `STRATA_ALLOWED_HOSTS=192.168.1.20,pc2` before the command.
 - **More speed, not measured, answers can differ slightly:** `--fast`. Also unmeasured: `--bridge`, `--specfit` and the [switches of our patches](../patches/rustingstrata/README.md),
   off by default except [those for 6 GB](#rusting-patches). One alone: `rusting run --set STRATA_EXPERT_TIERING=1`; the web page lists all of them under Settings, "Our switches".
   `rusting tune` tries most of them.

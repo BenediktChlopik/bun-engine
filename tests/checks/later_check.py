@@ -211,10 +211,10 @@ for x in servers:
     x.stats, x.long, x.pace = False, 40, 0.02
 vectors = Engine().up()
 os.environ["POOLS_LOGS"] = d
-gate = pools.gate(("127.0.0.1", 0), {"laptop": servers[0].port, "tower": servers[1].port, "embed": vectors.port}, {"laptop": True, "tower": True, "embed": True}, True,
-                  ready={"laptop", "tower", "embed"}, among={"all": ["laptop", "tower"]})
+gate = pools.gate(("127.0.0.1", 0), {"laptop": servers[0].port, "pc2": servers[1].port, "embed": vectors.port}, {"laptop": True, "pc2": True, "embed": True}, True,
+                  ready={"laptop", "pc2", "embed"}, among={"all": ["laptop", "pc2"]})
 gate.RequestHandlerClass.desk.mute.add("embed")
-for x in ("laptop", "tower"):
+for x in ("laptop", "pc2"):
     gate.RequestHandlerClass.desk.places.follow(x, 1, gib=64)  # one chat each, so that the second task cannot join the first
 gate.RequestHandlerClass.desk.book.say = lambda text, flush=True: None
 threading.Thread(target=gate.serve_forever, daemon=True).start()
@@ -225,8 +225,8 @@ q = L.Quiet("http://127.0.0.1:%d" % port)
 q.pool = True
 where = "http://127.0.0.1:%d" % gate.server_port
 chosen = L.target(q, where, None)
-check("a cluster: the tasks go to its name for the most servers, and only their places count", chosen == ("all", {"laptop", "tower"}), chosen)
-check("... --model names another", L.target(q, where, "tower") == ("tower", {"tower"}))
+check("a cluster: the tasks go to its name for the most servers, and only their places count", chosen == ("all", {"laptop", "pc2"}), chosen)
+check("... --model names another", L.target(q, where, "pc2") == ("pc2", {"pc2"}))
 for i in range(2):
     later("spread %d" % i)
 p = runs("--quiet", "0.1")
@@ -239,7 +239,7 @@ try:
     said = ""
 except SystemExit as e:
     said = str(e)
-check("... several models and no name for them: it says what to do", "has several models (laptop, tower)" in said and "--model NAME" in said, said)
+check("... several models and no name for them: it says what to do", "has several models (laptop, pc2)" in said and "--model NAME" in said, said)
 gate.shutdown()
 door.shutdown()
 tmp.cleanup()

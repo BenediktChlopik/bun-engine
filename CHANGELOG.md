@@ -4,6 +4,7 @@ One line per change; every single commit is in the [history](https://github.com/
 
 ## 2027-01-01
 
+- Documents, comments and checks name no tester and no PC of theirs any more ("a tester", `pc2` in examples); hardware and figures are as before. The title "1. User reports" of `docs/results.md` lost the name, and so did its link.
 - **The list of all flags left the README**: it is now the last part of [commands](docs/commands.md#all-flags), unchanged; `options_check.py` reads and (`--write`) mends it there.
 - **[`cluster tune` leaves no PC out](docs/pools.md#tune-keep-all)** (#134, #136), also at night; `--allow-drop` measures without a PC, only said. Each setting is measured 3 times, kept only without overlap (#135); the known three-PC setting and three stages come first; failed logs are kept; `--dry-run` says why a PC is left out; takes longer. Only tried with stand-ins
 - **README rewritten for readers from outside**: what it is and for whom, state and limits first (every speed with hardware, version and date), hardware, quick start, overview, security and privacy. What left the first page moved, nothing was dropped: the commands for each wish to [commands](docs/commands.md#pick-your-setup), what `start qwen` sets to [RustingStrata](docs/rustingstrata.md#set-by-itself), the diagrams to [overview](docs/overview.md). The list of flags is unchanged.
@@ -211,7 +212,7 @@ One line per change; every single commit is in the [history](https://github.com/
 - **[All `--` flags](README.md) of `bun-engine`** are listed in the README now, per command, folded away.
 - **[The web page after CPM-o Desktop](docs/commands.md#the-dashboard-web-page) (#82):** a list of pages at the side (on the phone behind a button), one big button on Start, settings by category with a search, dark by default with a switch for light. Still plain HTML.
   Look and way of use of OpenBMB's app, the code is our own. Checked in Chrome with stand-ins, not with a real card or phone.
-- **[An RTX 2060 as a server for agents](docs/results.md#rtx-2060-server-day)** (#48, gredo11dev's logs of today): chats that the engine had most likely dropped cost 39 minutes of reading. `logs --day` counts them now and `rusting tune --users` says how much RAM a
+- **[An RTX 2060 as a server for agents](docs/results.md#rtx-2060-server-day)** (#48, a tester's logs of today): chats that the engine had most likely dropped cost 39 minutes of reading. `logs --day` counts them now and `rusting tune --users` says how much RAM a
   chat put aside needs. Also there: a tune (38 to 47 tok/s written) and the first `pool tune` on two cards (no proven gain).
 - **`door` no longer writes a traceback** when a program hangs up before it got a refusal.
 - **[Talk with the model](docs/extras.md#talk-with-the-model-voice):** `start voice` is a page with a microphone, also for the phone (`--lan`); you can interrupt the answer. Hearing (Parakeet) and speaking (Piper, German) run on the processor, so the card stays with the
@@ -224,7 +225,7 @@ One line per change; every single commit is in the [history](https://github.com/
   at the top of the web page. **`--users N` on an RTX 3060 at 256K really answers N now:** the engine had silently made one of them. Simulated and with stand-ins, not on a card.
 - **Unsloth has new files of Qwen4 (28 December): `bun-engine get LINK --new` or "Update" on the page takes them.** Before, `get LINK` would have gone on writing at the end of the old file and spoiled it.
 - **[What is new in llama.cpp and Strata, and what of it helps RustingStrata](docs/rusting-research.md#new-in-llamacpp-and-strata-what-helps-rustingstrata)** (#56, #57).
-- **Four faults of the web page that gredo11dev found:** SC117's abliterated Qwen4 was taken for another kind of model, because Hugging Face names no architecture there; for the same reason its download ended at once. "Set up Qwen4" always fetched UD-IQ3_XXS, whatever was picked. The list
+- **Four faults of the web page that a tester found:** SC117's abliterated Qwen4 was taken for another kind of model, because Hugging Face names no architecture there; for the same reason its download ended at once. "Set up Qwen4" always fetched UD-IQ3_XXS, whatever was picked. The list
   of models was empty as long as none was here. [How it works now](docs/commands.md#a-model-from-a-hugging-face-link); downloads also work without `aria2c`. Checked with stand-ins, not with a real download.
 
 ## 2026-12-29

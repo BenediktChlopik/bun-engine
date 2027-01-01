@@ -25,7 +25,7 @@ Everything that measures, simulates or estimates. Results of a run go to `runs/`
 | [`run_quality_bench.py`](run_quality_bench.py) | Standard benchmarks through any OpenAI-compatible server (stdlib only): BFCL v4 function calling, HumanEval+, IFEval, GSM8K, MMLU-Pro on the fixed items of [`quality_bench_items.json`](quality_bench_items.json); per-item seeds, client-side loop detection, Wilson intervals, paired McNemar comparison of two servers. Grading HumanEval+ runs the model's code, in a jail: needs `bubblewrap` |
 | [`run_server_sampling.py`](run_server_sampling.py) | Served model through the HTTP API: 40 auto-graded short tasks (arithmetic chains, Python output prediction) per sampling setting / reasoning effort and seed; reports correct answers, responses that **hit the token limit** and responses with a **repeated block** (loops) separately, paired McNemar comparison of two runs |
 | [`lora_tasks.jsonl`](lora_tasks.jsonl) | the coding tasks that `lora compare` asks with and without the adapter |
-| [`gtx1660-strata/`](gtx1660-strata/qwen4-slow-gtx1660.md) | gredo11dev's runs of Strata on a GTX 1660 at 256K: script, log, results |
+| [`gtx1660-strata/`](gtx1660-strata/qwen4-slow-gtx1660.md) | A tester's runs of Strata on a GTX 1660 at 256K: script, log, results |
 
 ## Simulate and estimate, no model or card needed
 

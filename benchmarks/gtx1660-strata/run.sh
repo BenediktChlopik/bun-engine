@@ -2,7 +2,7 @@
 # benchmarks/gtx1660-strata/run.sh — reproduzierbarer tok/s-Benchmark fuer die Strata-Profile 'balanced'/'compact'
 # auf der Unraid-Karte (GTX 1660, 6 GB), 256K-Fenster, PLE-Q4, MTP an (Standard).
 #
-# Aufruf (auf dem Tower, im Repo-Wurzelverzeichnis):
+# Aufruf (auf dem Server, im Repo-Wurzelverzeichnis):
 #   ./benchmarks/gtx1660-strata/run.sh --profile balanced --tokens 256
 #   ./benchmarks/gtx1660-strata/run.sh --profile compact  --tokens 256 [--reps 2] [--port 8992] [--mtp off] [--keep]
 #

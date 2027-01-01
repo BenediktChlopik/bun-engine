@@ -283,13 +283,13 @@ with tempfile.TemporaryDirectory() as d:
     fib = d + "/fib"
     with open(fib, "w") as f:
         f.write("        |-- 127.0.0.1\n           /32 host LOCAL\n        |-- 192.168.1.20\n           /32 host LOCAL\n        |-- 192.168.1.255\n           /32 link BROADCAST\n")
-    code, out = rusting("run", Q4_HOST="0.0.0.0", RUSTING_FIB=fib, STRATA_ALLOWED_HOSTS="tower,10.0.0.9")
+    code, out = rusting("run", Q4_HOST="0.0.0.0", RUSTING_FIB=fib, STRATA_ALLOWED_HOSTS="pc2,10.0.0.9")
     allowed = re.search(r"STRATA_ALLOWED_HOSTS=(\S+)", out)
     allowed = allowed[1].strip("'").split(",") if allowed else []
-    check("... and the engine knows this PC's address and the names given (#46)", {"192.168.1.20", "tower", "10.0.0.9"} <= set(allowed)
+    check("... and the engine knows this PC's address and the names given (#46)", {"192.168.1.20", "pc2", "10.0.0.9"} <= set(allowed)
           and not {"127.0.0.1", "192.168.1.255"} & set(allowed) and "http://192.168.1.20:8080/v1" in out, out)
-    code, out = rusting("run", "--", "--allowed-hosts", "tower", Q4_HOST="0.0.0.0")
-    check("... own --allowed-hosts win", "STRATA_ALLOWED_HOSTS" not in out and "--allowed-hosts tower" in out, out)
+    code, out = rusting("run", "--", "--allowed-hosts", "pc2", Q4_HOST="0.0.0.0")
+    check("... own --allowed-hosts win", "STRATA_ALLOWED_HOSTS" not in out and "--allowed-hosts pc2" in out, out)
     code, out = rusting("run")
     check("... a server for this PC alone needs none", "STRATA_ALLOWED_HOSTS" not in out and "network" not in out, out)
     code, out = rusting("run", "--mtp", "0")
@@ -482,24 +482,24 @@ with tempfile.TemporaryDirectory() as d:
     check("check before tune: says what to run", code != 0 and "rusting tune" in out, out)
     code, out = rusting("tune", "--dry-run", **fast)
     check("tune --dry-run starts nothing", code == 0 and "rusting run" in out and not tuned(), out)
-    gredo = dict(fast, TUNE_START="")
-    code, out = rusting("tune", "--tokens", "8", "--fill", "0", **gredo)
+    small = dict(fast, TUNE_START="")
+    code, out = rusting("tune", "--tokens", "8", "--fill", "0", **small)
     first = json.load(open(d + "/state/tune.json"))[0] if code == 0 else {}
-    check("tune on a small card starts from gredo11dev's --chunk 512 (issue #23)", '"--chunk": "512"' in json.dumps(first), str(first) + out)
+    check("tune on a small card starts from the tester's --chunk 512 (issue #23)", '"--chunk": "512"' in json.dumps(first), str(first) + out)
     check("tune from that start still tries the pieces as big as needed and their limits", all(x in out for x in ("pieces as big as each prompt needs", "up to 1024 tokens", "up to 4096 tokens", "in a buffer of their own")), out)
     check("tune: drafts without layers are tried once where they are no faster, and the routing rule with the model's two strongest is only told",
           "without its layers 20 to 35" in out and "12 to 35" not in out and "28 to 35" not in out and "the model's two strongest stay" in out
           and "DRAFT_SKIP" not in tuned() and "ROUTE_NEAR" not in tuned(), tuned() + "\n" + out)
     lots = sorted(tuned().splitlines()[-1].split()) if tuned() else []
-    code, each = rusting("tune", "--tokens", "8", "--fill", "0", "--each", **gredo)
+    code, each = rusting("tune", "--tokens", "8", "--fill", "0", "--each", **small)
     check("tune --each: every setting alone, more starts, and the same settings at the end as with several in a start", code == 0 and "these " in out and "these " not in each
           and each.count("\n[") > out.count("\n[") and lots and sorted(tuned().splitlines()[-1].split()) == lots, "%s\n%s\n%s" % (lots, tuned(), each))
 
-    code, skips = rusting("tune", "--tokens", "8", "--fill", "0", "--fresh", **dict(gredo, TEST_SKIP_GAIN="8"))
+    code, skips = rusting("tune", "--tokens", "8", "--fill", "0", "--fresh", **dict(small, TEST_SKIP_GAIN="8"))
     check("tune: where drafts without layers write faster, a longer and a shorter range are tried and the fastest is kept, without the draft head",
           code == 0 and all(x in skips for x in ("20 to 35", "12 to 35", "28 to 35")) and "STRATA_DRAFT_SKIP=28-35" in tuned() and "STRATA_CACHE_DRAFT=2" in tuned()
           and "--mtp 0" in tuned(), tuned() + "\n" + skips)
-    code, few = rusting("tune", "--quick", "--tokens", "8", "--fill", "0", "--fresh", **dict(gredo, RUSTING_RAM_GIB="15.5"))
+    code, few = rusting("tune", "--quick", "--tokens", "8", "--fill", "0", "--fresh", **dict(small, RUSTING_RAM_GIB="15.5"))
     first = json.load(open(d + "/state/tune.json"))[0] if code == 0 else {}
     check("tune with 16 GB of RAM starts from the bigger pieces that \"rusting run\" sets: the 512 were measured with 31 GiB", code == 0 and "--chunk" not in json.dumps(first)
           and "512 tokens at once, in a buffer of their own" in few and "experts: change places four times as often" in few, str(first) + few)

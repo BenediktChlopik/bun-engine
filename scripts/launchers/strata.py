@@ -335,7 +335,7 @@ def helpers(a, gpus):
 
 
 def resident(a, gpus, main):
-    """tokens of a long window that stay on the card. Strata's own setup keeps 8192 on a 6 GB card, and gredo11dev's GTX 1660 was fastest that way in
+    """tokens of a long window that stay on the card. Strata's own setup keeps 8192 on a 6 GB card, and a tester's GTX 1660 was fastest that way in
     writing and in reading a short prompt (issue #31: 33.4 and 368 tok/s, against 23.5 and 218 with 16384; a new 16K prompt: 154, #39). A larger card has room: a report on an RTX 4070 had
     77 % hits with 4096 and 99 % with 32768"""
     if a.kv_resident is not None:

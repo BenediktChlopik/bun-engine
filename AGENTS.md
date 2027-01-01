@@ -24,7 +24,7 @@
   - **16 GB RAM** (a hard cap: do not plan for more); mainly a **GTX 1660 6 GB** (sm_75, no tensor cores), sometimes an
     **RTX 2060 6 GB** (sm_75); NVMe SSD with about 60 GB free
   - No FPGA board listed: commands for this PC use `CARDS=0`.
-- **The tester's two PCs** (gredo11dev; told by the user on 29 December 2026): plan both with **16 GB of RAM**: the laptop with the RTX 2060 (Debian, 15.4 GiB) and the server with the GTX 1660
+- **The tester's two PCs** (told by the user on 29 December 2026): plan both with **16 GB of RAM**: the laptop with the RTX 2060 (Debian, 15.4 GiB) and the server with the GTX 1660
   (Unraid, Ryzen 5 2600, SATA SSD). The server's figures in the issues (28-32 tok/s, prompts 343-366) were measured with 31 GiB and do not carry over; say so where they are quoted. What
   holds a 16 GB PC down, in order: [details](docs/speed.md#bottlenecks). For these two as one model (`cluster --rusting`) the user also wants SC117's abliterated GSQ-RCO IQ3_XXS
   (`--model abliterated`, 29 December 2026; `scripts/launchers/qwen4_files.py`): it is downloaded on the laptop, which has the room, never on the server.
@@ -153,7 +153,7 @@
   prompt's experts instead of only copying (`--no-prefill-cpu`: off; answers can differ a little with it, also between two runs, so `rusting check` runs without), and one chat takes every free small card of
   the PC (`free_cards` in `scripts/launchers/rusting_options.py`; `--main N`: one). Neither is measured on a card; `rusting tune` compares both with the old way. One chat still uses only about a third of the PC while it
   writes: do not promise more.
-  gredo11dev's figures (GTX 1660, 31 GiB of RAM) are from 1.9.0: UD-IQ3_XXS, 256K, `--kv q8 --kv-host all --chunk 512`, a prompt of 22.5K tokens
+  The tester's figures (GTX 1660, 31 GiB of RAM) are from 1.9.0: UD-IQ3_XXS, 256K, `--kv q8 --kv-host all --chunk 512`, a prompt of 22.5K tokens
   (28-32 tok/s, prompts 343-366; issues #23, #30, #31). Compare at the same settings, and do not update without a measurement on that card and the user's word.
 - **One PC compiles, all PCs of the pool use it** (the user's wish of 29 December 2026): `rusting build`, `llama build` and the starts do it by themselves (`scripts/binaries.py`); no command of its own for it. A build has a note beside it with the hash of the recorded
   commit and our patches; another PC takes it only if its own repository gives the same hash, its CPU knows the instructions and the program starts there. A new way to compile RustingStrata

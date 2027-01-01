@@ -69,7 +69,7 @@ def kernels_compiled_once():
         C.DOCKER.clear()
         try:
             with contextlib.redirect_stdout(out):  # --dry-run: only says the commands, asks no PC and starts nothing
-                C.cluster(["me@laptop", "--helper", "root@tower", "--docker", "root@tower=box:/work/repo", "--kv", "q4", "--dry-run"])
+                C.cluster(["me@laptop", "--helper", "root@pc2", "--docker", "root@pc2=box:/work/repo", "--kv", "q4", "--dry-run"])
         finally:
             C.rusting.cards, C.DOCKER_FILE = real[:2]
             C.DOCKER.clear()

@@ -120,7 +120,7 @@ free disk space and network. `runs/idletest/REPORT.md` or `REPORT-pool.md` has i
 many PCs worked at the same time. On this PC RustingStrata also tells how many chat places were taken and how long its CPU really computed.
 
 The other PCs need SSH without a password, python3 and nvidia-smi, not the repository. Where the engine runs in a Docker container (Unraid), name the PC
-as `root@tower=CONTAINER`, or nothing if `cluster tune --docker` was told it before. Without names the PCs of the pool file, of `cluster --rusting` and of
+as `root@pc2=CONTAINER`, or nothing if `cluster tune --docker` was told it before. Without names the PCs of the pool file, of `cluster --rusting` and of
 `cluster tune` are taken. The watching takes a little CPU itself. **Tried with stand-ins only, never with a card or a second PC.**
 
 **What counts as "at work":** a card above 5 % utilization (without a card: the CPU). While the pool or engine says that nobody asks it, such a card counts only if it draws at least

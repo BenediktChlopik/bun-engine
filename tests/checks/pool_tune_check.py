@@ -84,7 +84,7 @@ check("a gain: answers sooner, or more in total", gain(mean=45) and gain(total=6
 check("... not within what two equal runs differ by, nor at the cost of the others", not gain(mean=49) and not gain(noise=0.12, mean=45) and not gain(mean=45, total=50)
       and not gain(total=70, mean=60) and not gain(total=70, wait=9))
 
-plain, boxed = pool_tune.Pc("far", "me@far", "bun-engine"), pool_tune.Pc("tower", "root@tower", "bun-engine")
+plain, boxed = pool_tune.Pc("far", "me@far", "bun-engine"), pool_tune.Pc("pc2", "root@pc2", "bun-engine")
 boxed.box, boxed.ip = ("engine", "/work/repo"), "172.17.0.9"  # no ssh here: its container's address is known
 check("a PC in a Docker container: every line runs in it with docker exec, in its repository", boxed.command("exec bin/bun-engine rusting tune --quick")[-1].startswith("docker exec -it -e Q4_HOST=0.0.0.0 engine bash -c ")
       and "cd /work/repo && " in boxed.command("x")[-1] and "bun-engine rusting tune --quick" in boxed.command("exec bin/bun-engine rusting tune --quick")[-1], boxed.command("x"))

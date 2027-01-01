@@ -150,7 +150,7 @@ def whole():
             json.dump({"pools": {"small": {"url": "http://192.0.2.10:8991"}, "tunnel": {"url": "http://127.0.0.1:8992"}}}, f)
         os.makedirs(d + "/tune")
         with open(d + "/tune/pcs.json", "w") as f:
-            json.dump({"laptop": "me@laptop", "tower": "root@192.0.2.10"}, f)
+            json.dump({"laptop": "me@laptop", "pc2": "root@192.0.2.10"}, f)
         with open(d + "/tune/docker.json", "w") as f:
             json.dump({"root@192.0.2.10": ["bun-qwen4", "/work/repo"]}, f)
         idletest.binaries.PCS, idletest.binaries.POOLS, idletest.TUNED = d + "/pcs.json", d + "/pools.json", d + "/tune"
