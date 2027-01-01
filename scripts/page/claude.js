@@ -106,7 +106,7 @@ async function claudeSay(text, note) {
   claudeTalk.push({ role: "user", content: text });
   note.textContent = "Claude is answering …";
   try {
-    const got = await api("/api/run", { command: ["pool", "claude-chat"], args: [claudeWay], options: { stdin: true }, input: JSON.stringify(claudeTalk) });
+    const got = await api("/api/run", { command: "pool claude-chat".split(" "), args: [claudeWay], options: { stdin: true }, input: JSON.stringify(claudeTalk) });
     if (got.code) throw new Error(got.output.trim().split("\n").pop().replace(/^bun-engine: /, ""));
     const said = JSON.parse(got.output), t = said.tokens;
     claudeTalk.push({ role: "assistant", content: said.reply,
