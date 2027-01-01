@@ -38,26 +38,53 @@ MOST = 9  # keys of one provider: what upstream takes (NAME and NAME_2 ... NAME_
 A_KEY = r"[!-~]{8,500}"
 A_LABEL = r"[\w.@+][\w .@+-]{0,23}"  # short, so that a key pasted in its place does not fit
 
+TERMS_READ = "2027-01-01"  # when "cost", "says" and "terms" below were read at the providers: short, not complete, not legal advice, and it changes
 # The providers of upstream's config.example.yaml whose free models are in its list of models (configs/catalog.json) at the pinned release. Hetzner and
 # Api.Airforce have none there, Mistral is not free any more: left out. "public": the list of models answers without a key, so it does not check one.
 PROVIDERS = {
     "openrouter": {"title": "OpenRouter", "url": "https://openrouter.ai/api/v1", "env": "OPENROUTER_API_KEY", "timeout": "30s",
-                   "keys": "https://openrouter.ai/settings/keys", "public": True, "note": "passes requests on to further companies, each with rules of its own"},
-    "groq": {"title": "Groq", "url": "https://api.groq.com/openai/v1", "env": "GROQ_API_KEY", "timeout": "15s", "keys": "https://console.groq.com/keys", "note": ""},
+                   "keys": "https://openrouter.ai/settings/keys", "public": True, "note": "passes requests on to further companies, each with rules of its own",
+                   "cost": "free models: 50 requests a day, 1000 a day once 10 credits were bought",
+                   "says": "18 or older; whether a model keeps or trains on what you send is in that model's terms; no further accounts to get round a limit",
+                   "terms": ("https://openrouter.ai/terms", "https://openrouter.ai/docs/faq")},
+    "groq": {"title": "Groq", "url": "https://api.groq.com/openai/v1", "env": "GROQ_API_KEY", "timeout": "15s", "keys": "https://console.groq.com/keys", "note": "",
+             "cost": "free within limits (the limits of the free plan were not read)",
+             "says": "18 or older, not for consumers; does not train on what you send; keeps nothing by default, logs for faults and abuse up to 30 days, in the USA",
+             "terms": ("https://console.groq.com/docs/legal/services-agreement", "https://console.groq.com/docs/your-data")},
     "gemini": {"title": "Google AI Studio", "url": "https://generativelanguage.googleapis.com/v1beta/openai", "env": "GEMINI_API_KEY", "timeout": "30s",
-               "keys": "https://aistudio.google.com/app/apikey", "note": ""},
+               "keys": "https://aistudio.google.com/app/apikey", "note": "",
+               "cost": "a free quota (the \"unpaid service\"), more is paid",
+               "says": "18 or older, for developers, not consumers; free use: Google uses what you send to improve its products and people may read it, but in the "
+                       "EEA, Switzerland and the UK the terms of paid use apply to it; programs that you offer to users there need the paid service",
+               "terms": ("https://ai.google.dev/gemini-api/terms",)},
     "cerebras": {"title": "Cerebras", "url": "https://api.cerebras.ai/v1", "env": "CEREBRAS_API_KEY", "timeout": "15s", "keys": "https://cloud.cerebras.ai",
-                 "note": "by the proxy's notes it needs a payment method on file since August 2026"},
+                 "note": "", "cost": "not free for long: 5 $ of trial credit once a payment method is added, gone after 30 days",
+                 "says": "13 or older; does not train on what you send; no reselling of keys, no use for benchmarks",
+                 "terms": ("https://www.cerebras.ai/terms-of-service", "https://inference-docs.cerebras.ai/console/account-billing")},
     "nvidia-nim": {"title": "NVIDIA NIM", "url": "https://integrate.api.nvidia.com/v1", "env": "NVIDIA_API_KEY", "timeout": "30s",
-                   "keys": "https://build.nvidia.com/settings/api-key", "public": True, "note": ""},
+                   "keys": "https://build.nvidia.com/settings/api-key", "public": True, "note": "",
+                   "cost": "a free trial, limited in time or in the number of requests",
+                   "says": "testing and evaluation only, not for real use; no confidential or personal data; NVIDIA may use what you send and get to improve its "
+                           "products, AI models too",
+                   "terms": ("https://assets.ngc.nvidia.com/products/api-catalog/legal/NVIDIA%20API%20Trial%20Terms%20of%20Service.pdf",)},
     "huggingface": {"title": "Hugging Face", "url": "https://router.huggingface.co/v1", "env": "HF_API_KEY", "timeout": "120s",
                     "keys": "https://huggingface.co/settings/tokens", "public": True,
-                    "note": "a small monthly credit, then paid; passes on to further companies. The token of \"hf login\" is not used"},
+                    "note": "passes requests on to further companies. The token of \"hf login\" is not used",
+                    "cost": "paid: free accounts have no credit included (a PRO account: 2 $ a month)",
+                    "says": "Hugging Face stores no request or answer, its logs (without them) up to 30 days; the company that answers has rules of its own",
+                    "terms": ("https://huggingface.co/docs/inference-providers/en/security", "https://huggingface.co/docs/inference-providers/pricing.md")},
     "modelscope": {"title": "ModelScope", "url": "https://api-inference.modelscope.cn/v1", "env": "MODELSCOPE_API_KEY", "timeout": "30s",
-                   "keys": "https://modelscope.cn", "note": "its address is in China (.cn)"},
-    "llm7": {"title": "LLM7", "url": "https://api.llm7.io/v1", "env": "LLM7_API_KEY", "timeout": "30s", "keys": "https://dash.llm7.io", "note": ""},
+                   "keys": "https://modelscope.cn", "note": "its address is in China (.cn)",
+                   "cost": "free; 2000 requests a day by another program's guide, not confirmed at ModelScope",
+                   "says": "its terms were not read (its pages gave no text); it calls the service a non-commercial one",
+                   "terms": ("https://www.modelscope.cn/docs/model-service/API-Inference/limits",)},
+    "llm7": {"title": "LLM7", "url": "https://api.llm7.io/v1", "env": "LLM7_API_KEY", "timeout": "30s", "keys": "https://dash.llm7.io", "note": "",
+             "cost": "not found", "says": "no terms of service or privacy page was found: what happens to what you send is not known", "terms": ()},
     "unorouter": {"title": "UnoRouter", "url": "https://api.unorouter.com/v1", "env": "UNOROUTER_API_KEY", "timeout": "60s", "keys": "https://unorouter.com",
-                  "note": "some of its free models may keep what you send, or train on it (the proxy's notes)"},
+                  "note": "", "cost": "has free models",
+                  "says": "13 or older (under 18 with a parent's consent); UnoRouter does not train on what you send, the companies behind a model may, free or "
+                          "paid, and it cannot delete it there; it may ask your consent for each of them first",
+                  "terms": ("https://unorouter.com/en/terms", "https://unorouter.com/en/blog/consent-for-free-models")},
 }
 PASSED_ON = ("PATH", "LANG", "LC_ALL", "LC_CTYPE", "TZ", "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy", "SSL_CERT_FILE",
              "SSL_CERT_DIR", "BUN_ENGINE_SERVER")  # of the shell, and nothing else: no key, no HOME. The last one lets "stop" find the proxy

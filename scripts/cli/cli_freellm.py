@@ -43,9 +43,10 @@ def overview():
     rests = freellm.resting(path("freellm", "log")) if server["state"] == "running" else {}
     return {"built": freellm.built(), "server": server, "cluster": entry(), "usage": freellm.usage(),
             "providers": [{"id": n, "title": p["title"], "host": p["url"].split("/")[2], "keys": p["keys"], "note": p["note"], "on": on.get(n),
+                           "cost": p["cost"], "says": p["says"], "terms": p["terms"],
                            "key": bool(freellm.key(n)), "saved": saved(n), "last": said.get(n, ""),
                            "rests": rests.get(n, "")} for n, p in freellm.PROVIDERS.items()],
-            "most": freellm.MOST}
+            "most": freellm.MOST, "terms_read": freellm.TERMS_READ}
 
 
 def saved(name):
@@ -99,8 +100,9 @@ def again():
 def switch_on(names, got, extra):
     p = freellm.known(names[0])
     freellm.switch(names[0], True)
-    say("on      : %s. From now on %s (%s). Read its terms on training, storage and country first: bun-engine has not checked them.%s"
-        % (p["title"], LEAVES, p["url"].split("/")[2], "\nnote    : " + p["note"] if p["note"] else ""))
+    say("on      : %s. From now on %s (%s).%s" % (p["title"], LEAVES, p["url"].split("/")[2], "\nnote    : " + p["note"] if p["note"] else ""))
+    say("cost    : %s" % p["cost"])
+    say("terms   : %s. Read on %s, short and not legal advice: read them yourself. %s" % (p["says"], freellm.TERMS_READ, " ".join(p["terms"])))
     if not freellm.key(names[0]):
         say("key     : none yet: bin/bun-engine freellm key %s (one of your own: %s)" % (names[0], p["keys"]))
     again()

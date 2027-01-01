@@ -46,7 +46,8 @@ function freellmKeys(id, p) {
 
 function freellmRow(id) {
   const name = el("strong", {}), said = el("span", { className: "dim" }), note = el("p", { className: "dim" }), last = el("p", { className: "dim" });
-  const page = el("a", { target: "_blank", rel: "noreferrer", textContent: "Keys and terms at the provider" });
+  const cost = el("p", { className: "dim" }), terms = el("p", { className: "dim" });
+  const page = el("a", { target: "_blank", rel: "noreferrer", textContent: "Keys at the provider" });
   const onoff = el("button", { type: "button" }), keys = el("div", {}), several = el("p", { className: "dim" });
   const label = el("input", { type: "text", name: "label", maxLength: 24, autocomplete: "off", spellcheck: false, placeholder: "label (optional)" });
   const field = el("input", { type: "password", name: "key", className: "grow", autocomplete: "off", spellcheck: false });
@@ -58,7 +59,7 @@ function freellmRow(id) {
     field.value = label.value = "";  // not left standing on the screen
     if (key) freellmDo({ do: "key", provider: id, key, label: as });
   };
-  const node = el("div", { className: "item" }, el("div", { className: "line" }, name, said, onoff), note, page, keys, form, several, last);
+  const node = el("div", { className: "item" }, el("div", { className: "line" }, name, said, onoff), note, cost, terms, page, keys, form, several, last);
   const update = p => {
     const count = p.saved.length;
     name.textContent = p.title;
@@ -66,6 +67,9 @@ function freellmRow(id) {
     note.textContent = p.note;
     note.hidden = !p.note;
     page.href = p.keys;
+    cost.textContent = "Cost: " + p.cost;
+    redraw(terms, [p.says, p.terms], () => ["Terms, read on " + freellmGot.terms_read + ": " + p.says + ". ",
+      ...p.terms.map((url, i) => el("a", { href: url, target: "_blank", rel: "noreferrer", textContent: "[source " + (i + 1) + "] " }))]);
     redraw(keys, [p.saved, p.on], () => freellmKeys(id, p));
     label.setAttribute("aria-label", "A label of your choice for this key of " + p.title);
     field.setAttribute("aria-label", "Your key of " + p.title);
@@ -79,7 +83,7 @@ function freellmRow(id) {
     onoff.textContent = p.on ? "Switch off" : "Switch on";
     onoff.className = p.on ? "" : "main";
     onoff.onclick = () => (p.on || confirm("Switch " + p.title + " on?\n\nPrompts, code, file contents and tool results that you ask of FreeLLM may then go to " + p.host
-      + ". Read its terms on training, storage and country first: bun-engine has not checked them.")) && freellmDo({ do: p.on ? "off" : "on", provider: id });
+      + ". Read its terms on training, storage and country first: the summary here is short and not legal advice.")) && freellmDo({ do: p.on ? "off" : "on", provider: id });
   };
   return { node, update };
 }
