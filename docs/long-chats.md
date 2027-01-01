@@ -54,6 +54,10 @@ bin/bun-engine start door            # then point your program at http://127.0.0
 - Past the door, on port 8080, the lines are ordinary text for the model. So they are in RustingStrata's own chat page.
 - Checked with a stand-in for the engine only (`tests/checks/preserve_check.py`), not with RustingStrata itself or a card.
 
+<a id="keep-effort"></a>**One reasoning effort for each chat** (off unless given): `start door --keep-effort`. Qwen4's prompt begins with `Reasoning effort is set to high.` (or `low`, `xhigh`, `off`), so a chat that goes from high to low is read
+again from its first token. With the switch the door gives every later request of a chat the effort of its first one (answers can differ). Thinking that a request switches off stays off, and such a request still changes the beginning of the
+prompt. Only `/v1/chat/completions`. The door forgets the efforts when it restarts. Checked with a stand-in only.
+
 ## Chats on the SSD
 
 After a restart, after another model in the pool, or when the RAM had no room for a chat, RustingStrata 1.9.3 reads the whole chat again. With our [patch 37](../RUSTING_PATCHES.md) it loads what it has read before from the SSD, and reads only what is new:

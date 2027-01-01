@@ -148,8 +148,9 @@ def session(headers, body):
 class Chats:
     """what is known of the chats that came through; only settings go to the disk, never a word of a chat"""
 
-    def __init__(self, file=FILE, default="auto"):
+    def __init__(self, file=FILE, default="auto", keep_effort=False):
         self.file, self.default, self.lock, self.known = file, default, threading.Lock(), {}
+        self.keep_effort, self.efforts = keep_effort, {}  # {chat: the reasoning effort of its first request}, not kept on the disk
         try:
             with open(file) as f:
                 self.known = {k: {"set": v["set"], "marks": int(v["marks"]), "at": float(v["at"]), "owner": v["owner"], "words": "", "holds": v["set"]} for k, v in json.load(f).items() if v["set"] in STATES}
@@ -188,13 +189,37 @@ class Chats:
         if alone and path != COUNT:
             return data, self.words(state, bool(found[-1]))
         state = self.default if state == "auto" else state
-        if state == "auto" and not found:
+        pinned = self.keep_effort and path == CHAT and bool(words) and self.pin(owner, [session(headers, body), words], body)
+        if state == "auto" and not found and not pinned:
             return data, None  # byte by byte as it came
         body["messages"] = without_thinking(clean) if state == "off" else clean
         if state != "auto" and path == CHAT:
             given = body.get("chat_template_kwargs")
             body["chat_template_kwargs"] = dict(given if isinstance(given, dict) else {}, preserve_thinking=state == "on")
         return json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode("utf-8", "surrogatepass"), None
+
+    def pin(self, owner, name, body):
+        """--keep-effort: Qwen4's prompt begins with the reasoning effort, so another one has the engine read the whole chat again. The effort
+        of a chat's first request, or that it named none, holds for its later ones. A request with thinking off stays as it is. True: changed.
+        name: the session and the first words, so that a program's side requests with other words have their own"""
+        given = body.get("chat_template_kwargs")
+        inside = dict(given) if isinstance(given, dict) else {}
+        asked = body.get("reasoning_effort", inside.get("reasoning_effort"))
+        if asked in ("off", "none", "false", "disabled", 0) or inside.get("enable_thinking") is False:  # the engines' names for no thinking
+            return False
+        key = hashlib.sha256(json.dumps([owner, *name]).encode()).hexdigest()[:16]
+        with self.lock:
+            held = self.efforts[key] = self.efforts.pop(key, asked)  # the latest used last
+            while len(self.efforts) > MOST:
+                del self.efforts[next(iter(self.efforts))]
+        if held == asked:
+            return False
+        body.pop("reasoning_effort", None)
+        if inside.pop("reasoning_effort", None) is not None:
+            body["chat_template_kwargs"] = inside
+        if held is not None:
+            body["reasoning_effort"] = held
+        return True
 
     def holds(self, owner, name, words, marks):
         """what holds for this chat now. marks: what the lines in it said, in their order"""

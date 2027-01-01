@@ -2,13 +2,18 @@
 """The front door: one address that is always there. While the engine behind it loads, restarts or is being tuned, a request waits here instead
 of failing, and goes on as soon as the engine is ready.
 
-usage: bin/bun-engine door [--port 8092] [--engine http://127.0.0.1:8080] [--wait 300] [--preserve on|off]        in the background: bin/bun-engine start door
+usage: bin/bun-engine door [--port 8092] [--engine http://127.0.0.1:8080] [--wait 300] [--preserve on|off] [--keep-effort]
+       in the background: bin/bun-engine start door
        Point your programs at http://127.0.0.1:8092/v1 instead of the engine. Everything of the API (/v1/..., /health, /props) goes through as it is,
        streams too; the engine's own pages stay at its own address.
        --wait N   how many seconds a request waits for the engine at most; then it is refused with 503
        --preserve on|off   preserved thinking for every chat that has no setting of its own (default: what the program or the server wants)
+       --keep-effort   the reasoning effort of a chat's first request holds for its later ones (/v1/chat/completions): another effort changes the
+                  beginning of Qwen4's prompt, and the engine reads the whole chat again. Off unless given; answers can differ with it.
+                  Thinking switched off is left as asked
 
-A line "#preserve on" or "#preserve off" in a chat, or "bin/bun-engine preserve", switches preserved thinking for that chat alone (preserve.py -h). Only then is a request changed.
+A line "#preserve on" or "#preserve off" in a chat, or "bin/bun-engine preserve", switches preserved thinking for that chat alone (preserve.py -h). Only then, or with
+--keep-effort, is a request changed.
 
 What it does with a request:
   engine ready         it goes on at once. If the program hangs up, so does the door: the engine then stops working for it
@@ -454,13 +459,14 @@ def main(argv=None):
     ap.add_argument("--engine", default="http://%s:%d" % (host, ports.ENGINE))
     ap.add_argument("--wait", type=float, default=300)
     ap.add_argument("--preserve", choices=("on", "off"), default="auto")
+    ap.add_argument("--keep-effort", action="store_true")
     a = ap.parse_args(argv)
     engine, address = split(a.engine), os.environ.get("Q4_HOST") or "127.0.0.1"
     if engine[0] in HERE and engine[1] == a.port:
         sys.exit("error: --engine is this door itself")
     if address not in HERE and not users.load_keys():
         sys.exit("error: open to the network only with keys: bin/bun-engine users add NAME")
-    srv = Door((address, a.port), engine, a.wait, address in HERE, preserve.Chats(default=a.preserve))
+    srv = Door((address, a.port), engine, a.wait, address in HERE, preserve.Chats(default=a.preserve, keep_effort=a.keep_effort))
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     print("door    : http://%s:%d/v1 for the engine at %s:%d; a request waits up to %.0f s for it. What it knows: GET /door" % (address, a.port, *engine, a.wait), flush=True)
     try:

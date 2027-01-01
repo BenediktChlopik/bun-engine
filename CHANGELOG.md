@@ -4,6 +4,7 @@ One line per change; every single commit is in the [history](https://github.com/
 
 ## 2027-01-01
 
+- **New, off unless given: [`door --keep-effort`](docs/long-chats.md#keep-effort)** keeps a chat's first reasoning effort, so that a changed one does not have the chat read again (#136; answers can differ). Stand-ins only.
 - **Fewer things make the engine read a chat again** (#136): `thoughts --act` and the pool's "go on" after a broken answer no longer switch thinking off, which changed the beginning of the prompt (and failed in llama.cpp beside a `reasoning_effort`); they close the thinking after one token instead. Tried with stand-ins, and the limit with RustingStrata and a random test model; not with a real model.
 - **`diet` no longer cuts away instructions of the role `developer`** (#136).
 - **Measuring scripts, what a review found** (#136): `logs --day` counts how long RustingStrata read a request that its program ended (from the times of the log; else "unknown", not 0 s). The long prompt of `measure rusting` is 8,000 tokens with `--ctx` too (before, up to 200,000; `--fill N` for more), and `cardtest` names the window for it (without `rusting tune` it did not fit into 16,384). The long prompts of `bench` begin anew each run, so that none comes out of the server's cache; `bench --users` counts "in total" by the clock, as `rusting load` does. `tests/standin_cuda/run.py restart | rest | cycles | drafts` fail on another answer, and `warm` checks patch 62. Nothing here was run on a card or a real model.

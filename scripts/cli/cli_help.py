@@ -100,14 +100,15 @@ What fits a question goes in front of it: "bun-engine start diet --url http://12
 "cluster talk" (docs/extras.md#your-own-sources)""",
     "thoughts": """bun-engine thoughts [--port 8093] [--engine http://127.0.0.1:8080] [--act] [--similar 0.92] [--times 4] [--window 25]
 Thinking that comes back to the same thought in new words. In front of a model that runs, with "start embed" for the meanings. Without --act it only
-counts (GET /thoughts, logs thoughts); with it such thinking ends and the answer is asked for with thinking off (bun-engine thoughts -h)""",
+counts (GET /thoughts, logs thoughts); with it such thinking ends and the answer is asked for, the thinking closed at once (bun-engine thoughts -h)""",
     "heads": """bun-engine heads [status|off|on] [--model FILE] [--layer N] [--heads 9,12]
 Heads 9 and 12 of Qwen4's last layer set to zero in the model file, which one user reported to end runaway thinking above 187K tokens (one session, not
 measured). The old bytes are kept beside the file; "heads on" puts them back. Stop the engine first (bun-engine heads -h)""",
-    "door": """bun-engine door [--port 8092] [--engine http://127.0.0.1:8080] [--wait 300]
+    "door": """bun-engine door [--port 8092] [--engine http://127.0.0.1:8080] [--wait 300] [--keep-effort]
 A server in front of the engine. While the engine loads, restarts or is being tuned, a request waits there instead of failing, --wait seconds at most.
 "start door" leads to the cluster's port (8000) by itself while the cluster runs, or is set up with "cluster pcs" and nothing else runs on 8080.
-GET /door says how long nobody has asked for anything; "later" and "night" go by it (bun-engine door -h; docs/quiet-hours.md)""",
+GET /door says how long nobody has asked for anything; "later" and "night" go by it. --keep-effort (off): a chat keeps its first reasoning effort,
+so that the engine does not read it again (bun-engine door -h; docs/quiet-hours.md)""",
     "preserve": """bun-engine preserve | preserve on|off|auto [N]
 Does the model go on seeing its thinking of earlier turns? For one chat, from its next message on. The same in the chat itself: a line "#preserve off".
 Needs the front door ("start door"), with your program behind it (bun-engine preserve -h; docs/long-chats.md)""",

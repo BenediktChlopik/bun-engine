@@ -155,14 +155,38 @@ def command_check(e, door, port):
     check("a body that makes no sense goes to the engine as it is", all(P.Chats(P.FILE).take(CHAT, {}, x) == (x, None) for x in odd) and b is door.chats)
 
 
+def effort_check():
+    chats = P.Chats(P.FILE, keep_effort=True)
+
+    def sent(words="Write.", headers={}, **more):
+        data = json.dumps(dict({"messages": [user(words)]}, **more)).encode()
+        out = chats.take(CHAT, headers, data)[0]
+        return (json.loads(out), out == data)
+
+    got, same = sent(reasoning_effort="high")
+    check("--keep-effort: the first request of a chat goes as it came", same)
+    got, same = sent(reasoning_effort="low", chat_template_kwargs={"other": 1})
+    check("... a later one gets the effort of the first", got["reasoning_effort"] == "high" and got["chat_template_kwargs"] == {"other": 1} and not same, got)
+    got, same = sent(chat_template_kwargs={"reasoning_effort": "xhigh"})
+    check("... also where it was named among the template's settings", got["reasoning_effort"] == "high" and got["chat_template_kwargs"] == {}, got)
+    check("... thinking switched off stays off", all(sent(reasoning_effort=x)[1] for x in ("off", "disabled", "false", 0)) and sent(reasoning_effort="none")[1] and sent(chat_template_kwargs={"enable_thinking": False})[1])
+    check("... another chat has its own", sent("Other.", reasoning_effort="low")[1] and sent("Other.", reasoning_effort="low")[1])
+    sent("Third.")
+    got, same = sent("Third.", reasoning_effort="low")
+    check("... a chat that began without one stays without", "reasoning_effort" not in got and not same, got)
+    check("without the switch nothing changes", P.Chats(P.FILE).take(CHAT, {}, b'{"messages":[{"role":"user","content":"Write."}],"reasoning_effort":"low"}')[0]
+          == b'{"messages":[{"role":"user","content":"Write."}],"reasoning_effort":"low"}')
+
+
 with tempfile.TemporaryDirectory() as folder:
     P.FILE = folder + "/door/preserve.json"
-    P.Chats.__init__.__defaults__ = (P.FILE, "auto")
+    P.Chats.__init__.__defaults__ = (P.FILE, "auto", False)
     engine = Engine().up()
     front = front_door(engine)
     lines_check()
     chat_check(engine, front.server_address[1])
     messages_check(engine, front.server_address[1])
     command_check(engine, front, front.server_address[1])
+    effort_check()
 print("preserve_check: %s" % ("FAILED: " + ", ".join(failed) if failed else "all good"))
 sys.exit(bool(failed))
