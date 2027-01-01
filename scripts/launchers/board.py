@@ -17,7 +17,7 @@
 
 CARDS (boards; default: all bound to vfio-pci), MODEL, FPGA_IMAGES and HOTNESS as for scripts/start_server.sh.
 Board and CPU compute every matrix together, each its share of the rows. Both should finish at the same time: with shares made for
-another CPU the faster side waits. The times below were measured on one board with an i7-5820K (reports/m5-live-heterogeneous.md).
+another CPU the faster side waits. The times below were measured on one board with an i7-5820K (issue #140, m5-live-heterogeneous.md).
 """
 import json
 import math
@@ -57,7 +57,7 @@ MORE_BOARDS = 1.2           # ms per token for every further board: its own copi
 BOARD_EXPERTS = (53.0, 18.2)  # us per layer, and per expert
 CPU_EXPERTS = (58.0, 16.8)
 SLOT_MB, BOARD_MB = 0.6912, 4831.8
-# share of the choices that the most used x % of the experts serve (reports/m2b-expert-hotness.md, decode); new texts get about 7 % less
+# share of the choices that the most used x % of the experts serve (issue #140, m2b-expert-hotness.md, decode); new texts get about 7 % less
 SERVED = ((0, 0), (10, 0.520), (20, 0.727), (30, 0.845), (40, 0.920), (50, 0.963), (55, 0.977), (60, 0.986), (80, 1.0), (100, 1.0))
 
 
@@ -149,7 +149,7 @@ def ranking():
 
 def rank(files):
     """counts the experts that the model uses for these texts"""
-    texts = files or [ROOT + "/" + f for f in ("docs/architecture.md", "research_notes/Mehr Nutzen für die FPGAs/bericht.md", "scripts/pool/pools.py", "scripts/launchers/cluster.py",
+    texts = files or [ROOT + "/" + f for f in ("docs/architecture.md", "docs/fpga.md", "scripts/pool/pools.py", "scripts/launchers/cluster.py",
                                                "docs/faq.md")]
     for f in texts:
         if not os.path.isfile(f):

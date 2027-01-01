@@ -11,7 +11,7 @@ software uses the CPU well. One exception: a double-rate Q4_K engine is worth ab
 
 Command: `python3 benchmarks/estimate_bitstream.py` (constants from `benchmarks/estimate_tps.py`). Every tok/s figure below comes from it.
 Inputs that were measured on one real board: cycles, 36.47 GB/s of DDR4, 2.7 us round trip
-([G4 report](../reports/m4-gate-g4-onboard.md)), boards-only times ([M5 report](../reports/m5-live-heterogeneous.md)).
+([G4 report](https://github.com/BenediktChlopik/bun-engine/blob/eafc8b882f62937ba2e917eecf2e8ac778aefc86/reports/m4-gate-g4-onboard.md)), boards-only times ([M5 report](https://github.com/BenediktChlopik/bun-engine/blob/eafc8b882f62937ba2e917eecf2e8ac778aefc86/reports/m5-live-heterogeneous.md)).
 
 ## Verdict per option
 
@@ -67,7 +67,7 @@ hits at 256K. The boards-only model uses the 6-core host of the M5 report, so it
 
 ## Room on the chip and effort
 
-Used today ([fit report](../reports/m4-wp22-rtl-fit.md), section 5.3): 280,661 of 427,200 ALMs (66 %), 1,017 of 1,518 DSPs, 637 of 2,713
+Used today ([fit report](https://github.com/BenediktChlopik/bun-engine/blob/eafc8b882f62937ba2e917eecf2e8ac778aefc86/reports/m4-wp22-rtl-fit.md), section 5.3): 280,661 of 427,200 ALMs (66 %), 1,017 of 1,518 DSPs, 637 of 2,713
 M20K. That report calls about 70 % ALMs the comfortable limit. Wiring is the tight part: 150 % peak demand on long wires.
 
 | Option | ALMs | DSPs | M20K | Fits? | People, rough |

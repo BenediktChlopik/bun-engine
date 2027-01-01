@@ -4,7 +4,7 @@ What to use is in [rustingstrata.md](rustingstrata.md).
 
 ## All three cards: best settings, several users, window
 
-Researched on 28 December 2026 with ten agents, about 120 web pages: [full report](<../reports/Qwen4 in RustingStrata on three small cards.md>), [notes](../research_notes/rustingstrata_three_cards/).
+Researched on 28 December 2026 with ten agents, about 120 web pages: [full report](https://github.com/BenediktChlopik/bun-engine/blob/eafc8b882f62937ba2e917eecf2e8ac778aefc86/reports/Qwen4%20in%20RustingStrata%20on%20three%20small%20cards.md), [notes](https://github.com/BenediktChlopik/bun-engine/tree/eafc8b882f62937ba2e917eecf2e8ac778aefc86/research_notes/rustingstrata_three_cards).
 **Nobody has published these steps for UD-IQ3_XXS with 1.9.1, and we have run none of them on a card.** All rows are for a window of 256K and 16 GB of RAM.
 
 | | GTX 1660, 6 GB | RTX 2060, 6 GB | RTX 3060, 12 GB |

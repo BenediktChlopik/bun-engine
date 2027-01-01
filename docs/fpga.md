@@ -28,9 +28,9 @@ boards, 5 with one, 9 with four
 
 **A faster GPU instead?** Others report [155-314 tok/s](https://github.com/feveromo/qwen4-3090) on a used RTX 3090 (about 925 EUR, December 2026).
 
-Research: [first round, German](<../research_notes/Mehr Nutzen für die FPGAs/bericht.md>) ·
-[uses for the boards](<../reports/FPGA uses in the inference engine.md>) ·
-[architectures for speed and sharing](<../reports/FPGA architectures for throughput and sharing.md>)
+Research: [first round, German](https://github.com/BenediktChlopik/bun-engine/blob/eafc8b882f62937ba2e917eecf2e8ac778aefc86/research_notes/Mehr%20Nutzen%20f%C3%BCr%20die%20FPGAs/bericht.md) ·
+[uses for the boards](https://github.com/BenediktChlopik/bun-engine/blob/eafc8b882f62937ba2e917eecf2e8ac778aefc86/reports/FPGA%20uses%20in%20the%20inference%20engine.md) ·
+[architectures for speed and sharing](https://github.com/BenediktChlopik/bun-engine/blob/eafc8b882f62937ba2e917eecf2e8ac778aefc86/reports/FPGA%20architectures%20for%20throughput%20and%20sharing.md)
 
 ## `fpga`: the fourth engine
 

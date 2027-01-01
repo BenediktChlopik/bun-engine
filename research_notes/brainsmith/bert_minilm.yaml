@@ -1,9 +1,0 @@
-# Estimate for a model of MiniLM's size: copy into brainsmith/examples/bert/ (see README.md).
-name: "MiniLM-sized estimate"
-description: "estimates only"
-extends: "${BSMITH_DIR}/examples/bert/bert_demo.yaml"
-output: "estimates"
-finn_config:
-  target_fps: 100
-  folding_config_file: null
-  verbose: false

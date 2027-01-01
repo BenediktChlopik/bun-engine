@@ -154,7 +154,7 @@ def limits(f, speed=False):
     if (f["numa_nodes"] or 1) > 1:
         out.append("%d memory nodes: pin the server to one of them or interleave its memory (numactl)." % f["numa_nodes"])
     translating = sorted(set(f.get("iommu") or ()) & {"DMA", "DMA-FQ"})
-    if translating:  # research_notes/rustingstrata_three_cards/08-files-and-machine.md: 7.7-9.2 GB/s to a card, 12.3 with iommu=pt
+    if translating:  # issue #139, 08-files-and-machine.md: 7.7-9.2 GB/s to a card, 12.3 with iommu=pt
         out.append("The IOMMU translates every copy to a card (%s). On another PC prompts were read about 30 %% faster with iommu=pt on the kernel command line; "
                    "that changes the system, so ask its owner first." % ", ".join(translating))
     for g in f["gpus"]:

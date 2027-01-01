@@ -10,7 +10,7 @@ both engines.
 > tiny model (up to about 0.1 in the log probabilities), with or without an adapter. Not checked on real Qwen4.
 
 **Data:** train only on text you may train on. Claude's outputs are not (Anthropic's terms forbid training competing models on them), so the
-FABLE-5 traces of issue #2 are not used here ([why](../research_notes/fable5_lora/README.md)).
+FABLE-5 traces of issue #2 are not used here ([why](https://github.com/BenediktChlopik/bun-engine/blob/eafc8b882f62937ba2e917eecf2e8ac778aefc86/research_notes/fable5_lora/README.md)).
 
 ## The ready-made coding adapter (issue #2)
 

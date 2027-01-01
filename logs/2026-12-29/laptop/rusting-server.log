@@ -1,5 +1,0 @@
-rusting : with the settings of runs/rusting/start-tuned.sh
-starting: rusting (log: runs/cli/rusting.log)
-ready   : http://127.0.0.1:8080/v1 after 10 s
-stop    : bun-engine stop rusting
-SERVER_EXIT: 0

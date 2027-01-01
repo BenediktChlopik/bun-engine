@@ -159,7 +159,7 @@ From gredo11dev's laptop ([#45](https://github.com/BenediktChlopik/bun-engine/is
 
 - <a id="chats-added-up"></a>**129.1 is not what eight chats write together** (found on 29 December). `rusting tune` added up the speeds of the single chats, and each chat's clock starts with its own first word. Chats that write one after the other
   then count as if they wrote at once. That it happened shows in the same log: 8 chats with at most 2 in a step gave 123.7, with up to 8 in a step 127.6. 129.1 is only an upper limit, and so are 71.4 for four chats and 42.7 for two. In our rough replay of the three sums the real total of
-  eight is 30 to 75 tok/s; others measured [1.0 to 1.3 times a queue](../research_notes/rustingstrata_three_cards/06-several-users.md). `rusting tune` and `rusting load` count by the clock now; not measured again yet.
+  eight is 30 to 75 tok/s; others measured [1.0 to 1.3 times a queue](https://github.com/BenediktChlopik/bun-engine/blob/eafc8b882f62937ba2e917eecf2e8ac778aefc86/research_notes/rustingstrata_three_cards/06-several-users.md). `rusting tune` and `rusting load` count by the clock now; not measured again yet.
 - **The goal of 30 tok/s writing and 300 reading is reached** by the figures behind a long prompt. `rusting check`: 3 of 3 answers unchanged.
 - **Patches:** 02, 12, 14 and 16 stay on; 20 and 21 were slower elsewhere; 01, 03 to 11, 15, 19 and 22 to 24 were not kept, though SpecFit (01) and LuckySpec (07) wrote clearly faster in their one start ([below](#rtx-2060-tries)). The same setting twice differed by 6.3 to 8.3 %, with
   3.9 to 4.9 GiB of swap in use, so smaller gains could not be seen. That is no proof that a patch does nothing, nor that one that stayed on helps.
@@ -321,7 +321,7 @@ the planner has changed since and this has not been repeated.
 
 Measured by the upstream project [TritFabric](https://github.com/flufy3d/TritFabric) from 5 to 12 December: i7-5820K (6 cores, 12 threads),
 32 GB DDR4-2133, Windows 10, one Microsoft FPGA 1768 (Arria 10) at 175 MHz. Model: AitherZeal-35B-v2 ternary, 23.55 GB. The engine has been
-renamed and ported to Linux since; the raw logs are not in the repository. Full reports in [`reports/`](../reports/).
+renamed and ported to Linux since; the raw logs are not in the repository. Full reports: issue [#140](https://github.com/BenediktChlopik/bun-engine/issues/140).
 
 ### 2.1 Where it ended up (12 December)
 
@@ -339,7 +339,7 @@ renamed and ported to Linux since; the raw logs are not in the repository. Full 
 
 The llama.cpp baseline decoded 5.0 tok/s at 32K.
 
-### 2.2 llama.cpp baseline, CPU alone ([M2](../reports/m2-qwen4-port-assessment.md))
+### 2.2 llama.cpp baseline, CPU alone ([M2](https://github.com/BenediktChlopik/bun-engine/blob/eafc8b882f62937ba2e917eecf2e8ac778aefc86/reports/m2-qwen4-port-assessment.md))
 
 | Prompt | Prefill | Decode |
 |---|---:|---:|
@@ -351,7 +351,7 @@ The llama.cpp baseline decoded 5.0 tok/s at 32K.
 
 Peak memory at 32K: 8.99 GB. Decode by threads at 2,048: 6 threads 8.0, 8 threads 7.2-8.0, 10 threads 7.7, 12 threads 5.9.
 
-### 2.3 Own CPU engine against llama.cpp ([M2b](../reports/m2b-32k-quality-g2b.md), medians of 3, 6 decode threads)
+### 2.3 Own CPU engine against llama.cpp ([M2b](https://github.com/BenediktChlopik/bun-engine/blob/eafc8b882f62937ba2e917eecf2e8ac778aefc86/reports/m2b-32k-quality-g2b.md), medians of 3, 6 decode threads)
 
 | Prompt tokens | llama.cpp prefill / decode | TritFabric prefill / decode |
 |---|---:|---:|
@@ -363,7 +363,7 @@ Peak memory at 32K: 8.99 GB. Decode by threads at 2,048: 6 threads 8.0, 8 thread
 At 64K: prefill 54.75 (one run), decode 12.93. Quality at 32K: RULER 7 of 7, NoLiMa 3 of 3, multi-hop 0 of 1 (both engines fail it the same
 way).
 
-### 2.4 CPU engine, later state ([M3](../reports/m3-host-engine-g3.md), [M3 FOR-32](../reports/m3-host-for32-fastmath-5820k.md))
+### 2.4 CPU engine, later state ([M3](https://github.com/BenediktChlopik/bun-engine/blob/eafc8b882f62937ba2e917eecf2e8ac778aefc86/reports/m3-host-engine-g3.md), [M3 FOR-32](https://github.com/BenediktChlopik/bun-engine/blob/eafc8b882f62937ba2e917eecf2e8ac778aefc86/reports/m3-host-for32-fastmath-5820k.md))
 
 - 64K decode, 12 threads: 14.42; 6 threads: 12.93. Over the milestone: 11.42, 12.65, 14.36, 14.40, 14.42.
 - 64K prompt (64,584 tokens): 1,179.7 s, 54.75 tok/s. Peak memory 8.04 GiB. Snapshot 879.9 MB, saved in 4.56 s, loaded in about 0.46 s.
@@ -371,7 +371,7 @@ way).
 - With FOR-32 weights, 64K decode: 14.23 without, 15.30 with. Prefill of 2,048 tokens: 58.59 exact, 61.33 with fast-math (12 threads); 41.79 and
   44.68 (6 threads).
 
-### 2.5 The board alone ([M4 pre-check](../reports/m4-wp20-hardware-precheck.md), [M4 gate](../reports/m4-gate-g4-onboard.md))
+### 2.5 The board alone ([M4 pre-check](https://github.com/BenediktChlopik/bun-engine/blob/eafc8b882f62937ba2e917eecf2e8ac778aefc86/reports/m4-wp20-hardware-precheck.md), [M4 gate](https://github.com/BenediktChlopik/bun-engine/blob/eafc8b882f62937ba2e917eecf2e8ac778aefc86/reports/m4-gate-g4-onboard.md))
 
 | What | Result |
 |---|---|
@@ -383,7 +383,7 @@ way).
 | Correctness | 78 of 78 test vectors, 3 rounds, no difference |
 | Die temperature | 50.4-51.7 °C |
 
-### 2.6 CPU and board together ([M5 live](../reports/m5-live-heterogeneous.md), [M6](../reports/m6-128k-and-hardening.md))
+### 2.6 CPU and board together ([M5 live](https://github.com/BenediktChlopik/bun-engine/blob/eafc8b882f62937ba2e917eecf2e8ac778aefc86/reports/m5-live-heterogeneous.md), [M6](https://github.com/BenediktChlopik/bun-engine/blob/eafc8b882f62937ba2e917eecf2e8ac778aefc86/reports/m6-128k-and-hardening.md))
 
 64K decode, one answer at a time:
 
@@ -402,7 +402,7 @@ way).
 
 Decode by context length with the board: 64K 20.81, 80K 20.69, 96K 20.60, 112K 20.53, 128K 20.41. Highest die temperature 68.0 °C.
 
-### 2.7 Cold prefill ([M5 prefill](../reports/m5-prefill-adr0007-g5.md), [WP-3.3](../reports/m5-wp33-prefill-opt.md), [M6](../reports/m6-128k-and-hardening.md))
+### 2.7 Cold prefill ([M5 prefill](https://github.com/BenediktChlopik/bun-engine/blob/eafc8b882f62937ba2e917eecf2e8ac778aefc86/reports/m5-prefill-adr0007-g5.md), [WP-3.3](https://github.com/BenediktChlopik/bun-engine/blob/eafc8b882f62937ba2e917eecf2e8ac778aefc86/reports/m5-wp33-prefill-opt.md), [M6](https://github.com/BenediktChlopik/bun-engine/blob/eafc8b882f62937ba2e917eecf2e8ac778aefc86/reports/m6-128k-and-hardening.md))
 
 | Run | Window | With board, exact | With board, fast-math | CPU alone |
 |---|---|---:|---:|---:|
@@ -426,14 +426,14 @@ Decode by context length with the board: 64K 20.81, 80K 20.69, 96K 20.60, 112K 2
 | New agent session, prompt start from the disk cache | 87 ms |
 | Memory at a 64K window | 11.6 GiB working set, 3.3 GiB private |
 
-### 2.9 Pictures ([M7](../reports/m7-image-input.md), 12 threads)
+### 2.9 Pictures ([M7](https://github.com/BenediktChlopik/bun-engine/blob/eafc8b882f62937ba2e917eecf2e8ac778aefc86/reports/m7-image-input.md), 12 threads)
 
 | Picture | Vision tower, Q8_0 / F16 | Reading it | First answer | Decode after it |
 |---|---:|---:|---:|---:|
 | 640×384, 240 tokens | 2,515 / 2,832 ms | 3.24 s for 289 tokens | 6.0 s | 20.20 |
 | 1280×800, 1,000 tokens | 14,238 / 15,870 ms | 10.80 s for 1,056 tokens | 25.1 s | 17.78 |
 
-### 2.10 Quality of the ternary model ([report](../reports/quality-benchmarks.md))
+### 2.10 Quality of the ternary model ([report](https://github.com/BenediktChlopik/bun-engine/blob/eafc8b882f62937ba2e917eecf2e8ac778aefc86/reports/quality-benchmarks.md))
 
 Against Qwen4-35B-A3B Q4_K_M, which ran on a Google Colab L4 with llama.cpp. Score in percent:
 

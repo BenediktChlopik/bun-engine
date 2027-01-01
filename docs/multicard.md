@@ -19,7 +19,7 @@
 
 ## Speed estimate
 `bin/bun-engine fpga table` prints it: a model with the speeds that were measured for every kind of matrix on one real board and on its i7-5820K
-(reports/m5-live-heterogeneous.md). It is within 4 % of nine settings measured there. Several boards are calculated from that. tok/s, one chat, 64K window:
+([`reports/m5-live-heterogeneous.md`](https://github.com/BenediktChlopik/bun-engine/blob/eafc8b882f62937ba2e917eecf2e8ac778aefc86/reports/m5-live-heterogeneous.md)). It is within 4 % of nine settings measured there. Several boards are calculated from that. tok/s, one chat, 64K window:
 
 | CPU, relative to the i7-5820K (four memory channels) | none | 1 board | 2 | 3 | 4 |
 |---|---:|---:|---:|---:|---:|

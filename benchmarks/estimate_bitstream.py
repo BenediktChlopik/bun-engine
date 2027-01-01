@@ -105,7 +105,7 @@ def muse(core, n, hand, sw=False, cpu_bw=None):                # e: no padding t
     return 1 / (E.gpus + b * layer + left * hand / 40 + (left - b) * cpu)
 
 
-# Boards only, AitherZeal: the table of reports/m5-live-heterogeneous.md 6.2 (one board, measured, 47.97 ms per token). Per class: ms, device
+# Boards only, AitherZeal: the table of issue #140, m5-live-heterogeneous.md 6.2 (one board, measured, 47.97 ms per token). Per class: ms, device
 # GB/s, device share, limited by DDR4? Host and boards split every class so that both finish together; n boards = n x the device rate.
 CLASSES = {"hc": (4.26, 22.46, .28, 0), "hc_up": (4.31, 23.18, .25, 0), "q4k": (8.38, 24.03, .38, 0), "q6k": (3.90, 35.44, .47, 1),
            "lm_head": (5.35, 35.77, .45, 1), "router": (1.56, 35.35, .65, 1), "moe": (5.05, 21.52, .50, 0)}

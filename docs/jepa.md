@@ -13,7 +13,7 @@ The steps are in two issues. Everyday use of Qwen4 needs none of them.
 
 ## What JEPA can bring here and what not (researched on 29 December 2026)
 
-The whole report (in German): [JEPA hilft hier beim Sehen, nicht beim Tempo](<../reports/JEPA Nutzen für bun engine.md>), sources in the [notes](<../research_notes/JEPA Nutzen für bun engine/>). StepJEPA was left out. **None of it is measured on our cards.**
+The whole report (in German): [JEPA hilft hier beim Sehen, nicht beim Tempo](https://github.com/BenediktChlopik/bun-engine/blob/eafc8b882f62937ba2e917eecf2e8ac778aefc86/reports/JEPA%20Nutzen%20f%C3%BCr%20bun%20engine.md), sources in the [notes](https://github.com/BenediktChlopik/bun-engine/tree/eafc8b882f62937ba2e917eecf2e8ac778aefc86/research_notes/JEPA%20Nutzen%20f%C3%BCr%20bun%20engine). StepJEPA was left out. **None of it is measured on our cards.**
 
 **What holds us back, by weight:**
 

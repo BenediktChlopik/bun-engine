@@ -30,13 +30,13 @@
 | [`faq.md`](faq.md) | Questions people asked: model quality, multi-card, CPU choice, the card's names, Quartus license, JTAG, cooling, flash boot, server speed and cache. |
 | [`server.md`](server.md) | `bun-engine-server`: start / stop, OpenAI-compatible API, reasoning efforts, the three-layer prefix cache, opencode setup, performance and tuning. |
 | [`../fpga/spec/ddr4_map_and_abi.md`](https://github.com/flufy3d/TritFabric/blob/226e6eb/fpga/spec/ddr4_map_and_abi.md) | Frozen 4.50 GiB DDR4 memory map, BAR0 registers, and ABI 1.0 descriptor specification. |
-| [`../reports/`](../reports/) | Measured milestone reports (`m2b`–`m6`); final summary in [`m6-128k-and-hardening.md`](../reports/m6-128k-and-hardening.md). |
+| Issue [#140](https://github.com/BenediktChlopik/bun-engine/issues/140) (German title) | Measured milestone reports (`m2b`–`m7`), archived; final summary `m6-128k-and-hardening.md`. |
 
 ## Reading order
 
 1. [`../README.md`](../README.md) for the one-page summary and build/reproduce commands.
 2. [`architecture.md`](architecture.md) for how the C++20 host engine and FPGA 1768 matrix core fit together.
 3. [`decisions/0006-qwen4-specialized-engine.md`](decisions/0006-qwen4-specialized-engine.md) and [`decisions/0007-prefill-ddr4-residency.md`](decisions/0007-prefill-ddr4-residency.md) for the design rationale.
-4. [`../reports/m6-128k-and-hardening.md`](../reports/m6-128k-and-hardening.md) for the full end-to-end results on silicon.
+4. [`../reports/m6-128k-and-hardening.md`](https://github.com/BenediktChlopik/bun-engine/blob/eafc8b882f62937ba2e917eecf2e8ac778aefc86/reports/m6-128k-and-hardening.md) for the full end-to-end results on silicon.
 - [gpu-launches.md](gpu-launches.md): CUDA kernel launches per token, existing fusions, ranked candidates (counted without a GPU)
 - [bitstream-decision.md](bitstream-decision.md): is a new FPGA bitstream worth it

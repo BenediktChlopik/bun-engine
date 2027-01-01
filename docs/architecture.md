@@ -4,7 +4,7 @@
 
 > Status: locked target design (ADR 0006, 2026-12-06). Model-specialized for
 > `AitherZeal-35B-v2-PTQ1_0-MoTE` (Qwen4-35B-A3B ternary). Measured host
-> numbers are in `reports/m2-qwen4-port-assessment.md`; FPGA numbers are
+> numbers are in [`reports/m2-qwen4-port-assessment.md`](https://github.com/BenediktChlopik/bun-engine/blob/eafc8b882f62937ba2e917eecf2e8ac778aefc86/reports/m2-qwen4-port-assessment.md); FPGA numbers are
 > estimates until M3/M4 hardware measurements.
 
 ## 1. One-page dataflow
@@ -178,7 +178,7 @@ row instead of a `token_embd` row) and the rotary position (2-D M-RoPE, `StateCa
 PLE lookup sees the image token. Hidden / partial tensors on PCIe are unchanged in shape and count.
 
 Cost on the dev box: 2.5 s of tower for a 240-token picture, 14.4 s for 1,000 tokens, plus the trunk prefill of those
-tokens (reports/m7-image-input.md). A text-only run loads and executes none of it.
+tokens ([`reports/m7-image-input.md`](https://github.com/BenediktChlopik/bun-engine/blob/eafc8b882f62937ba2e917eecf2e8ac778aefc86/reports/m7-image-input.md)). A text-only run loads and executes none of it.
 
 ## 6. Precision and numerics
 

@@ -18,7 +18,7 @@ from rusting_table import QWEN_ONLY, run_parser, SWITCHES, VALUES  # noqa: F401 
 LONG = 65536  # from this window on a small card has to keep it in RAM, and a middle one has more room for experts with it in 8 bits
 LONG_SMALL = (("--kv", "q8"), ("--kv-host", "all"), ("--chunk", "dynamic"))
 PLAIN_SMALL = LONG_SMALL[:2] + (("--chunk", "512"),)  # what starts without our patches (issue #24)
-# the engine's 16 bits take 5 GB at 256K; on an RTX 3060 8 bits took its owner from 52 to 72 tok/s (reports/Qwen4 in RustingStrata on three small cards.md)
+# the engine's 16 bits take 5 GB at 256K; on an RTX 3060 8 bits took its owner from 52 to 72 tok/s (issue #139, Qwen4 in RustingStrata on three small cards.md)
 LONG_MIDDLE = (("--kv", "q8"), ("--chunk", "dynamic"))
 FEW_RAM = 24  # GiB: below it the window of a small card is in 4 bits, because the RAM runs out before the card does
 # patches/rustingstrata, on a small card (none changes what is computed; a longer prompt piece rounds a little differently):
@@ -46,7 +46,7 @@ RPC_ONE = {"STRATA_RPC_GUESS": "auto"}  # one chat: the other PC computes a gues
 SHELF_FREE = 10  # GB of the disk that --shelf does not touch
 SMOOTH_SHELF, SMOOTH_REST = 8, "600"  # --smooth: GB of the shelf; seconds after which the chats leave the RAM
 SHELF_CACHE = 512  # MB for chats put aside with --shelf and little RAM: what does not fit comes back from the SSD in a second or so
-# What a start can count on in RAM, in GiB (estimates from research_notes/rustingstrata_three_cards/08-files-and-machine.md): a card holds its size less
+# What a start can count on in RAM, in GiB (estimates from issue #139, 08-files-and-machine.md): a card holds its size less
 # CARD_REST of weights (buffers, the room kept free); the rest of the model file stays in RAM. A window takes KV_BYTES a token; one in RAM grows with
 # the chat (patch 14), so WINDOW_COUNTED tokens of it count. SYSTEM_RAM is for the system itself. UD-IQ3_XXS, 6 GB card, 16 GB of RAM: 12 of 14 GiB
 CARD_REST, SYSTEM_RAM, WINDOW_COUNTED = 1.8, 1.5, 65536

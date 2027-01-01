@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Decode speed model for GPU (Bantam) + FPGA boards. A model, not a measurement: python3 benchmarks/estimate_tps.py
 
-Measured on one real board by the TritFabric authors (reports/m4-gate-g4-onboard.md, 175 MHz): ternary expert 5,614 cycles;
+Measured on one real board by the TritFabric authors (issue #140, m4-gate-g4-onboard.md, 175 MHz): ternary expert 5,614 cycles;
 Q4_K engine 1 word per cycle and channel plus ~400 cycles per job; board round trip 2.7 us.
 Measured on a GTX 1660 SUPER by Bantam's author (lab notebook 5.18, 5.20): ~22 ms per token without expert uploads, limited by
 ~2,550 kernel launches rather than by memory bandwidth; ~2 ms of it are the expert matmuls that move to the boards.

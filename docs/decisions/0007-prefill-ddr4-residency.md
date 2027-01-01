@@ -3,10 +3,10 @@
 > **Secondary path.** This page is about the ternary AitherZeal engine or its hardware. The priority is [3-bit models](0008-three-bit-first.md); nothing here loads a 3-bit file.
 
 - **Date:** 2026-12-07 (proposed) · **2026-12-09 (accepted, WP-3.2)**
-- **Status:** accepted — implemented and verified on the live FPGA 1768 (`tf_shell.sof` @ 175 MHz, 0 RTL / 0 ABI 1.0 changes); measured results in `reports/m5-prefill-adr0007-g5.md`
+- **Status:** accepted — implemented and verified on the live FPGA 1768 (`tf_shell.sof` @ 175 MHz, 0 RTL / 0 ABI 1.0 changes); measured results in [`reports/m5-prefill-adr0007-g5.md`](https://github.com/BenediktChlopik/bun-engine/blob/eafc8b882f62937ba2e917eecf2e8ac778aefc86/reports/m5-prefill-adr0007-g5.md)
 - **Extends:** `docs/decisions/0006-qwen4-specialized-engine.md` and the PCIe weight-streaming invariant in `AGENTS.md`.
-- **Evidence (proposal):** WP-2.2a matrix-core RTL throughput & synthesis (`third_party/tritfabric/fpga/rtl/core/README.md` @ `8c1b251`), WP-2.0 live PCIe bulk DMA measurement (`reports/m4-wp20-hardware-precheck.md`: **7.105 GB/s H2D**), M3 64.6k real prefill profile (`reports/m3-host-engine-g3.md`), and M2b 40-layer expert hotness (`reports/m2b-expert-hotness.md`).
-- **Evidence (ratification, silicon):** Gate G4 device rates (`reports/m4-gate-g4-onboard.md`), WP-3.1b live heterogeneous runs (`reports/m5-live-heterogeneous.md`), WP-3.2 phase-switch implementation and runs (`reports/m5-prefill-adr0007-g5.md`).
+- **Evidence (proposal):** WP-2.2a matrix-core RTL throughput & synthesis (`third_party/tritfabric/fpga/rtl/core/README.md` @ `8c1b251`), WP-2.0 live PCIe bulk DMA measurement ([`reports/m4-wp20-hardware-precheck.md`](https://github.com/BenediktChlopik/bun-engine/blob/eafc8b882f62937ba2e917eecf2e8ac778aefc86/reports/m4-wp20-hardware-precheck.md): **7.105 GB/s H2D**), M3 64.6k real prefill profile ([`reports/m3-host-engine-g3.md`](https://github.com/BenediktChlopik/bun-engine/blob/eafc8b882f62937ba2e917eecf2e8ac778aefc86/reports/m3-host-engine-g3.md)), and M2b 40-layer expert hotness ([`reports/m2b-expert-hotness.md`](https://github.com/BenediktChlopik/bun-engine/blob/eafc8b882f62937ba2e917eecf2e8ac778aefc86/reports/m2b-expert-hotness.md)).
+- **Evidence (ratification, silicon):** Gate G4 device rates ([`reports/m4-gate-g4-onboard.md`](https://github.com/BenediktChlopik/bun-engine/blob/eafc8b882f62937ba2e917eecf2e8ac778aefc86/reports/m4-gate-g4-onboard.md)), WP-3.1b live heterogeneous runs ([`reports/m5-live-heterogeneous.md`](https://github.com/BenediktChlopik/bun-engine/blob/eafc8b882f62937ba2e917eecf2e8ac778aefc86/reports/m5-live-heterogeneous.md)), WP-3.2 phase-switch implementation and runs ([`reports/m5-prefill-adr0007-g5.md`](https://github.com/BenediktChlopik/bun-engine/blob/eafc8b882f62937ba2e917eecf2e8ac778aefc86/reports/m5-prefill-adr0007-g5.md)).
 
 ## Context
 
@@ -52,7 +52,7 @@ WP-3.1b confirmed on silicon that prefilling on the decode map is a net loss: `h
 - **No RTL / ABI 1.0 churn:** only existing opcodes (`OP_DMA_H2D_DDR`, `OP_DMA_D2H_DDR`, GEMM descriptors with explicit word addresses) and the existing BAR0 `MAP_HASH` scratch registers.
 - **Numerics:** unchanged contract. With the mock executing M3 numerics, prefill on the prefill map → switch → decode is bit-identical to the host-only engine (CTest `fpga1768_phase_switch`); on silicon the device rows follow the DSP model (G4), and the live board equals the DSP-numerics mock bit for bit.
 
-## Consequences (measured, WP-3.2 — details and the G5 verdict in `reports/m5-prefill-adr0007-g5.md`)
+## Consequences (measured, WP-3.2 — details and the G5 verdict in [`reports/m5-prefill-adr0007-g5.md`](https://github.com/BenediktChlopik/bun-engine/blob/eafc8b882f62937ba2e917eecf2e8ac778aefc86/reports/m5-prefill-adr0007-g5.md))
 
 - **Switch cost on silicon** (default map, 11 prefill round trips): into prefill 370.1 MiB in 0.059–0.110 s (median
   0.065 s), back to decode 744.2 MiB in 0.116–0.152 s (median 0.119 s); with the sampled read-back and the engine

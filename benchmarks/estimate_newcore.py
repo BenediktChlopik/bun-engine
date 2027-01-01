@@ -4,7 +4,7 @@
 Where the numbers come from
   real tensor list     Unsloth's UD-IQ3_XXS file: formats read from its header on Hugging Face (2026-12-24), sizes from tests/checks/make_synthetic_model.py
   simulated            36.3 GB/s of DDR4 per board including every change between matrices, and the waiting times that are left (third_party/tritfabric/fpga/sim/nc/run.sh moe chain).
-                       The memory model is built to match the 36.47 GB/s that was measured on a real board (reports/m4-gate-g4-onboard.md)
+                       The memory model is built to match the 36.47 GB/s that was measured on a real board (issue #140, m4-gate-g4-onboard.md)
   measured by others   tokens accepted per step with DFlash2 and 8 tokens per step: 1.8 prose (llama.cpp issue 34109), 3.91 code, 5.8 math (RadixArk)
   assumed              everything marked with "assumed"
   "What if?" only      different experts at 4 tokens as measured by others: 21.9 of 32 on Qwen3.5-35B (8 of 256), arXiv 2610.38981, table 20; not Qwen4

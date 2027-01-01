@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """scripts/launchers/board.py (pack, tune, rank) and what scripts/start_server.sh does with its result, against stand-ins for the engine's programs.
-No model, no board. The speed model is compared with the runs that reports/m5-live-heterogeneous.md measured on a real board.
+No model, no board. The speed model is compared with the runs that issue #140, m5-live-heterogeneous.md measured on a real board.
 usage: python3 tests/checks/board_check.py [-v]
 """
 import json

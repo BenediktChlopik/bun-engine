@@ -8,7 +8,7 @@
   the llama.cpp-as-deployment-runtime decision in `docs/decisions/0002-llama-fork.md`
   (llama.cpp is now the correctness oracle and baseline), and the paused state of
   `docs/decisions/0005-withdraw-10-14-target.md`.
-- **Evidence:** `reports/m2-qwen4-port-assessment.md`, 2048/4k/8k per-op and
+- **Evidence:** [`reports/m2-qwen4-port-assessment.md`](https://github.com/BenediktChlopik/bun-engine/blob/eafc8b882f62937ba2e917eecf2e8ac778aefc86/reports/m2-qwen4-port-assessment.md), 2048/4k/8k per-op and
   per-weight-type CPU profiles (`runs/qwen4-profile/`), 32k prefill/decode
   measurement, and GGUF header tensor audit of
   `AitherZeal-35B-v2-PTQ1_0-MoTE.gguf`.

@@ -31,7 +31,7 @@ result; whether a ternary 35B fits your task is a model question.
 
 On standard benchmarks the ternary model is clearly weaker than its base model at 4 bits, and the loss is the model's:
 the same GGUF scores the same on the `llama.cpp` oracle, while 3.9 % of its responses end in a loop
-([full report](../reports/quality-benchmarks.md): methods, intervals, limitations):
+([full report](https://github.com/BenediktChlopik/bun-engine/blob/eafc8b882f62937ba2e917eecf2e8ac778aefc86/reports/quality-benchmarks.md): methods, intervals, limitations):
 
 | Effort `high`, default sampling | BFCL tool calls (280) | HumanEval+ (164) | IFEval (120) | GSM8K (100) | MMLU-Pro (112) |
 |---|---:|---:|---:|---:|---:|
@@ -129,7 +129,7 @@ card does not come up from flash, JTAG still works: load the `.sof` as before.
 
 The weights live in the card's DDR4; the M20K blocks (637 of 2,713 used) hold the double-buffered weight streams from
 both DDR4 channels, the activation banks for `B = 1..64` tokens, the result path and the PCIe shell FIFOs. Details:
-[`architecture.md`](architecture.md), fit report [`m4-wp22-rtl-fit.md`](../reports/m4-wp22-rtl-fit.md).
+[`architecture.md`](architecture.md), fit report [`m4-wp22-rtl-fit.md`](https://github.com/BenediktChlopik/bun-engine/blob/eafc8b882f62937ba2e917eecf2e8ac778aefc86/reports/m4-wp22-rtl-fit.md).
 
 ## Running the server
 

@@ -211,4 +211,4 @@ def jepa_overview(as_json=False):
         say("\n%s\n  %s\n  tried   : %s\n  this PC : %s" % (p["label"], p["help"], p["proof"], info[p["id"]]["text"]))
         for a in p["actions"]:
             say("  %-8s: bin/bun-engine job start %s%s%s" % ("start", a["job"], " " + a["name"] if "name" in a else " \"%s\"" % a["hint"] if "ask" in a else "", " -- " + " ".join(a["words"]) if a.get("words") else ""))
-    say("\nMore: docs/jepa.md, research_notes/stepjepa, research_notes/jepa_vla, reports/JEPA Nutzen für bun engine.md (German)")
+    say("\nMore: docs/jepa.md, research_notes/stepjepa, research_notes/jepa_vla, issue #139, JEPA Nutzen für bun engine.md (German)")

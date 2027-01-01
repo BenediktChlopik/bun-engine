@@ -236,7 +236,7 @@ Arria 10) and other files (not IQ3).
 <a id="several-users-estimates"></a>
 ### Several users: estimates
 
-Total tok/s of all users, estimated ([report](<../reports/FPGA architectures for throughput and sharing.md>)).
+Total tok/s of all users, estimated ([report](https://github.com/BenediktChlopik/bun-engine/blob/eafc8b882f62937ba2e917eecf2e8ac778aefc86/reports/FPGA%20architectures%20for%20throughput%20and%20sharing.md)).
 
 | Qwen4, 4 boards | 1 user | 2 users | 4 users |
 |---|---:|---:|---:|

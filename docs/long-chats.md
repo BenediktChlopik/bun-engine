@@ -28,7 +28,7 @@ the thinking back, your next message takes the thinking of the whole turn before
   Qwen4 (`STRATA_READ_AHEAD=1`), since a program can leave the thinking out by itself. From a pause that is too short you still gain what was read in it. `bin/bun-engine logs rusting` says `read ahead: ...`.
 
 **What it costs:** the card works while you read the answer, for nothing if you never write again. The model no longer knows its earlier thinking: agents got worse by that in some tests, chats hardly
-([papers and code, in German](<../reports/Erhaltenes Denken ohne Neulesen.md>)). Never run on a real card. Not with `--rpc` or pictures.
+([papers and code, in German](https://github.com/BenediktChlopik/bun-engine/blob/eafc8b882f62937ba2e917eecf2e8ac778aefc86/reports/Erhaltenes%20Denken%20ohne%20Neulesen.md)). Never run on a real card. Not with `--rpc` or pictures.
 
 <a id="preserve-per-chat"></a>**On or off for one chat, while it runs.** The [front door](quiet-hours.md) does it, in front of any engine and without a new build of it:
 
@@ -184,7 +184,7 @@ Yes, both halves, and the tricks come from there. No code was taken.
 ## Replies that go in circles
 
 A model in 3 bits sometimes does not stop: it writes the same lines until the token limit, or a coding agent reads the same file again and again. RustingStrata 1.9.3 has penalties and a thinking budget, but does not notice
-a loop. Our [patch 43](../RUSTING_PATCHES.md) does. The rules come from papers ([report, in German](<../reports/Anti Loop Papers für Inference Engines.md>)); **it is compiled and tested without a model (its rules, and the loop that writes a reply with a scripted model), but it never ran on a card, and no paper measured Qwen4 in IQ3_XXS.**
+a loop. Our [patch 43](../RUSTING_PATCHES.md) does. The rules come from papers ([report, in German](https://github.com/BenediktChlopik/bun-engine/blob/eafc8b882f62937ba2e917eecf2e8ac778aefc86/reports/Anti%20Loop%20Papers%20f%C3%BCr%20Inference%20Engines.md)); **it is compiled and tested without a model (its rules, and the loop that writes a reply with a scripted model), but it never ran on a card, and no paper measured Qwen4 in IQ3_XXS.**
 
 | What goes in circles | How it is noticed | With `--loop-guard act` |
 |---|---|---|

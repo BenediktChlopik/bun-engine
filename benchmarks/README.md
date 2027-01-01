@@ -1,7 +1,7 @@
 # Benchmarks
 
 Everything that measures, simulates or estimates. Results of a run go to `runs/` (git-ignored); what is worth keeping is in the
-[README's benchmark section](../docs/results.md) and in [`reports/`](../reports). How to measure: [`docs/benchmarking.md`](../docs/benchmarking.md).
+[README's benchmark section](../docs/results.md) and, for the FPGA milestones, in issue [#140](https://github.com/BenediktChlopik/bun-engine/issues/140). How to measure: [`docs/benchmarking.md`](../docs/benchmarking.md).
 
 ## Measure
 

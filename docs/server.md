@@ -278,7 +278,7 @@ embedding cache stay until the OS wants the memory back.
 **Numerics.** The tower is bit-exact to the `llama.cpp` oracle's `mtmd` library, from the decoded pixels to the
 embeddings, and the trunk treats image cells exactly as the oracle's embedding batch does (2-D rotary positions, one
 sequence position per picture row / column block, the image token in the n-gram lookup): for the same picture and prompt
-the logits and the greedy tokens are identical ([`reports/m7-image-input.md`](../reports/m7-image-input.md)).
+the logits and the greedy tokens are identical ([`reports/m7-image-input.md`](https://github.com/BenediktChlopik/bun-engine/blob/eafc8b882f62937ba2e917eecf2e8ac778aefc86/reports/m7-image-input.md)).
 
 Server options: `--mmproj PATH`, `--image-max-tokens N` (1024), `--image-min-tokens N` (16), `--image-cache-mb M` (128).
 
