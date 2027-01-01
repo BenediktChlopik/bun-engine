@@ -1,0 +1,87 @@
+bun-engine: `GET /slots` tells for every slot how many tokens its reply has so far (`n_decoded`), so that the start page has a speed for each chat
+of `cluster run` too. No switch: it only adds a field; replies are the same. Used by scripts/servers/live.py. Compiles and the unit test of
+`/slots` runs; never run with a model or on a card. For RustingStrata 1.9.3 by Vasyl Trefilov (RustingStrata License 1.0:
+LICENSE-RustingStrata, next to this patch; the patch is under the same licence). Goes on top of patches 01 to 71. Issue #108.
+
+diff --git a/src/main.rs b/src/main.rs
+index 928bd33..2628eb1 100644
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -7962,7 +7962,7 @@ fn idle_slot(g: &GpuModel, i: usize) -> serve::SlotSnapshot {
+     let (saved, owner) = g.slot_saved(i);
+     serve::SlotSnapshot { id: i, n_ctx: g.ctx(), is_processing: false, n_ctx_processed: saved.len(),
+         n_prompt_tokens: 0, n_prompt_tokens_processed: 0,
+-        n_cache_tokens: saved.len(), owner, search_start: 0, n_evaluated_tokens: 0 }
++        n_cache_tokens: saved.len(), owner, search_start: 0, n_evaluated_tokens: 0, n_decoded: 0 }
+ }
+ 
+ fn publish_slots(g: &GpuModel, s: &mut serve::Stats) {
+@@ -8884,6 +8884,8 @@ fn handle(mut w: TcpStream, q: anyhow::Result<serve::Request>, l: Option<&mut Lo
+                     }
+                 }
+                 let mut last_stream_activity = Instant::now();
++                // bun-engine: the slot that writes this reply, for its own count in `/slots`.
++                let slot = match r { Runner::Gpu(_) => Some(0), Runner::Slot(c) => c.slot, _ => None };
+                 let think_cap = Some((think_open, req.thinking_budget.unwrap_or(e.thinking_budget), tpl.think_close_newlines()));
+                 // bun-engine: as it was before the first token, for thinking that starts again (`STRATA_LOOP_GUARD=redraw`).
+                 let fresh = (guard_mode == loop_guard::Mode::Redraw).then(|| smp.clone());
+@@ -8892,7 +8894,11 @@ fn handle(mut w: TcpStream, q: anyhow::Result<serve::Request>, l: Option<&mut Lo
+                 let done = decode(r, tok, e.mtp() > 0, &mut smp, logits, left, think_cap, guard.as_mut(), &mut |t| {
+                     let joined;
+                     let t = if gap.is_empty() { t } else { joined = format!("{}{t}", std::mem::take(&mut gap)); &joined };
+-                    s.stats.lock().unwrap().live_tokens += 1;
++                    {
++                        let mut st = s.stats.lock().unwrap();
++                        st.live_tokens += 1;
++                        if let Some(x) = slot.and_then(|i| st.slot_list.get_mut(i)) { x.n_decoded += 1; }
++                    }
+                     // A client that left stops the reply (a stream notices on the next write; held text writes nothing).
+                     k += 1;
+                     if k % 16 == 0 && serve::gone(&w) { anyhow::bail!("client closed the connection"); }
+diff --git a/src/serve.rs b/src/serve.rs
+index c78a528..40ae0f6 100644
+--- a/src/serve.rs
++++ b/src/serve.rs
+@@ -1168,6 +1168,8 @@ pub struct SlotSnapshot {
+     pub owner: u64,
+     pub search_start: u64,
+     pub n_evaluated_tokens: u64,
++    /// bun-engine: the tokens written of the reply that is under way.
++    pub n_decoded: u64,
+ }
+ 
+ impl SlotSnapshot {
+@@ -1179,6 +1181,7 @@ impl SlotSnapshot {
+         self.n_prompt_tokens = total;
+         self.n_prompt_tokens_processed = 0;
+         self.n_ctx_processed = 0;
++        self.n_decoded = 0;
+     }
+ 
+     pub fn advance(&mut self, position: usize) {
+diff --git a/tests/serve.rs b/tests/serve.rs
+index 76d5960..be3a375 100644
+--- a/tests/serve.rs
++++ b/tests/serve.rs
+@@ -2517,13 +2517,20 @@ fn inline_slots_reply_matches_model_state_and_owner_filter() {
+     gpu.busy = 1;
+     gpu.slot_list = vec![SlotSnapshot {
+         id: 0, n_ctx: 4096, is_processing: false, n_ctx_processed: 42,
+-        n_prompt_tokens: 0, n_prompt_tokens_processed: 0, n_cache_tokens: 42, owner: 7, search_start: 0, n_evaluated_tokens: 0,
++        n_prompt_tokens: 0, n_prompt_tokens_processed: 0, n_cache_tokens: 42, owner: 7, search_start: 0, n_evaluated_tokens: 0, n_decoded: 0,
+     }];
+     gpu.slot_list[0].begin(7, 512);
+     gpu.slot_list[0].advance(128);
+     gpu.slot_list[0].advance(64);
++    gpu.slot_list[0].n_decoded = 3;
+     let (st, v) = inline_slots_reply(&gpu, Some(&admin));
+     assert_eq!(v["slots"][0]["n_prompt_tokens"], 512);
++    // bun-engine: what the chat has written; a new request starts at 0.
++    assert_eq!(v["slots"][0]["n_decoded"], 3);
++    gpu.slot_list[0].begin(7, 10);
++    assert_eq!(gpu.slot_list[0].n_decoded, 0);
++    gpu.slot_list[0].begin(7, 512);
++    gpu.slot_list[0].advance(128);
+     assert_eq!(v["slots"][0]["n_prompt_tokens_processed"], 128);
+     assert_eq!(v["slots"][0]["n_ctx_processed"], 128);
+     assert_eq!(st, "200 OK");

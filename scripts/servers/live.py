@@ -48,9 +48,12 @@ def each_of(slots):
             continue
         tokens = x.get("next_token")  # only llama.cpp has it
         written = sum(number(t.get("n_decoded")) for t in (tokens if isinstance(tokens, list) else [tokens]) if isinstance(t, dict))
+        written += number(x.get("n_decoded"))  # RustingStrata (patch 72) names it for the slot itself
         read, prompt = number(x.get("n_prompt_tokens_processed")), number(x.get("n_prompt_tokens"))
         one = {"slot": x.get("id", i), "state": "writing" if written or tokens is None and 0 < prompt <= read else "reading", "read": read}
-        out.append(dict(one, written=written) if tokens is not None else dict(one, to_read=prompt))
+        if tokens is None:
+            one["to_read"] = prompt
+        out.append(dict(one, written=written) if tokens is not None or written else one)
     return out
 
 

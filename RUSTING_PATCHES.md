@@ -1,12 +1,12 @@
 # The patches for RustingStrata
 
-State: 31 December 2026, RustingStrata 1.9.3 by Vasyl Trefilov, 70 patches in [`patches/rustingstrata`](patches/rustingstrata/README.md). They are made for a
+State: 31 December 2026, RustingStrata 1.9.3 by Vasyl Trefilov, 71 patches in [`patches/rustingstrata`](patches/rustingstrata/README.md). They are made for a
 GTX 1660 or an RTX 2060 with 6 GB, 16 GB of RAM and a window of 256K. **01 to 24 have run on a user's RTX 2060, with 1.9.1** ([numbers](docs/results.md#rtx-2060-measured)): 36 tok/s writing and 275 reading at 256K; 02, 12, 14 and 16 stayed on, the
-others were not kept by the tuner of that day, though 01 (SpecFit), 07 (LuckySpec) and 20 were clearly faster in single tries ([list](docs/results.md#rtx-2060-tries)). **25 to 71 have not run on a real card.** **With 1.9.3 no patch has run on one:**
+others were not kept by the tuner of that day, though 01 (SpecFit), 07 (LuckySpec) and 20 were clearly faster in single tries ([list](docs/results.md#rtx-2060-tries)). **25 to 72 have not run on a real card.** **With 1.9.3 no patch has run on one:**
 the port was tested only with a simulated card (64 and 65, ported later, were only compiled with `cargo check`, not tested), the speed is not measured, and every PC needs `rusting build` again. What was checked without a card is [below](#what-was-checked).
 
 - **Set by themselves** on a card below 24 GB: 02, 12, 15 (its first switch), 16, 30 (its first switch), 31 and 49 (its first two switches); with the window in RAM, as on both 6 GB cards, also 14; with `--parallel` between 8 and 24 GB also 33. On every card: 34 and 39; with Qwen4 also 41, which only tells more in the server's statistics, 44, which only works where earlier thinking leaves a chat, and the first switch of 51, which only works where the model does not fit in RAM. On every card also 43, which by itself only reports.
-  Always on: 13, 18, 26, 50 and the first half of 31.
+  Always on: 13, 18, 26, 50, 72 (only tells more in `GET /slots`) and the first half of 31.
 - **Off until you ask:** 01, 03 to 11, 19 to 24, 32, 40, 53, 54, 56 to 59, 63 and 64 (from 40 on made for the RTX 3060 first). `rusting tune` tries every one that fits the card and keeps what is faster.
 - **Only with the draft model DFlash2:** 46, with `rusting run --dflash` ([how](docs/rusting-research.md#rusting-dflash)). `rusting tune` tries it if the file is there.
 - **Only for [`pool talk`](docs/pools.md#two-qwen4-talk-with-each-other):** 17. It changes nothing else.
@@ -153,6 +153,12 @@ It is RustingStrata's pull request 268 (by rislanov), rebuilt after what the mai
 | four adapters by checksum, all version 1.0 | any adapter whose manifest fits; `download loops` takes version 2.2 and checks it |
 | one card, one chat, no drafts, no stored chats | MTP drafts, `--parallel`, stored chats, a window in RAM, two cards, FPGA boards |
 | two row buffers per token of a prompt | one with two loops |
+
+**What the server tells**
+
+| Patch | Switch | What changes | Answers |
+|---|---|---|---|
+| 72 | none, always on | `GET /slots` also has `n_decoded`, the tokens each chat's reply has so far, so the start page has a speed for every chat of `cluster run`. Compiled and the server's tests pass; never run with a model | same |
 
 **Between two models**
 

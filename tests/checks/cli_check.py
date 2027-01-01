@@ -358,6 +358,8 @@ def live_checks():
     wrapped = {"slots": [dict(slot, id=0, is_processing=False), slot, dict(slot, id=2, n_prompt_tokens_processed=380)], "n_slots": 3}
     got, text = now(api_stats=dict(stats, state="generating", busy=2, live_tokens=50), slots=wrapped)
     check("live: RustingStrata tells each chat apart, as far as it can", got["each"] == [{"slot": 1, "state": "writing", "read": 3000, "to_read": 3000}, {"slot": 2, "state": "reading", "read": 380, "to_read": 3000}], got)
+    got, text = now(api_stats=dict(stats, state="generating", busy=2, live_tokens=50), slots={"slots": [dict(slot, n_decoded=20), dict(slot, id=2, n_decoded=30)], "n_slots": 2})
+    check("... and what each one wrote, where the engine counts it (patch 72)", [(c["state"], c["written"], c["to_read"]) for c in got["each"]] == [("writing", 20, 3000), ("writing", 30, 3000)], got)
     check("... and says nothing where it is not asked: idle", "each" not in now(api_stats=dict(stats, state="idle", busy=0), slots=wrapped)[0])
     check("live: an engine that tells nothing, and one that has no time", now()[0] is None and now(slow=True)[1].startswith("busy"))
     server.shutdown()
