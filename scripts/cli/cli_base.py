@@ -13,6 +13,7 @@ The parts, in the order in which they build on each other (each one only uses th
   cli_jepa.py           everything about JEPA here, for "jepa" and the web page
   cli_jspace.py         J-Space: what was built, converting a lens and reading a reply, for "jspace" and the web page
   cli_judge.py          Claude Confidence (pools_judge.py): what "cluster judge" and the web page "Claude" show and set
+  cli_remote.py         Claude Code's Remote Control, for "claude-remote" and the web page "Claude"
   cli_voice.py          the voice assistant's settings, their file and which parts are here, for the web page "Voice" and "voice save"
   cli_table.py          the table of commands (@command), the parser, "help --json" for the web page
   cli_start.py          a server in the background, and the web page's own start

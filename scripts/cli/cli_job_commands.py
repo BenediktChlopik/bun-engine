@@ -8,6 +8,7 @@ import time
 
 import cli_autoupdate
 import cli_idle
+import cli_remote
 import cli_voice
 from cli_base import alive, die, load, one_at_a_time, ON_GPU, ROOT, say, SERVERS
 from cli_build import become, need_submodule
@@ -366,6 +367,27 @@ def jepa(names, got, extra):
          options=[opt("url", "URL", "where the server listens"), opt("embed-port", "N", "where the embedding server listens, or is started")], web=False)
 def jepa_bench(names, got, extra):
     become([sys.executable, ROOT + "/benchmarks/jepa_sources.py"] + [w for name, value in got.items() for w in ("--" + name, value)])
+
+
+@command("claude-remote on", "Claude Code's own Remote Control: reach a session on this PC from claude.ai/code or the Claude app. Off unless started, never at boot",
+         args=[arg("FOLDER", required=False, hint="the folder of bun-engine")], own=True)
+def claude_remote_on(names, got, extra):
+    cli_remote.start(names[0] if names else None)
+
+
+@command("claude-remote off", "stop Remote Control", own=True)
+def claude_remote_off(names, got, extra):
+    cli_remote.stop()
+
+
+@command("claude-remote status", "is Remote Control on, in which folder, what a connected device may do", options=[opt("json", label="as JSON")], reads=True, own=True)
+def claude_remote_status(names, got, extra):
+    cli_remote.status("json" in got)
+
+
+@command("claude-remote run", "the process beside \"claude remote-control\" (claude-remote on starts it)", args=[arg("FOLDER")], web=False)
+def claude_remote_run(names, got, extra):
+    cli_remote.supervise(names[0])
 
 
 @command("jspace", "J-Space (the J-Lens): what was built, what is there on this PC, what is missing", options=[opt("json", label="as JSON")], reads=True, web=False)

@@ -715,3 +715,11 @@ This is a coarse guard, not a guarantee. With usage credits switched on in your 
 **What is sent and kept.** The last question of the user, the tool calls and results since, and the answer; no system prompt, history or thinking; cut to about 2,000 tokens; known patterns of keys, passwords and
 addresses are masked, which does not protect surely. The pool keeps the last 10 answers for the button, and each sent text with what came back, in `runs/judge/` (0600); older than 7 days is deleted when the pool or
 the command next runs. The book of tokens (`ledger.jsonl`) holds no text of a chat. The verdict judges the excerpt only, and is no training data for the local models.
+
+## Claude Code's Remote Control
+
+To reach a Claude Code session on this PC from claude.ai/code or the Claude app: the official [Remote Control](https://code.claude.com/docs/en/remote-control), nothing of our own (no tunnel, no open port).
+It needs a claude.ai login (Pro, Max, Team or Enterprise; no API key). The first time, run `claude remote-control` once in the folder yourself and answer its questions. Then the page **Claude** or
+`bin/bun-engine claude-remote on [FOLDER]`, `status`, `off`. Off unless started, never at boot. The link is only shown on the web page (behind its key).
+A connected device can have Claude change files and run commands on this PC; Claude asks first, on that device. Its sessions use your subscription as any other, outside the 1 % above.
+**Not run: no real Remote Control session was started.**

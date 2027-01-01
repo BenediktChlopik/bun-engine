@@ -51,7 +51,7 @@ function claudeUsage(d) {
   return el("div", { className: "text" }, el("h3", { textContent: "Usage of the checks (their own limit: 1 % of the subscription a day)" }),
     d.paused ? el("p", { className: "bad", textContent: "No calls now: " + d.paused }) : null,
     d.config.route === "abo" ? el("div", {},
-      el("p", { textContent: windows.length ? "Your whole subscription (everything you use it for), as claude -p /usage said on " + when(d.usage.at) + ":" : "The subscription's usage was not read yet." }),
+      el("p", { textContent: windows.length ? "Your whole subscription (also Remote Control and everything else), as claude -p /usage said on " + when(d.usage.at) + ":" : "The subscription's usage was not read yet." }),
       ...windows.map(([name, percent]) => el("div", {}, el("p", { textContent: name + ": " + percent + " % used; seen to move during today's checks: " + (d.taken[name] || 0) + " %" }), meter(percent))),
       button("Read usage now", () => judgeRun("usage"))) : null,
     el("p", {}, el("b", { textContent: "Today: " }), spent(d.sums.today)),
@@ -78,8 +78,30 @@ function claudeCheck(c) {
     c.kind === "check" ? button("Get Claude's answer (" + claudeData.config.answer_model + ")", () => job("judgeanswer", c.id), "", Boolean(c.refused), c.refused || "") : null);
 }
 
+// Claude Code's own Remote Control ("bun-engine claude-remote status --json", scripts/cli/cli_remote.py): the link is only ever shown here
+function claudeRemote(r) {
+  const folder = el("input", { className: "grow", value: r.directory, aria: { label: "Folder" }, autocomplete: "off", spellcheck: false });
+  const start = el("form", { className: "line" }, folder, el("button", { type: "submit", textContent: "Start Remote Control", disabled: busy || !r.claude }));
+  start.onsubmit = async event => {
+    event.preventDefault();
+    if (!confirm(r.may + " Start?")) return;
+    await run(cmd("claude-remote on"), folder.value.trim() ? [folder.value.trim()] : []);
+    claudeSeen = ""; paintClaude();
+  };
+  return el("div", { className: "text" }, el("h3", { textContent: "Remote Control is " + (r.on ? "on" : "off") }),
+    el("p", { className: "bad", textContent: r.may }), el("p", { textContent: r.counts }),
+    r.on ? el("div", {}, el("p", { textContent: "Folder: " + r.directory + ". Since " + when(r.since) + "." }),
+      r.url ? el("p", {}, el("a", { href: r.url, target: "_blank", rel: "noopener noreferrer", textContent: "Open the session on claude.ai" }))
+        : el("p", { textContent: "No link was printed yet: look at the session list at claude.ai/code." }),
+      button("Stop", async () => { await run(cmd("claude-remote off"), []); claudeSeen = ""; paintClaude(); }, "danger"))
+      : el("div", {}, start, el("p", { className: "dim", textContent: r.first }), r.claude ? null : el("p", { className: "bad", textContent: "The claude CLI was not found." }),
+        r.said.length ? el("pre", { textContent: r.said.join("\n") }) : null));
+}
+
 async function loadClaude() {
   try {
+    const remote = JSON.parse(await read("claude-remote status", [], { json: true }));
+    redraw($("clauderemote"), remote, () => claudeRemote(remote));
     claudeData = JSON.parse(await read("pool judge-status", [], { json: true }));
   } catch (e) {
     $("claudeshort").textContent = e.message;

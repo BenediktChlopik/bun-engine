@@ -45,6 +45,7 @@ The code of [`../bin/bun-engine`](../bin/bun-engine), in the order in which the 
 | [`cli_qwen4_switches.py`](cli/cli_qwen4_switches.py) | its part: what a feature of that table is made of, and its pages "Our switches": every switch of our patches without an option of its own, with what it does |
 | [`cli_jepa.py`](cli/cli_jepa.py) | everything about JEPA here: `jepa` and the page's section; reads its chapters from the documents |
 | [`cli_judge.py`](cli/cli_judge.py) | Claude Confidence: what `cluster judge` and the web page "Claude" show and set |
+| [`cli_remote.py`](cli/cli_remote.py) | Claude Code's own Remote Control (`claude-remote on|off|status`) and the process beside it |
 | [`cli_voice.py`](cli/cli_voice.py) | the voice assistant's settings (the page "Voice" and `voice save`), their file, and which parts are on this PC |
 | [`cli_table.py`](cli/cli_table.py) | the table of commands (`@command`), the parser, `help --json` for the web page |
 | [`cli_start.py`](cli/cli_start.py) | a server in the background, waiting until it answers; the web page's own start |

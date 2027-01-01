@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Claude Confidence ("cluster judge", issue #138), with stand-ins only: a stand-in "claude" on PATH, a stand-in Messages API and a
+"""Claude Confidence ("cluster judge", issue #138) and "claude-remote", with stand-ins only: a stand-in "claude" on PATH, a stand-in Messages API and a
 stand-in engine behind the pool's real address. Nothing is sent to Anthropic."""
 import json
 import os
@@ -255,16 +255,39 @@ def shapes():
     check(capture.answered(head.replace(b"200 OK", b"503 x")) is None, "a refusal is left alone")
 
 
+def remote():
+    def tool(*words):
+        return subprocess.run([sys.executable, ROOT + "/bin/bun-engine", "claude-remote", *words], capture_output=True, text=True, timeout=60)
+
+    info = json.loads(tool("status", "--json").stdout)
+    check(not info["on"] and info["url"] is None, "Remote Control is off by default")
+    got = tool("on", HOME)
+    info = json.loads(tool("status", "--json").stdout)
+    check(got.returncode == 0 and info["on"] and info["url"] == "https://claude.ai/code/session_SECRETLINK", "started; the link is there for the page (%s)" % got.stderr)
+    check("SECRETLINK" not in got.stdout + tool("status").stdout and "SECRETLINK" not in " ".join(info["said"]), "the link is in no output or kept line")
+    started = [c for c in calls() if "remote-control" in c["args"]][-1]
+    check(started["args"][started["args"].index("--permission-mode") + 1] == "default" and not any("skip" in a or "bypass" in a for a in started["args"]) and not started["env"],
+          "with permission checks, without ANTHROPIC_ variables")
+    check(stat.S_IMODE(os.stat(judge.home() + "/remote.json").st_mode) == 0o600, "the link's file is 0600")
+    tool("off")
+    check(until(lambda: not json.loads(tool("status", "--json").stdout)["on"]), "stopped")
+    open(HOME + "/untrusted", "w").close()
+    got = tool("on", HOME)
+    check(got.returncode != 0 and "Workspace not trusted" in got.stderr and "claude remote-control" in got.stderr, "a first start that needs you says how")
+
+
 def command_line():
     """the words the web page sends must be taken by the page's gate and by the parser"""
     import web
     known = web.table()
-    for body in ({"command": ["pool", "judge-status"], "options": {"json": True}}, {"command": ["pool", "judge"], "args": ["set", "per_day", "7"]}):
+    for body in ({"command": ["pool", "judge-status"], "options": {"json": True}}, {"command": ["claude-remote", "status"], "options": {"json": True}},
+                 {"command": ["pool", "judge"], "args": ["set", "per_day", "7"]}, {"command": ["claude-remote", "on"], "args": [HOME]}):
         argv, _, why = web.command(body, known)
         check(argv is not None, "the page may run: %s %s" % (" ".join(body["command"]), why or ""))
-        if argv:
+        if argv and argv[:2] != ["claude-remote", "on"]:
             got = subprocess.run([sys.executable, ROOT + "/bin/bun-engine", *argv], capture_output=True, text=True, timeout=60)
             check(got.returncode == 0, "and the tool takes it: %s %s" % (" ".join(argv), got.stderr.strip()[-200:]))
+    check(web.command({"command": ["claude-remote", "run"], "args": [HOME]}, known)[0] is None, "the page may not run the process beside the CLI")
     page = web.page()
     page = page.decode() if isinstance(page, bytes) else page
     check("body[data-at=claude]" in page and 'data-to="claude"' in page, "the page has the tab \"Claude\", shown on its own")
@@ -284,6 +307,7 @@ def main():
         api(port, said)
         old_ones()
         shapes()
+        remote()
         command_line()
     finally:
         shutil.rmtree(HOME, ignore_errors=True)
