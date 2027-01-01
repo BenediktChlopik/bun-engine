@@ -117,6 +117,8 @@ def plain(value):
     """a value of a call, as it is compared: without case and outer spaces; 15.0 is 15"""
     if isinstance(value, str):
         return value.strip().lower()
+    if isinstance(value, float) and value.is_integer():
+        return int(value)
     return value
 
 

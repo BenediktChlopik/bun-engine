@@ -69,6 +69,7 @@ check("calls: a wrong argument, an extra one, a second call and unreadable argum
     [["get_weather", {"city": "Bergen", "unit": "celsius"}]], [["get_weather", {"city": "Oslo", "unit": "celsius", "days": 2}]],
     [["get_weather", {"city": "Oslo", "unit": "celsius"}]] * 2, [["get_weather", None]], [])))
 check("calls: case and outer spaces do not count", Q.same_calls([["get_weather", {"city": " oslo", "unit": "Celsius"}]], weather))
+check("calls: 15.0 is 15", Q.same_calls([["set_timer", {"minutes": 15.0}]], [("set_timer", {"minutes": 15})]))
 cut = dict(Q.read_reply(right_reply(todo[0])), finish="length")
 check("a cut-off answer is wrong", not Q.mark(todo[0], cut))
 
