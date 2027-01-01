@@ -35,8 +35,22 @@ def number(text):
         return None
 
 
+def computing():
+    """{card: {program: % of the card's cores}} of the programs that compute on a card now, as far as nvidia-smi says it"""
+    out, head = {}, None
+    for line in output(["nvidia-smi", "pmon", "-c", "1", "-s", "u"]).splitlines():
+        p = line.lstrip("# ").split()
+        if line.startswith("#"):
+            head = head or (p if "pid" in p and "sm" in p else None)  # the columns differ between drivers
+        elif head and len(p) >= len(head) and number(p[head.index("sm")]):
+            name = os.path.basename(p[len(head) - 1])
+            here = out.setdefault(p[0], {})
+            here[name] = here.get(name, 0) + number(p[head.index("sm")])
+    return out
+
+
 def cards():
-    """{number: what nvidia-smi says now}; PCIe: MB a second in both directions together"""
+    """{number: what nvidia-smi says now}; PCIe: MB a second in both directions together; "computing": computing(), only for a card that does something"""
     out = {}
     for line in output(["nvidia-smi", "--query-gpu=" + ",".join(CARD), "--format=csv,noheader,nounits"]).splitlines():
         p = [x.strip() for x in line.split(",")]
@@ -48,6 +62,12 @@ def cards():
             if len(p) >= 3 and p[0] in out:
                 moved = [number(x) for x in p[1:3]]
                 out[p[0]]["pcie"] = None if None in moved else sum(moved)
+    busy = [n for n, c in out.items() if (c["util"] or 0) > 0]
+    if busy:
+        by = computing()
+        for n in busy:
+            if n in by:
+                out[n]["computing"] = by[n]
     return out
 
 

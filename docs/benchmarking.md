@@ -123,6 +123,11 @@ The other PCs need SSH without a password, python3 and nvidia-smi, not the repos
 as `root@tower=CONTAINER`, or nothing if `cluster tune --docker` was told it before. Without names the PCs of the pool file, of `cluster --rusting` and of
 `cluster tune` are taken. The watching takes a little CPU itself. **Tried with stand-ins only, never with a card or a second PC.**
 
+**What counts as "at work":** a card above 5 % utilization (without a card: the CPU). While the pool or engine says that nobody asks it, such a card counts only if it draws at least
+a third of its power limit: on 31 December 2026 an RTX 3060 without a single request showed 14 % at 41 of 170 W and was counted as at work for the whole 10 minutes
+([#101](https://github.com/BenediktChlopik/bun-engine/issues/101)). The report then says how often a card was busy like that and which programs computed on it (`nvidia-smi pmon`), and for each card how much video
+memory was free at the fullest. That tells a waiting `rpc-worker` from the desktop; **which it is on that PC has not been measured yet.**
+
 **One model over several PCs** ([`cluster pcs`](pools.md#one-model-over-all-pcs-rpc)): the PC with the model files and the helpers are watched with this one, and the
 report says what each does in the model. Read it as one model, not as one per PC: a single chat goes through the PCs one after the other, so a card at rest while the
 model answers is often only waiting for its turn. A game on a helper counts as that PC at work, although the cluster has left it out then.

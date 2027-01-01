@@ -3,7 +3,9 @@
 
 It only watches and sends the model no request: use it as always meanwhile (or not at all). Every few seconds it reads on each PC the cards (power,
 video memory, utilization, memory bus, PCIe), CPU, RAM, swap, SSD, free disk space and network. A moment counts as "at work" if a card does something
-(without a card: the CPU), and on this PC also if the model says that it answers; else as "at rest". Ctrl-C ends early and keeps what was seen.
+(without a card: the CPU), and on this PC also if the model says that it answers; else as "at rest". While the model or cluster says that nobody asks it,
+a card that is busy but draws less than a third of its power limit counts as at rest: a program that waits in a loop, or the desktop. The report then says
+how often that was and which programs computed on the card. Requests that go past the asked address are not seen. Ctrl-C ends early and keeps what was seen.
 Writes runs/idletest/REPORT.md, or REPORT-pool.md (send this back), with the .json beside it.
 
 usage: bin/bun-engine idletest [--minutes N] [--every S] [--url URL]                          this PC
@@ -40,6 +42,7 @@ SAMPLER = HERE + "/sampler.py"
 OUT = os.environ.get("IDLETEST_DIR") or ROOT + "/runs/idletest"
 TUNED = os.environ.get("POOL_TUNE_DIR") or ROOT + "/runs/pool-tune"  # what "pool tune" remembers of its PCs
 AT_WORK_CARD, AT_WORK_CPU = 5, 0.25  # per cent of a card's utilization, share of the CPU: a desktop alone stays under these
+AT_WORK_POWER = 1 / 3  # of its power limit: less, while nobody asks, is no work (an RTX 3060 without a request: 14 % utilization, 41 of 170 W, #101)
 
 
 def answer(url):
@@ -47,6 +50,22 @@ def answer(url):
         return json.load(urllib.request.urlopen(url.rstrip("/") + "/health", timeout=10))
     except (OSError, ValueError):
         return None
+
+
+class Asking:
+    """does somebody ask the model? By the pool's /health ("quiet": seconds since somebody last did). None: the address does not say"""
+
+    def __init__(self, url, every):
+        self.url, self.every, self.lock, self.at, self.got = url, every, threading.Lock(), 0.0, None
+
+    def now(self):
+        with self.lock:
+            if time.time() - self.at >= self.every / 2:
+                said = answer(self.url)
+                quiet = said.get("quiet") if isinstance(said, dict) else None
+                self.got = quiet < max(1.5 * self.every, 3) if isinstance(quiet, (int, float)) else None
+                self.at = time.time()
+            return self.got
 
 
 def pool_file():
@@ -126,8 +145,8 @@ def reach(pc):
 class Watched:
     """one PC: the sampler runs there, its lines are kept with the time they came"""
 
-    def __init__(self, name, host, every, seconds, url=None, box=None):
-        self.name, self.url, self.rows, self.why = name, url, [], ""
+    def __init__(self, name, host, every, seconds, url=None, box=None, asking=None):
+        self.name, self.url, self.rows, self.why, self.asking = name, url, [], "", asking
         line = [sys.executable, "-", "%g" % every, "%g" % seconds]
         if host:
             there = ("docker exec -i %s " % shlex.quote(box) if box else "") + "python3 - %g %g" % (every, seconds)
@@ -146,6 +165,8 @@ class Watched:
             if self.url:  # this PC: what the engine says it does right now
                 got = live.of(self.url)
                 row["state"], row["chats"] = (got["state"], got.get("chats")) if got else (None, None)
+            if self.asking:
+                row["asked"] = self.asking.now()
             self.rows.append((time.time(), row))
         errors = self.proc.stderr.read().strip().splitlines()
         self.why = errors[-1][:200] if errors else "no answer"
@@ -157,9 +178,23 @@ class Watched:
         self.thread.join(10)
 
 
+def asked(row):
+    """did somebody ask the model at this look? None: nobody can say"""
+    if row.get("state") in ("reading", "writing", "busy"):
+        return True
+    if row.get("asked") is not None:
+        return row["asked"]
+    return False if row.get("state") == "idle" else None
+
+
+def waits(card, row):
+    """a card that is busy while nobody asks, and draws too little to be computing something else: a program in a loop, or the desktop"""
+    return (card.get("util") or 0) >= AT_WORK_CARD and asked(row) is False and undrawn(card) is not None and undrawn(card) > 1 - AT_WORK_POWER
+
+
 def at_work(row):
     cards = [c for c in row["cards"].values() if c.get("util") is not None]
-    busy = any(c["util"] >= AT_WORK_CARD for c in cards) if cards else row["cpu"] >= AT_WORK_CPU
+    busy = any(c["util"] >= AT_WORK_CARD and not waits(c, row) for c in cards) if cards else row["cpu"] >= AT_WORK_CPU
     return busy or row.get("state") in ("reading", "writing", "busy")
 
 
@@ -234,6 +269,24 @@ def together(pcs, every):
     return [count.count(n) / len(count) for n in range(len(pcs) + 1)] if count else []
 
 
+def of_card(n, rows):
+    """the lines about one card: its free video memory at the fullest, and what kept it busy while nobody asked"""
+    looks = [(r["cards"][n], r) for r in rows if n in r["cards"]]
+    free = [(c["vram_total"] - c["vram"], c["vram_total"]) for c, _ in looks if c.get("vram") is not None and c.get("vram_total") is not None]
+    out = ["Card %s: at the fullest %.1f of %.1f GB of video memory were free." % (n, min(free)[0] / 1024, min(free)[1] / 1024)] if free else []
+    quiet = [c for c, r in looks if asked(r) is False]
+    idle = [c for c, r in looks if waits(c, r)]
+    if idle:
+        by = {}
+        for c in idle:
+            for name, share in (c.get("computing") or {}).items():
+                by[name] = by.get(name, 0) + share / len(idle)
+        out.append("Card %s was busy in %.0f %% of the looks in which nobody asked the model, but drew only %.0f of %.0f W: it waits in a loop, or the desktop draws on it. "
+                   "That does not count as work.%s" % (n, 100 * len(idle) / len(quiet), mean(c["watts"] for c in idle), mean(c["watts_max"] for c in idle),
+                                                       " Computing on it then: %s." % ", ".join("%s %.0f %%" % x for x in sorted(by.items(), key=lambda x: -x[1])) if by else ""))
+    return out
+
+
 def of_pc(pc, every, slots, cpu_secs, role=""):
     """the lines about one PC. role: what it does in a split model"""
     rows = [r for _, r in pc.rows]
@@ -244,6 +297,7 @@ def of_pc(pc, every, slots, cpu_secs, role=""):
     for n, c in averages(rows)["cards"].items():
         if undrawn(c) is not None:
             out.append("Card %s did not draw %.0f %% of its power limit, over all the time." % (n, 100 * undrawn(c)))
+        out += of_card(n, rows)
     chats = [r["chats"] for r in rows if r.get("state") in ("reading", "writing") and r.get("chats")]
     if slots > 1 and chats:
         out.append("While it answered, %.1f of %d chat places were taken." % (mean(chats), slots))
@@ -323,10 +377,10 @@ def main(argv):
     if what == "pool":
         hosts = [reach(pc) for pc in a.pcs or other_pcs()]
     first, start = stats(url) if what == "this" else {}, time.time()
-    watched = []
+    watched, asking = [], Asking(url, a.every)
     if not (what == "pool" and a.not_here):
-        watched.append(Watched("this PC", None, a.every, seconds, url if what == "this" else None))
-    watched += [Watched(h, h, a.every, seconds, box=box) for h, box in hosts]
+        watched.append(Watched("this PC", None, a.every, seconds, url if what == "this" else None, asking=asking))
+    watched += [Watched(h, h, a.every, seconds, box=box, asking=asking) for h, box in hosts]
     if not watched:
         sys.exit("idletest pool: no PC to watch: name one (me@laptop), or leave --not-here out")
     print("watching %s for %g min, a look every %g s; use the model as always. Ctrl-C: stop and report" %

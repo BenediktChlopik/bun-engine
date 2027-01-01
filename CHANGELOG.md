@@ -4,6 +4,7 @@ One line per change; every single commit is in the [history](https://github.com/
 
 ## 2027-01-01
 
+- **[`idletest`: a card that waits is not "at work"](docs/benchmarking.md#what-stays-unused)** (#136): while nobody asks the model, a busy card that draws under a third of its power counts as at rest, and the report names the programs that computed on it and each card's free video memory at the fullest. Tried with stand-ins only.
 - **[`later` works against a cluster with several models](docs/quiet-hours.md#tasks-for-later-the-model-works-while-you-do-not)** (#136): before, every task failed with "model must be one of". It asks for the name for the most PCs (`--model NAME`: another), so tasks at once go to several. New: [what may run while nobody watches](docs/quiet-hours.md#unattended), a proposal. Tried with stand-ins only.
 - **[The pool's status says where each PC's time goes](docs/pools.md#times)** (#136): `"times"` per server in `/v1/cluster` and `status --json` (waiting, reading, writing, share of the time busy). Data only, the web page does not show it yet. Tried with stand-ins.
 - **[A name for several PCs asks them all](docs/pools.md#why-one-pc)** (#136): a PC without a measured speed gets new chats until it is measured (before, a fast measured one got every chat that came alone), a PC that answers 503 "degraded" is still asked, and the pool's log says for each PC it could not ask why. Read from the code; tried with stand-ins, not on the PCs that showed it.

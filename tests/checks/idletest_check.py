@@ -18,6 +18,7 @@ import idletest  # noqa: E402
 SMI = """#!/bin/sh
 case "$1" in
 dmon) printf '# gpu rxpci txpci\\n# Idx MB/s MB/s\\n 0 3 2\\n' ;;
+pmon) printf '# gpu pid type sm mem enc dec command\\n# Idx # C/G %% %% %% %% name\\n 0 12 C 12 3 - - rustingstrata\\n 0 7 G 2 0 - - Xorg\\n' ;;
 *) echo "0, ${FAKE_UTIL:-90}, 40, 5120, 6144, 30.00, 120.00" ;;
 esac
 """
@@ -43,8 +44,8 @@ def check(name, ok, note=""):
         failed.append(name)
 
 
-def server():
-    """RustingStrata as one that writes, with one chat of four, and a pool with two models"""
+def server(quiet=None):
+    """RustingStrata as one that writes, with one chat of four, and a pool with two models. quiet: as a pool that nobody has asked for so many seconds"""
     seen = {"cpu": 10.0}
 
     class H(BaseHTTPRequestHandler):
@@ -52,7 +53,7 @@ def server():
             pass
 
         def do_GET(self):
-            body = {"status": "ok", "pools": {"qwen": True, "muse": False}}
+            body = {"status": "ok", "pools": {"qwen": True, "muse": False}, **({} if quiet is None else {"quiet": quiet})}
             if self.path == "/api/stats":
                 seen["cpu"] += 0.05
                 body = {"state": "generating", "live_prompt": 100, "live_tokens": 5, "busy": 1, "slots": 4, "cpu_secs": seen["cpu"], "cpu_prefill_secs": 1.0, "recent": []}
@@ -71,6 +72,11 @@ def parts():
     check("a resting card is at rest, a working one at work", not idletest.at_work(row) and idletest.at_work(dict(row, cards={"0": {"util": 2}, "1": {"util": 50}})))
     check("without a card the CPU decides", idletest.at_work({"cpu": 0.5, "cards": {}}) and not idletest.at_work({"cpu": 0.1, "cards": {}}))
     check("an engine that says it writes is at work, also with a resting card", idletest.at_work(dict(row, state="writing")))
+    card = {"util": 14, "watts": 41, "watts_max": 170}  # the RTX 3060 of #101
+    loop = dict(row, cards={"0": card}, asked=False)
+    check("while nobody asks, a busy card that hardly draws power is not at work", not idletest.at_work(loop) and not idletest.at_work(dict(loop, asked=None, state="idle")))
+    check("... it is where somebody asks, nobody can say, it draws much (a game) or does not tell its power", idletest.at_work(dict(loop, asked=True)) and idletest.at_work(dict(loop, asked=None))
+          and idletest.at_work(dict(loop, cards={"0": dict(card, watts=120)})) and idletest.at_work(dict(loop, cards={"0": dict(card, watts=None)})))
     check("power not drawn, and none if the card does not tell", idletest.undrawn({"watts": 30, "watts_max": 120}) == 0.75 and idletest.undrawn({"watts": None, "watts_max": 120}) is None)
     check("watts that are not told do not count in the mean", idletest.mean([None, 10, 20]) == 15 and idletest.mean([None]) is None)
 
@@ -92,6 +98,16 @@ def cluster(d, run, read, url):
           and "a helper that computes layers in the middle" in text.split("## me@gaming")[1].split("##")[0] and "In the split model" not in text.split("## root@192.0.2.10")[1], text)
 
 
+def unasked(run, read):
+    """nobody asks the pool: the busy card of the stand-in draws 30 of 120 W"""
+    p = run("pool", "--minutes", "0.05", "--every", "0.3", "--url", server(quiet=500), "me@laptop")
+    text = read("REPORT-pool.md") if p.returncode == 0 else ""
+    check("nobody asks: a card that is busy at little power counts as at rest, on every PC", "At work 0 % of the time" in text.split("## this PC")[1].split("##")[0]
+          and "PCs at work at the same time: none 100 %" in text, p.stdout + p.stderr + text)
+    check("... the report says so, with what computed on the card and its free video memory", "was busy in 100 % of the looks in which nobody asked the model, but drew only 30 of 120 W" in text
+          and "Computing on it then: rustingstrata 12 %, Xorg 2 %." in text and "Card 0: at the fullest 1.0 of 6.0 GB of video memory were free." in text, text)
+
+
 def whole():
     with tempfile.TemporaryDirectory() as d:
         for name, text in (("nvidia-smi", SMI), ("ssh", SSH), ("docker", DOCKER)):
@@ -111,6 +127,7 @@ def whole():
         os.environ["PATH"] = env["PATH"]
         got = sampler.cards()
         check("the sampler reads power, memory and PCIe of a card", got["0"]["watts"] == 30 and got["0"]["vram_total"] == 6144 and got["0"]["pcie"] == 5, got)
+        check("... and what computes on a busy one", got["0"].get("computing") == {"rustingstrata": 12, "Xorg": 2}, got)
         p = run("--minutes", "0.05", "--every", "0.3", "--url", url)
         check("this PC: a report", p.returncode == 0 and os.path.isfile(d + "/out/REPORT.md"), p.stdout + p.stderr)
         text = read("REPORT.md")
@@ -144,6 +161,7 @@ def whole():
         boxes = sorted(read("../boxes").split())
         check("pool: the sampler runs in the containers", p.returncode == 0 and boxes == ["box", "bun-qwen4"] and "## me@nas" in read("REPORT-pool.md"), p.stdout + p.stderr)
         cluster(d, run, read, url)
+        unasked(run, read)
         p = run("--url", "http://127.0.0.1:1")
         check("no running model: says what to start", p.returncode == 1 and "nothing answers" in p.stderr and "start qwen" in p.stderr, p.stderr)
 
