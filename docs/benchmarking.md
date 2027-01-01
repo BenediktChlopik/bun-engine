@@ -79,6 +79,31 @@ bin/bun-engine switchbench --only specfit,tiering --runs 5
 
 **Never run on a card.**
 
+## Points that need real PCs
+
+`benchmarks/pc_points.py` prepares the points of issue #136 under "Voice", "Cluster und Pool" and "Eine Karte und Engines" that only a card, a second PC or a
+model file can answer. Each step runs the commands there are, or a test of [`cardtest`](quiet-hours.md#tests-that-need-a-graphics-card) as it stands. Beside every
+step run `vmstat 1` and `nvidia-smi` (clock, temperature, power state, card memory, PCIe), and the most RAM and swap in use are noted.
+
+```bash
+python3 benchmarks/pc_points.py --dry-run          # the plan: every step, its commands and what this PC lacks for it; starts nothing
+python3 benchmarks/pc_points.py --part card        # on each PC that has the model: one card
+python3 benchmarks/pc_points.py --part voice       # on a PC with the voice assistant or NeuTTS set up
+python3 benchmarks/pc_points.py --part cluster --pc me@laptop --helper me@gaming --kv-pc me@third   # from a PC without the model files; with "cluster pcs" set no --pc
+python3 benchmarks/pc_points.py --long             # also what takes hours: fieldtest, featuretest, cardtest, switchbench, cluster tune
+```
+
+- Stop the servers on every PC first. Nothing is downloaded or sent, no system setting is changed, no update starts by itself on this PC. A step whose PC, model, build or program is missing is skipped with the reason.
+- The results are `runs/pc-points/NAME/REPORT.md` (NAME: the PC's name, or `--name`). The same command goes on where it was stopped; `--only ID` measures a step again.
+- `--long` changes what `fieldtest` changes: it builds the engine on this PC (the build is not copied to other PCs), tunes and keeps the best settings. `cluster tune` works on a copy of the pool file and takes the PCs named there, not those of `--pc` and `--helper`.
+- **One card, two, three:** `ONE` (on a PC with the model), `CL-2`, `CL-3`: the same prompt of 22,500 tokens and the same questions, three runs each, side by side in the report. Only `--ctx 262144` and one chat; the cluster without what `rusting tune` found.
+- **Read again or not:** `CKPT-...` asks how much of a chat is read anew after a changed message and after another chat, as it starts and with `STRATA_CKPT_EVERY`, `STRATA_CKPT_DIR` and chats on the SSD. `KV-...` asks the same with little and much `--cache-ram` and with a chat store on a third PC.
+- Behind `--` come options of `rusting run` for the steps on this PC alone. On a PC with several cards give `-- --main 0`.
+- `vmstat` and the card's figures are those of the PC that runs the script, not of the other PCs: `bin/bun-engine idletest cluster` beside it watches all of them.
+- In a Docker container (Unraid): `docker exec -it -w /work/repo bun-qwen4 python3 benchmarks/pc_points.py --part card`.
+
+**Only tried with stand-ins, never with an engine, a card or a second PC.**
+
 ## What stays unused
 
 `idletest` watches a model that runs, while you use it as always or leave it alone. It asks the model nothing, so it shows what normal use leaves over
