@@ -326,25 +326,22 @@ def auto():
             start_job("autoupdate", JOBS["autoupdate"]["title"], [{"words": ["autoupdate", "run"]}])
 
 
-def ask_to_send():
-    """a PC without the web page sends its telemetry, too; only where "telemetry send" is on. Beside the watcher, and not waited for"""
-    import telemetry
-    if telemetry.on("send"):
-        subprocess.Popen([sys.executable, TOOL, "telemetry", "send", "auto"], stdin=subprocess.DEVNULL)
-
-
 def watch():
-    """runs while a server does: sees when it is in use, and asks for an update every minute. One at a time: a further one ends at once"""
+    """runs while a server does: sees when it is in use, and asks for an update every minute. Where "telemetry send" is on, it also asks for that when a log
+    was written, so that a PC without the web page sends too. One at a time: a further one ends at once"""
+    import telemetry
+    import telemetry_send
     os.makedirs(STATE, exist_ok=True)
     with open(STATE + "/autoupdate.watch.lock", "a") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             return
-        sources = [__file__, cli_idle.__file__]
+        sources = [__file__, cli_idle.__file__, telemetry_send.__file__]
+        sender = telemetry_send.Asker([sys.executable, TOOL, "telemetry", "send", "auto"])
         stamp = [os.stat(f).st_mtime_ns for f in sources]
         used, asked, alone, job = time.time(), 0, 0, None
-        while on() and alone < 4:
+        while (on() or telemetry.on("send")) and alone < 4:
             found = cli_idle.running()
             alone = 0 if found or alive(job_name("update")) else alone + 1  # a restart takes a moment
             if cli_idle.open_now(found):
@@ -352,7 +349,7 @@ def watch():
             cli_idle.note(used)
             if time.time() - asked >= MINUTE and (job is None or job.poll() is not None):  # beside, not in between: the looks go on
                 asked, job = time.time(), subprocess.Popen([sys.executable, TOOL, "autoupdate", "auto"], stdin=subprocess.DEVNULL)
-                ask_to_send()
+            sender.look()
             time.sleep(min(4, MINUTE))
             if [os.stat(f).st_mtime_ns for f in sources if os.path.exists(f)] != stamp:  # updated: start again with the new code
                 os.execv(sys.executable, [sys.executable, TOOL, "autoupdate", "watch"])

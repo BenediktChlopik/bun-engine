@@ -167,7 +167,7 @@ def say_sending():
     say("telemetry send   : %s%s" % ("on" if sending["on"] else "off", ", " + sending["note"] if sending["note"] else ""))
 
 
-@command("telemetry send", "send by itself, as a push to a branch of its own on \"origin\", at most once a day: off unless you say on; now: try at once",
+@command("telemetry send", "send by itself, as a push to a branch of its own on \"origin\", as soon as there is something new: off unless you say on; now: try at once",
          args=[arg("WHAT", hint="on | off | now | auto", required=False)], own=True)
 def telemetry_sending(names, got, extra):
     import telemetry_send
@@ -175,16 +175,14 @@ def telemetry_sending(names, got, extra):
     if what not in ("", "on", "off", "now", "auto"):
         die("telemetry send on | off | now")
     if what == "auto":
-        if not telemetry_send.why_not() and telemetry_send.due() and not cli_idle.busy():
-            telemetry_send.send(log_names())
+        telemetry_send.send(log_names(), auto=True)
         return
     if what in ("on", "off"):
         telemetry_send.switch(what == "on")
     if what == "on" and cli_idle.running():
         keep_updating()  # the process beside the servers also asks for sending
     if what == "now":
-        why = not telemetry_send.why_not() and cli_idle.busy()  # switched off: that is what to say
-        return say("telemetry send: %s" % ("not now, %s" % why if why else telemetry_send.send(log_names())))
+        return say("telemetry send: %s" % telemetry_send.send(log_names()))
     say_sending()
 
 

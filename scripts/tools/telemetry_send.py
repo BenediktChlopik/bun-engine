@@ -4,10 +4,15 @@ It is a git push with the access that this checkout has already, only to "origin
 telemetry.json, with what telemetry.package() has filtered as the switches "metrics" and "logs" allow, on a branch of this installation, telemetry/RANDOM-ID.
 The branch holds nothing else; its commits name no person, PC or time zone. Only git's object commands are used, so your folder, index and branches stay as
 they are. Never main, never forced, never a question for a password. Without write access there is only a note. The next file waits in
-runs/cli/telemetry-next.json: "telemetry preview" prints it, and exactly its bytes are pushed. At most MOST bytes and once a day. It runs in a process of
-its own. Tried with a repository on the same PC as "origin" only."""
+runs/cli/telemetry-next.json: "telemetry preview" prints it, and exactly its bytes are pushed. At most MOST bytes.
+
+It goes as soon as there is something that has not gone yet: at most one push in APART seconds, what comes meanwhile goes together, and after a failure the
+pause doubles, up to PAUSE. It runs in a process of its own, with a low priority, one at a time. Who asks: the web page's server every minute, and the process
+beside a running server (Asker), as soon as a log was written. Tried with a repository on the same PC as "origin" only."""
 import contextlib
 import fcntl
+import glob
+import hashlib
 import json
 import os
 import re
@@ -21,7 +26,8 @@ ROOT = telemetry.ROOT  # the checkout whose "origin" is pushed to; the checks pu
 NEXT, SENT, NOTES = telemetry.NEXT, telemetry.STATE + "/telemetry-sent.json", telemetry.STATE + "/telemetry-send.json"
 FILE = "telemetry.json"
 MOST = 1 << 20  # bytes of one file
-APART = 86400  # seconds between two tries, and between two that arrived
+APART = 60  # seconds from one push to the next
+PAUSE = 3600  # seconds: the longest pause after failures
 TIMEOUT = 120  # seconds for one git command
 NOBODY, MAIL = "bun-engine telemetry", "telemetry@invalid"
 NO_ACCESS = ("denied", "error: 401", "error: 403", "authentication failed", "could not read username", "could not read password", "permission",
@@ -30,6 +36,10 @@ NO_ACCESS = ("denied", "error: 401", "error: 403", "authentication failed", "cou
 
 class Refused(Exception):
     """why nothing went out, in words of our own: what git says can hold an address with a password in it"""
+
+
+class Stopped(Refused):
+    """you switched meanwhile: no failure, so nothing has to wait longer for it"""
 
 
 def notes():
@@ -41,18 +51,36 @@ def notes():
         return {}
 
 
-def keep(**changes):
+def put(path, data):
+    """the whole file or nothing of it"""
     os.makedirs(telemetry.STATE, exist_ok=True)
-    new = "%s.%d" % (NOTES, os.getpid())
-    with open(new, "w") as f:
-        json.dump(dict(notes(), **changes), f)
-    os.replace(new, NOTES)
+    new = "%s.%d" % (path, os.getpid())
+    with open(new, "wb") as f:
+        f.write(data)
+    os.replace(new, path)
+
+
+def keep(**changes):
+    put(NOTES, json.dumps(dict(notes(), **changes)).encode())
+
+
+def read(path):
+    try:
+        with open(path, "rb") as f:
+            return f.read(MOST + 1)
+    except OSError:
+        return b""
+
+
+def drop(path):
+    with contextlib.suppress(OSError):
+        os.remove(path)
 
 
 def switch(yes):
     telemetry.switch("send", yes)
     if yes:
-        keep(tried=0)  # what did not work is tried again; what arrived still counts for the day
+        keep(tried=0, failures=0, looked=0, stamp="")  # what did not work is tried again
 
 
 def branch():
@@ -112,23 +140,41 @@ def allowed(data):
 
 def waiting(names):
     """the file that goes out next: the one that waits, else a new one, which then waits"""
-    try:
-        with open(NEXT, "rb") as f:
-            data = f.read(MOST + 1)
-        if 0 < len(data) <= MOST and allowed(data):
-            return data
-    except OSError:
-        pass
+    data = read(NEXT)
+    if 0 < len(data) <= MOST and allowed(data):
+        return data
     before = telemetry.settings()
     data = build(names)
     if not data or telemetry.settings() != before or not allowed(data):
         return None  # nothing there, or switched meanwhile
-    os.makedirs(telemetry.STATE, exist_ok=True)
-    new = "%s.%d" % (NEXT, os.getpid())
-    with open(new, "wb") as f:
-        f.write(data)
-    os.replace(new, NEXT)
+    put(NEXT, data)
     return data
+
+
+# ---- is there anything new
+
+def fingerprint(data):
+    """the same for two files that tell the same: without when it was made, the card memory in use and how many unknown lines were left out"""
+    body = json.loads(data)
+    metrics = body.get("metrics") or {}
+    metrics.pop("created", None)
+    for gpu in (metrics.get("hardware") or {}).get("gpus") or []:
+        gpu.pop("used_mib", None)
+    for label, lines in (body.get("logs") or {}).items():
+        body["logs"][label] = [x for x in lines if not x.endswith("other lines left out)")]
+    return hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest()
+
+
+def stamp(names):
+    """what the file is made from, without reading it: the switches, and size and time of the logs and of the notes of builds and updates"""
+    files = [file for _, file in telemetry.logs_of(names)]
+    files += [telemetry.HISTORY, os.environ.get("BUN_ENGINE_BUILD_TIMES") or telemetry.ROOT + "/runs/build-times.jsonl", telemetry.STATE + "/autoupdate.json"]
+    got = [json.dumps(telemetry.settings(), sort_keys=True)]
+    for file in files:
+        with contextlib.suppress(OSError):
+            seen = os.stat(file)
+            got.append("%s %d %d" % (file, seen.st_size, seen.st_mtime_ns))
+    return hashlib.sha256("\n".join(got).encode()).hexdigest()
 
 
 # ---- git
@@ -186,7 +232,7 @@ def push(data, name, still):
     tree = must(env, "mktree", data=("100644 blob %s\t%s\n" % (blob, FILE)).encode())
     commit = must(env, "commit-tree", tree, *(["-p", tip] if tip else []), "-m", "telemetry")
     if not still():
-        raise Refused("stopped: switched off or changed meanwhile")
+        raise Stopped("stopped: switched off or changed meanwhile")
     must(env, "push", "-q", "--no-verify", "--no-follow-tags", "origin", commit + ":" + ref)  # no hook of yours; no "+", no --force: only added to
 
 
@@ -205,40 +251,100 @@ def only_one():
             yield True
 
 
-def due():
+def later(backoff=True):
+    """seconds until the next push may be tried: APART after the last one, and twice as long after each failure in a row"""
+    got, now = notes(), time.time()
+    failures = got.get("failures", 0) if backoff else 0
+    return max(0.0, min(max(got.get("tried", 0), got.get("sent", 0)), now) + min(APART * 2 ** min(failures, 10), PAUSE) - now)
+
+
+def held_back(names):
+    """for a try that comes by itself: waits for its turn, at most APART seconds, so that what comes meanwhile goes along. Why there is none, else \"\" """
     got = notes()
-    return time.time() - max(got.get("tried", 0), got.get("sent", 0)) >= APART
+    if got.get("stamp") == stamp(names):
+        return "nothing new to send"
+    pause = max(later(), min(got.get("looked", 0), time.time()) + APART - time.time())
+    if pause > APART:
+        return "waits after a failure"
+    time.sleep(max(0.0, pause))
+    return why_not()  # switched meanwhile
 
 
 def attempt(names):
+    """what was sent, as a line; None: nothing that has not gone already"""
     before, name = telemetry.settings(), branch()  # what you had switched when this try began
+    seen = stamp(names)
+    keep(looked=time.time())
+    if os.path.isfile(NEXT) and fingerprint(read(NEXT) or b"{}") == notes().get("content"):
+        drop(NEXT)  # a copy that "preview" made of what has gone already: it must not hold back newer data
+    old = os.path.isfile(NEXT)  # made earlier: what came since then is not in it and goes next time
     data = waiting(names)
-    if not data:
-        return "nothing to send yet"
+    if not data or fingerprint(data) == notes().get("content"):
+        drop(NEXT)
+        keep(stamp="" if old else seen)
+        return None
     keep(tried=time.time())  # before: a try that hangs or dies counts too
     unchanged = lambda: telemetry.settings() == before and not why_not() and os.path.isfile(NEXT)  # a switch removes the waiting file
     push(data, name, unchanged)
-    keep(sent=time.time())
-    with contextlib.suppress(OSError):
-        os.replace(NEXT, SENT)
+    keep(sent=time.time(), failures=0, content=fingerprint(data), stamp="" if old else seen)
+    put(SENT, data)
+    if read(NEXT) == data:
+        drop(NEXT)
     return "sent %d bytes to the branch %s of origin" % (len(data), name)
 
 
-def send(names):
-    """one try, if one may be made; what happened, as a line. It raises nothing"""
+def send(names, auto=False):
+    """one try, if one may be made; what happened, as a line. auto: it came by itself. It raises nothing"""
     try:
         with only_one() as mine:
             why = why_not() or ("" if mine else "another process is sending")
+            if not why and auto:
+                os.nice(10)  # git inherits it: the engine comes first
+                why = held_back(names)
+            elif not why and later(backoff=False):
+                why = "not again so soon: at most one push a minute"
             if why:
                 return why
-            if not due():
-                return "not again so soon: at most once a day"
             try:
                 said = attempt(names)
-            except Refused as e:
+            except Stopped as e:
                 said = "not sent: %s" % e
+            except Refused as e:
+                keep(failures=notes().get("failures", 0) + 1)
+                said = "not sent: %s" % e
+            if said is None:
+                return "nothing new to send"
             said += " (%s)" % time.strftime("%Y-%m-%d %H:%M")
             keep(note=said)
             return said
     except Exception as error:  # whatever it is, nothing else may suffer from it
+        with contextlib.suppress(Exception):
+            keep(failures=notes().get("failures", 0) + 1, tried=time.time())
         return "did not work (%s)" % type(error).__name__
+
+
+# ---- who asks
+
+def logs_written():
+    """when a log here was last written; cheap enough to look every few seconds. Not the logs that never go"""
+    times = [0]
+    for file in glob.glob(glob.escape(telemetry.STATE) + "/*.log"):
+        if os.path.basename(file) not in ("web.log", "harness.log"):
+            with contextlib.suppress(OSError):
+                times.append(os.path.getmtime(file))
+    return max(times)
+
+
+class Asker:
+    """for a process that looks often: starts COMMAND ("telemetry send auto") when a log was written, and else once in APART seconds. Never two at once"""
+
+    def __init__(self, command):
+        self.command, self.job, self.seen, self.asked = command, None, None, 0
+
+    def look(self):
+        if self.job and self.job.poll() is None or not telemetry.on("send") or later() > APART:
+            return
+        written = logs_written()
+        if written != self.seen or time.time() - self.asked >= APART:
+            self.seen, self.asked = written, time.time()
+            self.job = subprocess.Popen(self.command, stdin=subprocess.DEVNULL)

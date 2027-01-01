@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import types
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 TMP = tempfile.mkdtemp(prefix="telemetry-send-")
@@ -56,9 +57,16 @@ def sent_file():
     return subprocess.run(["git", "-C", ORIGIN, "show", tip() + ":telemetry.json"], capture_output=True, check=True).stdout
 
 
-def a_day_later():
+def later_on():
+    """as if hours had passed"""
     got = telemetry_send.notes()
-    telemetry_send.keep(tried=got.get("tried", 0) - 90000, sent=got.get("sent", 0) - 90000)
+    telemetry_send.keep(tried=got.get("tried", 0) - 9000, sent=got.get("sent", 0) - 9000, looked=0)
+
+
+def news(count):
+    """the engine writes a further request into its log"""
+    with open(STATE + "/qwen.log", "a") as f:
+        f.write("[12:%02d:00] request 2: done: key=anna model=/home/anna/x prompt=%d tok (0 cached) -> 3 tok in 1.00 s, decode 3.0 tok/s, prefill 9.0 tok/s, finish=stop\n" % (count % 60, count))
 
 
 def hook(body):
@@ -133,26 +141,123 @@ def first_send():
     check("the commit names nobody, in UTC, and starts anew",
           commit.count("bun-engine telemetry <telemetry@invalid>") == 2 and commit.count(" +0000") == 2 and "Anna" not in commit and "parent " not in commit, commit)
     check("the waiting file became the sent one", not os.path.exists(telemetry_send.NEXT) and open(telemetry_send.SENT, "rb").read() == preview)
-    check("at most once a day", "once a day" in telemetry_send.send(names()))
+    news(1001)
+    check("at most one push a minute", "one push a minute" in telemetry_send.send(names()) and len(git(ORIGIN, "rev-list", tip()).split()) == 1)
     telemetry_send.switch(False)
     telemetry_send.switch(True)
-    check("switching off and on does not open the day again", "once a day" in telemetry_send.send(names()))
+    check("switching off and on does not open the minute again", "one push a minute" in telemetry_send.send(names()))
 
 
 def more_sends():
     first = tip()
-    a_day_later()
+    later_on()
     telemetry_send.ROOT = OTHER  # has not got the branch's last commit: it fetches it
     said = telemetry_send.send(names())
     telemetry_send.ROOT = CLONE
     check("the next one is added to the history", said.startswith("sent ") and git(ORIGIN, "rev-parse", tip() + "^") == first, said)
+    later_on()
+    held, note = tip(), telemetry_send.notes()["note"]
+    said = telemetry_send.send(names())
+    check("nothing new: nothing goes, and the note stays", said == "nothing new to send" and tip() == held and telemetry_send.notes()["note"] == note, said)
+    with open(STATE + "/qwen.log", "a") as f:
+        f.write("a line that nobody knows\n")
+    check("a line that nobody knows is nothing new", telemetry_send.send(names()) == "nothing new to send" and tip() == held)
+
+
+def by_itself():
+    waited = []
+    real, telemetry_send.time = telemetry_send.time, types.SimpleNamespace(time=time.time, strftime=time.strftime, sleep=waited.append)  # only its own waiting
+    nice, telemetry_send.os.nice = telemetry_send.os.nice, lambda n: None
+    later_on()
+    news(1002)
+    held = tip()
+    said = telemetry_send.send(names(), auto=True)
+    check("by itself: new numbers go at once", said.startswith("sent ") and tip() != held and max(waited) == 0, (said, waited))
+    news(1003)
+    held = tip()
+    said = telemetry_send.send(names(), auto=True)
+    check("by itself: the next waits for its minute, then goes", said.startswith("sent ") and tip() != held and 50 < waited[-1] <= 60, (said, waited))
+    check("by itself: nothing written, nothing read", telemetry_send.send(names(), auto=True) == "nothing new to send")
+    later_on()
+    telemetry_send.waiting(names())  # "preview": a copy of what has gone
+    news(1004)
+    said = telemetry_send.send(names(), auto=True)
+    check("a copy from \"preview\" does not hold back newer data", said.startswith("sent ") and "1004" in sent_file().decode(), said)
+    later_on()
+    news(1005)
+    telemetry_send.waiting(names())  # "preview"
+    copy = open(telemetry.NEXT, "rb").read()
+    news(1006)
+    telemetry_send.send(names(), auto=True)
+    check("what \"preview\" showed goes exactly so", sent_file() == copy and "1005" in copy.decode() and "1006" not in copy.decode(), sent_file()[-300:])
+    later_on()
+    telemetry_send.send(names(), auto=True)
+    check("and what came after it follows", "1006" in sent_file().decode(), sent_file()[-300:])
+    telemetry_send.time, telemetry_send.os.nice = real, nice
+
+
+def pauses():
+    hook("exit 1")
+    later_on()
+    news(2000)
+    telemetry_send.keep(failures=0)
+    seen = []
+    for _ in range(3):
+        telemetry_send.send(names())
+        seen.append(round(telemetry_send.later()))
+        later_on()
+    check("after failures the pause doubles", all(w - 20 < x <= w for x, w in zip(seen, (120, 240, 480))), seen)  # a busy PC takes seconds
+    telemetry_send.keep(failures=30, tried=time.time())
+    check("up to an hour", 3500 < telemetry_send.later() <= 3600 and telemetry_send.later(backoff=False) <= 60, telemetry_send.later())
+    check("by itself it does not try during the pause", telemetry_send.held_back(names()) == "waits after a failure")
+    hook(None)
+    later_on()
+    said = telemetry_send.send(names())
+    check("one success and the pause is gone", said.startswith("sent ") and telemetry_send.notes()["failures"] == 0, said)
+
+
+def asker():
+    started = []
+
+    class Job:
+        done = None
+
+        def __init__(self, command, **kw):
+            started.append(self)
+
+        def poll(self):
+            return self.done
+    real, telemetry_send.subprocess.Popen = telemetry_send.subprocess.Popen, Job
+    ask = telemetry_send.Asker(["x"])
+    later_on()
+    ask.look()
+    ask.look()
+    check("asker: one at a time", len(started) == 1, len(started))
+    started[0].done = 0
+    ask.look()
+    check("asker: nothing written, not again within the minute", len(started) == 1, len(started))
+    os.utime(STATE + "/qwen.log", (time.time() + 5,) * 2)
+    ask.look()
+    check("asker: a written log asks at once", len(started) == 2, len(started))
+    started[1].done = 0
+    telemetry.switch("send", False)
+    os.utime(STATE + "/qwen.log", (time.time() + 10,) * 2)
+    ask.look()
+    check("asker: off asks nothing", len(started) == 2, len(started))
+    telemetry_send.switch(True)
+    telemetry_send.subprocess.Popen = real
 
 
 def nothing_more(name, part):
-    a_day_later()
+    later_on()
+    news(nothing_more.count)
+    nothing_more.count += 1
     before, held = tip(), mine()
     said = telemetry_send.send(names())
     check(name, part in said and tip() == before and mine() == held and "SECRET" not in said + json.dumps(telemetry_send.notes()), said)
+
+
+nothing_more.count = 3000
 
 
 def refusals():
@@ -176,7 +281,8 @@ def refusals():
     git(CLONE, "remote", "add", "origin", ORIGIN)
     os.makedirs(CLONE + "/inside")
     telemetry_send.ROOT = CLONE + "/inside"
-    a_day_later()
+    later_on()
+    news(4000)
     said = telemetry_send.send(names())
     telemetry_send.ROOT = CLONE
     check("never the repository around the folder", "not a git checkout" in said, said)
@@ -220,6 +326,9 @@ def main():
     switches()
     first_send()
     more_sends()
+    by_itself()
+    pauses()
+    asker()
     refusals()
     switched_meanwhile()
     by_command()

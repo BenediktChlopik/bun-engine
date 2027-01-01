@@ -16,7 +16,7 @@ of the packages we use. Nothing was attacked for real; the findings come from re
 
 **What the web page can do since 29 December 2026:** whoever has its key can also start downloads, only from huggingface.co and into the model folders, and the jobs of `scripts/cli/cli_jobs.py`; the page passes on no other program or address.
 
-**`telemetry send`** (off unless switched on) is the one thing here that pushes by itself: filtered numbers and rewritten log lines, as a new commit on a branch
+**`telemetry send`** (off unless switched on) is the one thing here that pushes by itself, as soon as there is something new and at most once a minute: filtered numbers and rewritten log lines, as a new commit on a branch
 `telemetry/<random>` of `origin`, never forced, never `main`, without asking for a password ([what goes](install.md#measurements-for-the-project)). Whoever reads
 the repository reads them, and whoever has the key of the web page can switch it on. Not part of the review above.
 

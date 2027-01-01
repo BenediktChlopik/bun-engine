@@ -176,9 +176,11 @@ to `origin`: no server, account or token of its own. It needs write access to th
 "metrics" and "logs" allow goes as the file `telemetry.json`, at most 1 MB, to the branch `telemetry/<random number>` of this installation, which holds nothing
 else. Its commits name no person or PC; `main`, your folder, index and local branches are not touched, nothing is forced, and no password is ever asked for (ssh
 runs with `BatchMode`). **Whoever can read `origin` can read these branches,** the host sees the account that pushed, and every full clone
-fetches them along. The web page's server, or the process
-beside a running server (while `autoupdate` is on), tries at most once a day and only while nothing here is in use; `telemetry send now` does not wait for
-that minute-by-minute look (the day's limit and "in use" still count).
+fetches them along.
+It goes as soon as there is something that has not gone yet (the whole file each time): the process beside a running server looks every few seconds for a
+written log, the web page's server every minute, while one of the two runs. At most one push a minute; what comes meanwhile goes together. After a failure the
+pause doubles, up to an hour. It runs in its own process at low priority, one at a time, also while the PC is in use. A busy day can add a commit a minute to
+the repository. `telemetry send now` tries at once (still at most one a minute).
 `telemetry preview` prints the next file, and exactly its bytes are pushed; the last one stays in `runs/cli/telemetry-sent.json`. Switching off stops it, but
 what was pushed stays on `origin` until somebody deletes the branch (`git push origin --delete telemetry/...`). **Tried with a repository on the same PC as
 `origin` only.**
