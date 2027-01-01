@@ -114,7 +114,9 @@ def serve(port, users, lossy=False, options=()):
     with open(PID, "w") as f:
         f.write("%d %s" % (os.getpid(), started(os.getpid())))  # the engine keeps this number: every step from here on is an exec
     more, config = settings(users, usual_card(), lossy)
-    cmd = T.LAUNCH + T.command(config, port) + list(options)
+    cmd = T.LAUNCH + T.command(config, port)
+    cut = cmd.index("--") if "--" in cmd else len(cmd)  # behind "--" the engine reads: these are for "rusting run"
+    cmd[cut:cut] = options
     print("start   : %s" % shlex.join(cmd), flush=True)
     os.execvpe(cmd[0], cmd, dict(own_lists(), RUSTING_INSTANCE="tune", **more))
 

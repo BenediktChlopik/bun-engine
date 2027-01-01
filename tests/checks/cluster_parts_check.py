@@ -147,6 +147,7 @@ def alone_as_the_cluster():
     finally:
         pool_tune_pc.serve, pool_tune_pc.about, pool_tune_pc.R.use_model = real
     check("... and its part of the tuner takes them", got == ["abliterated", (5, 4, True, words), "abliterated", "about", (5, 1, False, [])], got)
+    behind_the_engine_words(words)
     pc = P.Pc("gaming", "me@gaming", "bun-engine")
     server = A.Single.__new__(A.Single)
     real = A.subprocess.Popen, P.STATE
@@ -160,6 +161,22 @@ def alone_as_the_cluster():
             A.subprocess.Popen, P.STATE = real
     check("... started there over SSH, reachable here only", ran and ran[0][0] == "ssh" and "pool_tune_pc.py serve --port %d --users 4 --model abliterated" % server.port in ran[0][-1]
           and "127.0.0.1:%d:127.0.0.1:%d" % (server.port, server.port) in ran[0], ran)
+
+
+def behind_the_engine_words(words):
+    """a tuned start that hands options to the engine behind "--": the model and window still go to "rusting run" """
+    ran, T, M = [], pool_tune_pc.T, pool_tune_pc
+    real = M.before_me, M.settings, M.usual_card, M.own_lists, M.os.execvpe, M.PID, M.R.STATE
+    with tempfile.TemporaryDirectory() as d:
+        M.before_me, M.usual_card, M.own_lists, M.PID, M.R.STATE = (lambda: None), (lambda: (0, "", 0)), (lambda: {}), d + "/pid", d
+        M.settings = lambda *_: ({}, {"args": {}, "set": {}, "extra": ["--rope"]})
+        M.os.execvpe = lambda _, cmd, __: ran.extend(cmd)
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                M.serve(5, 1, options=words)
+        finally:
+            M.before_me, M.settings, M.usual_card, M.own_lists, M.os.execvpe, M.PID, M.R.STATE = real
+    check("... also before what a tuned start hands to the engine", ran[len(T.LAUNCH):] == ["--port", "5", *words, "--", "--rope"], ran)
 
 
 def one_try_alone():
