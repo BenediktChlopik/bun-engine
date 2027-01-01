@@ -54,6 +54,29 @@ def fetch_deepseek(get, verify_only):
         check_sha256(DEEPSEEK_DIR + "/" + file, wanted)
 
 
+def fetch_flash_next(name, verify_only):
+    """both parts of one Flash-Next file; the n-gram table (second part) that the other one brought is linked, not fetched again"""
+    from launchlib import FLASH_NEXT, FLASH_NEXT_DIR, FLASH_NEXT_FILE, FLASH_NEXT_REPO, FLASH_NEXT_REVISION, FLASH_NEXT_TABLE
+    quant, size, wanted = FLASH_NEXT[name]
+    parts = [(FLASH_NEXT_FILE % (quant, 1), size, wanted), (FLASH_NEXT_FILE % (quant, 2),) + FLASH_NEXT_TABLE]
+    first, second = (FLASH_NEXT_DIR + "/" + file for file, _, _ in parts)
+    if not verify_only:
+        os.makedirs(FLASH_NEXT_DIR, exist_ok=True)
+        tables = (FLASH_NEXT_DIR + "/" + FLASH_NEXT_FILE % (q, 2) for q, _, _ in FLASH_NEXT.values())
+        have = next((f for f in tables if qwen4_files().whole(f) and os.path.getsize(f) == FLASH_NEXT_TABLE[0]), None)
+        if have and not os.path.exists(second):
+            qwen4_files().link(have, second)
+        need = sum(max(size - (os.path.getsize(f) if os.path.isfile(f) else 0), 0) for f, (_, size, _) in zip((first, second), parts))
+        free = shutil.disk_usage(FLASH_NEXT_DIR).free
+        if need > free:
+            die("%s needs %.1f GB more in %s, only %.1f GB are free (FLASH_NEXT_DIR=/folder: another disk)" % (name, need / 1e9, FLASH_NEXT_DIR, free / 1e9))
+    for file, _, checksum in parts:
+        if not verify_only and not qwen4_files().whole(FLASH_NEXT_DIR + "/" + file):
+            fetch(FLASH_NEXT_REPO, quant + "/" + file, FLASH_NEXT_DIR, FLASH_NEXT_REVISION)
+        check_sha256(FLASH_NEXT_DIR + "/" + file, checksum)
+    say("ready   : bin/bun-engine start other %s   (never run here)" % name)
+
+
 def fetch_loops(verify_only):
     """the two loop adapters, each with the file that names its checksum"""
     for n, wanted in (("2", "2795b9111492ce5a1a4afab373f322f85dd66e1e47d9450642dbb6aa537ab23b"), ("3", "0ea469a73beed5b4efbe1e629bbd96318e6579055a1c185bcc147655f352cddc")):
@@ -119,6 +142,8 @@ def download(args):
         check_sha256(MUSE_DRAFT_SMALL, "e0642d7fee440b86a2426f4143ca257664e699ccbba25eae573be4aed22b649f")
     elif name == "deepseek":  # for "rusting run --deepseek"
         fetch_deepseek(get, verify_only)
+    elif name in ("flash-next-iq2xs", "flash-next-iq3xxs"):  # for "start other NAME"
+        fetch_flash_next(name, verify_only)
     elif name == "embed":  # Qwen3-Embedding-0.6B (Apache 2.0), many languages, 640 MB
         get("Qwen/Qwen3-Embedding-0.6B-GGUF", "Qwen3-Embedding-0.6B-Q8_0.gguf", ROOT + "/models/embed")
         check_sha256(ROOT + "/models/embed/Qwen3-Embedding-0.6B-Q8_0.gguf", "06507c7b42688469c4e7298b0a1e16deff06caf291cf0a5b278c308249c3e439")

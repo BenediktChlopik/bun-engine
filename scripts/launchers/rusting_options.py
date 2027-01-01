@@ -12,7 +12,7 @@ import subprocess
 import ports
 import qwen4_files
 import ram
-from rusting_files import BIN, deepseek, die, model, muse, ROOT, STATE
+from rusting_files import BIN, deepseek, die, FLASH_NEXT, flash_next_file, model, muse, ROOT, STATE
 from rusting_table import QWEN_ONLY, run_parser, SWITCHES, VALUES  # noqa: F401  others take them from here
 
 LONG = 65536  # from this window on a small card has to keep it in RAM, and a middle one has more room for experts with it in 8 bits
@@ -270,7 +270,9 @@ def ready_to_run(ds=False, muses=False, file=None):
     if not os.path.isfile(BIN):
         die("not built yet: bin/bun-engine rusting build")
     if file:
-        os.path.isfile(file) or die("no file %s: bin/bun-engine get LINK fetches one" % file)
+        name = next((n for n in FLASH_NEXT if flash_next_file(n) == file), None)
+        for part in [file] + ([file.replace("-00001-of-", "-00002-of-")] if name else []):  # Flash-Next's n-gram table beside it
+            os.path.isfile(part) or die("no file %s: bin/bun-engine %s" % (part, "download " + name if name else "get LINK fetches one"))
     elif ds:
         for file in deepseek():
             os.path.isfile(file) or die("no file %s: bin/bun-engine download deepseek" % file)

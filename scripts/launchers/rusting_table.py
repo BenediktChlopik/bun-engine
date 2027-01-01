@@ -87,6 +87,7 @@ ROWS = [
     row("""       --other FILE  a .gguf of another model that the engine runs (Gemma 4, GigaChat 4, Qwen3.6 and more: the page's Models, or
                      third_party/rustingstrata/docs/MODELS.md), fetched with "bin/bun-engine get LINK". Without --ctx 8192 tokens. None of
                      the options for Qwen4 below. Never run here
+                     FILE may be flash-next-iq2xs or flash-next-iq3xxs: Qwen3.8-Flash-Next after "bin/bun-engine download NAME"
 """,
         opt("--other FILE", only="run", off="another model", metavar="FILE")),
     row("""       --plain       none of our switches, and --chunk 512 as in 1.9.0: if it does not start otherwise, or to compare

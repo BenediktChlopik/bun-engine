@@ -84,7 +84,7 @@ import script_folders  # noqa: E402,F401  every folder of scripts/ is on the imp
 import binaries
 import rusting_tuned
 from rusting_files import (
-    ANY, any_build, BIN, board_env, BOARDS, cards, deepseek, die, image_reader, LOOPS, model, muse, muse_env, MUSE_MARGIN, MUSE_WINDOW, OTHER_WINDOW, STATE,
+    ANY, any_build, BIN, board_env, BOARDS, cards, deepseek, die, flash_next_file, image_reader, LOOPS, model, muse, muse_env, MUSE_MARGIN, MUSE_WINDOW, OTHER_WINDOW, STATE,
     use_model)
 from rusting_options import (
     card_env, chats_fit, chats_in_ram, CPU_READS, cpu_reads, DFLASH_DRAFTS, dflash_file, DFLASH_WINDOW, FEW_RAM, join_free, LARGE, LONG_ENV, long_window, network,
@@ -160,7 +160,7 @@ def start_refusals(r):
     if rpc and a.chunk == "dynamic":
         die("--rpc reads a prompt in pieces of one size: --chunk N (%d)" % RPC_CHUNK)
     r.bridge, r.specfit, r.sure, r.smooth, r.skip, r.dflash, r.ds, r.muses, r.rpc, r.looks = bridge, specfit, sure, smooth, skip, dflash, ds, muses, rpc, looks
-    r.file = os.path.abspath(os.path.expanduser(file)) if file else None
+    r.file = os.path.abspath(os.path.expanduser(flash_next_file(file))) if file else None
 
 
 def refuse_for_other(r, ds, muses):

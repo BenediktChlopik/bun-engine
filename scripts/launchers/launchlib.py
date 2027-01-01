@@ -24,6 +24,16 @@ DEEPSEEK_FILES = tuple(("DeepSeek-V4.1-Flash-1214-GSQ-RCO-IQ1_S-%05d-of-00005.gg
     (39443632000, "888a290b3c3462187c3bd5ea44bc19c90c54f9e8decd8ebe8dad27ce1ec2e564"),
     (24596993728, "d7b32ac2e780d6fe4ccd9785c41d380df6c7b003d7d737f4f72c301152a15db8")))) + (
     (DEEPSEEK_ENGRAM, 110595290720, "ddac0174e07f396ddf1933e651b6e595681cadee1bb8719179ccae79fd3c214a"),)
+# Qwen3.8-Flash-Next GSQ-RCO (issue #123), beside DeepSeek. Revision, sizes and SHA-256 as the pinned third_party/strata records them (terminal/setup.py,
+# HF_REVISIONS and ISTA_FILES); not read from Hugging Face by us. "bun-engine download NAME" fetches one, "bun-engine start other NAME" runs it.
+FLASH_NEXT_REPO = "ISTA-DASLab/Qwen3.8-Flash-Next-GSQ-RCO-GGUF"
+FLASH_NEXT_REVISION = "ed59f92082b1e93c0e96d60a8b11aab089b52f09"
+FLASH_NEXT_DIR = os.path.abspath(os.path.expanduser(os.environ.get("FLASH_NEXT_DIR") or ROOT + "/models/flash-next"))  # another disk: 68 or 76 GB each
+FLASH_NEXT_FILE = "Qwen3.8-Flash-Next-GSQ-RCO-%s-0000%d-of-00002.gguf"
+# NAME: (quant, bytes and SHA-256 of the first part)
+FLASH_NEXT = {"flash-next-iq2xs": ("IQ2_XS", 39225954592, "92cee27ae5bbadcd732416a0f7a7f0acc092399dbbe8f5a5efa707c2ec0a49d7"),
+              "flash-next-iq3xxs": ("IQ3_XXS", 47039860096, "219ea929900dfa9ef091f3aa473fdba6874b65fcb36526d7d851ac9e95856d15")}
+FLASH_NEXT_TABLE = (28800138432, "316b46f3a2dbd68c900f43136ab9449f9dcc3725dfd8c794847c204bc161e113")  # the second part: the same for both
 BLOCK = {0: 1024, 1: 512, 2: 144, 3: 160, 6: 176, 8: 272, 10: 84, 11: 110, 12: 144, 13: 176, 14: 210, 16: 66, 17: 74, 18: 98, 20: 144, 21: 110, 22: 82, 23: 136,
          30: 512, 34: 54}  # tensor type -> bytes per 256 weights
 SPEED = (("3060 ti", 448), ("3060", 360), ("2060 super", 448), ("2060", 336), ("1660 super", 336), ("1660 ti", 288), ("1660", 192))  # GB/s

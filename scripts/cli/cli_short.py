@@ -207,6 +207,8 @@ def other_file(args):
     """the words of "start other": the FILE that is typed alone is the engine's --other"""
     if args and args[0].endswith(".gguf"):
         args = ["--other", os.path.abspath(args[0])] + args[1:]
+    elif args and args[0] in ("flash-next-iq2xs", "flash-next-iq3xxs"):  # "download NAME" fetched it
+        args = ["--other"] + args
     if not any(a == "--other" or a.startswith("--other=") for a in args):
         die("start other what? bun-engine start other FILE.gguf")
     return args

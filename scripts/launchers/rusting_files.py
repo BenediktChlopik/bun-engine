@@ -10,7 +10,7 @@ import subprocess
 import binaries
 import engines
 import qwen4_files
-from launchlib import DEEPSEEK_DIR, DEEPSEEK_ENGRAM, DEEPSEEK_FILES, find_qwen
+from launchlib import DEEPSEEK_DIR, DEEPSEEK_ENGRAM, DEEPSEEK_FILES, find_qwen, FLASH_NEXT, FLASH_NEXT_DIR, FLASH_NEXT_FILE
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 STATE = os.environ.get("RUSTING_DIR") or ROOT + "/runs/rusting"
@@ -74,6 +74,11 @@ def deepseek():
     """(first file of DeepSeek, its Engram table)"""
     first = os.environ.get("DEEPSEEK_MODEL") or DEEPSEEK_DIR + "/" + DEEPSEEK_FILES[0][0]  # RUSTING_MODEL is Qwen4's
     return first, os.path.join(os.path.dirname(first), DEEPSEEK_ENGRAM)
+
+
+def flash_next_file(name):
+    """"--other NAME": the first part of a Flash-Next file of "download NAME"; any other word is a file as it is"""
+    return FLASH_NEXT_DIR + "/" + FLASH_NEXT_FILE % (FLASH_NEXT[name][0], 1) if name in FLASH_NEXT else name
 
 
 def muse():

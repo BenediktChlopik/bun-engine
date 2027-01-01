@@ -37,6 +37,8 @@ vision           pictures for "start rusting": Qwen4's image reader (614 MB, che
 loops            two small adapters (47 MB, MIT) for "start rusting --loops 2" and "--loops 3"
 embed            the embedding model of "embed"
 deepseek         DeepSeek V4.1 Flash for "rusting run --deepseek": 214 GB, checksums checked
+flash-next-iq2xs, flash-next-iq3xxs      Qwen3.8-Flash-Next GSQ-RCO (68 / 76 GB, FLASH_NEXT_DIR=/folder for another disk), checksums checked;
+                 then "start other NAME". Never run here
 voice                                   the ear and the German voice of "voice" (555 MB)
 neutts, neutts-clone, neutts-japanese   the model of "speak" (terms to accept on Hugging Face), cloning, Japanese
 muse, muse-dflash    Muse Glimmer 1.5 30B, ternary hybrid (11.7 GB) / its draft model (1.9 GB)

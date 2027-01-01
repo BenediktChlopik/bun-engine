@@ -421,6 +421,14 @@ with tempfile.TemporaryDirectory() as d:
     check("... not with other drafts, several chats or a second PC", all(rusting("run", "--dflash", draft, *x)[0] != 0 for x in (["--bridge"], ["--specfit"], ["--draft-min-p", "0.5"], ["--parallel", "2"], ["--mtp", "0"])))
     check("... without the option nothing of it", "DFLASH" not in rusting("run", DFLASH_MODEL=draft)[1] and "--draft-model" not in rusting("run", DFLASH_MODEL=draft)[1])
 
+    # Flash-Next (#123): by its name as --other, beside DeepSeek
+    for quant, name in (("IQ2_XS", "flash-next-iq2xs"), ("IQ3_XXS", "flash-next-iq3xxs")):
+        code, out = rusting("run", "--other", name, "--dry-run", FLASH_NEXT_DIR=d + "/fn")
+        check("--other %s: its first part, none of Qwen4's switches" % name, code == 0 and "--model %s/fn/Qwen3.8-Flash-Next-GSQ-RCO-%s-00001-of-00002.gguf " % (d, quant) in out
+              and "--ctx 8192" in out and "--kv" not in out, out)
+        code, out = rusting("run", "--other", name, FLASH_NEXT_DIR=d + "/fn")
+        check("... without its files it names the download", code != 0 and "bin/bun-engine download " + name in out, out)
+
     # DeepSeek
     code, out = rusting("run", "--deepseek", DEEPSEEK_DIR=d + "/ds")
     check("--deepseek: without its files it names the download, not Qwen4's model", code != 0 and "download deepseek" in out, out)
