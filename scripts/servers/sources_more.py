@@ -77,7 +77,7 @@ def overview(store):
     out = []
     for name, spec in sorted(diet_sources.registry().items()):
         documents, pieces, pending = counts.get(name, (0, 0, 0))
-        out.append({"name": name, "on": bool(spec.get("on")), "kind": "asked" if spec.get("url") else "pushed", "url": spec.get("url"), "documents": documents,
+        out.append({"name": name, "on": bool(spec.get("on")), "kind": "asked" if spec.get("url") else "pushed", "role": spec.get("kind", "main"), "url": spec.get("url"), "documents": documents,
                     "pieces": pieces, "pending": pending, "hits": spec.get("k"), "least": spec.get("least"), "tokens": spec.get("tokens")})
     return {"port": ports.DIET, "defaults": {"hits": diet_sources.K, "least": diet_sources.LEAST}, "sources": out}
 
@@ -155,12 +155,20 @@ def drop(words, store):
 
 
 def change(words, store):
-    rest, got = split_words(words, tuple(SETTINGS), ())
+    rest, got = split_words(words, tuple(SETTINGS) + ("--kind",), ())
     if len(rest) != 1 or not got:
         die("set NAME [--hits N] [--least X] [--tokens N]; \"default\" takes one back")
     name = rest[0]
     source(name)
     sources = diet_sources.registry()
+    role = got.pop("--kind", None)
+    if role is not None:
+        if role not in diet_sources.KINDS or (role == "context" and sources[name].get("url")):
+            die("--kind is main or context; a context database is a pushed one")
+        if role == "context":
+            sources[name]["kind"] = role
+        else:
+            sources[name].pop("kind", None)
     for option, value in got.items():
         key, kind, low, high = SETTINGS[option]
         if value == "default":
@@ -174,7 +182,7 @@ def change(words, store):
             die("%s is a number from %g to %g, or \"default\"" % (option, low, high))
         sources[name][key] = number
     diet_sources.save_registry(sources)
-    print("%s: %s" % (name, ", ".join("%s %s" % (o[2:], sources[name].get(SETTINGS[o][0], "default")) for o in SETTINGS)))
+    print("%s: kind %s, %s" % (name, sources[name].get("kind", "main"), ", ".join("%s %s" % (o[2:], sources[name].get(SETTINGS[o][0], "default")) for o in SETTINGS)))
 
 
 def renew(words, store):

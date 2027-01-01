@@ -115,6 +115,7 @@ class Context:
             window, sources = budget * a.get("source_window", 0) // 100, None
             if a.get("sources") and local:
                 sources = self.sources_for(tuple(sorted(a["sources"])), bool(a.get("jepa")), budget, bool(a.get("rerank")), window)
+                sources.keep(path, original)  # into its context databases, if it has one ticked
                 if not (window and path == "/v1/chat/completions"):  # a chat's window goes in after it was shortened, as in "diet"
                     body = sources.into(path, body)
             if a.get("memory"):

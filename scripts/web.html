@@ -244,6 +244,7 @@
       <form id="vectornew" class="line">
         <input name="database" class="grow" aria-label="Name of the new database" placeholder="name, such as code" pattern="[A-Za-z0-9_][A-Za-z0-9_.\-]{0,39}" title="Letters, digits, . _ -" autocomplete="off" autocapitalize="off" spellcheck="false" required>
         <input name="url" class="grow" aria-label="Address of a tool that is asked instead (optional)" placeholder="optional: ask a tool at http://127.0.0.1:9000/search" autocomplete="off" autocapitalize="off" spellcheck="false">
+        <select name="kind" aria-label="What goes into the database"><option value="main">Main: only what you put in</option><option value="context">Context: from chats, may be wrong</option></select>
         <button type="submit" class="main">New database</button>
       </form>
       <p id="vectorsnone" class="dim"></p>

@@ -27,6 +27,11 @@ def prepared(handler, path, body, offered=False):
         body, done = diet_trim.trim_body(body, diet_trim.api_of(path), extras.trim, diet_trim.RECALL if offered else diet_trim.AGAIN)
         if done["results"]:
             print("trim    : %d tool results shortened, %d characters less" % (done["results"], done["saved"]), flush=True)
+    if handler.for_sources():
+        try:  # before anything is put in front of a question
+            handler.model.sources.keep(path, body)
+        except ERRORS as e:
+            print("sources : the chat was not written into its context database (%s)" % type(e).__name__, flush=True)
     # --source-window puts a chat's window in after it was shortened (diet.py), so that the shortened beginning stays the same
     if handler.for_sources() and not (handler.model.sources.renew and path.endswith("/chat/completions")):
         try:

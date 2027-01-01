@@ -33,7 +33,7 @@ command("sources chats", "the chats that \"diet --memory\" and agents with \"mem
         args=[arg("WHAT", hint="list", required=False), arg("ID", required=False)], options=[JSON], own=True, label="Chats")(chats)
 NAME = [arg("NAME", hint="code")]
 declare("sources add", "a new source: a database your tool writes into (prints its key), or with --url a tool of yours that is asked", args=NAME,
-        options=[opt("url", "URL", "Asked at", hint="http://127.0.0.1:9000/search"), opt("least", "X", "Leave out what the tool scores below")], label="New source")
+        options=[opt("kind", "KIND", "What goes in", hint="main or context"), opt("url", "URL", "Asked at", hint="http://127.0.0.1:9000/search"), opt("least", "X", "Leave out what the tool scores below")], label="New source")
 declare("sources list", "the sources, and what is in them", options=[JSON], reads=True)
 declare("sources show", "the documents of a source; --doc: the text of one", args=NAME, options=[DOC, JSON], reads=True)
 declare("sources put", "files, or standard input as --doc, into a source", args=[arg("NAME", hint="code"), arg("FILE", required=False, many=True, web=False)], options=[DOC, STDIN], label="Put text")
@@ -41,7 +41,7 @@ declare("sources drop", "removes one document of a source", args=NAME, options=[
 declare("sources search", "what a source has for a question", args=[arg("NAME", hint="code"), arg("WORDS", required=False, many=True)],
         options=[STDIN, JSON, opt("hits", "N", "Hits"), opt("embed-port", "PORT", "Embedding server", web=False)], reads=True)
 declare("sources set", "the settings of a source: how many hits, from which score on, at most how many tokens (\"default\" takes one back)", args=NAME,
-        options=[opt("hits", "N", "Hits"), opt("least", "X", "From score"), opt("tokens", "N", "Tokens at most")], label="Save settings")
+        options=[opt("kind", "KIND", "What goes in", hint="main or context"), opt("hits", "N", "Hits"), opt("least", "X", "From score"), opt("tokens", "N", "Tokens at most")], label="Save settings")
 declare("sources on", "the model gets what this source has", args=NAME, label="Switch on")
 declare("sources off", "the model no longer gets what this source has", args=NAME, label="Switch off")
 declare("sources key", "prints the key of a source", args=NAME, reads=True, label="Show key")

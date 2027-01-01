@@ -3,6 +3,7 @@
 const vectorBoxes = new Map();  // "name kind": { node, update } of one database; built once, so that what is typed stays
 let vectorsRead = 0;  // when the list was last read; 0: read it at the next paint
 const FILE_MOST = 2 * 1024 * 1024;
+const CONTEXT_WARN = "A context database gets the questions and answers of your chats, not encrypted, on this PC. Switch it on?";
 
 // a command that changes something: the list is read again after it
 function vectorRun(c, args, more = {}) {
@@ -34,15 +35,24 @@ function vectorSearch(name) {
 function vectorSettings(name) {
   const field = (label, hint, step) => el("label", {}, label, el("input", { type: "number", step, placeholder: hint, aria: { label: label + ", " + name } }));
   const hits = field("Hits", "8", "1"), least = field("From score", "0.55", "any"), tokens = field("Tokens at most", "no limit of its own", "1");
-  const form = el("form", { className: "line" }, hits, least, tokens, el("button", { type: "submit", textContent: "Save settings" }));
+  const kind = el("select", { aria: { label: "What goes into " + name } }, el("option", { value: "main", textContent: "Main: only what you put in" }),
+    el("option", { value: "context", textContent: "Context: from chats, may be wrong" }));
+  const form = el("form", { className: "line" }, kind, hits, least, tokens, el("button", { type: "submit", textContent: "Save settings" }));
   const inputs = [hits, least, tokens].map(l => l.querySelector("input"));
   form.onsubmit = event => {
     event.preventDefault();
     const [h, l, t] = inputs.map(i => i.value.trim() || "default");
+    if (kind.value === "context" && kind.dataset.saved !== "context" && !confirm(CONTEXT_WARN)) return;
     for (const i of inputs) i.blur();
-    vectorRun(cmd("sources set"), [name], { options: { hits: h, least: l, tokens: t } });
+    kind.blur();
+    vectorRun(cmd("sources set"), [name], { options: { kind: kind.value, hits: h, least: l, tokens: t } });
   };
-  const update = s => [s.hits, s.least, s.tokens].forEach((v, i) => { if (!form.contains(document.activeElement)) inputs[i].value = v === null ? "" : v; });
+  const update = s => {
+    kind.dataset.saved = s.role;
+    if (form.contains(document.activeElement)) return;
+    kind.value = s.role;
+    [s.hits, s.least, s.tokens].forEach((v, i) => { inputs[i].value = v === null ? "" : v; });
+  };
   return { node: el("div", {}, el("h4", { textContent: "Settings" }), form, dim("Empty: as usual. The model gets at most what \"start diet --source-tokens\" allows for all sources together.")), update };
 }
 
@@ -133,7 +143,7 @@ function vectorBox(s, port) {
   const update = (next, changed) => {
     seen = next;
     flip.checked = next.on;
-    summary.textContent = (next.on ? "" : "off · ") + (pushed ? plural(next.documents, "document") + ", " + plural(next.pieces, "piece") + (next.pending ? ", " + next.pending + " without a vector yet" : "") : "a tool that is asked");
+    summary.textContent = (next.on ? "" : "off · ") + (next.role === "context" ? "context, from chats · " : "main · ") + (pushed ? plural(next.documents, "document") + ", " + plural(next.pieces, "piece") + (next.pending ? ", " + next.pending + " without a vector yet" : "") : "a tool that is asked");
     address.textContent = "http://127.0.0.1:" + port + "/v1/sources/" + name;
     settings.update(next);
     if (changed) filled = "";  // a document may have been replaced by one as long
@@ -173,6 +183,8 @@ function paintVectors() {
 
 $("vectornew").onsubmit = async event => {
   event.preventDefault();
-  const { database, url } = event.target.elements;
-  if (await vectorRun(cmd("sources add"), [database.value.trim()], { options: url.value.trim() ? { url: url.value.trim() } : {} })) event.target.reset();
+  const { database, url, kind } = event.target.elements;
+  if (kind.value === "context" && !confirm(CONTEXT_WARN)) return;
+  const options = Object.assign({ kind: kind.value }, url.value.trim() ? { url: url.value.trim() } : {});
+  if (await vectorRun(cmd("sources add"), [database.value.trim()], { options })) event.target.reset();
 };

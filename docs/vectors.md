@@ -123,6 +123,20 @@ A program such as SolveSpace can use the same database and the same connector as
 
 The model gets at most `start diet --source-tokens` (1,000) from all databases together. For a tool that is asked (`--url`), `--least` is on the tool's own score.
 
+<a id="kinds"></a>
+### Two kinds: main and context
+
+Every database is of one of two kinds, chosen on the page **Embeddings** when you make it or in its settings (`sources add NAME --kind context`, `sources set NAME --kind main`):
+
+| Kind | What goes in | What the model is told |
+|---|---|---|
+| `main` (usual) | only what you or your tools put in; a chat never writes into it | reference material, first |
+| `context` | by itself the answered questions of your chats (question and answer, no tool results), **not encrypted**; your tools can write too | from earlier chats, not checked, may hold wrong values; last |
+
+- The diet writes into every context database that is on. An agent profile writes into the ones ticked under "Sources", so give each person their own: who reads a context database sees what is in it.
+- A chat's own text is not given back to it. The newest answer is written with your next question. A full database drops the oldest.
+- `off` stops both writing and reading. **Never run with a real model.**
+
 <a id="window"></a>
 ### A window that renews itself
 
