@@ -200,7 +200,7 @@ def over_pcs(pcs, p, part, chats, modes=None):
     while words:
         word = words.pop(0)
         flag, eq, value = word.partition("=")
-        if flag in ("--ctx", "--chunk", "--kv", "--split", "--first", "--model", "--users", "--parallel", "--kv-store"):
+        if flag in ("--ctx", "--chunk", "--kv", "--split", "--first", "--model", "--users", "--parallel", "--kv-store", "--copy"):
             own["--users" if flag == "--parallel" else flag] = value if eq else words.pop(0) if words else ""
         elif word in ("--endless", "--stages"):
             own[word] = None

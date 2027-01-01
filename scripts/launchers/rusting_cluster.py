@@ -106,6 +106,7 @@ import ports as standard  # every standard port, in one place (scripts/tools/por
 import binaries
 import qwen4_files
 import rusting
+import rusting_cluster_guard as guarding
 import rusting_drive
 import rusting_handover
 import rusting_stream
@@ -948,12 +949,8 @@ def serve_as_helper(argv):
     while child.poll() is None:
         if w.why:
             print("busy: %s" % w.why, flush=True)  # said before the worker ends, so that the other side knows why its engine fails
-            child.terminate()
-            try:
-                child.wait(20)
-            except subprocess.TimeoutExpired:
-                child.kill()
-                child.wait()
+            child.kill()  # at once: the game gets the video memory now
+            child.wait()
             sys.exit(BUSY)
         time.sleep(0.5)
     sys.exit(child.returncode)
@@ -968,6 +965,8 @@ def cluster(argv):
         return direct(argv[1:])
     if argv == ["--free"]:
         return free_as_helper()
+    if argv == ["--guard"]:
+        return guarding.guard(rusting.picked(argparse.Namespace(main=None, cards=None), rusting.cards())[0][0], BUSY)
     if argv == ["--has-store"]:
         return print("kvstore=%d\ntaken=%d" % (has_store(), not port_free(STORE)))
     cut = argv.index("--") if "--" in argv else len(argv)
@@ -983,9 +982,14 @@ def cluster(argv):
     if not ds and a.first and a.first not in a.helper:
         rusting.die("--first names one of the --helper PCs, not %s" % a.first)
     use = rusting.picked(argparse.Namespace(main=a.main, cards=None), rusting.cards())
-    away = {}  # the helpers that are left out now: {PC: why}
+    away = {}  # the PCs that are left out now: {PC: why}
+    # with its own copy of the model, this PC can take over from the PC that runs the engine (a game there, or it is off)
+    spare = not ds and not a.dry_run and bool(a.copy) and os.path.isdir(a.copy)
+    here = guarding.eyes(use[0][0]) if use and not a.dry_run else None
+    if here:
+        here.start()
     if not a.dry_run:
-        for pc in getattr(a, "helper", ()):
+        for pc in [*getattr(a, "helper", ()), *([a.other] if spare else [])]:
             why = look_at(a, pc)
             if why:
                 away[pc] = why
@@ -999,15 +1003,33 @@ def cluster(argv):
         raise KeyboardInterrupt
 
     signal.signal(signal.SIGTERM, interrupted)  # "stop" and the pool end the engine this way: the workers and the mount must go with it
-    while one_round(a, ds, use, away, told) and not told:
-        print("again   : the cluster starts anew, with %s" % (", ".join(x for x in a.helper if x not in away) or "no helper"), flush=True)
+    try:
+        while not told:
+            if here and here.why:  # a game on this PC: nothing of ours stays on its card
+                print("game    : %s on this PC: the model is ended until it is over" % here.why, flush=True)
+                guarding.end_now()
+                since = None
+                while since is None or time.monotonic() - since < BACK:
+                    time.sleep(1)
+                    since = None if here.why else since or time.monotonic()
+            if a.other in away:
+                again = guarding.local_round(sys.modules[__name__], a, use, away, told, here)
+            else:
+                again = one_round(a, ds, use, away, told, here, spare)
+            if not again:
+                break
+            print("again   : the cluster starts anew, without %s" % (", ".join(away) or "nobody"), flush=True)
+    except KeyboardInterrupt:
+        print("stopping", flush=True)
 
 
-def watched(a, away, children, busy):
+def watched(a, away, children, busy, here=None):
     """wait while everything runs; look now and then at the helpers that are left out. True: one is free again and nobody asks"""
     free, looked = {}, time.monotonic()
     while all(c.poll() is None for c in children) and not busy:
         time.sleep(0.5)
+        if here and here.why:
+            return True
         if not away or time.monotonic() - looked < LOOK:
             continue
         for pc in away:
@@ -1034,7 +1056,19 @@ def end_round(a, helpers, engine):
     end_there([(pc, ssh(helper(a, pc), there(helper(a, pc), line), False)) for pc in pcs])
 
 
-def one_round(a, ds, use, away, told):
+def why_ended(a, children, helpers, flows):
+    """which part of the cluster ended, when no game did"""
+    for c, (pc, _) in zip(children[1:-1], helpers):
+        if c.poll() is not None:
+            return "the worker on %s or the connection to it ended" % pc
+    if any(c.poll() is not None for c in flows):
+        return "the connection through which a helper reads the model ended"
+    if children[0].poll() is not None:
+        return "the worker on this PC ended"
+    return "the other PC ended the engine or the connection (at once: is port %d or %d taken there, by an engine of an earlier run?)" % (PORT, a.port)
+
+
+def one_round(a, ds, use, away, told, here=None, spare=False):
     """the cluster with the helpers that are not away, until it ends. True: a helper left or came back, start it again. TOLD: gets the signals that
     arrive while it stops"""
     b = argparse.Namespace(**vars(a))
@@ -1058,7 +1092,7 @@ def one_round(a, ds, use, away, told):
     if a.dry_run:
         return False
     os.path.isfile(rusting.BIN) or rusting.die("not built yet: bin/bun-engine rusting build")
-    mounted, store, engine = False, None, None
+    mounted, store, engine, guard = False, None, None, None  # guard: beside the engine on the other PC
     children, flows, busy = [], [], {}  # flows: the connections through which helpers read the model
 
     def left(n):
@@ -1086,27 +1120,27 @@ def one_round(a, ds, use, away, told):
                     return True
                 rusting.die("the worker on %s did not start" % pc)
         store = Store(*p["store"]) if p.get("store") else None  # not one of the children: nothing waits for it
+        guard = guarding.watch_other(sys.modules[__name__], b, busy) if spare else None
         children.append(engine := without_noise(p["ssh"]))
         threading.Thread(target=tell_ready, args=("http://127.0.0.1:%d/v1" % a.port, children[-1]), daemon=True).start()
-        if watched(a, away, children + flows, busy):
+        stopped = watched(a, away, children + flows, busy, here)
+        if stopped and b.other not in busy:
             return True
         time.sleep(2)  # a game: the engine may fail before the helper's word is here
+        if spare and guarding.taken_over(sys.modules[__name__], b, away, busy, here):
+            return True
         if left(len(helpers)):
             return True
-        for c, (pc, _) in zip(children[1:-1], helpers):
-            if c.poll() is not None:
-                rusting.die("the worker on %s or the connection to it ended" % pc)
-        if any(c.poll() is not None for c in flows):
-            rusting.die("the connection through which a helper reads the model ended")
-        rusting.die("the worker on this PC ended" if children[0].poll() is not None else
-                    "the other PC ended the engine or the connection (at once: is port %d or %d taken there, by an engine of an earlier run?)" % (PORT, a.port))
+        rusting.die(why_ended(a, children, helpers, flows))
     except KeyboardInterrupt:
         print("stopping", flush=True)
         return False
     finally:
         # Ctrl-C or "stop" again must not leave workers behind (a killed parent sends its SIGTERM once for each of its threads)
         was = [(s, signal.signal(s, lambda *_: told.append(1))) for s in (signal.SIGINT, signal.SIGTERM)]
-        rusting_stream.stop(children[::-1] + flows[::-1])
+        if here and here.why:
+            guarding.end_now()
+        rusting_stream.stop(children[::-1] + flows[::-1] + ([guard] if guard else []))
         if store:
             store.stop()
         if mounted:
