@@ -1,0 +1,392 @@
+bun-engine: STRATA_RPC_GUESS_SECOND=1, beside patch 74's STRATA_RPC_GUESS_FIRST=1: the second worker computes the guessed token ahead too.
+The thread that reads the first worker's rows of a guess hands them on to the second one while the main machine computes (rpc.rs, pass_on),
+and a wrong guess is taken back on both. Until the main machine has seen the first worker's rows it sends the second worker nothing, so that
+the second one gets its messages in one order. The two workers compute the guess one after the other, so it pays only where both together
+are done before the main machine. Not with STRATA_ENDLESS; a third worker and further ones are not asked ahead. No protocol change; only the
+machine that writes reads the switch. Off unless set:
+cluster --rusting PC --helper PC2 --users 1 -- --set STRATA_RPC_GUESS_FIRST=1 --set STRATA_RPC_GUESS_SECOND=1. For issue #114; ours.
+Compiles, not run: its test
+(tests/rpc.rs qwen4_rpc_guess_both) never passed. Never run on real PCs, no speed measured.
+
+diff --git a/docs/RPC.md b/docs/RPC.md
+index 683907dd96db04ba71ae1af8f045d92f6ea36bef..5f32a108acc1680fdef8712531d4953fff0f4ce3 100644
+--- a/docs/RPC.md
++++ b/docs/RPC.md
+@@ -81,6 +81,10 @@ With two workers or more (three PCs) there is no guess unless `STRATA_RPC_GUESS_
+ Then only the first worker guesses. When its guess is right, its rows go on through the other workers and the main machine,
+ which compute that token one after the other as without a guess: what is saved is the first worker's share.
+ 
++With `STRATA_RPC_GUESS_SECOND=1` beside both, the second worker computes the guess ahead too: the main machine passes the first
++worker's rows on as they arrive, while it computes. A wrong guess is taken back by both. Further workers are not asked ahead.
++Both workers then compute the guess one after the other, so this pays only if the two together are done before the main machine.
++
+ Several conversations (bun-engine): `--parallel N` works with `--rpc`. A decode step of several slots is one message
+ (STEP_ROWS). With `STRATA_RPC_AHEAD=1` and two or more chats writing, their steps go to the first worker in two halves:
+ while the main machine computes the step of one half of the chats, the worker computes the step of the other half, so
+diff --git a/src/gpu_model.rs b/src/gpu_model.rs
+index 2b080edc036c0cfc05bd149f55f2b31822ef6b20..dab23a11fb4ddc8885e21374eb1d909bcc7a6be3 100644
+--- a/src/gpu_model.rs
++++ b/src/gpu_model.rs
+@@ -5042,15 +5042,9 @@ impl<'a> GpuModel<'a> {
+         let hc = self.m.cfg.hc_n.max(1);
+         // bun-engine: a token that the worker had before (`guess.rs`).
+         if self.rpc_early_is(tokens) {
++            self.rpc_passed()?;
+             let e = self.rpc_early.pop_front().unwrap();
+-            let since = std::time::Instant::now();
+-            self.gap_until(e.ticket)?;
+-            let rows = match self.rpc[0].take_rows(&[e.ticket], hc * self.m.cfg.n_embd) {
+-                Ok(r) => r,
+-                Err(err) => { let _ = self.rpc_unguess(); return Err(err); }
+-            };
+-            self.times_wait(0, since);
+-            let rows = self.rpc_early_on(tokens, &e.pe, rows)?;
++            let rows = self.rpc_early_rows(&e, tokens)?;
+             self.gpu.put(&rows, &self.x, 0)?;
+             if self.ple_ring.is_some() {
+                 self.ple_undo = (self.ple_prev, tokens.to_vec());
+@@ -5058,7 +5052,9 @@ impl<'a> GpuModel<'a> {
+                 self.gpu.put(&e.pe, &self.bufs["emb"], 0)?;
+             }
+             self.note_short_tokens(tokens);
+-            return self.times_step(None);
++            self.times_step(None)?;
++            self.rpc_pass_on();
++            return Ok(());
+         }
+         self.rpc_unguess()?;
+         self.rpc_rope(self.cur, self.rope_offset)?;
+diff --git a/src/gpu_model/guess.rs b/src/gpu_model/guess.rs
+index 81cc5e46758fa1f276f5424a3f99e020559f2be8..3f55810e973a7c0038578252235c87bd081e901b 100644
+--- a/src/gpu_model/guess.rs
++++ b/src/gpu_model/guess.rs
+@@ -10,6 +10,12 @@
+ //! guess comes true, its rows go through the other workers one after the other, as in any step, so what is saved is its share alone.
+ //! The other workers are never asked ahead, so they never have anything to take back.
+ //!
++//! With `STRATA_RPC_GUESS_SECOND=1` beside it, the second worker computes the guess ahead too: the thread that reads the first
++//! worker's rows of a guess hands them on to the second one while this machine computes (`pass_on`). A guess that comes true has
++//! then been through both, and a wrong one is taken back by both. Until this machine has seen the first worker's rows (`rpc_passed`)
++//! it sends the second worker nothing, so that the second one gets its messages in one order. Not with `STRATA_ENDLESS`, whose
++//! squeezes are told to the workers at any time. Further workers are not asked ahead.
++//!
+ //! Drafts that are checked in one forward of several rows (`spec_step`) are the other way to use the head. Which is faster depends on
+ //! the cards, the split and the text: `auto` measures both.
+ 
+@@ -30,6 +36,10 @@ pub struct Pace {
+     pub mode: Mode,
+     /// `STRATA_RPC_GUESS_FIRST=1`: also with two workers or more, where only the first one guesses.
+     pub first: bool,
++    /// `STRATA_RPC_GUESS_SECOND=1`, with `first`: the second worker computes the guess ahead too.
++    pub second: bool,
++    /// Guesses that came true and had been through the second worker.
++    pub twice: usize,
+     /// 0: trying guesses, 1: trying drafts, 2: staying with the faster one.
+     phase: usize,
+     calls: usize,
+@@ -42,12 +52,13 @@ pub struct Pace {
+ }
+ 
+ impl Pace {
+-    pub fn new(mode: Mode) -> Pace { Pace { mode, first: false, phase: 0, calls: 0, tokens: 0, secs: 0.0, speed: [0.0; 2], script: Default::default() } }
++    pub fn new(mode: Mode) -> Pace { Pace { mode, first: false, second: false, twice: 0, phase: 0, calls: 0, tokens: 0, secs: 0.0, speed: [0.0; 2], script: Default::default() } }
+ 
+     /// `STRATA_RPC_GUESS`: `1` always guesses, `auto` measures guesses against drafts; anything else: off.
+     pub fn from_env() -> Pace {
+         let mut p = Pace::new(match std::env::var("STRATA_RPC_GUESS").as_deref() { Ok("1") => Mode::Always, Ok("auto") => Mode::Auto, _ => Mode::Off });
+         p.first = std::env::var("STRATA_RPC_GUESS_FIRST").is_ok_and(|v| v == "1");
++        p.second = std::env::var("STRATA_RPC_GUESS_SECOND").is_ok_and(|v| v == "1");
+         p
+     }
+ 
+@@ -87,6 +98,7 @@ impl GpuModel<'_> {
+     /// `spec_step` with a guess: feeds `t` alone and returns the token after it. When that is the one guessed, the worker has
+     /// computed its layers for it, and `put_embed` finds the rows at the next step.
+     pub(super) fn guess_step(&mut self, t: u32, row: usize, smp: &mut Sampler) -> anyhow::Result<(Vec<u32>, u32, usize)> {
++        self.rpc_passed()?;
+         let start = self.pos;
+         // The worker starts with `t` before the draft head runs here, unless it has it from the last guess.
+         if !self.rpc_early_is(&[t]) {
+@@ -106,6 +118,8 @@ impl GpuModel<'_> {
+         // From here on the worker can only take back the new guess.
+         let e = self.rpc_early.front_mut().unwrap();
+         e.guess = false;
++        // The second worker's next guess overwrites what it would go back to.
++        if let rpc::Second::Asked { guess, .. } = &mut e.second { *guess = false; }
+         let after = e.after;
+         self.rpc_early_ask(d, start + 1, after, true)?;
+         let next = if smp.is_raw_greedy() { self.step_greedy(t)? } else { self.step_sampled(t, smp)? };
+@@ -114,17 +128,48 @@ impl GpuModel<'_> {
+         Ok((vec![t], next, 0))
+     }
+ 
+-    /// The rows of `toks` that the first worker computed ahead go through the other workers' layers, as in a step without a guess.
+-    /// Nothing to do with one worker.
+-    pub(super) fn rpc_early_on(&mut self, toks: &[u32], pe: &[f32], mut rows: Vec<f32>) -> anyhow::Result<Vec<f32>> {
+-        let len = rows.len();
+-        for i in 1..self.rpc.len() {
++    /// The rows of `toks`, which the first worker computed ahead as `e`, after the layers of all workers: from the second one if it
++    /// has them too, else through it and the ones behind it, as in a step without a guess.
++    pub(super) fn rpc_early_rows(&mut self, e: &rpc::Early, toks: &[u32]) -> anyhow::Result<Vec<f32>> {
++        let len = self.m.cfg.hc_n.max(1) * self.m.cfg.n_embd;
++        let since = std::time::Instant::now();
++        let (at, ticket) = match e.second {
++            rpc::Second::Asked { ticket, .. } => { self.rpc[0].forget(e.ticket); self.guess.twice += 1; (1, ticket) }
++            _ => { self.gap_until(e.ticket)?; (0, e.ticket) }
++        };
++        let mut rows = self.rpc[at].take_rows(&[ticket], len);
++        self.times_wait(at, since);
++        for i in at + 1..self.rpc.len() {
+             let since = std::time::Instant::now();
+-            // What was asked ahead of the first worker is for nobody then.
+-            if let Err(e) = self.rpc[i].step(self.cur, self.pos, toks, &mut rows, pe, len) { let _ = self.rpc_unguess(); return Err(e); }
++            rows = rows.and_then(|mut r| self.rpc[i].step(self.cur, self.pos, toks, &mut r, &e.pe, len).map(|()| r));
+             self.times_wait(i, since);
+         }
+-        Ok(rows)
++        // What was asked ahead of the workers is for nobody then.
++        if rows.is_err() { let _ = self.rpc_unguess(); }
++        rows
++    }
++
++    /// The guess that the first worker has in front of it goes on to the second one once it is done there. Called when nothing else
++    /// is to be sent to the second worker before this machine's next step.
++    pub(super) fn rpc_pass_on(&mut self) {
++        if !self.guess.second || self.rpc.len() < 2 || self.endless.is_some() { return; }
++        let Some(e) = self.rpc_early.front_mut() else { return };
++        if !e.guess || e.second != rpc::Second::No { return; }
++        let head = rpc::Body::new().u32(e.slot as u32).u64(e.pos as u64).u32s(&[e.tok]).0;
++        let (a, b) = self.rpc.split_at_mut(1);
++        a[0].pass_on(e.ticket, &b[0], head, rpc::Body::new().f32s(&e.pe).0);
++        e.second = rpc::Second::Passing;
++    }
++
++    /// Wait until the guess that goes on to the second worker is on its way, before anything else is told to that worker.
++    pub(super) fn rpc_passed(&mut self) -> anyhow::Result<()> {
++        let Some(e) = self.rpc_early.iter_mut().find(|e| e.second == rpc::Second::Passing) else { return Ok(()) };
++        e.second = rpc::Second::No;
++        let since = std::time::Instant::now();
++        let (a, b) = self.rpc.split_at_mut(1);
++        if let Some(ticket) = a[0].passed(e.ticket, &mut b[0])? { e.second = rpc::Second::Asked { ticket, guess: true }; }
++        self.times_wait(0, since);
++        Ok(())
+     }
+ 
+     /// Hand the first worker the token `tok` at `pos` of the current slot; `prev`: the n-gram context before it. As a `guess` the
+@@ -134,7 +179,7 @@ impl GpuModel<'_> {
+         let mut after = prev;
+         let pe = if self.ple_ring.is_some() { self.m.ple_batch(&mut after, &[tok]) } else { vec![] };
+         let ticket = self.rpc[0].ask_token(guess, self.cur, pos, tok, &pe)?;
+-        self.rpc_early.push_back(rpc::Early { slot: self.cur, pos, tok, ticket, pe, after, guess });
++        self.rpc_early.push_back(rpc::Early { slot: self.cur, pos, tok, ticket, pe, after, guess, second: rpc::Second::No });
+         Ok(())
+     }
+ 
+@@ -146,9 +191,15 @@ impl GpuModel<'_> {
+     /// What the worker computes ahead is for nobody: it goes back to where this machine is. Before everything else that a worker is
+     /// told. (A step that is no guess stays there, as after any step that failed on this machine.)
+     pub(super) fn rpc_unguess(&mut self) -> anyhow::Result<()> {
++        self.rpc_passed()?;
+         while let Some(e) = self.rpc_early.pop_back() {
++            let back = rpc::Body::new().u32(e.slot as u32).u64(e.pos as u64).0;
+             self.rpc[0].forget(e.ticket);
+-            if e.guess { self.rpc[0].send(rpc::UNDO, &rpc::Body::new().u32(e.slot as u32).u64(e.pos as u64).0)?; }
++            if e.guess { self.rpc[0].send(rpc::UNDO, &back)?; }
++            if let rpc::Second::Asked { ticket, guess } = e.second {
++                self.rpc[1].forget(ticket);
++                if guess { self.rpc[1].send(rpc::UNDO, &back)?; }
++            }
+         }
+         Ok(())
+     }
+diff --git a/src/gpu_model/rpc.rs b/src/gpu_model/rpc.rs
+index 5878b8b0548abcc1b339298797e259b6b995fa2d..bfbadfcabb953d94a540267c26e1b4799b2ce8b3 100644
+--- a/src/gpu_model/rpc.rs
++++ b/src/gpu_model/rpc.rs
+@@ -148,11 +148,22 @@ impl<'a> Rd<'a> {
+     pub(crate) fn f32s(&mut self) -> anyhow::Result<Vec<f32>> { Ok(self.words()?.map(f32::from_le_bytes).collect()) }
+ }
+ 
++/// bun-engine: what the reading thread does with one frame, its op and body, before it hands it over.
++type Pass = Box<dyn FnOnce(u8, &[u8]) + Send>;
++
++/// bun-engine: how many frames of a connection have been read, and what is to be done with one that is still to come.
++#[derive(Default)]
++struct Watch {
++    seen: u64,
++    next: Option<(u64, Pass)>,
++}
++
+ /// bun-engine: a connection with one thread that reads its frames and one that writes them. A large message is then on
+ /// its way while this machine computes, and an answer waits here until it is wanted.
+ pub(crate) struct Link {
+     out: Option<std::sync::mpsc::Sender<(u8, Vec<u8>)>>,
+     inb: std::sync::mpsc::Receiver<io::Result<(u8, Vec<u8>)>>,
++    watch: std::sync::Arc<std::sync::Mutex<Watch>>,
+     s: TcpStream,
+ }
+ 
+@@ -169,12 +180,20 @@ impl Link {
+                 if write_frame(&mut w, op, &body).is_err() { let _ = w.shutdown(std::net::Shutdown::Both); break; }
+             }
+         })?;
++        let watch = std::sync::Arc::new(std::sync::Mutex::new(Watch::default()));
++        let seen = watch.clone();
+         std::thread::Builder::new().name("strata-rpc-read".into()).spawn(move || loop {
+             let f = read_frame(&mut r);
+             let end = f.is_err();
++            // Held until the frame is handed over, so that `Remote::pass_on` finds it in one place or the other.
++            let mut w = seen.lock().unwrap();
++            if let Ok((op, body)) = &f {
++                if w.next.as_ref().is_some_and(|n| n.0 == w.seen) { (w.next.take().unwrap().1)(*op, body); }
++                w.seen += 1;
++            }
+             if got.send(f).is_err() || end { break; }
+         })?;
+-        Ok(Link { out: Some(out), inb, s })
++        Ok(Link { out: Some(out), inb, watch, s })
+     }
+ 
+     /// Queue a frame for the writer.
+@@ -249,6 +268,18 @@ pub(super) struct Early {
+     pub(super) after: [i64; 2],
+     /// The worker can still take it back.
+     pub(super) guess: bool,
++    /// Its way on to the second worker (`STRATA_RPC_GUESS_SECOND`).
++    pub(super) second: Second,
++}
++
++/// bun-engine: whether the second worker has a token of `Early` too (`guess.rs`).
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub(super) enum Second {
++    No,
++    /// The first worker's rows go to it as soon as they are here: nothing else may be sent to it until they have (`rpc_passed`).
++    Passing,
++    /// They have gone: its answer, and whether it can still take the token back.
++    Asked { ticket: Ticket, guess: bool },
+ }
+ 
+ /// bun-engine: the connection to a worker ended. What its layers knew of the conversations is gone with it, so no
+@@ -334,7 +365,15 @@ impl Remote {
+     pub fn take(&mut self, t: Ticket, want: u8) -> anyhow::Result<Vec<u8>> { self.take_within(t, want, self.wait) }
+ 
+     fn take_within(&mut self, t: Ticket, want: u8, wait: Duration) -> anyhow::Result<Vec<u8>> {
+-        let (op, b) = loop {
++        let (op, b) = self.frame(t, wait)?;
++        if op == ERR { bail!("worker {}: {}", self.addr, Rd(&b).str().unwrap_or_else(|_| "error".into())); }
++        ensure!(op == want, "worker {}: unexpected answer {op}", self.addr);
++        Ok(b)
++    }
++
++    /// bun-engine: the frame that answers `t`, as it came.
++    fn frame(&mut self, t: Ticket, wait: Duration) -> anyhow::Result<(u8, Vec<u8>)> {
++        Ok(loop {
+             if let Some(f) = self.kept.remove(&t.0) { break f; }
+             ensure!(t.0 >= self.read && t.0 < self.asked, "worker {}: answer {} was taken already or never asked for", self.addr, t.0);
+             let f = match self.link.recv(Some(wait)) {
+@@ -346,10 +385,37 @@ impl Remote {
+             if self.dropped.remove(&(self.read - 1)) { continue; }
+             if self.read - 1 == t.0 { break f; }
+             self.kept.insert(self.read - 1, f);
++        })
++    }
++
++    /// bun-engine: as soon as the rows that answer `t` are here, `to` gets them as a GUESS, sent by the thread that reads them, while
++    /// this one computes. `head` and `tail`: the body before and after the rows, which are the answer's body as it is. Until `passed`
++    /// returns, nothing else may be sent to `to`.
++    pub(super) fn pass_on(&mut self, t: Ticket, to: &Remote, head: Vec<u8>, tail: Vec<u8>) {
++        let out = to.link.out.clone().unwrap();
++        // A send that fails is a lost connection, which `to` reports at its answer.
++        let job: Pass = Box::new(move |op, rows| { if op == ROWS { let _ = out.send((GUESS, [&head[..], rows, &tail].concat())); } });
++        {
++            let mut w = self.link.watch.lock().unwrap();
++            if t.0 >= w.seen { w.next = Some((t.0, job)); return; }
++        }
++        // The answer is here already.
++        self.ready(t);
++        if let Some((op, b)) = self.kept.get(&t.0) { job(*op, b); }
++    }
++
++    /// bun-engine: wait for the answer to `t` of `pass_on` and leave it for `take`. Whether it was rows, which have then gone to `to`:
++    /// its answer is returned.
++    pub(super) fn passed(&mut self, t: Ticket, to: &mut Remote) -> anyhow::Result<Option<Ticket>> {
++        let f = match self.frame(t, self.wait) {
++            Ok(f) => f,
++            Err(e) => { self.link.watch.lock().unwrap().next = None; return Err(e); }
+         };
+-        if op == ERR { bail!("worker {}: {}", self.addr, Rd(&b).str().unwrap_or_else(|_| "error".into())); }
+-        ensure!(op == want, "worker {}: unexpected answer {op}", self.addr);
+-        Ok(b)
++        let rows = f.0 == ROWS;
++        self.kept.insert(t.0, f);
++        if !rows { return Ok(None); }
++        to.asked += 1;
++        Ok(Some(Ticket(to.asked - 1)))
+     }
+ 
+     /// bun-engine: whether `take` would get the answer to `t` without waiting: it is here, or the connection ended (which
+@@ -1074,6 +1140,7 @@ impl GpuModel<'_> {
+     /// it differs from the last one.
+     pub(super) fn rpc_rope(&mut self, s: usize, offset: i32) -> anyhow::Result<()> {
+         if self.rpc.is_empty() || self.rpc_rope_at.get(&s).copied().unwrap_or(0) == offset { return Ok(()); }
++        self.rpc_passed()?;
+         for r in &mut self.rpc { r.send(ROPE, &Body::new().u32(s as u32).u32(offset as u32).0)?; }
+         self.rpc_rope_at.insert(s, offset);
+         Ok(())
+diff --git a/src/gpu_model/rpc_times.rs b/src/gpu_model/rpc_times.rs
+index 549f088cda623a1eb5fb310e6321ca7fe040de8b..c90229207ded4c4194360153841d9cb2917d304a 100644
+--- a/src/gpu_model/rpc_times.rs
++++ b/src/gpu_model/rpc_times.rs
+@@ -174,6 +174,7 @@ impl GpuModel<'_> {
+     /// The counters of every worker since it was asked last.
+     fn times_ask(&mut self) -> anyhow::Result<Vec<(String, Counts)>> {
+         let mut out = vec![];
++        self.rpc_passed()?;
+         for r in &mut self.rpc {
+             let t = r.ask(TIMES, vec![])?;
+             let b = r.take(t, TIMES_OK)?;
+diff --git a/tests/rpc.rs b/tests/rpc.rs
+index 8d68d55476d3e4a2634f676361527757222f0911..2b2062ba13ccac99ff184357d570dddad4356c83 100644
+--- a/tests/rpc.rs
++++ b/tests/rpc.rs
+@@ -420,14 +420,19 @@ fn qwen4_rpc_pictures() {
+ /// guesses that do not, in turns and in rows, a state saved and one restored while a guess is with the worker, a change to drafts and
+ /// back: the bits of plain steps with the same layers on a second card here.
+ #[test]
+-fn qwen4_rpc_guess() { qwen4_guess(1) }
++fn qwen4_rpc_guess() { qwen4_guess(1, false) }
+ 
+ /// `STRATA_RPC_GUESS_FIRST`: the same with the layers on two workers, as on three PCs, where only the first one guesses. Without
+ /// the switch nothing is guessed there.
+ #[test]
+-fn qwen4_rpc_guess_three() { qwen4_guess(2) }
++fn qwen4_rpc_guess_three() { qwen4_guess(2, false) }
+ 
+-fn qwen4_guess(workers: usize) {
++/// `STRATA_RPC_GUESS_SECOND`: both workers compute the guess ahead, the second one from the rows that the first one's reading thread
++/// hands on, and both take a wrong one back.
++#[test]
++fn qwen4_rpc_guess_both() { qwen4_guess(2, true) }
++
++fn qwen4_guess(workers: usize, second: bool) {
+     let _gpu = common::gpu_lock();
+     let Some(p) = qwen4() else { return };
+     let g = Gguf::open(&p).unwrap();
+@@ -486,7 +491,7 @@ fn qwen4_guess(workers: usize) {
+     let mut gm = GpuModel::load_split_from(&m, gpus(1), Q4_CTX, Q4_CHUNK, &[MARGIN], split.as_deref(), 1, 1, None, start).unwrap();
+     gm.set_rpc(remotes);
+     // With two workers and no `STRATA_RPC_GUESS_FIRST` the head's draft is checked as usual: the guess in the script is not used.
+-    let pace = |mode: strata_guess::Mode| { let mut p = strata_guess::Pace::new(mode); p.first = workers > 1; p };
++    let pace = |mode: strata_guess::Mode| { let mut p = strata_guess::Pace::new(mode); (p.first, p.second) = (workers > 1, second); p };
+     if workers > 1 {
+         gm.guess = strata_guess::Pace::new(strata_guess::Mode::Always);
+         gm.guess.script = [1].into();
+@@ -499,6 +504,8 @@ fn qwen4_guess(workers: usize) {
+     gm.guess = pace(strata_guess::Mode::Always);
+     let got = run(&mut gm, Some(&want.1));
+     assert_eq!(gm.drafts, (16, 10), "guesses and the ones that came true");
++    // Of the five that came true in each turn, the last one is not used: a new prompt or a saved state takes it back.
++    assert_eq!(gm.guess.twice, if second { 8 } else { 0 }, "guesses that had been through the second worker");
+     qwen4_same(&got, &want, "with guesses");
+     // From a guess that came true to drafts that are checked in one forward, and back.
+     let mut smp = ops::Sampler::greedy();
