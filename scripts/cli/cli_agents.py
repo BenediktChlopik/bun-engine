@@ -39,7 +39,7 @@ def about_people(cfg, people):
                   opt("presence-penalty", "X", "Presence penalty"), opt("frequency-penalty", "X", "Frequency penalty"), opt("seed", "N", "Seed"), opt("more", "JSON", "Further request fields", long=True),
                   opt("language", "NAME", "Answer in", hint="German"), opt("format", "HOW", "Form of the answer", hint="text or json"), opt("stop", "WORDS", "Stop words, one per line", long=True), opt("loop", "HOW", "When it goes in circles", hint="off, log, act, note or end"),
                   opt("allowed-tools", "A,B", "Only these tools", long=True), opt("images", "HOW", "Pictures", hint="off"), opt("max-seconds", "N", "Time for one answer at most"), opt("day-tokens", "N", "Tokens a day at most"), opt("start", "JSON", "Settings of the page Settings, for this agent", long=True),
-                  opt("diet", label="shorten long chats"), opt("diet-budget", "TOKENS", "Budget of the diet"), opt("sources", "A,B", "Sources", long=True), opt("jepa", label="JEPA orders the sources"),
+                  opt("diet", label="shorten long chats"), opt("diet-budget", "TOKENS", "Budget of the diet"), opt("sources", "A,B", "Sources", long=True), opt("jepa", label="JEPA orders the sources"), opt("jlens", "LAYERS", "J-Space: layers that a J-Lens reads", hint="20,30 top 5"),
                   opt("recall", label="the model can ask for left-out text"), opt("trim", label="shorten long tool results"), opt("trim-limit", "CHARS", "Tool results go whole up to"),
                   opt("memory", label="memory across chats, kept unencrypted on this PC"), opt("rerank", label="rerank what was found"), opt("math", label="checked mathematics"), opt("tool-repair", label="check and mend tool calls"),
                   opt("fixed", label="these settings win over the program's"), opt("no-tools", label="leave out the tools a program offers"), opt("usual", label="for everything this person asks"), opt("priority", label="its requests go first"), opt("off", label="keep it, but nobody can use it"),
@@ -78,6 +78,8 @@ def pool_agent(names, got, extra):
     a.setdefault("model", first_model(cfg))
     agents[name] = a
     checked(cfg)
+    if "jlens" in a and {"jlens", "model"} & set(got) and (why := pools_module().no_jlens(cfg, a["model"])):
+        die("J-Space: %s. Nothing was changed; without it: --without jlens" % why)
     say("%s: agent %s, answered by %s%s" % ("changed " if there else "added   ", name, a["model"], ", for " + a["user"] if a.get("user") else ""))
     apply(cfg, waits=False)
     say("use     : \"model\": \"%s\" at %s/v1, or the address %s/agents/%s/v1" % (name, url_of(cfg), url_of(cfg), name))

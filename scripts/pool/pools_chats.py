@@ -20,7 +20,7 @@ KEEP = 1.0  # GiB of RAM that stay free
 COUNTED = 65536  # tokens of a new chat that there has to be RAM for
 WEIGHTS, SYSTEM = 16.0, 1.5  # GiB: the usual file of Qwen4, the system itself
 WINDOW = 262144
-ALONE = ("--bridge", "--specfit", "--draft-min-p", "--draft-skip", "--dflash", "--fast", "--rpc", "--muse", "--deepseek", "--loops")  # what only a single chat can use
+ALONE = ("--bridge", "--specfit", "--draft-min-p", "--draft-skip", "--dflash", "--fast", "--rpc", "--muse", "--deepseek", "--loops", "--jlens")  # what only a single chat can use
 
 
 def value(args, flag):

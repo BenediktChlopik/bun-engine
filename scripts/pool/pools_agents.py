@@ -19,6 +19,7 @@ NUMBERS = {  # name: (least, most, whole numbers only)
     "max_seconds": (1, 86400, True), "day_tokens": (1, 10**9, True), "diet_budget": (2048, 262144, True), "trim_limit": (1000, 1000000, True)}
 SAMPLING = [n for n in NUMBERS if n not in ("max_tokens", "thinking_budget", "max_seconds", "day_tokens", "diet_budget", "trim_limit")]  # these go to the engine under their names
 CHOICES = {"format": ("text", "json"), "loop": ("off", "log", "act", "note", "end"), "images": ("off",)}
+LENS = {"layers": 8, "top": 50}  # "jlens" of the API (docs/rustingstrata.md, rusting-jlens): at most so many layers, and tokens of each
 LOOPS = {"off": False, "log": "log", "act": "act", "note": "act,note", "end": "act,note,end"}  # what the engine gets as "loop_guard"
 NO_PICTURE = "[a picture was left out: this agent takes no pictures]"
 FLAGS = ("no_tools", "fixed", "usual", "off", "priority", "diet", "jepa", "trim", "recall", "tool_repair", "memory", "rerank", "math")
@@ -80,6 +81,7 @@ FIELDS = [
     {"name": "rerank", "group": "context", "label": "Rerank what was found", "kind": "flag", "help": "A small model on the processor puts the best passages and source pieces first. Once: bun-engine download rerank. Needs the diet or sources. Only tried with stand-ins."},
     {"name": "sources", "group": "context", "label": "Sources", "kind": "sources", "help": "Your tools' text (bun-engine sources): what fits a question goes in front of it. None ticked: none. Only for programs on this PC; off while the cluster is open to the network. Only tried with stand-ins."},
     {"name": "jepa", "group": "context", "label": "JEPA orders the sources", "kind": "flag", "help": "A small predictor guesses what your next question is about and moves the found pieces by it. A heuristic, not a trained JEPA; silent until it has learned from your chats; needs numpy."},
+    {"name": "jlens", "group": "context", "label": "J-Space: layers to read", "kind": "jlens", "help": "Such as 20,30 top 5. A J-Lens reads the reply at these layers; the log says as numbers how they agree with the reply. It changes no answer and is slow. The model has to run with --jlens, one chat on one card. OpenAI chat requests. Never run with a real model or lens."},
     {"name": "start", "label": "Settings of the Settings page", "kind": "json", "hidden": True, "help": "Set on the page Settings: pick the agent as the profile."},
     {"name": "off", "label": "Switched off", "kind": "flag", "help": "It stays here, and nobody can use it."},
 ]
@@ -91,6 +93,13 @@ class Wrong(ValueError):
 
 def number(v):
     return isinstance(v, (int, float)) and not isinstance(v, bool)
+
+
+def lens_ok(v):
+    """is this what "jlens" of a request may be?"""
+    whole = lambda x, least, most: isinstance(x, int) and not isinstance(x, bool) and least <= x <= most
+    return (isinstance(v, dict) and set(v) <= set(LENS) and isinstance(v.get("layers"), list) and 1 <= len(v["layers"]) <= LENS["layers"]
+            and all(whole(x, 0, 2**32 - 1) for x in v["layers"]) and whole(v.get("top", 1), 1, LENS["top"]))
 
 
 def check_one(name, a):
@@ -141,6 +150,10 @@ def check_one(name, a):
         no('"rerank" orders what was found: it needs "diet" or "sources"')
     if "max_seconds" in a and (a.get("recall") or a.get("math") or a.get("tool_repair")):
         no('"recall", "math" and "tool_repair" are replies that the pool makes itself: they do not go with "max_seconds"')
+    if "jlens" in a and not lens_ok(a["jlens"]):
+        no('"jlens" is {"layers": [1 to %d layer numbers], "top": 1 to %d}' % (LENS["layers"], LENS["top"]))
+    if "jlens" in a and (a.get("recall") or a.get("math") or a.get("tool_repair")):
+        no('"recall", "math" and "tool_repair" are replies that the pool makes itself: they do not go with "jlens"')
     if a.get("jepa") and not a.get("sources"):
         no('"jepa" orders sources: it needs "sources"')
     if a.get("usual") and not a.get("user"):
@@ -348,6 +361,8 @@ def settle(a, path, body, model):
             for n in names:
                 out.pop(n, None)
             out[names[0]] = a["max_tokens"]
+    if "jlens" in a and path == "/v1/chat/completions" and (fixed or out.get("jlens") is None):  # the engine reads only there
+        out["jlens"] = dict(a["jlens"])
     if a.get("no_tools"):
         for key in TOOLS:
             out.pop(key, None)
@@ -377,6 +392,14 @@ def typed(key, text):
             value = None
         parts = value if isinstance(value, list) else text.split("\n") if key == "stop" else text.replace("\n", ",").split(",")
         return [x for x in ((p.strip() if key != "stop" and isinstance(p, str) else p) for p in parts) if x != ""]
+    if key == "jlens":  # "20,30", "20,30 top 5", or the API's field as JSON
+        m = re.fullmatch(r"\s*(\d+(?:\s*,\s*\d+)*)(?:\s+top\s+(\d+))?\s*", text)
+        if m:
+            return dict({"layers": [int(x) for x in m[1].split(",")]}, **({"top": int(m[2])} if m[2] else {}))
+        try:
+            return json.loads(text)
+        except ValueError:
+            raise Wrong('jlens: layers as 20,30 or 20,30 top 5, not "%s"' % text)
     if key in ("more", "start"):
         try:
             return json.loads(text)

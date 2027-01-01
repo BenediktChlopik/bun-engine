@@ -140,6 +140,32 @@ def split(cfg, p):
                 and p.get("rpc", True) and "remote" not in p and not p.get("boards") and "url" not in p and "among" not in p)
 
 
+def no_jlens(cfg, name):
+    """why replies of this model cannot be read with a J-Lens ("jlens" of an agent), as the pool file has it; "" if they can"""
+    p = cfg["pools"].get(name)
+    if p is None:
+        return "the model %s is not in the cluster" % name
+    if "among" in p or "url" in p:
+        return "%s is %s: whether it runs with a lens is not known here" % (name, "a name for several models" if "among" in p else "a server of its own")
+    p = cfg["pools"].get(p.get("like"), p)
+    args = p.get("args", [])
+    words = {w.split("=")[0] for w in args}
+    if p.get("engine") != STANDARD or is_muse(p) or "--deepseek" in words:
+        return "only Qwen4 on RustingStrata takes a J-Lens, and %s is not that" % name
+    if "--jlens" not in words:
+        return "%s runs without --jlens (the option is one of the model: --jlens FILE)" % name
+    if split(cfg, p) or "remote" in p or "--rpc" in words:
+        return "%s uses several PCs: a J-Lens reads on one card only" % name
+    cards = pools_chats.value(args, "--cards") or ""
+    gpus = p.get("gpus", [])
+    gpus = cfg.get("gpu_pools", {}).get(gpus, {}).get("gpus", []) if isinstance(gpus, str) else gpus
+    if len(gpus) > 1 or "--split" in words or cards == "all" or "," in cards:
+        return "%s uses several cards: a J-Lens reads on one card only" % name
+    if (pools_chats.value(args, "--parallel") or "1") != "1":
+        return "%s answers several chats at once (--parallel): a J-Lens reads one chat" % name
+    return ""
+
+
 def found_for(pcs, p):
     """what "cluster tune" found for this split model (its "over_pcs"), if it was found with these PCs"""
     found = p.get("over_pcs", {})
@@ -557,6 +583,9 @@ def plan(cfg, gpus, boards, phys):
     except pools_agents.Wrong as e:
         die(str(e))
     pools, copies = loaded_pools(cfg)
+    for name, a in pools_agents.of(cfg).items():
+        if "jlens" in a and a["model"] in cfg["pools"] and (why := no_jlens(cfg, a["model"])):
+            notes.append("agent %s: its requests are refused, J-Space cannot be used: %s" % (name, why))
     warnings = notes + check_cards(pools, gpus) + check_pc(pools, gpus, boards)
     parts, out, board = share_cores(pools, phys), [], 0
     together = [n for n, p in pools.items() if split(cfg, p)]

@@ -225,6 +225,10 @@ bin/bun-engine measure qwen --only =strata --fill 22500
   - **Whether a lens made elsewhere fits is not verified.** This engine reads the state after layer `id` (from 0), the four hyper-connection streams one after the other, stream 0 first. For [pacomc999/qwen_jspace](https://github.com/pacomc999/qwen_jspace) the point and the order it was fitted at have not been checked here,
     and neither has any lens on the quantised UD-IQ3_XXS file. Before you conclude anything from a readout, compare it with a scrambled lens and with the model's own output.
   - Not with `--parallel`, `--cards`, `--split`, `--rpc`, `--deepseek` or `--muse`.
+  - **In an agent profile** ([agents](pools.md#agents)): `jlens` (`--jlens "20,30 top 5"`, off unless set) makes the cluster send the field with the agent's OpenAI chat requests. A program that sends a `jlens` of its own wins unless the agent is `--fixed`; the program gets the readout in the answer.
+    The log of the cluster gets it **as numbers only**, because its words would be the text of the chat: tokens read, and for each layer how often its first token was the reply's, how often the reply's was among its `top`, and the lead of the first logit over the second. It only shows; nothing reacts to it.
+    It needs a model of its own, which then answers one chat: `bin/bun-engine cluster add qwen --gpus 0 -- --jlens /path/lens.bejlens` (a model with options of its own does not take what `rusting tune` found). Refused with the reason for a model without `--jlens` or with several chats, cards or PCs; not with `--recall`, `--math` or `--tool-repair`.
+    Checked with a made-up model behind the cluster's own code only.
   - **`bin/bun-engine jspace`** (no page on the web any more): the parts, what is missing, converting a lens (`jspace convert LENS.pt`) and reading a short reply (`jspace read TEXT [--layers 20,30]`, from the running Qwen4, without a key). Both tried with stand-ins and made-up files only.
 - <a id="rusting-addons"></a>**Add-ons for Qwen4-35B-A3B,** small files that go with the model you have (searched on 28 December 2026):
 

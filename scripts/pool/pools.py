@@ -84,7 +84,7 @@ import pools_log
 import remote
 import users
 from pools_demand import decide, Demand, settings  # noqa: F401  settings: for bin/bun-engine
-from pools_plan import die, EXAMPLE, groups_of, on_llama, plain_http, plan, read, ROOT, servers_of, show, this_pc
+from pools_plan import die, EXAMPLE, groups_of, no_jlens, on_llama, plain_http, plan, read, ROOT, servers_of, show, this_pc
 from pools_server import copies_of, Desk, Handler, probe, remotes_of, Server
 
 # what others take from this file by its name
@@ -361,6 +361,7 @@ class Running:
             show(jobs, warnings)
             self.names()
             self.desk.agents = pools_agents.of(file)
+            self.desk.no_jlens = {n: no_jlens(self.cfg, n) for n in self.cfg["pools"]}
             self.forget_servers()  # before change(): a model may take over the name
             self.change(jobs)
             self.other_servers()  # behind it: and the other way round
@@ -401,6 +402,7 @@ def up(cfg, jobs, path, llama=False):
                 speeds=state + ".speed" if state else None, spread=cfg.get("spread"), demand=run.demand)  # first, so that a busy port shows before a model is loaded
     run.desk = door.RequestHandlerClass.desk
     run.desk.agents = pools_agents.of(cfg)
+    run.desk.no_jlens = {n: no_jlens(run.cfg, n) for n in run.cfg["pools"]}
     pools_log.follow(run.desk.book)
 
     def interrupted(*_):

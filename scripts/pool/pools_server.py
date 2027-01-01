@@ -331,6 +331,7 @@ class Desk:
         self.demand = demand  # models on request (pools_demand.py), or None
         self.away = {}  # {server on another PC: why it does not answer}
         self.agents = {}  # {name: settings}: names that answer with settings of their own (pools_agents.py)
+        self.no_jlens = {}  # {model: why no J-Lens can read its replies, "" if one can} (pools_plan.no_jlens)
         self.urgent = collections.Counter()  # requests of agents with "priority" that wait for a place, by model
         self.extra = {}  # {model that crowded() asked for: the name that had no free place}
         self.book = pools_log.Book()  # the log of the requests, and how fast each server was
@@ -566,6 +567,11 @@ class Handler(BaseHTTPRequestHandler):
         if not self.desk.knows(model):
             return self.refuse(503, "the model %s of the agent %s is not in the pool" % (model, agent))
         rest = str(body.get("model") or "").split(":")[1:] if name in (agent, model) else []  # "NAME:high" goes on to the engine; the end of a foreign name does not
+        if "jlens" in a and (why := self.desk.no_jlens.get(model)):
+            if model == a["model"]:
+                return self.refuse(400, "the agent %s has J-Space on, but %s" % (agent, why))
+            a = {k: v for k, v in a.items() if k != "jlens"}  # "usual": another model that the person named answers, without a readout
+            self.agent = agent, a
         try:
             body = pools_agents.settle(a, path, body, ":".join([model] + rest))
             if a.get("preserve") == "off" and isinstance(body.get("messages"), list) and (body.get("chat_template_kwargs") or {}).get("preserve_thinking") is not True:
@@ -635,6 +641,8 @@ class Handler(BaseHTTPRequestHandler):
             return
         name, body, data = got
         self.record = self.desk.book.request(name, self.path.split("?")[0], body, len(data), self.person)
+        if self.agent and "jlens" in self.agent[1] and body.get("jlens"):
+            self.record.lens = self.agent[0]
         if self.agent and self.agent[1].get("day_tokens"):
             key = self.spent()
             self.record.used = lambda tokens: BUDGET.add(key, tokens)

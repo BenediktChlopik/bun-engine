@@ -290,6 +290,7 @@ A program reaches an agent in two ways:
 - **Chat mode:** `bin/bun-engine cluster chatmode endless qwen` (`normal`, `endless`, `daily`). It is a switch of the engine, so it holds for the model and all its agents, and the model starts anew. `daily` is "All-day mode" (`--smooth`):
   endless, and chats are kept on the SSD, unencrypted. It is not there for one model over several PCs. Qwen4 on RustingStrata only. `--trim-loops off` on the same command shows the model earlier looped thinking again (`on`: hidden, the usual).
 - **Diet, sources and JEPA per agent:** `--diet`, `--sources code,libraries`, `--jepa`, off unless set ([what they do](extras.md#per-agent-on-the-web-page)). Only tried with stand-ins.
+- **J-Space per agent:** `--jlens "20,30 top 5"`, off unless set: a J-Lens reads the replies and the log says in numbers what it saw ([what it needs](rustingstrata.md#rusting-jlens)). Never run with a real model or lens.
 - **Also per agent, off unless set:** `--trim`, `--recall`, `--memory` (chats kept on this PC, not encrypted), `--rerank`, `--math`, `--tool-repair` ([what they do](extras.md#per-agent-on-the-web-page)). Only tried with stand-ins.
 - **Connect a program:** `bin/bun-engine cluster connect ben-coder` prints the addresses, the key and lines to copy for Claude Code, opencode, the OpenAI variables and `curl`. `bin/bun-engine cluster key ben` saves a key (made for you, or the
   one you write after the name), `--remove` takes it away. On the page **Agents**: the button **Connect** of an agent, **Chat mode** above the list.

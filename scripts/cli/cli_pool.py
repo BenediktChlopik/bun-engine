@@ -258,6 +258,7 @@ def pool_info():
                        "pool": base.get("gpus") if isinstance(base.get("gpus"), str) else None,
                        "gpus": sorted(cards_of(cfg, m)), "state": state, "why": waits["why"] if off and waits else "", "asked": waits["asked"] if waits else 0, "keep": bool(m.get("keep")),
                        "mode": mode_of(m) if of == name and "url" not in m and "among" not in m else None, "split": bool(pools.split(cfg, m)), "trim": trim_of(m),
+                       "no_jlens": pools.no_jlens(cfg, name),
                        "chats": (now.get("places", {}).get(name) or live.get(name, {}).get("chats")) if state == "ready" else None,
                        "live": live_module().of("http://127.0.0.1:%d" % live[name]["port"]) if state == "ready" and live.get(name, {}).get("port") else None})
     return {"file": rel(POOLS), "url": load("pool")["url"] + "/v1" if running else None, "gpu_pools": cfg["gpu_pools"], "models": models, "pcs": cfg.get("pcs"), "auto": pools_module().settings(cfg),

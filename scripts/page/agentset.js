@@ -12,6 +12,7 @@ const agentFields = () => spec.agents.fields.filter(f => f.group);
 function shownValue(f, value) {
   if (f.kind === "flag") return Boolean(value);
   if (value === undefined) return "";
+  if (f.kind === "jlens") return value.layers.join(",") + (value.top ? " top " + value.top : "");
   return f.kind === "json" ? JSON.stringify(value) : f.kind === "lines" ? value.join("\n") : f.kind === "names" || f.kind === "sources" ? value.join(", ") : String(value);
 }
 

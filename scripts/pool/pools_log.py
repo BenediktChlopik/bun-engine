@@ -6,6 +6,7 @@ The tokens and speeds are those the engine names at the end of its answer ("usag
 
 import collections
 import concurrent.futures
+import json
 import re
 import socket
 import sys
@@ -18,6 +19,7 @@ KEPT = 3000  # lines for those who ask at the address
 EDGE = 16384  # bytes of an answer that are kept from its start and its end, for the engine's figures
 LIVE = 0.8  # seconds an engine's word on what it does is good for
 WINDOW = 10  # seconds that the speed of one chat is taken over
+READOUT = 32 << 20  # bytes of an answer that are kept to sum up its J-Lens readout
 ADDRESS = re.compile(r"\b\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?\b|\[[0-9a-fA-F:]{3,}\](?::\d+)?|(?<=//)[^\s/,;:]+(?::\d+)?")
 WORDS = re.compile(rb'"(?:content|reasoning_content|text|thinking|delta|partial_json|arguments)"\s*:\s*"((?:[^"\\]|\\.)+)"')
 NUMBERS = {"new": "prompt_n", "cache": "cache_n", "out": "predicted_n", "read_rate": "prompt_per_second", "write_rate": "predicted_per_second", "drafts": "draft_n", "taken": "draft_n_accepted",
@@ -61,9 +63,44 @@ def summary(prompt=None, cached=None, out=None, read_rate=None, write_rate=None,
     return " | ".join(parts + [m for m in more if m] + (["finish " + finish] if finish else []))
 
 
+def steps_of(data, stream):
+    """the J-Lens readout in an answer, [{"token", "layers": [{"layer", "top": [{"id", "logit"}]}]}], or []"""
+    if not stream:
+        return json.loads(data)["choices"][0]["message"].get("jlens") or []
+    for line in data.split(b"\n"):  # it comes with the last piece
+        if line.startswith(b"data:") and b'"jlens"' in line:
+            if got := json.loads(line[5:])["choices"][0]["delta"].get("jlens"):
+                return got
+    return []
+
+
+def readout(data, stream):
+    """one line about a J-Lens readout, in numbers only: its words would be the text of the chat, which the log does not keep. For each layer: how often its
+    likeliest token was the one that the reply got, how often that one was among its likeliest, and by how much the first logit led the second"""
+    try:
+        steps, layers = steps_of(data, stream), {}
+        for step in steps:
+            for x in step["layers"]:
+                ids, logits = [t["id"] for t in x["top"]], [t["logit"] for t in x["top"]]
+                n = layers.setdefault(int(x["layer"]), {"tokens": 0, "first": 0, "among": 0, "top": 0, "lead": []})
+                n["tokens"] += 1
+                n["first"] += ids[:1] == [step["token"]]
+                n["among"] += step["token"] in ids
+                n["top"] = max(n["top"], len(ids))
+                if len(logits) > 1:
+                    n["lead"].append(logits[0] - logits[1])
+        said = ["layer %d: its first is the reply's token %.0f %%, that one in its top %d %.0f %%%s" % (
+            layer, 100 * n["first"] / n["tokens"], n["top"], 100 * n["among"] / n["tokens"], ", lead %.1f" % (sum(n["lead"]) / len(n["lead"])) if n["lead"] else "")
+            for layer, n in sorted(layers.items())]
+    except (ValueError, KeyError, TypeError, IndexError, AttributeError, OverflowError):
+        return "the readout of the answer cannot be read"
+    return "%d tokens read | %s" % (len(steps), " | ".join(said)) if said else "the answer has no readout"
+
+
 class Record:
     """one request on its way through the pool"""
     used = None  # told how many tokens it read and wrote, where somebody counts them (pools_limits.py)
+    lens = None  # the agent whose answer is read with a J-Lens: its readout goes into the log
     why = None  # for a name that stands for several servers: what each was expected to take
     left = ()  # [(PC or model of that name, why the request could not go there)]
 
@@ -78,6 +115,7 @@ class Record:
     def fresh(self):
         self.start, self.first, self.head, self.tail, self.written, self.status, self.over = time.monotonic(), None, b"", b"", 0, None, False
         self.pieces, self.times = 0, collections.deque()  # pieces of a streamed answer (about one token each), and when they came
+        self.whole = bytearray()  # the answer, only for "lens"
         self.engine = collections.deque()  # (when, tokens written): what the engine said of an answer in one piece
 
     def goes(self, server):
@@ -97,6 +135,8 @@ class Record:
         """a piece of the answer"""
         if not piece:
             return
+        if self.lens and len(self.whole) <= READOUT:
+            self.whole += piece
         if len(self.head) < EDGE:
             self.head += piece[:EDGE - len(self.head)]
         self.tail = (self.tail + piece)[-EDGE:]
@@ -175,6 +215,9 @@ class Record:
             self.book.timed(self.server, self.phases(got, new, now))
         text = summary(first=self.first - self.start if self.first is not None else None, total=now - self.start, **got)
         self.book.note("#%d %s: %s: %s" % (self.number, self.server, head, text), self.person)
+        if self.lens and head == "done":
+            said = readout(bytes(self.whole), self.stream) if len(self.whole) <= READOUT else "the readout is too large to sum up"
+            self.book.note("#%d %s: jlens (agent %s): %s" % (self.number, self.server, self.lens, said), self.person)
 
 
 class Book:

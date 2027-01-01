@@ -132,10 +132,10 @@ check("a model that is gone does not stop the pool: it is said", jobs == [] and 
 # ---- through the pool's address: two people, one model
 class Line:
     """the model: says "ok", and keeps what it was asked"""
-    status = 200
+    status, answer = 200, b'{"ok": 1}'
 
     def __init__(self, seen):
-        self.seen, self.left = seen, [b'{"ok": 1}', b""]
+        self.seen, self.left = seen, [self.answer, b""]
 
     def request(self, method, path, data, headers):
         self.seen.append((path, json.loads(data)))
@@ -150,11 +150,13 @@ class Line:
         pass
 
 
-def ask(cfg, path, body=None, key=None, keys=None):
+def ask(cfg, path, body=None, key=None, keys=None, lens=None, log=None):
     """(HTTP code, the answer, what the model was asked) of one request at the pool's address"""
     door, seen = pools.gate(("127.0.0.1", 0), {"m": 1, "embed": 2}, {"m": True, "embed": True}, not keys, off={"later"}, ready={"m", "embed"}), []
     door.server_close()
     door.RequestHandlerClass.desk.agents = A.of(cfg)
+    door.RequestHandlerClass.desk.no_jlens = lens or {}
+    door.RequestHandlerClass.desk.book.say = lambda text, flush=True: None if log is None else log.append(text)
     h = door.RequestHandlerClass.__new__(door.RequestHandlerClass)
     data = json.dumps(body).encode() if body is not None else b""
     h.headers = dict({"Content-Length": str(len(data)), "Host": "127.0.0.1"}, **({"Authorization": "Bearer " + key} if key else {}))
@@ -227,6 +229,62 @@ desk.agents = {}
 check("... and without such an agent nothing is held back", desk.may_go("m", False))
 
 
+# ---- J-Space: "jlens" of an agent
+LENS = {"layers": [20, 30], "top": 5}
+check("jlens: typed as layers, with top, or as the API has it", A.typed("jlens", "20, 30 top 5") == LENS and A.typed("jlens", "7") == {"layers": [7]} and A.typed("jlens", json.dumps(LENS)) == LENS)
+try:
+    A.typed("jlens", "the middle")
+    check("... other words are refused", False)
+except A.Wrong:
+    check("... other words are refused", True)
+check("... and so is what the API does not take", all('"jlens" is' in wrong({"agents": {"a": {"model": "far", "jlens": v}}}) for v in
+      (20, {}, {"layers": []}, {"layers": list(range(9))}, {"layers": [True]}, {"layers": [-1]}, {"layers": [1], "top": 51}, {"layers": [1], "top": 0}, {"layers": [1], "x": 2}))
+      and "jlens" in wrong({"agents": {"a": {"model": "far", "math": True, "jlens": LENS}}}))
+seer = {"model": "m", "jlens": LENS}
+check("jlens goes into a chat request, and into no other", A.settle(seer, CHAT, {"messages": hi}, "m")["jlens"] == LENS and all("jlens" not in A.settle(seer, p, {"messages": hi}, "m") for p in (ANTHROPIC, RESPONSES, PLAIN)))
+check("... the program's own wins, unless the agent is fixed", A.settle(seer, CHAT, {"jlens": {"layers": [1]}}, "m")["jlens"] == {"layers": [1]} and A.settle(dict(seer, fixed=True), CHAT, {"jlens": {"layers": [1]}}, "m")["jlens"] == LENS)
+check("... without the field the request is the same", A.settle({"model": "m"}, CHAT, {"model": "x", "messages": hi}, "m") == {"model": "m", "messages": hi})
+
+rusting = lambda *args, **more: dict({"engine": "rusting", "args": list(args)}, **more)
+cases = {"ok": rusting("--jlens", "l.bin"), "also": rusting("--jlens=l.bin", "--parallel", "1", "--cards", "1", gpus=[1]), "copy": {"like": "ok"}, "none": rusting(), "many": rusting("--jlens", "l", "--parallel", "2"),
+         "cards": rusting("--jlens", "l", gpus=[0, 1]), "named": rusting("--jlens", "l", gpus="two"), "typed": rusting("--jlens", "l", "--cards", "0,1"), "split": rusting("--jlens", "l", "--split", "3"),
+         "rpc": rusting("--jlens", "l", "--", "--rpc", "h:1"), "remote": rusting("--jlens", "l", remote="http://h:8100"), "muse": rusting("--jlens", "l", "--muse"), "llama": {"engine": "cluster", "args": ["--jlens", "l"]},
+         "group": {"among": ["ok"]}, "away": {"url": "http://h:1"}}
+whole = {"pools": cases, "gpu_pools": {"two": {"gpus": [0, 1]}}}
+got = {n: pools.no_jlens(whole, n) for n in cases}
+check("a model that runs with --jlens on one card and one chat can be read, also by its copy", [n for n in cases if not got[n]] == ["ok", "also", "copy"], got)
+check("... the others say why", all(w in got[n] for n, w in (("none", "without --jlens"), ("many", "--parallel"), ("cards", "cards"), ("named", "cards"), ("typed", "cards"), ("split", "cards"), ("rpc", "PCs"), ("remote", "PCs"), ("muse", "Qwen4"), ("llama", "Qwen4"))), got)
+check("... also over all PCs of the cluster", "PCs" in pools.no_jlens({"pools": {"q": rusting("--jlens", "l")}, "pcs": {"files": "a"}}, "q") and "not in the cluster" in pools.no_jlens(whole, "gone"))
+import pools_chats  # noqa: E402
+check("... and such a model gets one chat, not several", pools_chats.chats_of({"chats": 4}, dict(rusting("--jlens", "l"), gpus=[0]), ["--jlens", "l"], {0: 12288}, gib=64) == 1)
+
+logged = []
+r = ask({"agents": {"seer": seer}}, CHAT, {"model": "seer", "messages": hi}, lens={"m": "m runs without --jlens"}, log=logged)
+check("an agent whose model cannot be read is refused with the reason, and the model is not asked", r[0] == 400 and "without --jlens" in r[1]["error"]["message"] and not r[2], r)
+usual = {"agents": {"u": dict(seer, model="embed", user="ben", usual=True)}}
+r = ask(usual, CHAT, {"model": "m", "messages": hi}, "key-b", KEYS, lens={"embed": "no", "m": "no"})
+check("... a model that a person names beside their usual agent answers without a readout", r[0] == 200 and "jlens" not in r[2][0][1], r)
+top = lambda *pairs: [{"id": i, "text": "SECRET", "logit": x} for i, x in pairs]
+steps = [{"token": 5, "text": "SECRET", "layers": [{"layer": 20, "top": top((5, 3.0), (6, 1.0))}, {"layer": 30, "top": top((8, 2.0), (5, 1.5))}]},
+         {"token": 7, "text": "SECRET", "layers": [{"layer": 20, "top": top((1, 2.0), (2, 1.0))}, {"layer": 30, "top": top((7, 4.0), (2, 1.0))}]}]
+Line.answer = json.dumps({"choices": [{"message": {"content": "SECRET", "jlens": steps}}]}).encode()
+logged = []
+r = ask({"agents": {"seer": seer}}, CHAT, {"model": "seer", "messages": hi}, lens={"m": ""}, log=logged)
+said = [x for x in logged if "jlens" in x]
+check("the request goes out with jlens, and the program gets the answer as it is", r[0] == 200 and r[2][0][1]["jlens"] == LENS and r[1]["choices"][0]["message"]["jlens"] == steps, r)
+check("... the log has the readout in numbers", len(said) == 1 and "jlens (agent seer): 2 tokens read" in said[0] and "layer 20: its first is the reply's token 50 %, that one in its top 2 50 %, lead 1.5" in said[0]
+      and "layer 30: its first is the reply's token 50 %, that one in its top 2 100 %, lead 1.8" in said[0], logged)
+check("... and no word of the chat", "SECRET" not in "".join(logged), logged)
+import pools_log  # noqa: E402
+stream = b'data: {"choices":[{"delta":{"content":"a"}}]}\n\ndata: ' + json.dumps({"choices": [{"delta": {"jlens": steps}, "finish_reason": "stop"}]}).encode() + b"\n\ndata: [DONE]\n\n"
+check("... from a stream too, and an answer without or a broken one says so", "2 tokens read" in pools_log.readout(stream, True) and "no readout" in pools_log.readout(b'{"choices":[{"message":{}}]}', False)
+      and "cannot be read" in pools_log.readout(b"{", False))
+logged = []
+ask({"agents": {"plain": {"model": "m"}}}, CHAT, {"model": "plain", "messages": hi, "jlens": LENS}, log=logged)
+check("... and an agent without the field logs nothing of it", logged and not [x for x in logged if "jlens" in x], logged)
+Line.answer = b'{"ok": 1}'
+
+
 # ---- the commands, and what the page sends
 with tempfile.TemporaryDirectory() as d:
     env = dict(os.environ, BUN_ENGINE_STATE=d + "/state", BUN_ENGINE_POOLS=d + "/pools.json", USERS_FILE=d + "/users.txt")
@@ -259,6 +317,19 @@ with tempfile.TemporaryDirectory() as d:
           and web.command({"command": ["pool", "agent"], "args": ["own"], "options": {"about": "x" * 600}}, known)[2] is not None)
     options = {o["name"] for c in known["commands"] if c["words"] == ["pool", "agent"] for o in c["options"] if o["web"]}
     check("every field of the form is an option of the command", {f["name"].replace("_", "-") for f in known["agents"]["fields"]} <= options)
+    r, before = cli("pool", "agent", "own", "--jlens", "20,30"), file()
+    check("pool agent --jlens: refused for a model without a lens, and nothing changes", r[0] == 1 and "J-Space" in r[1] and "--without jlens" in r[1] and file() == before, r[1])
+    with open(d + "/pools.json") as f:
+        seeing = json.load(f)
+    seeing["pools"]["seeing"] = {"engine": "rusting", "args": ["--jlens", "l.bin"], "off": True}
+    with open(d + "/pools.json", "w") as f:
+        json.dump(seeing, f)
+    r = cli("pool", "agent", "own", "--model", "seeing", "--jlens", "20,30 top 5")
+    check("... saved for a model with one", r[0] == 0 and file()["own"]["jlens"] == {"layers": [20, 30], "top": 5}, r[1])
+    r = cli("pool", "agent", "own", "--model", "far")
+    check("... a change of the model to one without is refused too", r[0] == 1 and "known here" in r[1], r[1])
+    check("... status --json says per model why not", [bool(m["no_jlens"]) for m in json.loads(cli("status", "--json")[1])["pool"]["models"]] == [True, False])
+    cli("pool", "agent", "own", "--without", "jlens", "--model", "far")
     r, before = cli("pool", "agent", "own", "--top-p", "7"), file()
     check("a value that does not fit changes nothing", r[0] == 1 and "from 0 to 1" in r[1] and file() == before, r[1])
     cli("pool", "agent", "own", "--remove")
