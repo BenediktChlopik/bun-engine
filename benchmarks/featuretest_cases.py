@@ -5,6 +5,7 @@ import os
 import random
 import re
 import shutil
+import subprocess
 import sys
 import threading
 import time
@@ -160,6 +161,46 @@ def shelf(t):
             print("shelf: %d of %d tokens not read again, %.1f s after a restart instead of %.1f s" % (b.cached, b.prompt, b.seconds, a.seconds), flush=True)
     finally:
         shutil.rmtree(folder, ignore_errors=True)
+
+
+def kv_store(t):
+    """patch 70 with the store on this PC and in RAM only: the engine's side and the store, not the network and not a second card"""
+    port, at = free_port(), free_port()
+    cut = t.extra.index("--") if "--" in t.extra else len(t.extra)
+    args = ["rusting", "run", "--port", str(port), "--ctx", "32768", "--set", "STRATA_KV_STORE=127.0.0.1:%d" % at, *t.extra[:cut], "--", *t.extra[cut + 1:], "--cache-ram", "256"]
+    chats = [[{"role": "system", "content": "The code of the %s is %s.\n%s" % (*secret("kv%d" % i), filler(12000, 20 + i))}, {"role": "user", "content": "Say ready."}] for i in range(3)]
+    thing, number = secret("kv0")
+    store = subprocess.Popen([sys.executable, os.path.join(ROOT, "scripts", "servers", "kv_store.py"), "--port", str(at), "--gib", "0", "--ram-gib", "4", "--ram-keep-gib", "2"],
+                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        with t.serve(args, port, "engine") as e:
+            first = e.ask(chats[0], 10)
+            for chat in chats[1:]:
+                e.ask(chat, 10)
+            b = e.ask(grown(chats[0], first, "What is the code of the %s? Only the number." % thing), 40)
+            t.works("a chat that RAM had to drop comes back and is not read again", b.cached > 0.6 * b.prompt, "%d of %d cached" % (b.cached, b.prompt))
+            t.good("the chat is the right one", holds(b.text, number), "%s instead of %s" % (b.text, number))
+            print("kv-store: %d of %d tokens not read again, %.1f s instead of %.1f s" % (b.cached, b.prompt, b.seconds, first.seconds), flush=True)
+    finally:
+        store.terminate()
+        store.wait()
+
+
+def handover(t):
+    """does a handed-over prompt give the same tokens as this PC alone? Without the CPU's help, which rounds differently"""
+    if not t.pc:
+        raise LeftOut("name the other PC: --pc me@laptop")
+    chat = [{"role": "user", "content": "%s\nSum up the text above in five sentences." % filler(5000, 31)}]
+    with t.engine("--no-prefill-cpu", ctx=65536) as e:
+        alone = e.ask(chat, 120).text
+    port = free_port()
+    with t.serve(["cluster", "--rusting", t.pc, "--port", str(port), "--ctx", "65536", "--hand-over", "--yes"], port, "cluster", limit=2400) as e:
+        if "hand-over: off for this start" in e.program.said():
+            raise LeftOut("--hand-over was left off: the other PC has too little RAM free")
+        over = e.ask(chat, 120).text
+    same = next((i for i, (a, b) in enumerate(zip(alone, over)) if a != b), min(len(alone), len(over)))
+    t.good("a hand-over writes what this PC writes alone", alone == over, "the same for %d of %d characters" % (same, len(alone)))
+    print("handover: %d of %d characters the same as on one PC" % (same, len(alone)), flush=True)
 
 
 def endless(t):
@@ -555,6 +596,8 @@ CASES = [
     ("loop-guard", "--loop-guard act,note and --count-term (patch 43)", 8, loop_guard, False),
     ("trim-loops", "--trim-loops on: thinking that went in circles leaves the chat (patch 52)", 5, plain_start("--trim-loops", "on"), True),
     ("tool-check", "--tool-check: tool calls stay with the request's tools (patch 64)", 4, tool_check, False),
+    ("kv-store", "chats that RAM drops go to a store and come back (patch 70)", 8, kv_store, False),
+    ("handover", "a hand-over writes the same tokens as one PC (needs --pc)", 10, handover, False),
     ("several", "--parallel 3: three people at once, nothing gets mixed up (patches 33, 50)", 10, several, False),
     ("diet", "the context diet: long chats, shortened", 10, diet, False),
     ("door", "the front door, #preserve, and tasks for later", 8, door, False),

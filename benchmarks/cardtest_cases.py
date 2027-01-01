@@ -76,6 +76,10 @@ CASES = (
          adopt=("featuretest", "endurance"), check=True),
     case("FT-CLUSTER", "two PCs as one model", "B025 1050 1126 1166 1184", RS + " pc", 60, "featuretest --only cluster --pc {pc}" + TAIL,
          adopt=("featuretest", "cluster"), check=True),
+    case("FT-KV", "do chats that RAM drops come back from a KV store (patch 70)?", "", RS, 40, "featuretest --only kv-store" + TAIL,
+         adopt=("featuretest", "kv-store"), check=True),
+    case("FT-HANDOVER", "does a hand-over write the same tokens as one PC?", "", RS + " pc", 60, "featuretest --only handover --pc {pc}" + TAIL,
+         adopt=("featuretest", "handover"), check=True),
     case("CL-DRY", "which PCs does \"cluster tune\" take, and why not the others?", "1057 1096 1127 1128 1129", "pc", 10, "cluster tune --dry-run", check=True),
 
     case("MUSE-RS", "Muse on RustingStrata", "B013", "rusting", 40, "start muse --port {port}", BENCH),
