@@ -18,7 +18,6 @@ import sys
 import tempfile
 import time
 import urllib.error
-import urllib.parse
 import urllib.request
 
 sys.dont_write_bytecode = True
@@ -57,13 +56,13 @@ def chat(data, n, asked=None):
     return [topic["ask"][0 if i == 0 else (n + i) % 3 if asked is None else asked].format(name=d["name"], kind=d["kind"]) for i, topic in enumerate(data["topics"].values())]
 
 
-def answers_there(port):
+def answers_there(url):
     try:
-        urllib.request.urlopen("http://127.0.0.1:%d/health" % port, timeout=2).close()
+        urllib.request.build_opener(urllib.request.ProxyHandler({})).open(url.rstrip("/") + "/health", timeout=2).close()
         return True
     except urllib.error.HTTPError:
         return True
-    except OSError:
+    except (OSError, ValueError):
         return False
 
 
@@ -172,9 +171,9 @@ def main(argv=None):
     if diet_jepa.talk.np is None:
         not_measured("needs numpy")
     model = os.environ.get("EMBED_MODEL") or ROOT + "/models/embed/Qwen3-Embedding-0.6B-Q8_0.gguf"
-    if not answers_there(a.embed_port) and not os.path.isfile(model) and not os.environ.get("DIET_EMBED"):
+    if not answers_there("http://127.0.0.1:%d" % a.embed_port) and not os.path.isfile(model) and not os.environ.get("DIET_EMBED"):
         not_measured("no embedding model (bin/bun-engine get embed)")
-    if not answers_there(urllib.parse.urlsplit(a.url).port or 80):
+    if not answers_there(a.url):
         not_measured("no server at %s" % a.url)
     with open(DATA) as f:
         data = json.load(f)
