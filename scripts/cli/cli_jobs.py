@@ -17,6 +17,7 @@ import time
 from cli_base import alive, boot, die, forget, groups, LAUNCH, load, ON_GPU, path, POOLS, read_json, ROOT, say, SERVERS, signal_group, stat, STATE, STOP_WAIT, TOOL
 from cli_logs import plain
 from cli_pool import gone
+from code_commit import code_commit
 
 LANES = ("download", "work", "talk", "night", "later", "update")
 # KIND: lane, what it says while it runs, the words of this tool ({0}: the name it was given), and what it needs: "card" = no model may run
@@ -222,8 +223,7 @@ def nightshift_tried():
             done = f.read().strip()
     except OSError:
         return False
-    now = subprocess.run(["git", "-C", ROOT, "rev-parse", "--short=12", "HEAD"], capture_output=True, text=True).stdout.strip()
-    return done == (now or "unknown")  # what night.py writes where git cannot be read
+    return done == code_commit(ROOT)  # "unknown" where git cannot be read, as night.py writes it
 
 
 def start_nightshift():

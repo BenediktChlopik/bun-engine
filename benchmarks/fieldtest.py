@@ -34,6 +34,7 @@ KEEP = 80  # lines of a step's output in the report
 sys.path[:0] = [ROOT + "/scripts"]
 import script_folders  # noqa: E402,F401  every folder of scripts/ is on the import path from here on (scripts/script_folders.py)
 from cli_base import ON_GPU  # noqa: E402  the servers that hold the card
+from code_commit import code_commit  # noqa: E402  documents alone start nothing over
 from tune import free_port  # noqa: E402
 
 
@@ -63,8 +64,7 @@ def steps(extra):
 
 
 def commit():
-    r = subprocess.run(["git", "-C", ROOT, "rev-parse", "--short=12", "HEAD"], capture_output=True, text=True)
-    return r.stdout.strip() or "unknown"
+    return code_commit(ROOT)
 
 
 def mask(text):

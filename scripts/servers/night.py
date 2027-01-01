@@ -56,6 +56,7 @@ import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import script_folders  # noqa: E402,F401  every folder of scripts/ is on the import path from here on (scripts/script_folders.py)
+from code_commit import code_commit  # noqa: E402  documents alone start nothing over
 import door  # noqa: E402  whether it is quiet, and whether somebody waits
 import live  # noqa: E402
 import night_guard  # noqa: E402  games, your own use of the card, and what a run left behind
@@ -393,8 +394,7 @@ def watch_hardware(p, todo):
 
 
 def commit():
-    r = subprocess.run(["git", "-C", ROOT, "rev-parse", "--short=12", "HEAD"], capture_output=True, text=True)
-    return r.stdout.strip() or "unknown"
+    return code_commit(ROOT)
 
 
 def tried():

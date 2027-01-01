@@ -67,7 +67,7 @@ door, the page's server starts the night shift by itself (it looks every minute)
 A request ends what runs and the server starts again. So do a game, `share pause`, another program that loads the card, and a server, job or measuring command that
 you start: your command waits until the server is back. While one of these holds the card no run begins. A test goes on the next time where it stopped; the step, case
 or command that ran begins anew, and some take hours.
-The whole run happens once for each commit: after an update it is due again. Reports: `runs/idletest/`, `runs/fieldtest/`, `runs/featuretest/`, `runs/cardtest/`. Nothing is sent anywhere.
+The whole run happens once for each commit that changes more than documents: after such an update it is due again. Reports: `runs/idletest/`, `runs/fieldtest/`, `runs/featuretest/`, `runs/cardtest/`. Nothing is sent anywhere.
 
 The same switch in a terminal: `bin/bun-engine nightshift` (shows it), `nightshift off`, `nightshift on`. **Stop** on the running job turns it off too.
 
