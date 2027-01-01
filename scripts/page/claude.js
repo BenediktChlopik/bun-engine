@@ -51,6 +51,8 @@ function claudeSettings(d) {
     claudeFold("limits", "Limits",
       claudeField("Calls a day", c.per_day, v => judgeRun("set", "per_day", v)),
       api ? claudeField("Check every Nth answer", c.every, v => judgeRun("set", "every", v)) : null,
+      api ? claudeField("Check also on", c.also, v => judgeRun("also", v || "off"), "length, tool, loop, by commas") : null,
+      claudeField("Agents never looked at", c.not_agents, v => judgeRun("skip", v || "off"), "names by commas"),
       api ? claudeField("Dollars a month", c.usd_month, v => judgeRun("set", "usd_month", v)) : null,
       claudeField("Tokens a day", c.day_tokens, v => judgeRun("set", "day_tokens", v), "0: no limit"),
       claudeField("Tokens a month", c.month_tokens, v => judgeRun("set", "month_tokens", v), "0: no limit")));
@@ -82,7 +84,7 @@ function claudeCheck(c) {
   const title = when(c.at) + "  #" + c.request + "  " + (c.error ? "failed" : got ? (got.ok ? "ok " : "not ok ") + got.note + "/5" : c.kind === "answer" ? "answer" : "running");
   return claudeFold(c.id, title,
     got ? el("p", { textContent: got.grund }) : null, c.reply ? el("pre", { textContent: c.reply }) : null, c.error ? el("p", { className: "bad", textContent: c.error }) : null,
-    el("p", { className: "dim", textContent: c.model + " by " + (c.route === "api" ? "API" : "subscription" + (c.cli ? ", CLI " + c.cli : "")) + ", " + (c.why === "sample" ? "automatic" : "button") + ". Tokens: "
+    el("p", { className: "dim", textContent: c.model + " by " + (c.route === "api" ? "API" : "subscription" + (c.cli ? ", CLI " + c.cli : "")) + ", " + (c.why === "button" ? "button" : c.why === "sample" ? "automatic" : "automatic (" + c.why + ")") + ". Tokens: "
       + (tokens ? "in " + tokens.input + ", cache write " + tokens.cache_write + ", cache read " + tokens.cache_read + ", out " + tokens.output : "unknown")
       + (c.usd == null ? "" : ", " + c.usd.toFixed(6) + " $ by list price") + ". The verdict is about this excerpt only." }),
     el("b", { textContent: "Sent text" }), el("pre", { textContent: c.sent }),

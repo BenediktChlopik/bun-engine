@@ -275,7 +275,7 @@ def ask(cfg, record, kind, text):
 
 
 def call(kind, item, why):
-    """One call of Claude about one stored text. item: a candidate or a check. why: "button" or "sample".
+    """One call of Claude about one stored text. item: a candidate or a check. why: "button", "sample" or one of judge.SIGNS.
     -> (the record of it or None, why nothing was or came)"""
     with judge.locked("call.lock"):  # one at a time, or the usage of two calls could not be told apart
         cfg = judge.config()

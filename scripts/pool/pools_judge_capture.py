@@ -100,7 +100,7 @@ class Reply:
     """the answer of the model, put together from its whole body or from the events of its stream"""
 
     def __init__(self):
-        self.words, self.calls, self.whole = [], {}, False
+        self.words, self.calls, self.whole, self.cut = [], {}, False, False  # cut: at its length limit
 
     def call(self, key, name="", arguments=""):
         got = self.calls.setdefault(key, ["", ""])
@@ -110,7 +110,9 @@ class Reply:
     def body(self, said):
         """an answer in one piece, of any of the three APIs"""
         self.whole = True
+        self.cut |= said.get("stop_reason") == "max_tokens" or said.get("status") == "incomplete"
         for choice in said.get("choices") or ():
+            self.cut |= choice.get("finish_reason") == "length"
             message = choice.get("message") or {}
             self.words.append(text_of(message.get("content")))
             for i, c in enumerate(message.get("tool_calls") or ()):
@@ -131,6 +133,8 @@ class Reply:
             for c in part.get("tool_calls") or ():
                 self.call(c.get("index", 0), c.get("function", {}).get("name"), c.get("function", {}).get("arguments"))
             self.whole |= bool(choice.get("finish_reason"))
+            self.cut |= choice.get("finish_reason") == "length"
+        self.cut |= kind == "message_delta" and isinstance(delta, dict) and delta.get("stop_reason") == "max_tokens" or kind == "response.incomplete"
         if kind == "content_block_start" and said.get("content_block", {}).get("type") == "tool_use":
             self.call(said.get("index"), said["content_block"].get("name"))
         elif kind == "content_block_delta" and isinstance(delta, dict):
@@ -141,14 +145,54 @@ class Reply:
             self.words.append(delta or "")
         elif kind == "response.output_item.done" and said.get("item", {}).get("type") == "function_call":
             self.call(said.get("output_index"), said["item"].get("name"), said["item"].get("arguments"))
-        self.whole |= kind in ("message_stop", "response.completed")
+        self.whole |= kind in ("message_stop", "response.completed", "response.incomplete")
 
     def text(self):
         return "".join(self.words) + "".join("\n" + tool_line(n, a) for n, a in self.calls.values())
 
 
+def looped(text):
+    """does the text end in the same piece of up to 300 signs four times or more, over 200 signs at least? Lines of one sign and the like do not count"""
+    tail = text[-1200:]
+    for size in range(2, 301):
+        length = max(4 * size, 200)
+        if length > len(tail):
+            return False
+        if tail[-length:-size] == tail[size - length:] and any(c.isalnum() for c in tail[-size:]):
+            return True
+    return False
+
+
+def broken(calls, body):
+    """is there a tool call that cannot be run: arguments that are no JSON object, or a name that the request did not offer?"""
+    offered = {(t.get("function") or t).get("name") for t in body.get("tools") or () if isinstance(t, dict)} - {None}
+    for name, arguments in calls:
+        try:
+            given = json.loads(arguments) if arguments.strip() else {}
+        except ValueError:
+            return True
+        if not isinstance(given, dict) or offered and name not in offered:
+            return True
+    return False
+
+
+def sign_of(raw, body):
+    """which of judge.SIGNS a complete answer shows, the first of them, or "" """
+    reply = reply_of(raw)
+    if not reply:
+        return ""
+    found = {"length": reply.cut, "tool": broken(reply.calls.values(), body), "loop": looped("".join(reply.words))}
+    return next((s for s in judge.SIGNS if found[s]), "")
+
+
 def answered(raw):
     """the text of a complete, successful answer as it went over the connection (with its head), or None"""
+    reply = reply_of(raw)
+    return reply.text().strip() if reply else None
+
+
+def reply_of(raw):
+    """the complete, successful answer in what went over the connection (with its head), as a Reply, or None"""
     head, _, data = raw.partition(b"\r\n\r\n")
     status = head.split(b" ", 2)
     if len(status) < 2 or status[1] != b"200":
@@ -165,7 +209,7 @@ def answered(raw):
             reply.body(json.loads(data))
     except (ValueError, TypeError, AttributeError, KeyError):
         return None
-    return reply.text().strip() if reply.whole else None
+    return reply if reply.whole else None
 
 
 class Judge:
@@ -194,7 +238,7 @@ class Judge:
         tee, who, data = seen
         handler.wfile = tee.out
         record = handler.record
-        if not record or not tee.copy or tee.size > MOST:
+        if not record or not tee.copy or tee.size > MOST or handler.agent and handler.agent[0] in judge.config()["not_agents"].split(","):
             return
         who.update(request=record.number, agent=handler.agent[0] if handler.agent else None, model_local=str(record.asked or record.name)[:80])
         try:
@@ -219,12 +263,13 @@ class Judge:
                 self.say("judge: an answer was not looked at (%s)" % type(e).__name__, None)
 
     def take(self, who, data, copy):
-        """one finished answer: kept for the button, and every Nth one is checked"""
+        """one finished answer: kept for the button, and every Nth one is checked, and one with a sign that is named in "also\""""
         cfg = judge.config()
         answer = cfg["on"] and answered(b"".join(copy))
         if not answer:
             return
-        question, context = asked(json.loads(data))
+        body = json.loads(data)
+        question, context = asked(body)
         if not question:
             return
         parts = judge.excerpt({"question": question, "context": context, "answer": answer}, users.load_keys())
@@ -233,12 +278,14 @@ class Judge:
         judge.drop("candidates", judge.CANDIDATES)
         count = judge.state().get("count", 0) + 1
         judge.save_state(count=count)
-        if cfg["auto"] and cfg["every"] and count % int(cfg["every"]) == 0 and self.checking.acquire(blocking=False):
-            threading.Thread(target=self.check, args=(item,), daemon=True).start()
+        sign = sign_of(b"".join(copy), body) if cfg["auto"] and cfg["also"] else ""
+        why = sign if sign and sign in cfg["also"].split(",") else "sample" if cfg["every"] and count % int(cfg["every"]) == 0 else ""
+        if cfg["auto"] and why and self.checking.acquire(blocking=False):
+            threading.Thread(target=self.check, args=(item, why), daemon=True).start()
 
-    def check(self, item):
+    def check(self, item, occasion="sample"):
         try:
-            record, why = ask.call("check", item, "sample")
+            record, why = ask.call("check", item, occasion)
             self.say("judge: #%s: %s" % (item["request"], line(record, why)), item.get("person"))
         finally:
             self.checking.release()

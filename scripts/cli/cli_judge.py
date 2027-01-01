@@ -3,6 +3,7 @@ The pool itself takes the answers; a check or an answer asked for here is made b
 
 import json
 import os
+import re
 import time
 
 import pools_claude_chat as claude_chat
@@ -67,6 +68,8 @@ def overview(as_json=False):
     cfg = got["config"]
     say("Claude Confidence: %s" % words())
     say("way     : %s: %s" % (cfg["route"], got["way"]))
+    if cfg["also"] or cfg["not_agents"]:
+        say("checks  : also on %s; never looked at: agents %s" % (cfg["also"] or "nothing else", cfg["not_agents"] or "none"))
     say("limits  : %d calls a day; %.2f $ a month (API); tokens a day %s, a month %s" % (cfg["per_day"], cfg["usd_month"], cfg["day_tokens"] or "no limit", cfg["month_tokens"] or "no limit"))
     say("models  : check %s, Claude's answer %s, chat %s" % (cfg["check_model"] if cfg["route"] == "api" else judge.CHECK_MODEL, cfg["answer_model"], cfg["chat_model"]))
     say("          by name in the pool: claude-api%s" % "".join(", " + n for n, (_, m) in claude_chat.MODELS.items() if m))
@@ -109,6 +112,12 @@ def set_value(action, values):
         if value == "on" and judge.config()["route"] != "api":
             die(judge.NO_AUTO)
         judge.save_config(auto=value == "on")
+    elif action == "also" and (value == "off" or value and set(value.split(",")) <= set(judge.SIGNS)):
+        judge.save_config(also="" if value == "off" else value)
+        if value != "off":
+            say("also    : with automatic checks on (API only), an answer with this is checked too: %s. The limits of the day and month stay." % value)
+    elif action == "skip" and re.fullmatch(r"[\w.-]+(,[\w.-]+)*", value):
+        judge.save_config(not_agents="" if value == "off" else value)
     elif action == "route" and value in judge.ROUTES:
         judge.save_config(route=value, auto=False)  # a new way starts without automatic checks
         judge.drop("candidates")
@@ -130,7 +139,8 @@ def set_value(action, values):
     elif action == "set" and len(values) == 2 and values[0] in judge.MODEL_KEYS and values[1] in judge.PRICES:
         judge.save_config(**{values[0]: values[1]})
     else:
-        die("cluster judge auto on|off | route abo|api | owner [NAME of a key] | chat abo|api on|off | set %s NUMBER | set %s %s" % ("|".join(NUMBERS), "|".join(judge.MODEL_KEYS), "|".join(judge.PRICES)))
+        die("cluster judge auto on|off | also %s|off | skip AGENT,AGENT|off | route abo|api | owner [NAME of a key] | chat abo|api on|off | set %s NUMBER | set %s %s"
+            % (",".join(judge.SIGNS), "|".join(NUMBERS), "|".join(judge.MODEL_KEYS), "|".join(judge.PRICES)))
     say("saved")
 
 
@@ -179,7 +189,7 @@ def act(words_given):
         overview()
     elif action in ("on", "off"):
         switch(action == "on")
-    elif action in ("auto", "route", "owner", "set", "chat"):
+    elif action in ("auto", "also", "skip", "route", "owner", "set", "chat"):
         set_value(action, values)
     elif action in ("check", "answer"):
         run_call(action, ident)

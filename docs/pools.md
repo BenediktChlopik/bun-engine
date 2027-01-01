@@ -722,6 +722,11 @@ Two ways, and only you switch between them (`cluster judge route abo|api`); noth
 | Automatic checks | none | off unless `cluster judge auto on`: every 50th answer |
 | Limits | 20 calls a day; 1 % of a usage window a day (below) | 20 calls a day; 1 $ a month (`cluster judge set usd_month X`) |
 
+**More occasions and exceptions** (both empty unless set). `cluster judge also length,tool,loop` (or a part; `off`): with automatic checks on, an answer is
+checked besides every Nth one when it was cut at its length limit (`length`), holds a tool call that cannot be run (`tool`: arguments that are no JSON object,
+or a tool that the request did not offer) or ends in the same text over and over (`loop`, a plain rule, not the engine's loop guard). Each such check counts
+for the limits and is paid. `cluster judge skip NAME,NAME` (`off`): answers of these agents are never looked at: not kept, not for the button, not sent.
+
 Check: `claude-haiku-5-5`, at most 150 tokens of reply. "Claude's answer" (a button on a check): `claude-sonnet-5-6`. Models and their list prices (dollars per million tokens in / out,
 read on 2027-01-01): `claude-haiku-5-5` 0.10 / 0.50 (prompts over 100,000 tokens: 0.50 / 2.50), `claude-sonnet-5-6` 2 / 10, `claude-opus-5-6` 4 / 20, `claude-fable-5-2` 8 / 40. Choose with
 `cluster judge set check_model M` (API only; the subscription's checks stay on Haiku), `set answer_model M`, `set chat_model M`, or on the page. The larger models think before they answer, which

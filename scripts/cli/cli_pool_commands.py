@@ -538,7 +538,7 @@ def talk_sides(names):
     return sides, ear, "one model speaks for both" if len(two) < 2 else ""
 
 
-@command("pool judge", "Claude Confidence: Claude checks answers of the local models. on, off, auto, route abo|api, owner, set, preview, check, answer, show, usage, resume",
+@command("pool judge", "Claude Confidence: Claude checks answers of the local models. on, off, auto, also, skip, route abo|api, owner, set, preview, check, answer, show, usage, resume",
          args=[arg("ACTION", required=False), arg("VALUE", required=False, many=True)], own=True)
 def pool_judge(names, got, extra):
     cli_judge.act(names)

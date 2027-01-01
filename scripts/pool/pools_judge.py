@@ -24,8 +24,11 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 KEEP_DAYS = 7
 CANDIDATES = 10
 ROUTES = ("abo", "api")
+SIGNS = ("length", "tool", "loop")  # an answer cut at its length limit, a tool call that cannot be run, the same text over and over (pools_judge_capture.py)
 DEFAULTS = {"on": False, "auto": False, "route": "abo", "owner": "", "every": 50, "per_day": 20, "usd_month": 1.0, "day_tokens": 0, "month_tokens": 0,
             "check_model": "claude-haiku-5-5", "answer_model": "claude-sonnet-5-6",
+            # "also": occasions (SIGNS, by commas) on which an automatic check is made besides every Nth; "not_agents": agents whose answers are never looked at
+            "also": "", "not_agents": "",
             # Claude as a chat model (pools_claude_chat.py): off, and with limits of its own
             "chat_abo": False, "chat_api": False, "chat_usd_month": 1.0, "chat_per_day": 50, "chat_model": "claude-sonnet-5-6"}
 CHECK_MODEL = "claude-haiku-5-5"
