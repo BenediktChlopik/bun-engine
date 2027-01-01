@@ -6,7 +6,7 @@
 
 > **State: 1 January 2027. Early, and unevenly tested.** This project has no graphics card of its own: every speed here was measured by a tester or by others, with older versions of the engine. The standard engine as it is now (RustingStrata 1.9.3 with our patches) has not run on a real card. Read [State and limits](#state-and-limits) first.
 
-[What it is](#what-it-is-and-for-whom) · [State and limits](#state-and-limits) · [Hardware](#hardware) · [Quick start](#quick-start) · [Overview](#overview) · [Security and privacy](#security-and-privacy) · [Documentation](#documentation) · [Licence](#licence-and-credits)
+[What it is](#what-it-is-and-for-whom) · [State and limits](#state-and-limits) · [Hardware](#hardware) · [Quick start](#quick-start) · [Overview](#overview) · [Embeddings and JEPA](#embeddings-and-jepa) · [Updates](#updates) · [Security and privacy](#security-and-privacy) · [Documentation](#documentation) · [Licence](#licence-and-credits)
 
 ## What it is, and for whom
 
@@ -96,7 +96,7 @@ bun-engine cluster switch muse        # back: cluster switch qwen
 ```
 
 - **It does not start?** `logs qwen`, then [troubleshooting](docs/install.md#troubleshooting). A first try: `start qwen --plain`.
-- **After an update:** `git pull && git submodule update --init`, then `rusting build`.
+- **Newer version:** `bun-engine update` ([updates](#updates)).
 - **On llama.cpp instead:** `llama build` once, then `start qwen --llama` or `start muse --llama`. One RTX 3060 alone: [`muse --fast`](docs/muse.md#--fast-drafting-with-a-small-model), untested with our build.
 - **Please send back what you measure,** above all from a GTX 1660 with 16 GB of RAM: [`bun-engine fieldtest`](docs/fieldtest.md#fieldtest) writes `runs/fieldtest/REPORT.md` ([how to add a result](docs/results.md#adding-a-result)).
 - [Installation step by step](docs/install.md), also written for AI agents · [the commands for each wish](docs/commands.md#pick-your-setup)
@@ -145,6 +145,32 @@ Off until you switch a provider on, then the model `freellm` of the cluster, wit
 ### More
 
 [Long chats](docs/long-chats.md) (thinking that is kept, chats on the SSD or longer than the window, replies that go in circles) · [front door and tasks for later](docs/quiet-hours.md) · [embedding databases for your tools and the model](docs/vectors.md), with a JEPA connector that is a ridge heuristic, not a trained JEPA · [embeddings, mathematics, speech](docs/extras.md) · [pictures](docs/rustingstrata.md#rusting-vision) · [coding LoRA](docs/lora.md) · [drafts from your own files](docs/lookup.md) · [several small models instead of one](docs/swarm.md) · [a second web interface](docs/harness.md) · [FPGA boards](docs/fpga.md). Most of these were tried with stand-ins only; each page says so.
+
+## Embeddings and JEPA
+
+**Embeddings** turn a text into a vector, so that a search finds by meaning and shared words. A small model of its own does this on your PC (`start embed`, port 8081, about 1.5 GB of RAM); the context diet (`start diet`, port 8088) uses it to give the model only what fits.
+
+| You want | Use |
+|---|---|
+| your own files and notes found by the model | [databases](docs/vectors.md), on the web page **Embeddings** or `sources add NAME` |
+| chats kept apart from checked material | a [context and a main database](docs/vectors.md#kinds) |
+| a fixed share of the context for what is found, filled anew with each question | [`--source-window 25`](docs/vectors.md#window), also per agent |
+| your tools at home, the model elsewhere | [`bin/bun-engine tunnel USER@SERVER`](docs/vectors.md#from-home) (SSH) |
+
+**JEPA** here means a connector that guesses the vector of your next question from the earlier ones and reorders what was found: `start diet --jepa`, or "JEPA" in an agent profile. **It is a heuristic (ridge regression), not a trained JEPA**, and that it improves answers has not been measured; `bin/bun-engine jepa bench` checks it against a running server. It stays silent until it has enough chats to learn from ([how it works](docs/extras.md#with-jepa-for-one-model), [what research found](docs/extras.md#better-work-from-the-model-what-embeddings-bring-and-what-jepa-does-not)).
+
+Embedding databases, the window, the tunnel and JEPA have **never run with a real model**.
+
+## Updates
+
+```bash
+bin/bun-engine update                 # pulls and builds; a build that fails changes nothing
+bin/bun-engine update --new-engine    # also take a newer version of an engine
+bin/bun-engine update --pcs           # then the other PCs of "cluster pcs", through SSH
+bin/bun-engine autoupdate on          # updates by themselves while the PC is unused (off until then)
+```
+
+`update` restarts no server; stop and start the ones that run. **With `autoupdate on`, code from the main branch runs on your PC without anyone there looking at it.** Details: [updates](docs/install.md#updates); what changed: [changelog](CHANGELOG.md).
 
 ## Security and privacy
 
