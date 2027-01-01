@@ -272,8 +272,8 @@ class Diet:
 
     @staticmethod
     def lead(messages):
-        """how many messages are the system prompt"""
-        return next((i for i, m in enumerate(messages) if m.get("role") != "system"), len(messages))
+        """how many messages are the system prompt, which OpenAI also calls the developer's"""
+        return next((i for i, m in enumerate(messages) if m.get("role") not in ("system", "developer")), len(messages))
 
     @staticmethod
     def questions(messages, texts, asks):

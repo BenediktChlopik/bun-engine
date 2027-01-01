@@ -358,6 +358,9 @@ def main():
             more = long + [{"role": "assistant", "content": "At 6:15."}, {"role": "user", "content": "Thanks, go on."}]
             then = ask(more)
             check("the next request only adds to it, so the engine reads just the new part", then[:len(got)] == got and len(then) == len(got) + 2, json.dumps(then))
+            named = [dict(long[0], role="developer"), *long[1:]]
+            got = ask(named)
+            check("instructions of the role developer stay too", len(got) < len(named) and got[0] == named[0], json.dumps(got[:2]))
             # a chat that nears the budget: after the answer the model gets the next version to read
             near = [chat[0], {"role": "user", "content": "Another chat."}, *chat[2:42]]
             check("a chat that still fits goes whole", ask(near) == near)
