@@ -88,7 +88,8 @@ tool for Qwen4 ("math connect"; bun-engine math -h; docs/extras.md)""",
     "diet": """bun-engine diet [--on [USER@]PC[:DIR]] [--url http://127.0.0.1:8000/v1] [--budget 16384] [--share 25] [--port 8088]
 A server between a program and its model: of a chat longer than --budget tokens the model gets the latest messages, and older passages that the
 embedding model finds, which always fill --share per cent. --on: embedding model and database on that PC. --recall: the model can ask for text that was
-left out, and the diet answers it itself (bun-engine diet -h; docs/long-chats.md)""",
+left out, and the diet answers it itself. Each off unless asked for: --trim [N] shortens long tool results, --memory keeps your chats on this PC (NOT
+ENCRYPTED) and puts what fits in front of a question, --tool-repair mends tool calls, --rerank orders what was found (bun-engine diet -h; docs/long-chats.md)""",
     "sources": """bun-engine sources add NAME [--url http://127.0.0.1:PORT/search [--least X]] | list | on NAME | off NAME | key NAME | remove NAME | forget
 bun-engine sources chats list | show ID | delete ID | forget: the chats that "--memory" keeps on this PC, not encrypted
 Your own tools' text. A tool pushes it to the running diet (POST /v1/sources/NAME with the key that "add" prints), or it is asked at its URL.

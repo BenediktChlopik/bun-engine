@@ -70,7 +70,12 @@ It gets `POST {"query":"...","k":8}` and answers `[{"text":"...","source":"react
 
 An [agent](pools.md) of the cluster has them as settings: on the page **Settings** pick the agent as the profile, sub-tab **Context** (in a terminal: `bin/bun-engine cluster agent NAME --diet --diet-budget 16384 --sources code,libraries --jepa`, `--without sources,jepa` takes them back). All are off unless set.
 
-- **Shorten long chats** (diet) is done by the cluster's own server for this agent: OpenAI chat requests, nothing is read ahead and there is no `recall`.
+- **Shorten long chats** (diet) is done by the cluster's own server for this agent: OpenAI chat requests, nothing is read ahead.
+- **Recall, shorter tool results, memory, rerank** (`--recall --trim --trim-limit 8000 --memory --rerank`, [what they do](long-chats.md#shorter-tool-results-memory-repaired-calls-reranking)) and, on the sub-tab **Rights**, **checked mathematics** and **mended tool calls** (`--math --tool-repair`). Only tried with stand-ins.
+  - `recall` needs the diet or `trim`; `rerank` needs the diet or sources. Memory is per person (the name of the key), only for programs on this PC, and **its text is kept on this PC, not encrypted**.
+  - **Recall and math are answered by the cluster itself:** the model gets the tool, the cluster runs its calls (at most 3 in a reply), the program sees one answer. OpenAI chat requests; not together with `--max-seconds`; such a reply is not taken over by another PC when it breaks off.
+    Math runs on the PC of the cluster (once: `bin/bun-engine math setup`). `math connect` stays what it was: it gives the tool to a program or to RustingStrata's chat page, for all of its chats.
+  - `--tool-repair` does not act on a request whose `recall` or `math` the cluster answers.
 - **Sources** and **JEPA**: only for a program on this PC, and none while the cluster is open to the network (`Q4_HOST`). Every person whose key the agent takes gets them on this PC: give an agent with private sources to yourself (`--user`).
 - Vectors come from `start embed`; start it before the cluster, else text is found by its words.
 - **Not settings of an agent:** chat mode (endless, daily) and "show looped thinking" hold for a model and all its agents; `diet`, `door`, `thoughts` and `rusting ahead` as servers hold for the whole PC. The page **Agents** has them, named so.
@@ -100,6 +105,8 @@ bin/bun-engine math formula measured.csv --x 1 --y 2       # a formula for measu
 bin/bun-engine math connect rusting                        # Qwen4 gets it as a tool on RustingStrata's chat page
 bin/bun-engine math connect                                # the lines for opencode and Claude Code
 ```
+
+For one [agent](#per-agent-on-the-web-page) of the cluster only: `--math`.
 
 `math setup --no-jepa` takes SymPy alone, a few hundred MB. Also there: `derive`, `limit`, `series`, `sum`, `simplify`, `expand`, `factor`, `value` (`bin/bun-engine math -h`).
 

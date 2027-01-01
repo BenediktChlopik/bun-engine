@@ -16,12 +16,12 @@ PRESERVE = ("on", "off")
 NUMBERS = {  # name: (least, most, whole numbers only)
     "temperature": (0, 2, False), "top_p": (0, 1, False), "top_k": (0, 1000, True), "min_p": (0, 1, False), "presence_penalty": (-2, 2, False), "frequency_penalty": (-2, 2, False),
     "repeat_penalty": (0.5, 2, False), "max_tokens": (1, 262144, True), "thinking_budget": (0, 262144, True), "seed": (0, 2**31 - 1, True),
-    "max_seconds": (1, 86400, True), "day_tokens": (1, 10**9, True), "diet_budget": (2048, 262144, True)}
-SAMPLING = [n for n in NUMBERS if n not in ("max_tokens", "thinking_budget", "max_seconds", "day_tokens", "diet_budget")]  # these go to the engine under their names
+    "max_seconds": (1, 86400, True), "day_tokens": (1, 10**9, True), "diet_budget": (2048, 262144, True), "trim_limit": (1000, 1000000, True)}
+SAMPLING = [n for n in NUMBERS if n not in ("max_tokens", "thinking_budget", "max_seconds", "day_tokens", "diet_budget", "trim_limit")]  # these go to the engine under their names
 CHOICES = {"format": ("text", "json"), "loop": ("off", "log", "act", "note", "end"), "images": ("off",)}
 LOOPS = {"off": False, "log": "log", "act": "act", "note": "act,note", "end": "act,note,end"}  # what the engine gets as "loop_guard"
 NO_PICTURE = "[a picture was left out: this agent takes no pictures]"
-FLAGS = ("no_tools", "fixed", "usual", "off", "priority", "diet", "jepa")
+FLAGS = ("no_tools", "fixed", "usual", "off", "priority", "diet", "jepa", "trim", "recall", "tool_repair", "memory", "rerank", "math")
 LONGEST = 20000  # characters of the instructions
 OWN = ("model", "messages", "input", "prompt", "system", "instructions", "stream", "tools")  # what "more" may not touch
 TOOLS = ("tools", "tool_choice", "parallel_tool_calls", "functions", "function_call")
@@ -67,10 +67,17 @@ FIELDS = [
     {"name": "fixed", "group": "sampling", "label": "These settings win over the program's", "kind": "flag", "help": "Without it they count only where the program sets nothing. Many programs send a temperature of their own."},
     {"name": "no_tools", "group": "rights", "label": "No tools", "kind": "flag", "help": "The tools that the program offers are left out."},
     {"name": "allowed_tools", "group": "rights", "label": "Only these tools", "kind": "names", "help": "Names with commas. Other tools that the program offers are left out. Empty: all."},
+    {"name": "math", "group": "rights", "label": "Checked mathematics", "kind": "flag", "help": "The model gets the tool math, and the cluster runs it on this PC (once: bun-engine math setup). OpenAI chat requests; not with a time limit. Only tried with stand-ins."},
+    {"name": "tool_repair", "group": "rights", "label": "Check and mend tool calls", "kind": "flag", "help": "What can be mended without guessing is mended, else the model is asked once more. OpenAI chat requests; not with a time limit, and not for a request whose recall or math the cluster answers. Only tried with stand-ins."},
     {"name": "images", "group": "rights", "label": "Pictures", "kind": "choice", "choices": [["", "Allowed"], ["off", "Left out"]], "help": "Left out: the model gets a note in place of each picture."},
     {"name": "usual", "group": "rights", "label": "For everything this person asks", "kind": "flag", "help": "Needs a person with a key: every request with that key gets these settings, unless it names another agent."},
     {"name": "diet", "group": "context", "label": "Shorten long chats (diet)", "kind": "flag", "help": "Of a chat longer than the budget the model gets the latest messages and older passages that fit the question; the rest it does not see. OpenAI chat requests. Nothing is read ahead. Only tried with stand-ins."},
     {"name": "diet_budget", "group": "context", "label": "Budget of the diet", "kind": "number", "unit": "tokens", "help": "Empty: 16384."},
+    {"name": "recall", "group": "context", "label": "The model can ask for left-out text (recall)", "kind": "flag", "help": "Needs the diet or shorter tool results. The cluster answers the calls itself. OpenAI chat requests; not with a time limit; no other PC takes over if the answer breaks off. Only tried with stand-ins."},
+    {"name": "trim", "group": "context", "label": "Shorten long tool results", "kind": "flag", "help": "Repeats and the middle go, lines with errors stay. With recall the model can ask for the whole result. Only tried with stand-ins."},
+    {"name": "trim_limit", "group": "context", "label": "Tool results go whole up to", "kind": "number", "unit": "characters", "help": "Empty: 8000."},
+    {"name": "memory", "group": "context", "label": "Memory across chats", "kind": "flag", "help": "What fits a question from earlier chats goes in front of it. The text of questions and answers is kept on this PC, NOT ENCRYPTED (bun-engine sources chats). Only for programs on this PC; off while the cluster is open to the network. Only tried with stand-ins."},
+    {"name": "rerank", "group": "context", "label": "Rerank what was found", "kind": "flag", "help": "A small model on the processor puts the best passages and source pieces first. Once: bun-engine download rerank. Needs the diet or sources. Only tried with stand-ins."},
     {"name": "sources", "group": "context", "label": "Sources", "kind": "sources", "help": "Your tools' text (bun-engine sources): what fits a question goes in front of it. None ticked: none. Only for programs on this PC; off while the cluster is open to the network. Only tried with stand-ins."},
     {"name": "jepa", "group": "context", "label": "JEPA orders the sources", "kind": "flag", "help": "A small predictor guesses what your next question is about and moves the found pieces by it. A heuristic, not a trained JEPA; silent until it has learned from your chats; needs numpy."},
     {"name": "start", "label": "Settings of the Settings page", "kind": "json", "hidden": True, "help": "Set on the page Settings: pick the agent as the profile."},
@@ -128,6 +135,12 @@ def check_one(name, a):
     if not isinstance(start, dict) or set(start) - {"chosen", "model", "further"} or not isinstance(start.get("chosen", {}), dict) or len(json.dumps(start)) > 20000 \
             or not all(isinstance(v, (str, bool)) for v in start.get("chosen", {}).values()) or not all(isinstance(start.get(k, ""), str) for k in ("model", "further")):
         no('"start" holds the settings of the page Settings: {"chosen": {"effort": "low", ...}, "model": "", "further": ""}')
+    if a.get("recall") and not (a.get("diet") or a.get("trim")):
+        no('"recall" gets what was left out: it needs "diet" or "trim"')
+    if a.get("rerank") and not (a.get("diet") or a.get("sources")):
+        no('"rerank" orders what was found: it needs "diet" or "sources"')
+    if "max_seconds" in a and (a.get("recall") or a.get("math") or a.get("tool_repair")):
+        no('"recall", "math" and "tool_repair" are replies that the pool makes itself: they do not go with "max_seconds"')
     if a.get("jepa") and not a.get("sources"):
         no('"jepa" orders sources: it needs "sources"')
     if a.get("usual") and not a.get("user"):

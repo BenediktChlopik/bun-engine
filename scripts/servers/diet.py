@@ -13,6 +13,16 @@ the latest messages word for word. The program keeps its whole chat and notices 
                 still uses the address on this PC
   --recall      the model can ask for text that was left out: the shortened request gets one more tool, recall, and its calls are answered here, out of the
                 chat that the program sent. The program sees one answer. At most 3 times in a reply, each at most an eighth of the budget (at least 1024 tokens)
+  --trim [N]    tool results longer than N characters (8000, at least 1000) are made shorter before the model reads them for the first time: repeats and
+                the middle go, lines with errors stay (diet_trim.py). All three APIs. With --recall every OpenAI chat request gets the tool, so that the
+                model can ask for a whole result; without, the note tells it to run the tool again
+  --memory      what fits a question from your earlier chats goes in front of it (diet_chats.py). The text of questions and answers is then KEPT ON THIS
+                PC, NOT ENCRYPTED, in runs/diet/chats/ ("bin/bun-engine sources chats list | show | delete | forget"). Only for programs on this PC,
+                off while the diet is open to the network; with keys every person has their own. Found by words only
+  --tool-repair the model's tool calls are checked against the request's tools: what can be mended without guessing is mended, else the model is asked
+                once more (tool_repair.py). OpenAI chat requests. Not for a request that got the tool recall
+  --rerank      a small reranker on the CPU puts the best of the found passages and source pieces first (rerank.py). Once: "bin/bun-engine download
+                rerank". Runs llama-server on port --rerank-port (8094) of this PC; without it the order stays as found
   --db FILE     the database (runs/diet/memory.sqlite where the embedding model runs): vectors and checksums, no text
   --no-embed    find passages by their words only, without the embedding model
   --no-ahead    prepare nothing ahead (below)
@@ -28,8 +38,8 @@ What is shortened stays the same from one request to the next, and new messages 
 budget is full it is put together anew, and read once from the system prompt on. That happens ahead: from three quarters of the budget on the next
 version is put together after an answer and given to the model to read, while you read the answer; your next message then finds it read. A message that
 comes earlier goes on with the old version, and stops the reading if the model takes one chat at a time ("cluster --users 1" cannot stop: --no-ahead). The model does not see what was left out; the text in front of the
-passages says so (--recall: and can ask for it).  Only /v1/chat/completions is shortened; everything else goes through (what your sources
-add aside).
+passages says so (--recall: and can ask for it).  Only /v1/chat/completions is shortened; everything else goes through (what your sources,
+--trim and --memory add and leave out aside). None of --trim, --memory, --tool-repair and --rerank has run with a real model.
 """
 import argparse
 import array
@@ -60,8 +70,11 @@ import script_folders  # noqa: E402,F401  every folder of scripts/ is on the imp
 import users  # noqa: E402  keys, hung-up clients
 import front  # noqa: E402  what the servers in front of an engine share
 import ports  # noqa: E402  every standard port, in one place
+import diet_extras  # noqa: E402  --trim, --memory, --tool-repair
 import diet_recall  # noqa: E402  --recall
 import diet_sources  # noqa: E402  "bun-engine sources"
+import diet_trim  # noqa: E402  --trim
+import rerank  # noqa: E402  --rerank
 from diet_sources import PIECE, own_words  # noqa: E402
 
 EMBED = shlex.split(os.environ.get("DIET_EMBED", "")) or [ROOT + "/bin/bun-engine", "embed"]  # the tests replace it
@@ -230,6 +243,7 @@ class Diet:
         self.memory, self.budget, self.share, self.recall = memory, budget, budget * share // 100, recall
         self.layouts, self.lock, self.ratio = collections.OrderedDict(), threading.Lock(), 3.5  # characters per token, learned from the answers
         self.ready = collections.OrderedDict()  # {checksum of the chat's beginning: the next layout, which the model has read}
+        self.reranker = self.parameters = None  # rerank.Reranker; more parameters of recall (diet_trim.PARAMETER)
 
     def cost(self, text):
         return len(text) / self.ratio + 8
@@ -242,9 +256,10 @@ class Diet:
         """the best passages that fit into ROOM tokens, oldest first; of two equal ones the later"""
         last = {p.key: p for p in pieces}
         out = []
-        for p, score in rank(list(last.values()), questions, self.memory, patience):
-            if score < least:
-                break
+        found = [p for p, score in rank(list(last.values()), questions, self.memory, patience) if score >= least]
+        if self.reranker:
+            found = self.reranker.order(questions[0] if questions else "", found, lambda p: p.text)
+        for p in found:
             if self.cost(p.text) + 6 <= room:
                 out.append(p)
                 room -= self.cost(p.text) + 6
@@ -413,11 +428,11 @@ class Diet:
 class Model:
     """the model's server behind the diet: where it is, and the reading ahead, which stops as soon as somebody asks"""
 
-    def __init__(self, url, diet, ahead=True, sources=None):
+    def __init__(self, url, diet, ahead=True, sources=None, extras=None):
         to = urllib.parse.urlsplit(url)
         if to.scheme not in ("http", "https") or not to.hostname:
             die("--url looks like http://127.0.0.1:8000/v1")
-        self.url, self.to, self.diet, self.ahead, self.sources = url, to, diet, ahead, sources
+        self.url, self.to, self.diet, self.ahead, self.sources, self.extras = url, to, diet, ahead, sources, extras or diet_extras.Extras()
         self.base = to.path.rstrip("/").removesuffix("/v1")
         self.reading, self.one_at_a_time = {}, threading.Lock()  # "up": the connection over which the model reads a version ahead, "many": it takes several chats at once
 
@@ -460,7 +475,7 @@ class Model:
             for k in ("max_completion_tokens", "stream_options", "n"):
                 body.pop(k, None)
             if recall:  # the tools are read with the system prompt: the next request carries this one, too
-                body = diet_recall.with_tool(body)
+                body = diet_recall.with_tool(body, self.diet.parameters)
             up.request("POST", self.base + path, json.dumps(dict(body, messages=less, max_tokens=1, stream=False)).encode(), headers)
             r = up.getresponse()
             r.read()
@@ -474,6 +489,12 @@ class Model:
             if up:
                 up.close()
             self.one_at_a_time.release()
+
+
+class Chat:
+    """what one chat request leaves behind: the request before it was shortened, its messages, is it counted as asking, does it have recall"""
+    body = messages = None
+    counted = recall = False
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -518,16 +539,6 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
-    def with_sources(self, messages):
-        """messages with what your sources have for them; as they are if that fails: a chat goes on without"""
-        if not self.for_sources():
-            return messages
-        try:
-            return self.model.sources.add(messages)
-        except (OSError, ValueError, TypeError, KeyError, AttributeError, sqlite3.Error) as e:
-            print("sources : not used this time (%s)" % type(e).__name__, flush=True)
-            return messages
-
     def do_DELETE(self):
         if self.shut():
             return
@@ -563,45 +574,65 @@ class Handler(BaseHTTPRequestHandler):
         n = self.headers.get("Content-Length", "")
         if not n.isdigit() or int(n) > users.MAX_BODY:
             return self.refuse(413, "a Content-Length of at most %d bytes is needed" % users.MAX_BODY)
-        data, sent, messages, counted, recall, again = self.rfile.read(int(n)), 0, None, False, False, None
-        if self.path.split("?")[0].endswith("/chat/completions"):
-            try:
-                body = json.loads(data)
-                given = body["messages"]
-                t0 = time.monotonic()
-                with self.model.diet.lock:
-                    self.model.reading["asking"] = self.model.reading.get("asking", 0) + 1
-                counted = True
-                self.model.asks_now()
-                recall = self.model.diet.recall and self.path.split("?")[0] == "/v1/chat/completions" and diet_recall.offered(body)
-                messages = self.with_sources(given)
-                less, what, layout = self.model.diet.shorten(messages, recall)
-                onward = body
-                if less is not given:
-                    onward = dict(body, messages=less)
-                    if recall and less is not messages:
-                        onward = diet_recall.with_tool(onward)
-                        again = onward, lambda arguments: self.model.diet.recalled(messages, layout, arguments)
-                    data = json.dumps(onward).encode()
-                sent = sum(len(text_of(m)) for m in less) + len(json.dumps(onward.get("tools") or ""))
-                print("diet    : %d messages, %s (%.1f s)" % (len(messages), what, time.monotonic() - t0), flush=True)
-            except (ValueError, KeyError, TypeError, AttributeError):  # not a chat: the model's server says what is wrong
-                messages = None
-        elif self.path.split("?")[0] in ("/v1/messages", "/v1/responses") and self.for_sources():
-            data = self.model.sources.rewrite(self.path.split("?")[0], data)
+        data, path = self.rfile.read(int(n)), self.path.split("?")[0]
+        chat, onward, again, sent = None, None, None, 0
+        if path.endswith("/chat/completions"):
+            chat = Chat()
+            data, onward, again, sent = self.shortened(path, data, chat)
+        elif path in ("/v1/messages", "/v1/responses"):
+            data = self.rewritten(path, data)
         try:
             if again:
                 self.converse(*again, sent)
+            elif onward is not None and diet_extras.repairs(self, path, onward):
+                diet_extras.repaired(self, onward, sent)
             else:
                 self.relay("POST", data, sent)
         finally:
-            if counted:
+            if chat and chat.counted:
                 with self.model.diet.lock:
                     self.model.reading["asking"] -= 1
-        if messages:  # while the model has nothing to do and the user reads
-            self.model.diet.memory.want(pieces_of(messages, self.model.diet.lead(messages)))
+        if chat and chat.messages:  # while the model has nothing to do and the user reads
+            self.model.diet.memory.want(pieces_of(chat.messages, self.model.diet.lead(chat.messages)))
             self.close_now()
-            self.model.read_ahead(self.path, self.passed_on(), body, messages, recall)
+            self.model.read_ahead(self.path, self.passed_on(), chat.body, chat.messages, chat.recall)
+
+    def shortened(self, path, data, chat):
+        """a chat request as the model gets it: (its bytes, as an object or None, (request, answers) if recall is answered here, characters sent)"""
+        again = None
+        try:
+            original = json.loads(data)
+            given = original["messages"]
+            t0 = time.monotonic()
+            with self.model.diet.lock:
+                self.model.reading["asking"] = self.model.reading.get("asking", 0) + 1
+            chat.counted = True
+            self.model.asks_now()
+            chat.recall = diet_extras.offers(self, path, original)
+            chat.body = diet_extras.prepared(self, path, original, chat.recall)
+            chat.messages = messages = chat.body["messages"]
+            less, what, layout = self.model.diet.shorten(messages, chat.recall)
+            onward = chat.body if less is messages else dict(chat.body, messages=less)
+            if chat.recall and (less is not messages or self.model.extras.trim):  # with --trim at once and every time: the engine keeps what it read
+                onward = diet_recall.with_tool(onward, self.model.diet.parameters)
+                again = onward, diet_extras.answers(self.model.diet, self.model.extras.trim, original, messages, layout)
+            if less is not given or again:
+                data = json.dumps(onward).encode()
+            sent = sum(len(text_of(m)) for m in less) + len(json.dumps(onward.get("tools") or ""))
+            print("diet    : %d messages, %s (%.1f s)" % (len(messages), what, time.monotonic() - t0), flush=True)
+            return data, onward, again, sent
+        except (ValueError, KeyError, TypeError, AttributeError):  # not a chat: the model's server says what is wrong
+            chat.messages = None
+            return data, None, None, 0
+
+    def rewritten(self, path, data):
+        """the body of /v1/messages or /v1/responses with what the switches add and leave out; as it came if that is nothing or it is something else"""
+        try:
+            body = json.loads(data)
+            got = diet_extras.prepared(self, path, body)
+            return data if got is body else json.dumps(got).encode()
+        except diet_extras.ERRORS:
+            return data
 
     def close_now(self):
         """the client has its answer; what follows is not its business"""
@@ -648,8 +679,8 @@ class Server(ThreadingHTTPServer):
     daemon_threads = True
 
 
-def server(address, port, url, diet, open_door, ahead=True, sources=None):
-    return Server((address, port), type("Handler", (Handler,), {"model": Model(url, diet, ahead, sources), "open_door": open_door}))
+def server(address, port, url, diet, open_door, ahead=True, sources=None, extras=None):
+    return Server((address, port), type("Handler", (Handler,), {"model": Model(url, diet, ahead, sources, extras), "open_door": open_door}))
 
 
 def embedding(port):
@@ -688,6 +719,8 @@ def elsewhere(a):
     words = ["bin/bun-engine", "diet", "--url", "http://127.0.0.1:%d%s" % (there, to.path), "--port", str(a.port), "--budget", str(a.budget), "--share", str(a.share),
              "--embed-port", str(a.embed_port)] + (["--db", a.db] if a.db else []) + (["--no-embed"] if a.no_embed else []) + (["--no-ahead"] if a.no_ahead else []) \
         + (["--recall"] if a.recall else []) + (["--no-sources"] if a.no_sources else []) + (["--jepa"] if a.jepa else []) \
+        + (["--trim", str(a.trim)] if a.trim else []) + (["--memory"] if a.memory else []) + (["--tool-repair"] if a.tool_repair else []) \
+        + (["--rerank", "--rerank-port", str(a.rerank_port)] if a.rerank else []) \
         + ([] if a.source_tokens is None else ["--source-tokens", str(a.source_tokens)]) + ([] if a.source_least is None else ["--source-least", str(a.source_least)])
     line = " ".join(map(shlex.quote, words))
     script = "cd %s && if [ -e /etc/NIXOS ] && [ -z \"$IN_NIX_SHELL\" ]; then exec nix-shell --run %s; else exec %s; fi" % (shlex.quote(folder or "bun-engine"), shlex.quote("exec " + line), line)
@@ -727,6 +760,11 @@ def main(argv):
     ap.add_argument("--no-embed", action="store_true")
     ap.add_argument("--no-ahead", action="store_true")
     ap.add_argument("--recall", action="store_true")
+    ap.add_argument("--trim", type=int, nargs="?", const=diet_trim.LIMIT, default=0)
+    ap.add_argument("--memory", action="store_true")
+    ap.add_argument("--tool-repair", action="store_true")
+    ap.add_argument("--rerank", action="store_true")
+    ap.add_argument("--rerank-port", type=int, default=ports.RERANK)
     ap.add_argument("--no-sources", action="store_true")
     ap.add_argument("--source-tokens", type=int)
     ap.add_argument("--source-least", type=float)
@@ -734,6 +772,8 @@ def main(argv):
     ap.add_argument("--embed-port", type=int, default=ports.EMBED)
     ap.add_argument("--dry-run", action="store_true")
     a = ap.parse_args(argv)
+    if a.trim and a.trim < diet_trim.LEAST:
+        die("--trim from %d characters on" % diet_trim.LEAST)
     if a.budget < 2048 or not 0 <= a.share <= 75:
         die("--budget from 2048 on, --share 0 to 75")
     if a.source_tokens is not None and not 200 <= a.source_tokens <= a.budget // 4:
@@ -753,19 +793,43 @@ def main(argv):
         return 0
     for sig in (signal.SIGTERM, signal.SIGHUP):  # "stop", and an SSH connection that ends
         signal.signal(sig, lambda *_: sys.exit(0))
+    serve(a, address, db, open_door)
+    return 0
+
+
+def switches(a, open_door):
+    """--trim, --memory, --tool-repair as the server takes them"""
+    chats = None
+    if a.memory:
+        import diet_chats
+        chats = diet_chats.MEMORY
+        print("memory  : %s" % ("questions and answers are kept on this PC, NOT ENCRYPTED, in %s (bin/bun-engine sources chats list)" % chats.store.folder
+                                if diet_chats.enabled(open_door) else "off while the diet is open to the network"), flush=True)
+    return diet_extras.Extras(a.trim, chats, a.tool_repair, int(a.budget / 4 * 3.5))
+
+
+def serve(a, address, db, open_door):
+    """until "stop"; what was started for it ends with it"""
     helper = None if a.no_embed else embedding(a.embed_port)
+    reranker = None
     try:
         memory = Memory(db, None if a.no_embed else "http://127.0.0.1:%d/v1/embeddings" % a.embed_port)
-        s = server(address, a.port, a.url, Diet(memory, a.budget, a.share, a.recall), open_door, not a.no_ahead, own_sources(a, memory, open_door))
+        diet, sources = Diet(memory, a.budget, a.share, a.recall), own_sources(a, memory, open_door)
+        diet.parameters = diet_trim.PARAMETER if a.trim else None
+        if a.rerank:
+            diet.reranker, reranker = rerank.setup(a.rerank_port)
+            if sources:
+                sources.reranker = diet.reranker
+        s = server(address, a.port, a.url, diet, open_door, not a.no_ahead, sources, switches(a, open_door))
         print("ready   : http://%s:%d/v1" % (address, a.port), flush=True)
         s.serve_forever()
     except KeyboardInterrupt:
         pass
     finally:
+        rerank.stop(reranker)
         if helper and helper.poll() is None:
             os.killpg(helper.pid, signal.SIGTERM)
             helper.wait()
-    return 0
 
 
 if __name__ == "__main__":

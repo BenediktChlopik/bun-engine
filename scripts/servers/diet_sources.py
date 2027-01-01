@@ -344,6 +344,7 @@ class Sources:
         self.store, self.embed, self.tokens, self.least, self.makes, self.only = Store(), embed, tokens, least, makes, only
         self.chain, self.window, self.lock, self.more, self.jepa = chain, window, threading.Lock(), threading.Event(), None
         self.added, self.checked = collections.OrderedDict(), None  # {mark of a question: Had}; is the model that of the stored vectors
+        self.reranker = None  # rerank.Reranker, or None: the order as found
 
     def on(self):
         return switched_on(self.only)
@@ -398,7 +399,10 @@ class Sources:
             with concurrent.futures.ThreadPoolExecutor(len(tools)) as pool:
                 lists += pool.map(lambda t: asked_tool(*t, query), tools)
         turns = [hits[i] for i in range(K) for hits in lists if i < len(hits)]
-        return fit([h for h in turns if h.key not in skip], self.tokens)
+        turns = [h for h in turns if h.key not in skip]
+        if self.reranker:  # only what was above the threshold gets here
+            turns = self.reranker.order(query[-2000:], turns, lambda h: h.text)
+        return fit(turns, self.tokens)
 
     def add(self, messages, part="text"):
         """MESSAGES with found material in front of the newest question, and in front of earlier ones what they had, so that the engine finds them

@@ -18,6 +18,7 @@ import users
 import front
 import pools_agents
 import pools_context
+import pools_loop
 from pools_limits import BUDGET, Clock, TOO_LONG
 import preserve
 import pools_log
@@ -441,6 +442,7 @@ class Handler(BaseHTTPRequestHandler):
     person = own = record = None  # whose key it brought; the agent whose address was asked; the request in the log (pools_log.py)
     urgent = False  # it is for an agent with "priority"
     agent = None  # (name, settings) of the agent that the request is for
+    loop = None  # {name of a tool that the pool answers itself for this request: what answers it} (pools_loop.py)
     deadline = None  # when its answer has to be complete ("max_seconds")
     protocol_version = "HTTP/1.0"  # the answer ends with the connection, so a stream needs no chunk framing
     timeout = 600
@@ -479,7 +481,7 @@ class Handler(BaseHTTPRequestHandler):
     def with_agent(self, name, body, data):
         """(name of the model, the request, its bytes), with the settings of the agent that it is for; None: refused"""
         path, agents = self.path.split("?")[0], {} if self.only else self.desk.agents
-        self.urgent, self.agent, self.deadline, self.record = False, None, None, None  # a connection is used for several requests
+        self.urgent, self.agent, self.deadline, self.record, self.loop = False, None, None, None, {}  # a connection is used for several requests
         try:
             found = pools_agents.pick(agents, name, self.person, self.own)
         except KeyError:
@@ -502,8 +504,8 @@ class Handler(BaseHTTPRequestHandler):
             body = pools_agents.settle(a, path, body, ":".join([model] + rest))
             if a.get("preserve") == "off" and isinstance(body.get("messages"), list) and (body.get("chat_template_kwargs") or {}).get("preserve_thinking") is not True:
                 body["messages"] = preserve.without_thinking(body["messages"])  # the engine does not take the switch over the Messages API
-            if a.get("diet") or a.get("sources"):
-                body = pools_context.CONTEXT.apply(a, path, body, bool(a.get("sources")) and front.from_this_pc(self))
+            if any(a.get(k) for k in pools_context.SETTINGS):
+                body = pools_context.CONTEXT.apply(a, path, body, front.from_this_pc(self), self.person, self.loop)
         except (TypeError, ValueError, AttributeError):
             return self.refuse(400, "not a chat")
         return model, body, json.dumps(body).encode()
@@ -651,8 +653,8 @@ class Handler(BaseHTTPRequestHandler):
         (request, has the client got a part of the answer?). more: there is a next one"""
         desk = self.desk
         other = desk.far.get(server)
-        # an agent with a time limit goes through relay(), where the clock is
-        if other and not (self.agent and self.agent[1].get("max_seconds")) and not started and self.path.split("?")[0] in remote.TEXT and other.first(body, desk.running.get(server, 0) if server in desk.ready else None):
+        # an agent with a time limit goes through relay(), where the clock is; a reply that the pool makes itself through pools_loop
+        if other and not pools_loop.wanted(self, body) and not (self.agent and self.agent[1].get("max_seconds")) and not started and self.path.split("?")[0] in remote.TEXT and other.first(body, desk.running.get(server, 0) if server in desk.ready else None):
             self.record.goes(server + " (other PC)")
             left = other.answer(self, self.path, body)
             self.record.done("it broke off there" if left else None)
@@ -673,6 +675,9 @@ class Handler(BaseHTTPRequestHandler):
         if self.marks:
             desk.spread.note(server, self.marks)
         try:
+            if pools_loop.wanted(self, body):
+                headers, out = for_server(where, body, data)
+                return pools_loop.reply(self, server, lambda: connect(where), headers, out, started, body, more)
             if server not in desk.split:
                 return self.relay(server, where, data, started, name, body, more, watch)
             return self.over_pcs(server, where, data, started, name, body, more, watch)

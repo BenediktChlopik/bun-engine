@@ -4,6 +4,7 @@ One line per change; every single commit is in the [history](https://github.com/
 
 ## 2027-01-01
 
+- **[Shorter tool results, memory across chats, recall, repaired tool calls, reranking, mathematics](docs/long-chats.md#shorter-tool-results-memory-repaired-calls-reranking)**, each off unless its switch is given, for `start diet` (`--trim`, `--memory`, `--recall`, `--tool-repair`, `--rerank`) and [per agent](docs/extras.md#per-agent-on-the-web-page) (the same and `--math`). `--memory` keeps the text of your chats on this PC, **not encrypted** (`sources chats`). `download rerank` for the reranker. Only tried with stand-ins: never run with a real model.
 - **Security: voice with `--lan`, also through the page "Voice" of `web --lan`, no longer passes another device's question on as one of this PC** to a diet or agent with sources (`X-Forwarded-For`); `door`, `thoughts` and `diet` now keep the addresses of servers before them.
 - **`start door --engine URL` works now** (also `thoughts`, `ahead`): `start` took that option for the engine of a model and refused it. Only tried with stand-ins.
 - **[Per agent on the web page: diet, sources, JEPA](docs/extras.md#per-agent-on-the-web-page)** (off unless set), and on the page Agents the switches that hold for a model or the whole PC, named so (new: `cluster chatmode --trim-loops`, `start ahead`). Only tried with stand-ins: never run with a real model.

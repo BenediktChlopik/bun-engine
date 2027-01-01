@@ -129,6 +129,20 @@ The idea is that of [Penro Loop](https://github.com/BenediktChlopik/bun-engine/i
 - **Not offered** with `tool_choice` other than `auto`, `n` above 1, `response_format` other than text, `grammar`, `json_schema` or the old `functions`.
 - **What it costs:** the engine reads the found text, and it is gone from the next request, so from the last answer on the engine reads again, possibly from an earlier saved state. The model's server must take tools (llama.cpp: `--jinja`).
 
+#### Shorter tool results, memory, repaired calls, reranking
+
+All off unless their switch is given, as `bin/bun-engine start diet ... SWITCH` or as a [setting of an agent](extras.md#per-agent-on-the-web-page). **Only tried with stand-ins: none of them has run with a real model,** and what they gain or cost nobody has measured.
+
+- **`--trim [N]`**: a tool result longer than N characters (8,000, at least 1,000) is shortened before the model reads it for the first time: repeats and the middle go, lines with errors stay. The same result comes out byte for byte the same
+  every time, so the engine keeps what it has read. All three APIs. With `--recall` every OpenAI chat request gets the tool `recall`, and `recall(result=ID)` gets all of a result out of the chat that the program sent; without, the note tells the model to run the tool again.
+- **`--memory`**: what fits your question from **earlier chats** goes in front of it, marked as material. **The words of your questions and of the answers are then kept on this PC, NOT ENCRYPTED,** in `runs/diet/chats/chats.sqlite` (only your user may read the file; root, a backup or
+  a copy of the disk can too), passwords that you typed into a chat included. Not kept: system prompts, thinking, tool calls and results, pictures. `bin/bun-engine sources chats list | show ID | delete ID | forget`. At most 2,000,000 characters for each person, the oldest go first.
+  With keys every person has their own; without keys all programs that reach the server share one. Only for programs on this PC, and off while the server is open to the network (`Q4_HOST`). Found by words only.
+- **`--tool-repair`**: the model's tool calls are checked against the tools of the request: wrong types, almost-JSON and calls left in the text are mended; a value that is not there is never made up. Else the model is asked once more, which costs that time. OpenAI chat requests.
+  **Not for a request that got the tool `recall`:** with `--recall` alone those are the shortened chats, with `--recall --trim` every one.
+- **`--rerank`**: a small model on the CPU (Qwen3-Reranker-0.6B, `bin/bun-engine download rerank`, about 640 MB, needs `llama build`) reads the question with each of the best 16 passages and source pieces that were found and puts the best first. It runs llama-server on port 8094 of this PC
+  and stops with the diet. It waits up to 10 s, then the order stays as found. How long it takes on a CPU is not measured; it takes RAM that a 16 GB PC may not have free.
+
 ### Endless window
 
 ```bash

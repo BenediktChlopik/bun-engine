@@ -117,7 +117,12 @@ What stands in front of an engine or beside it.
 | [`users.py`](servers/users.py) | `serve`: one model for several people at the same time, everybody with the same share of the speed; the keys (`users add`) |
 | [`diet_sources.py`](servers/diet_sources.py) | `sources`: your own tools' text, pushed or asked at a local URL, put in front of the question it fits ([guide](../docs/extras.md#your-own-sources)) |
 | [`diet_jepa.py`](servers/diet_jepa.py) | `diet --jepa`: a small predictor that orders what the sources found (a heuristic) |
-| [`diet_recall.py`](servers/diet_recall.py) | `diet --recall`: the model asks for left-out text, the call is answered inside the server, streamed or not |
+| [`diet_recall.py`](servers/diet_recall.py) | `diet --recall`: the model asks for left-out text, the call is answered inside the server, streamed or not (also `math` of an agent) |
+| [`diet_extras.py`](servers/diet_extras.py) | its part: what `--trim`, `--memory` and `--tool-repair` do with a request of the diet |
+| [`diet_trim.py`](servers/diet_trim.py) | `diet --trim`: long tool results shortened, the same way every time |
+| [`diet_chats.py`](servers/diet_chats.py) | `diet --memory` and `sources chats`: memory across chats, kept unencrypted on this PC ([guide](../docs/long-chats.md#shorter-tool-results-memory-repaired-calls-reranking)) |
+| [`tool_repair.py`](servers/tool_repair.py) | `diet --tool-repair`: the model's tool calls checked against the request's tools, mended or asked for once more |
+| [`rerank.py`](servers/rerank.py) | `diet --rerank`: a small reranker on the CPU orders what was found |
 | [`front.py`](servers/front.py) | what the servers in front of an engine share (`users.py`, `pools.py`, `diet.py`, `read_ahead.py`, `door.py`): who may ask, what goes on, refusals, passing an answer back |
 | [`harness.py`](servers/harness.py) | a second web interface, CPM-o Desktop: fetches, compiles and starts it with our model ([guide](../docs/harness.md)) |
 | [`share.py`](servers/share.py) | a gaming PC's card for the pool of another PC while nobody plays: the watcher on that PC |
@@ -140,7 +145,8 @@ Several models behind one address.
 | [`pools_demand.py`](pool/pools_demand.py) | its part: models that are started when somebody asks for them, or as soon as there is room (`pool auto`) |
 | [`pools_limits.py`](pool/pools_limits.py) | its part: an agent's time limit per answer and its tokens a day |
 | [`pools_agents.py`](pool/pools_agents.py) | its part: agents, names that answer with settings of their own, for several people (`pool agent`) |
-| [`pools_context.py`](pool/pools_context.py) | its part: "diet", "sources" and "jepa" as settings of an agent |
+| [`pools_context.py`](pool/pools_context.py) | its part: "diet", "sources", "jepa", "trim", "recall", "memory", "rerank" and "math" as settings of an agent |
+| [`pools_loop.py`](pool/pools_loop.py) | its part: the replies that the pool makes itself, for "recall", "math" and "tool_repair" |
 | [`pools_log.py`](pool/pools_log.py) | its part: the log of the requests (tokens, speeds, times) and `/v1/cluster`, what each server does now |
 | [`remote.py`](pool/remote.py) | the pool's side of it: requests go to the other PC while its card is free, else to the model here |
 | [`pool_tune.py`](pool/pool_tune.py) | `pool tune`: tries settings for several PCs together and keeps what is faster in total (copies: each PC its own model) |

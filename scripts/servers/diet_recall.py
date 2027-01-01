@@ -16,19 +16,26 @@ TOOL = {"type": "function", "function": {
     "(the number of a left-out message; part for the further parts of a long one). At most %d times in one reply." % TIMES,
     "parameters": {"type": "object", "properties": {"query": {"type": "string"}, "message": {"type": "integer"}, "part": {"type": "integer"}}}}}
 NO_MORE = "No more recall in this reply. Answer with what you have, or say what is missing."
+NO_MORE_OF = "No more calls of %s in this reply. Answer with what you have, or say what is missing."
 LIMITS = ("max_tokens", "max_completion_tokens")
 
 
-def offered(body):
+def offered(body, name=NAME):
     """may the tool be added to this request? Not where the program rules out a call of it: one answer is wanted of several, another tool or none
     has to be called, the form of the answer is prescribed, or a tool of its own has the name"""
     return (body.get("tool_choice") in (None, "auto") and body.get("n") in (None, 1) and not any(body.get(k) for k in ("functions", "grammar", "json_schema"))
             and (body.get("response_format") or {}).get("type", "text") == "text"
-            and all((t.get("function") or {}).get("name") != NAME for t in body.get("tools") or []))
+            and all((t.get("function") or {}).get("name") != name for t in body.get("tools") or []))
 
 
-def with_tool(body):
-    return dict(body, tools=list(body.get("tools") or []) + [TOOL])
+def with_tool(body, parameters=None):
+    """parameters: more of them for recall (diet_trim.PARAMETER: a shortened tool result by its id)"""
+    tool = TOOL
+    if parameters:
+        f = TOOL["function"]
+        tool = dict(TOOL, function=dict(f, description=f["description"] + " Or give result (the id of a shortened tool result).",
+                                        parameters=dict(f["parameters"], properties=dict(f["parameters"]["properties"], **parameters))))
+    return dict(body, tools=list(body.get("tools") or []) + [tool])
 
 
 class Turn:
@@ -40,10 +47,12 @@ class Turn:
 
 
 class Reply:
-    """one reply to the program, made of one or more answers of the model. body: the request with the tool, answer(arguments): the text for a call"""
+    """one reply to the program, made of one or more answers of the model. body: the request with the tool, answer(arguments): the text for a call of
+    recall, or {name: function of the arguments} for the tools that are answered here (the pool: also math)"""
 
     def __init__(self, handler, connect, path, headers, body, answer):
-        self.handler, self.connect, self.path, self.headers, self.body, self.answer = handler, connect, path, headers, body, answer
+        self.handler, self.connect, self.path, self.headers, self.body = handler, connect, path, headers, body
+        self.answers = answer if isinstance(answer, dict) else {NAME: answer}
         self.rounds, self.asked, self.refused, self.started, self.first = 0, 0, False, False, None
         self.prompt, self.spent = 0, 0  # tokens of the first prompt, which is the one without recalls; tokens written by all answers
         self.limit = next((body[k] for k in ("max_completion_tokens", "max_tokens") if isinstance(body.get(k), int) and body[k] > 0), None)
@@ -104,10 +113,12 @@ class Reply:
         for call in mine[:TIMES + 1]:
             self.asked += 1
             self.refused = self.asked > TIMES
-            call = {"id": call.get("id") or "recall_%d" % self.asked, "type": "function",
-                    "function": {"name": NAME, "arguments": call["function"].get("arguments") or "{}"}}
+            name = call["function"]["name"]
+            call = {"id": call.get("id") or "%s_%d" % (name, self.asked), "type": "function",
+                    "function": {"name": name, "arguments": call["function"].get("arguments") or "{}"}}
             calls.append(call)
-            results.append({"role": "tool", "tool_call_id": call["id"], "content": NO_MORE if self.refused else self.answer(call["function"]["arguments"])})
+            no = NO_MORE if name == NAME else NO_MORE_OF % name
+            results.append({"role": "tool", "tool_call_id": call["id"], "content": no if self.refused else self.answers[name](call["function"]["arguments"])})
         said = {"role": "assistant", "content": content, "tool_calls": calls}
         if thought:
             said["reasoning_content"] = thought
@@ -148,7 +159,7 @@ class Reply:
                 choice = reply["choices"][0]
                 message = choice["message"]
                 calls = message.get("tool_calls") or []
-                mine = [c for c in calls if c["function"]["name"] == NAME]
+                mine = [c for c in calls if c["function"]["name"] in self.answers]
             except (ValueError, KeyError, IndexError, TypeError, AttributeError):
                 reply = None
             if reply is None or r.status != 200:  # an error, or something we do not know: as it is
@@ -191,7 +202,7 @@ class Reply:
             if turn is None:
                 return
             self.count((turn.usage or turn.final or {}).get("usage"), turn.tokens)
-            mine = [c for c in turn.calls.values() if c["out"] is None and c["function"]["name"] == NAME]
+            mine = [c for c in turn.calls.values() if c["out"] is None and c["function"]["name"] in self.answers]
             held = [c for c in turn.calls.values() if c["out"] is None and c not in mine]
             if held:  # a name of its own that begins like "recall"
                 chunk = {k: v for k, v in (turn.final or {}).items() if k != "usage"}
@@ -273,7 +284,7 @@ class Reply:
         if c["out"] is not None:
             return dict(piece, index=c["out"])
         name = c["function"]["name"]
-        return self.show(turn, c) if name and not NAME.startswith(name) else None
+        return self.show(turn, c) if name and not any(n.startswith(name) for n in self.answers) else None
 
     @staticmethod
     def show(turn, c):

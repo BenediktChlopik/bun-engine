@@ -1,22 +1,41 @@
-"""The pool: what the chats of an agent get before its model reads them, as the agent's settings say: "sources", the material of your tools that fits the
-question (diet_sources.py, "jepa" orders it: diet_jepa.py), and "diet", a long chat shortened (diet.py). A part of pools.py. Unlike "start diet" nothing is
-read ahead here and the model cannot ask for left-out text; vectors come from "start embed" where it runs, else passages are found by their words."""
+"""The pool: what the chats of an agent get before its model reads them, as the agent's settings say: "trim", long tool results shortened (diet_trim.py),
+"sources", the material of your tools that fits the question (diet_sources.py, "jepa" orders it: diet_jepa.py), "memory", what fits from earlier chats
+(diet_chats.py), "diet", a long chat shortened (diet.py), "rerank" (rerank.py), and the tools that the pool answers itself (pools_loop.py): "recall" and
+"math" (scripts/tools/math_tool.py). A part of pools.py. Unlike "start diet" nothing is read ahead here; vectors come from "start embed" where it runs,
+else passages are found by their words."""
+import atexit
+import json
 import os
+import resource  # noqa: F401  math_tool.small() imports it between fork and exec: it has to be loaded by then
 import sqlite3
+import subprocess
 import threading
 import urllib.request
 
 import diet
+import diet_extras
+import diet_recall
 import diet_sources
+import diet_trim
+import math_tool
 import ports
+import rerank
 
 BUDGET = 16384  # tokens of a chat, as "diet" has it
 SHARE = 25
+SETTINGS = ("diet", "sources", "trim", "memory", "math")  # an agent with one of these gets apply(); "recall" and "rerank" go with them
+MATH = {"type": "function", "function": {"name": "math", "description": math_tool.TOOL["description"], "parameters": math_tool.TOOL["inputSchema"]}}
 
 
 class Context:
     def __init__(self):
         self.lock, self.memory, self.diets, self.sources = threading.Lock(), None, {}, {}
+        self.reranker, self.jepa, self.math_lock, self.told = None, None, threading.Lock(), set()
+
+    def once(self, text):
+        if text not in self.told:
+            self.told.add(text)
+            print("context : " + text, flush=True)
 
     def memory_now(self):
         """the vectors of "diet" (runs/diet/memory.sqlite), made by "start embed" if it answers when they are first wanted"""
@@ -30,17 +49,28 @@ class Context:
             self.memory = diet.Memory(os.path.dirname(diet_sources.FOLDER) + "/memory.sqlite", url and url + "/v1/embeddings")
         return self.memory
 
-    def diet_for(self, budget):
-        with self.lock:
-            if budget not in self.diets:
-                self.diets[budget] = diet.Diet(self.memory_now(), budget, SHARE)
-            return self.diets[budget]
+    def reranker_now(self):
+        """the reranker, or None without its model: started when first wanted, stopped when the pool ends"""
+        if self.reranker is None:
+            reranker, process = rerank.setup(ports.RERANK)
+            atexit.register(rerank.stop, process)
+            self.reranker = reranker or False
+        return self.reranker or None
 
-    def sources_for(self, names, jepa, budget):
+    def diet_for(self, budget, ordered=False):
         with self.lock:
-            if (names, jepa, budget) not in self.sources:
+            if (budget, ordered) not in self.diets:
+                got = diet.Diet(self.memory_now(), budget, SHARE)
+                got.reranker = self.reranker_now() if ordered else None
+                self.diets[budget, ordered] = got
+            return self.diets[budget, ordered]
+
+    def sources_for(self, names, jepa, budget, ordered=False):
+        with self.lock:
+            if (names, jepa, budget, ordered) not in self.sources:
                 memory = self.memory_now()
                 got = diet_sources.Sources(memory.embed if memory.url else None, min(diet_sources.TOKENS, budget // 4), chain=diet.chain, window=int(budget / 4 * 3.5), only=set(names))
+                got.reranker = self.reranker_now() if ordered else None
                 if jepa and got.embed:
                     import diet_jepa
                     if diet_jepa.talk.np is None:
@@ -48,25 +78,69 @@ class Context:
                     else:
                         got.jepa = diet_jepa.Jepa(got)
                         print("context : jepa %s" % got.jepa.state, flush=True)
-                self.sources[names, jepa, budget] = got
-            return self.sources[names, jepa, budget]
+                self.sources[names, jepa, budget, ordered] = got
+            return self.sources[names, jepa, budget, ordered]
 
-    def apply(self, a, path, body, local):
-        """the request with what the agent's settings add and leave out; body itself if that is nothing or fails: a chat goes on without.
-        local: it comes from a program on this PC (front.from_this_pc) - only those get sources"""
-        budget = a.get("diet_budget", BUDGET)
+    def math(self, arguments):
+        """what a call of math gets: as the tool server says it (bin/bun-engine math mcp)"""
         try:
+            given = math_tool.question(json.loads(arguments or "{}"))
+            with self.math_lock:  # one calculation at a time: the proposing process is one
+                if self.jepa is None:
+                    self.jepa = math_tool.jepa_there() or math_tool.Jepa()
+                    if isinstance(self.jepa, math_tool.Jepa):
+                        atexit.register(self.jepa.close)
+                return math_tool.tell(math_tool.solve(given, self.jepa))
+        except (math_tool.Wrong, OSError, ValueError, TypeError, KeyError, AttributeError, RecursionError, subprocess.SubprocessError) as e:  # Recursion: arguments nested too deep
+            return "error  : %s" % (e if isinstance(e, math_tool.Wrong) else "not calculated (%s)" % type(e).__name__)
+
+    def math_there(self):
+        try:
+            return bool(math_tool.python())
+        except math_tool.Wrong as e:
+            self.once("math is not there: %s" % e)
+            return False
+
+    def apply(self, a, path, body, local, person=None, loop=None):
+        """the request with what the agent's settings add and leave out; body itself if that is nothing or fails: a chat goes on without.
+        local: it comes from a program on this PC (front.from_this_pc) - only those get sources and memory. person: the name of its key.
+        loop: a dict that gets {name of a tool: what answers its calls} for the tools that were added here"""
+        try:
+            original, chat = body, path == "/v1/chat/completions"
+            recall = loop is not None and chat and bool(a.get("recall")) and diet_recall.offered(original)
+            if a.get("trim"):
+                how = diet_trim.RECALL if recall else diet_trim.AGAIN
+                body = diet_trim.trim_body(body, diet_trim.api_of(path), a.get("trim_limit", diet_trim.LIMIT), how)[0]
+            budget = a.get("diet_budget", BUDGET)
             if a.get("sources") and local:
-                body = self.sources_for(tuple(sorted(a["sources"])), bool(a.get("jepa")), budget).into(path, body)
-            if a.get("diet") and path == "/v1/chat/completions" and isinstance(body.get("messages"), list):
-                d, messages = self.diet_for(budget), body["messages"]
-                less, what, _ = d.shorten(messages)
-                if less is not messages:
-                    body = dict(body, messages=less)
-                    print("context : %d messages, %s" % (len(messages), what), flush=True)
-                d.memory.want(diet.pieces_of(messages, d.lead(messages)))
+                body = self.sources_for(tuple(sorted(a["sources"])), bool(a.get("jepa")), budget, bool(a.get("rerank"))).into(path, body)
+            if a.get("memory"):
+                import diet_chats
+                body = diet_chats.MEMORY.apply(path, body, person, local, int(budget / 4 * 3.5))
+            body = self.shorten(a, budget, path, original, body, recall, loop)
+            if loop is not None and chat and a.get("math") and diet_recall.offered(original, "math") and self.math_there():
+                body = dict(body, tools=list(body.get("tools") or []) + [MATH])
+                loop["math"] = self.math
         except (OSError, ValueError, TypeError, KeyError, AttributeError, sqlite3.Error) as e:
             print("context : not used this time (%s)" % type(e).__name__, flush=True)
+        return body
+
+    def shorten(self, a, budget, path, original, body, recall, loop):
+        """"diet" of the agent, and its "recall": the tool and what answers it"""
+        d, messages, layout = None, body.get("messages"), None
+        if path != "/v1/chat/completions" or not isinstance(messages, list):
+            return body
+        less = messages
+        if a.get("diet"):
+            d = self.diet_for(budget, bool(a.get("rerank")))
+            less, what, layout = d.shorten(messages, recall)
+            if less is not messages:
+                body = dict(body, messages=less)
+                print("context : %d messages, %s" % (len(messages), what), flush=True)
+            d.memory.want(diet.pieces_of(messages, d.lead(messages)))
+        if recall and (less is not messages or a.get("trim")):  # with "trim" every time: the engine keeps what it read
+            loop["recall"] = diet_extras.answers(d or self.diet_for(budget), bool(a.get("trim")), original, messages, layout)
+            body = diet_recall.with_tool(body, diet_trim.PARAMETER if a.get("trim") else None)
         return body
 
 
