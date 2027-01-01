@@ -7,7 +7,7 @@ import shlex
 from urllib.parse import urlsplit
 
 import ports
-from cli_base import die, pools_module, say
+from cli_base import ROOT, die, pools_module, say
 from cli_pool import apply, base_of, checked, config, mode_of, pool_info, url_of
 from cli_table import arg, command, NO_WAIT, opt
 
@@ -217,4 +217,5 @@ def connect_text(root, name, key, note, sources=False):
         json.dumps({"$schema": "https://opencode.ai/config.json", "providers": {"bun-engine": provider}}, indent=2),
         "", "# Try it",
         "curl %s/v1/chat/completions -H %s -H 'Content-Type: application/json' -d %s" % (root, shlex.quote("Authorization: Bearer " + key), shlex.quote(ask)),
-    ] + from_home(root, sources))
+    ] + ["", "# Sub-agents as MCP tools, in the style of Claude's (on this PC; from elsewhere: ssh USER@SERVER before the path)",
+         "claude mcp add superagents -- %s/bin/bun-engine superagents mcp" % shlex.quote(ROOT)] + from_home(root, sources))

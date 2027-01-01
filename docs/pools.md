@@ -302,6 +302,28 @@ A program reaches an agent in two ways:
 - An agent is settings, not a program that acts by itself: tools are still run by the program that you use.
 - Checked with a made-up model behind the pool's own code (`python3 tests/checks/agents_check.py`) and the page in Chrome; **not run with a real model, nor with Claude Code or opencode against it.**
 
+<a id="superagents"></a>
+### Sub-agents for another program (MCP)
+
+A program such as Claude Code or opencode can hand tasks to sub-agents on your own model, in place of another sub-agent server:
+
+```bash
+bin/bun-engine superagents      # prints the lines for your program
+claude mcp add superagents -- /path/to/bun-engine/bin/bun-engine superagents mcp
+```
+
+| Tool | What it does |
+|---|---|
+| `Agent` | starts a sub-agent (`prompt`, `subagent_type`: a model or an agent profile, `run_in_background`); several run at once, 4 at most |
+| `SendMessage` | asks a finished sub-agent more |
+| `TaskOutput` | the answer of one in the background (`block` waits) |
+| `TaskStop` | stops one |
+
+- **Sub-agents have no tools of their own:** they read no files and run no commands. The calling program puts what they need into the task.
+- The cluster has to run (`start pool`). It is a server on stdin and stdout: no port is opened. From another network: `ssh USER@SERVER /path/bin/bun-engine superagents mcp` as the command (SSH key, no password prompt).
+- A person's agent profiles are offered only with `--user NAME`. Sub-agents are forgotten when the program ends the server.
+- **Never run with a real model or a real program.**
+
 ### The log, and the speed of each PC
 
 `bin/bun-engine logs pool`, the log on the web page and `runs/cli/pool.log` have two lines for every request, one when it goes to a server and one when its answer ends:

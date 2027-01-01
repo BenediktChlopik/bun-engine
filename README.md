@@ -49,7 +49,7 @@ The [changelog](CHANGELOG.md) says for each change how it was tried; "not run" t
 
 ## Out of scope
 
-- **MCP connectors.** bun-engine does not connect outside apps or services to the model over the Model Context Protocol. For that there are the **vector connections**: your tools write into [databases of embeddings](docs/vectors.md#http-for-tools) or are asked by the model (`sources add NAME --url`), also [from another network](docs/vectors.md#from-home), with [main and context databases](docs/vectors.md#kinds) kept apart. Not meant by this: the checked [mathematics](docs/extras.md#mathematics-that-is-checked), which programs call over MCP, and the MCP settings that the engines bring themselves.
+- **MCP connectors.** bun-engine does not connect outside apps or services to the model over the Model Context Protocol. For that there are the **vector connections**: your tools write into [databases of embeddings](docs/vectors.md#http-for-tools) or are asked by the model (`sources add NAME --url`), also [from another network](docs/vectors.md#from-home), with [main and context databases](docs/vectors.md#kinds) kept apart. Not meant by this is the other direction: bun-engine offers MCP servers to programs, for [sub-agents](docs/pools.md#superagents) and for checked [mathematics](docs/extras.md#mathematics-that-is-checked). The engines also bring MCP settings of their own.
 
 ## Hardware
 

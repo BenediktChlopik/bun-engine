@@ -13,6 +13,7 @@ import cli_sources  # noqa: F401
 import cli_freellm  # noqa: F401
 import cli_checks  # noqa: F401
 import cli_tunnel  # noqa: F401
+import cli_superagents  # noqa: F401
 import cli_terminal  # noqa: F401
 import cli_short  # noqa: F401
 import cli_help  # noqa: F401
