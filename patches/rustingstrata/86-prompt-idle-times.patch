@@ -1,0 +1,164 @@
+bun-engine: STRATA_PF_IDLE=1: a measurement only, who of card, CPU and host waits for whom in each layer of a prompt (the first step towards Apto). It waits for
+the card after every layer, so a prompt is read more slowly with it. Off by default. RustingStrata 1.9.3 is by Vasyl Trefilov (RustingStrata License 1.0:
+LICENSE-RustingStrata, next to this patch; the patch is under the same licence).
+
+diff --git a/src/gpu_model.rs b/src/gpu_model.rs
+index da41f803a572f26fd4a75eff536bfe06866d2b65..3fa84e0bbc71e69113b4094887c82c6b6d31e2d7 100644
+--- a/src/gpu_model.rs
++++ b/src/gpu_model.rs
+@@ -189,6 +189,7 @@ mod prefill;
+ mod ahead;
+ mod loops;
+ pub mod pf_prof;
++mod pf_idle;
+ pub mod rpc;
+ pub mod handover;
+ pub mod guess;
+diff --git a/src/gpu_model/pf_idle.rs b/src/gpu_model/pf_idle.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..86d5738dabee2826d507815a4dbb2ae3c8bcd0d9
+--- /dev/null
++++ b/src/gpu_model/pf_idle.rs
+@@ -0,0 +1,79 @@
++//! bun-engine, `STRATA_PF_IDLE=1`: how long the CPU and the card wait for each other in every layer of a prompt piece. It is the measurement before Apto
++//! (arXiv 2611.01859: CPU and GPU take a layer's experts from the two ends of one queue), nothing is divided differently. One line for each layer
++//! with experts and one for each piece. To know when the card has finished, it is waited for after every layer's experts, so a prompt is read more
++//! slowly with it, and what would run on beside that wait does not. Off it costs one cached look at the environment for each piece.
++//!
++//! - `layer`: from the same point of the layer before (the first one: of the piece's start) to here.
++//! - `waits for the host`: from the router's answer to the first expert kernel. The card has no kernel then; it may still copy experts.
++//! - `done after`, `busy`: from the first expert kernel on. Who finishes first waits for the other.
++//! - `cpu idle`: the layer without the time the CPU computed experts. Its other work (copies, sorting) counts as idle.
++
++use std::sync::LazyLock;
++use std::time::{Duration, Instant};
++
++static ON: LazyLock<bool> = LazyLock::new(|| std::env::var("STRATA_PF_IDLE").is_ok_and(|v| v == "1"));
++
++pub fn on() -> bool { *ON }
++
++/// What one layer's experts took. `cpu`: when the CPU began and ended them, from the first expert kernel on.
++pub struct Experts { pub host: Duration, pub card: Duration, pub cpu: Option<(Duration, Duration)>, pub on_card: usize, pub on_cpu: usize }
++
++/// (the card waits for the CPU, the CPU waits for the card, the CPU is busy). Without experts on the CPU it waits as long as the card computes.
++fn waits(card: Duration, cpu: Option<(Duration, Duration)>) -> (Duration, Duration, Duration) {
++    let Some((from, to)) = cpu else { return (Duration::ZERO, card, Duration::ZERO) };
++    (to.saturating_sub(card), card.saturating_sub(to), to.saturating_sub(from))
++}
++
++#[derive(Default)]
++struct Sum { layers: usize, total: Duration, host: Duration, card_cpu: Duration, busy: Duration, idle: Duration }
++
++/// One piece of a prompt, `t` tokens from `pos`. Its sum is printed when it is dropped.
++pub struct Chunk { pos: usize, t: usize, last: Instant, sum: Sum }
++
++fn ms(d: Duration) -> f64 { d.as_secs_f64() * 1e3 }
++
++impl Chunk {
++    pub fn new(pos: usize, t: usize) -> Chunk { Chunk { pos, t, last: Instant::now(), sum: Sum::default() } }
++
++    /// Call it once the card has finished the layer's experts and the CPU has too.
++    pub fn layer(&mut self, il: usize, x: &Experts) {
++        let now = Instant::now();
++        let total = now - self.last;
++        self.last = now;
++        let (for_cpu, for_card, busy) = waits(x.card, x.cpu);
++        let idle = total.saturating_sub(busy);
++        let (pos, t) = (self.pos, self.t);
++        crate::say!("pf_idle L{il} pos {pos} t {t}: layer {:.1} ms | experts: card {}, cpu {} | card: done after {:.1} ms, waits for the host {:.1}, for the cpu {:.1} | cpu: busy {:.1} ms, of it waited for by the card {:.1}, waits for the card {:.1}, idle {:.1}",
++            ms(total), x.on_card, x.on_cpu, ms(x.card), ms(x.host), ms(for_cpu), ms(busy), ms(for_cpu), ms(for_card), ms(idle));
++        let s = &mut self.sum;
++        s.layers += 1;
++        s.total += total;
++        s.host += x.host;
++        s.card_cpu += for_cpu;
++        s.busy += busy;
++        s.idle += idle;
++    }
++
++}
++
++impl Drop for Chunk {
++    fn drop(&mut self) {
++        let (s, pos, t) = (&self.sum, self.pos, self.t);
++        if s.layers == 0 { return; }
++        crate::say!("pf_idle piece pos {pos} t {t}: {} layers, {:.1} ms | card waits {:.1} ms for the host, {:.1} for the cpu | cpu busy {:.1} ms, idle {:.1}",
++            s.layers, ms(s.total), ms(s.host), ms(s.card_cpu), ms(s.busy), ms(s.idle));
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn the_one_that_finishes_first_waits() {
++        let d = Duration::from_millis;
++        assert_eq!(waits(d(10), Some((d(1), d(4)))), (d(0), d(6), d(3)));
++        assert_eq!(waits(d(3), Some((d(1), d(9)))), (d(6), d(0), d(8)));
++        assert_eq!(waits(d(7), None), (d(0), d(7), d(0)));
++    }
++}
+diff --git a/src/gpu_model/prefill.rs b/src/gpu_model/prefill.rs
+index f45986826c19e3b246abe9a484d4788e1f6b9fcd..3eca38f292a2dc39ec8714ff662b81bee0458a20 100644
+--- a/src/gpu_model/prefill.rs
++++ b/src/gpu_model/prefill.rs
+@@ -22,6 +22,7 @@ use crate::expert_cache::{ExpertCache, MATS};
+ use crate::model::Model;
+ use crate::weights::Prefetch;
+ use super::pf_prof::{self, Pp};
++use super::pf_idle;
+ 
+ /// What one part of a pipelined prefill hands the next: the chunk's `n` hidden-row values in `buf` (pinned, reused)
+ /// or else in `xs`, and the PLE input.
+@@ -1287,6 +1288,7 @@ impl GpuModel<'_> {
+         let d = c.hc_n.max(1) * ne;
+         let tl2 = std::time::Instant::now();
+         let mut pp = Pp::new(&**g)?;
++        let mut idle = pf_idle::on().then(|| pf_idle::Chunk::new(self.pos, toks.len()));
+         pf_prof::lead((tl1 - tl0).as_secs_f64(), (tl2 - tl1).as_secs_f64());
+         let pos0 = self.pos;
+         // Where the rows between two layers lie (floats).
+@@ -1867,6 +1869,8 @@ impl GpuModel<'_> {
+                     probe(&mut tr, "router", &pf.slab, at(l.rl), c.n_expert, t)?;
+                     probe(&mut tr, "weights", &pf.slab, at(l.wts), k, t)?;
+                     let ids = g.get::<i32>(&pf.ints, 0, t * k)?;
++                    // bun-engine, `STRATA_PF_IDLE`: the card has answered and has no kernel until the experts' first one.
++                    let answered = idle.is_some().then(std::time::Instant::now);
+                     // Ids outside 0..n_expert mean the router ran on corrupt logits (issue #25: one prefill past ~128k
+                     // tokens). Fail here with the place, not in the index math below. ponytail: the root cause is still open.
+                     if let Some(&bad) = ids.iter().find(|&&e| e < 0 || e as usize >= c.n_expert) {
+@@ -2112,10 +2116,15 @@ impl GpuModel<'_> {
+                     let mut timer = if balance { g.device_timer()? } else { None };
+                     let start = std::time::Instant::now();
+                     let mut cpu_out = None;
++                    let (mut host, mut card_done) = (std::time::Duration::ZERO, std::time::Duration::ZERO);
++                    if let Some(a) = answered { host = start.duration_since(a); }
+                     let gpu_time = rayon::in_place_scope(|sc| -> anyhow::Result<_> {
+                         if let Some((pairs, hs)) = cpu.as_ref() {
+                             let out = &mut cpu_out;
+-                            sc.spawn(move |_| *out = Some((crate::cpu_moe::expert_rows(m, il, hs, pairs), start.elapsed())));
++                            sc.spawn(move |_| {
++                                let from = start.elapsed();
++                                *out = Some((crate::cpu_moe::expert_rows(m, il, hs, pairs), from, start.elapsed()));
++                            });
+                         }
+                         let mut gate_flags = MOE_GATE_X;
+                         pp.mark(&**g, pf_prof::MOE_SETUP)?;
+@@ -2153,9 +2162,15 @@ impl GpuModel<'_> {
+                             g.sync()?;
+                             Some(start.elapsed())
+                         } else { None };
++                        if idle.is_some() { g.sync()?; card_done = start.elapsed(); }
+                         Ok(gpu_time)
+                     })?;
+-                    if let Some((o, cpu_time)) = cpu_out {
++                    if let Some(idle) = idle.as_mut() {
++                        let used = (0..c.n_expert).filter(|&e| off[e + 1] > off[e]).count();
++                        let cpu = cpu_out.as_ref().map(|o| (o.1, o.2));
++                        idle.layer(il, &pf_idle::Experts { host, card: card_done, cpu, on_card: used - cpu_experts.len(), on_cpu: cpu_experts.len() });
++                    }
++                    if let Some((o, _, cpu_time)) = cpu_out {
+                         self.pf_cpu_time += cpu_time;  // bun-engine (patch 41)
+                         let dst = l.ye + (t * k * ne - o.len());
+                         g.copy_independent(&mut || g.put(&o, &pf.slab, dst))?;
