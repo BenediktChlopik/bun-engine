@@ -62,6 +62,11 @@ August 2026 and some of UnoRouter's free models keep what you send. Hugging Face
   take it. An agent gets it only with `--model freellm`.
 - **4 chats at once** (`freellm cluster --chats 1..8`). Limits count per account: more agents get no more of them, and when all are used up the answer is 429
   or 503.
+- **Waiting instead of the error** (off unless set): `freellm cluster --wait 120`, or "When all are full" on the tab. The proxy says 503 with `Retry-After`
+  when every free model rests; the cluster then waits that long and asks again, for at most that many seconds per request (up to 600). A streamed request
+  gets a comment line meanwhile. A longer `Retry-After` is passed on at once, as before. Not for requests that the cluster answers tool calls for itself
+  (your own sources, memory), nor for requests sent to port 8095.
+- **What rests after a 429** is shown per provider on the tab and by `bun-engine freellm`, with the time left. It is read from the running proxy's log.
 - Only programs on this PC may ask it (with the cluster listening on another address than 127.0.0.1, nobody). With keys (`users add`), only those named:
   `freellm cluster --for NAME`.
 - Through [`bun-engine tunnel`](commands.md) (your own SSH login) a program at home counts as one of this PC: it may ask FreeLLM through the cluster and

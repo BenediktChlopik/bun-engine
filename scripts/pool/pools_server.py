@@ -800,6 +800,7 @@ class Handler(BaseHTTPRequestHandler):
                 headers, out = for_server(where, body, data)
                 return pools_loop.reply(self, server, lambda: connect(where), headers, out, started, body, more)
             if server not in desk.split:
+                self.sat = 0  # seconds this request has waited for a provider that said when to come back
                 return self.relay(server, where, data, started, name, body, more, watch)
             return self.over_pcs(server, where, data, started, name, body, more, watch)
         finally:
@@ -866,12 +867,10 @@ class Handler(BaseHTTPRequestHandler):
         most, clock = self.agent and self.agent[1].get("max_seconds"), Clock(None, None)
         if most and self.deadline is None:  # from here on; a wait for a place or a model does not count
             self.deadline = time.monotonic() + most
-        # what the client has got of a streamed answer, so that another server can go on with it
-        def listen(own):
+        def listen(own):  # what the client has got of a streamed answer, so that another server can go on with it
             if not (more and body.get("stream") is True and path in remote.TEXT):
                 return None
             return remote.Heard(path, body if isinstance(body, remote.Rest) and (own or body.text) else None)
-
         heard = listen(own)
         try:
             upstream = connect(where)
@@ -896,6 +895,8 @@ class Handler(BaseHTTPRequestHandler):
                 came_from_outside(record, r, self.agent[0] if self.agent else self.person or "-")
             if more and (r.status in (429, 502, 503) or started and r.status != 200):  # its model is not there (a game, still loading) or it is full
                 return body, started
+            if (again := self.sat_out(r, where, server, body, started, more)) is not None:
+                return self.relay(server, where, plain, again, name, body, more, watch)
             if started and r.status != 200:
                 return self.fail(True, "the pool %s refuses to go on (HTTP %d)" % (name, r.status))
             if r.status != 200:
@@ -934,6 +935,28 @@ class Handler(BaseHTTPRequestHandler):
             if upstream:
                 upstream.close()
         return None
+
+    def sat_out(self, r, where, server, body, started, more):
+        """a provider on the internet said 503 and when to come back (Retry-After): waited for, as far as its entry allows ("wait", 0 unless set) and no
+        other server is behind this name. -> None: not waited; else has the client got the head of the stream?"""
+        after = r.getheader("Retry-After") or ""
+        if r.status != 503 or more or not isinstance(where, External) or not after.isdigit():
+            return None
+        pause = max(int(after), 1)
+        if self.sat + pause > where.wait or self.deadline and time.monotonic() + pause >= self.deadline:
+            return None
+        self.sat += pause
+        self.record.done("HTTP 503, asked again in %d s" % pause)  # this try is over: the next one is counted anew
+        beat, end = Beat(self, body, server), time.monotonic() + pause
+        try:
+            while (left := end - time.monotonic()) > 0:
+                if front.gone(self.connection):
+                    raise remote.ClientGone
+                started = beat.now(started)
+                time.sleep(min(left, 0.5))
+        except OSError:
+            raise remote.ClientGone
+        return started
 
     def too_long(self, started):
         """the answer is over the agent's time: it is not sent on to another server"""

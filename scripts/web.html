@@ -277,6 +277,7 @@
       <div id="freellmdo" class="line"></div>
       <form id="freellmcluster" class="line" hidden>
         <label>Chats at once <select name="chats"><option value="">4</option><option>1</option><option>2</option><option>6</option><option>8</option></select></label>
+        <label>When all are full (503) <select name="wait"><option value="">as before</option><option value="0">pass the error on</option><option value="30">wait up to 30 s</option><option value="120">wait up to 2 min</option><option value="600">wait up to 10 min</option></select></label>
         <input name="people" class="grow" aria-label="With keys: who may use it" placeholder="with keys (users add): who may use it; empty: as before" autocomplete="off">
         <button type="submit">Add to the cluster</button>
       </form>

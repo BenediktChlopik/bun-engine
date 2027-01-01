@@ -74,8 +74,8 @@ function freellmRow(id) {
     form.hidden = count >= freellmGot.most;
     several.textContent = count > 1 ? "Tried in this order; the next one when one is refused or over its limit. Limits hold per account: see above." : "";
     several.hidden = count < 2;
-    last.textContent = p.last ? "Last: " + p.last : "";
-    last.hidden = !p.last;
+    last.textContent = [p.rests && "Waiting: " + p.rests, p.last && "Last: " + p.last].filter(Boolean).join(" · ");
+    last.hidden = !last.textContent;
     onoff.textContent = p.on ? "Switch off" : "Switch on";
     onoff.className = p.on ? "" : "main";
     onoff.onclick = () => (p.on || confirm("Switch " + p.title + " on?\n\nPrompts, code, file contents and tool results that you ask of FreeLLM may then go to " + p.host
@@ -101,7 +101,7 @@ function freellmPaint() {
   const server = state.services.freellm, ready = got.providers.some(p => p.on && p.key), joined = got.cluster;
   const built = { ok: "built", old: "has to be built again", missing: "not built yet (needs Go)" }[got.built];
   $("freellmstate").textContent = "Proxy: " + built + " · server: " + (server ? server.state : "off") + " · cluster: "
-    + (joined ? "model \"" + joined.name + "\", " + joined.chats + " chats at once" + (joined.for ? ", for " + joined.for.join(", ") : "") : "not in it");
+    + (joined ? "model \"" + joined.name + "\", " + joined.chats + " chats at once" + (joined.wait ? ", waits up to " + joined.wait + " s" : "") + (joined.for ? ", for " + joined.for.join(", ") : "") : "not in it");
   $("freellmstate").className = "dim";
   redraw($("freellmdo"), [got.built, Boolean(server), ready, Boolean(joined)], () => [
     got.built === "ok" ? null : button("Build the proxy", () => job("freellm"), "main"),
@@ -123,7 +123,7 @@ function freellmPaint() {
 $("freellmcluster").onsubmit = event => {
   event.preventDefault();
   const fields = event.target.elements;
-  freellmDo({ do: "cluster", chats: fields.chats.value, for: fields.people.value.trim() });
+  freellmDo({ do: "cluster", chats: fields.chats.value, for: fields.people.value.trim(), wait: fields.wait.value });
 };
 
 // while the tab is open: what the proxy and the counts say now

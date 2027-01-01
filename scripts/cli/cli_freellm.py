@@ -3,6 +3,7 @@ on and has a key; what is asked there leaves this PC. No command here is a butto
 
 import getpass
 import json
+import re
 import subprocess
 import sys
 
@@ -38,10 +39,12 @@ def entry():
 
 def overview():
     """what "freellm --json" gives the web page: nothing secret"""
-    on, said = freellm.consented(), freellm.last_words(path("freellm", "log"))
-    return {"built": freellm.built(), "server": server_state(), "cluster": entry(), "usage": freellm.usage(),
+    on, said, server = freellm.consented(), freellm.last_words(path("freellm", "log")), server_state()
+    rests = freellm.resting(path("freellm", "log")) if server["state"] == "running" else {}
+    return {"built": freellm.built(), "server": server, "cluster": entry(), "usage": freellm.usage(),
             "providers": [{"id": n, "title": p["title"], "host": p["url"].split("/")[2], "keys": p["keys"], "note": p["note"], "on": on.get(n),
-                           "key": bool(freellm.key(n)), "saved": saved(n), "last": said.get(n, "")} for n, p in freellm.PROVIDERS.items()],
+                           "key": bool(freellm.key(n)), "saved": saved(n), "last": said.get(n, ""),
+                           "rests": rests.get(n, "")} for n, p in freellm.PROVIDERS.items()],
             "most": freellm.MOST}
 
 
@@ -64,10 +67,12 @@ def show(names, got, extra):
         for k in p["saved"] if len(p["saved"]) > 1 or any(k["checked"] for k in p["saved"]) else ():
             c = k["checked"]
             say("               key \"%s\": %s" % (k["label"], "checked %s, %s" % (c["at"], c["said"]) if c else "not checked"))
-        if p["last"]:
-            say("               last: %s" % p["last"])
+        for word in ("rests", "last"):
+            if p[word]:
+                say("               %s: %s" % (word, p[word]))
     c = info["cluster"]
-    say("cluster : %s" % ("model \"%s\", %s chats at once%s" % (c["name"], c.get("chats", 1), ", for " + ", ".join(c["for"]) if c.get("for") else "") if c else "not in it"))
+    say("cluster : %s" % ("model \"%s\", %s chats at once%s%s" % (c["name"], c.get("chats", 1), ", for " + ", ".join(c["for"]) if c.get("for") else "",
+                                                               ", waits up to %d s" % c["wait"] if c.get("wait") else "") if c else "not in it"))
     say("use     : bin/bun-engine freellm build | on PROVIDER | key PROVIDER | start freellm | freellm cluster   (docs/freellm.md)")
 
 
@@ -175,6 +180,7 @@ def people_of(text):
 
 @command("freellm cluster", "put FreeLLM into the cluster as the model \"freellm\", so that several chats and agents can ask it at once; --remove takes it out",
          options=[opt("chats", "N", "Chats at once, 1 to 8", hint="4"), opt("for", "NAMES", "With keys (users add): who may use it", hint="me"),
+                  opt("wait", "SECONDS", "On 503 with Retry-After: wait up to this long for a request and ask again, 0 to 600 (0: pass the error on)", hint="0"),
                   opt("remove", label="take it out"), NO_WAIT], web=False)
 @told
 def to_cluster(names, got, extra):
@@ -193,10 +199,14 @@ def to_cluster(names, got, extra):
     if chats not in [str(n) for n in range(1, 9)]:
         die("--chats is 1 to 8")
     people = people_of(got["for"]) if "for" in got else (old or {}).get("for", [])
+    wait = got.get("wait", str((old or {}).get("wait", 0)))
+    if not re.fullmatch(r"\d{1,3}", wait) or int(wait) > 600:
+        die("--wait is 0 to 600 seconds")
     port = load("freellm")["port"] if server_runs("freellm") else ports.FREELLM
     freellm.token()
     name = old["name"] if old else "freellm"
-    cfg["pools"][name] = {"url": "http://127.0.0.1:%d" % port, "external": "freellm", "model": "auto", "chats": int(chats), **({"for": people} if people else {})}
+    cfg["pools"][name] = {"url": "http://127.0.0.1:%d" % port, "external": "freellm", "model": "auto", "chats": int(chats), **({"for": people} if people else {}),
+                          **({"wait": int(wait)} if int(wait) else {})}
     say("added   : model %s, %s chats at once. A request or an agent has to name it: it is never the model by itself. Its answers come from the internet" % (name, chats))
     if pools_module().users.load_keys() and not people:
         say("note    : this cluster asks for keys, so nobody can use it yet: bin/bun-engine freellm cluster --for NAME")

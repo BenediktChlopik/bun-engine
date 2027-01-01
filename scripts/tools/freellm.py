@@ -391,16 +391,51 @@ def check(name, label=""):
     return all(ok for ok, _ in found.values()), "\n".join(said)
 
 
-def last_words(log):
-    """{provider: the last thing the proxy's log says against it, without the provider's own text}"""
+def log_lines(log):
+    """the end of the proxy's log, [] if there is none"""
     try:
         with open(log, "rb") as f:
             f.seek(max(os.path.getsize(log) - 200000, 0))
-            text = f.read().decode(errors="replace")
+            return f.read().decode(errors="replace").split("\n")
     except OSError:
-        return {}
+        return []
+
+
+# what the proxy logs when a 429 puts something to rest (pkg/proxy/fallback.go, cooldown429): one model or key, one key's models, or the whole provider
+RESTS = re.compile(r"(\d{4}/\d\d/\d\d \d\d:\d\d:\d\d) fallback: ([a-z0-9-]+)(/\S+)? "
+                   r"(?:rate limited on every key \S+ provider cooldown|quota spent on key slot (\d+) \S+ cooling \d+ models for|rate limited \S+ cooldown) ((?:\d+[hms])+)")
+
+
+def resting(log, now=None):
+    """{provider: what rests after a 429, and for how long yet}, from the log of the running proxy. What rested before its last start is forgotten"""
+    now = time.time() if now is None else now
+    ends = {}  # (provider, what of it): until when
+    for line in log_lines(log):
+        if line.startswith("freellm : requests to "):  # started anew
+            ends = {}
+        found = RESTS.match(line)
+        if not found or found[2] not in PROVIDERS:
+            continue
+        seconds = sum(int(n) * {"h": 3600, "m": 60, "s": 1}[unit] for n, unit in re.findall(r"(\d+)([hms])", found[5]))
+        what = (found[3] or "").lstrip("/") or ("key %s" % found[4] if found[4] else "")
+        until = time.mktime(time.strptime(found[1], "%Y/%m/%d %H:%M:%S")) + seconds
+        ends[found[2], what] = max(until, ends.get((found[2], what), 0))
     out = {}
-    for line in text.split("\n"):
+    for name in PROVIDERS:
+        left = sorted((until, what) for (n, what), until in ends.items() if n == name and until > now)
+        if not left:
+            continue
+        whole = next((until for until, what in left if not what), 0)
+        until = whole or left[0][0]
+        what = "all of it" if whole else left[0][1] if len(left) == 1 else "%d of its models or keys, the first" % len(left)
+        out[name] = "after 429, %s rests %d s more (until %s)" % (what, until - now + 0.999, time.strftime("%H:%M:%S", time.localtime(until + 0.999)))
+    return out
+
+
+def last_words(log):
+    """{provider: the last thing the proxy's log says against it, without the provider's own text}"""
+    out = {}
+    for line in log_lines(log):
         found = re.match(r"(?:\d{4}/\d\d/\d\d (\d\d:\d\d:\d\d) )?fallback: ([a-z0-9-]+)(?:/\S+)? (.+)", line)
         if found and found[2] in PROVIDERS:
             why = re.sub(r" \(.*", "", found[3])

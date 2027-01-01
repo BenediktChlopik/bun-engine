@@ -256,16 +256,16 @@ def freellm_words(data):
     """(the words behind "freellm", the key for its standard input or None) of a request of the tab, or (None, None)"""
     try:
         body = json.loads(data)
-        what, name, key, chats, people, label = (body.get(k, "") for k in ("do", "provider", "key", "chats", "for", "label"))
-        if not all(isinstance(x, str) for x in (what, name, key, chats, people, label)):
+        what, name, key, chats, people, label, wait = (body.get(k, "") for k in ("do", "provider", "key", "chats", "for", "label", "wait"))
+        if not all(isinstance(x, str) for x in (what, name, key, chats, people, label, wait)):
             return None, None
     except (ValueError, AttributeError):
         return None, None
     if what in ("on", "off", "check", "key", "remove") and re.fullmatch(r"[a-z][a-z0-9-]{0,30}", name) and re.fullmatch(r"(?:[\w.@+][\w .@+-]{0,23})?", label):
         words = {"remove": ["key", name, "--remove"]}.get(what, [what, name])  # the label names one of several keys; it is never the key (at most 24 signs)
         return words + (["--label=" + label] if label and what in ("check", "key", "remove") else []), key if what == "key" else None
-    if what == "cluster" and chats in ("", *"12345678") and re.fullmatch(r"[\w.@ ,-]{0,200}", people) and not people.startswith("-"):
-        return ["cluster", "--no-wait"] + (["--chats=" + chats] if chats else []) + (["--for=" + people] if people.strip(" ,") else []), None  # empty: who may, as before
+    if what == "cluster" and chats in ("", *"12345678") and re.fullmatch(r"\d{0,3}", wait) and re.fullmatch(r"[\w.@ ,-]{0,200}", people) and not people.startswith("-"):
+        return ["cluster", "--no-wait"] + (["--chats=" + chats] if chats else []) + (["--for=" + people] if people.strip(" ,") else []) + (["--wait=" + wait] if wait else []), None  # empty: who may, as before
     if what == "uncluster":
         return ["cluster", "--remove", "--no-wait"], None
     return None, None

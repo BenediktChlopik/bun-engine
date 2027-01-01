@@ -314,18 +314,18 @@ def plain_http(name, host, port, key):
 
 class External(tuple):
     """an entry of servers_of() that stands for providers on the internet (FreeLLM, #144): asked only by programs of this PC, only by name. people: who
-    may, where the pool asks for keys"""
+    may, where the pool asks for keys. wait: seconds a request may wait when they say 503 with Retry-After (0: none)"""
 
-    def __new__(cls, where, people):
+    def __new__(cls, where, people, wait=0):
         self = tuple.__new__(cls, where)
-        self.people = tuple(people)
+        self.people, self.wait = tuple(people), wait
         return self
 
 
 def external_of(name, p):
     """the entry "external": "freellm" of a pool file, or die"""
-    if set(p) - {"url", "external", "model", "chats", "for", "off"} or p["external"] != "freellm":
-        die('%s: "external" is "freellm", with "url", "model", "chats", "for" and "off" beside it (bun-engine freellm cluster writes it)' % name)
+    if set(p) - {"url", "external", "model", "chats", "for", "off", "wait"} or p["external"] != "freellm":
+        die('%s: "external" is "freellm", with "url", "model", "chats", "for", "wait" and "off" beside it (bun-engine freellm cluster writes it)' % name)
     found = re.fullmatch(r"http://127\.0\.0\.1:(\d+)/?", str(p.get("url", "")))
     if not found:
         die('%s: the proxy listens on this PC only, its "url" is http://127.0.0.1:PORT' % name)
@@ -334,8 +334,10 @@ def external_of(name, p):
         die('%s: "model" is a text, "for" a list of the names of keys' % name)
     if type(p.get("chats", 1)) is not int or not 1 <= p.get("chats", 1) <= 8:
         die('%s: "chats" is a whole number from 1 to 8' % name)
+    if type(p.get("wait", 0)) is not int or not 0 <= p.get("wait", 0) <= 600:
+        die('%s: "wait" is a whole number of seconds, 0 to 600' % name)
     import freellm
-    return External((False, "127.0.0.1", int(found[1]), freellm.token(), p.get("model") or "auto"), people)
+    return External((False, "127.0.0.1", int(found[1]), freellm.token(), p.get("model") or "auto"), people, p.get("wait", 0))
 
 
 def servers_of(cfg):
