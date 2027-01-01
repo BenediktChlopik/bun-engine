@@ -139,6 +139,17 @@ def turns(port):
     check("hanging up stops the model", closed.wait(10))
 
 
+def history_checks():
+    """a long talk: with --steady-talk its start stays the same over many turns, so the engine does not read it again"""
+    said = [{"role": ("user", "assistant")[i % 2], "content": str(i)} for i in range(200)]
+    check("without --steady-talk the model gets the last 40 pieces, as before", all(voice.talk(said[:n]) == said[:n][-40:] for n in range(0, 201, 2)) and not voice.options("serve").parse_args([]).steady_talk)
+    kept_of = [voice.talk(said[:n], True) for n in range(0, 201, 2)]
+    check("with it a short talk goes on whole", voice.options("serve").parse_args(["--steady-talk"]).steady_talk and kept_of[20] == said[:40])
+    check("a long one keeps at least the last 40 pieces and under 60", all(k == said[2 * i - len(k):2 * i] and min(2 * i, 40) <= len(k) < 60 for i, k in enumerate(kept_of)))
+    moved = sum(bool(a) and a[0] != b[0] for a, b in zip(kept_of, kept_of[1:]))
+    check("... its start moves every tenth turn, not every turn, and is always the user's", moved == 8 and all(k[0]["role"] == "user" for k in kept_of[1:]), moved)
+
+
 def refusals(port):
     for what, body in (("no sound", {}), ("a rate of 1", {"sound": "AAAA", "rate": 1}), ("no base64", {"sound": "!", "rate": 16000}), ("a talk with a system message", {"text": "x", "talk": [{"role": "system", "content": "x"}]}),
                        ("empty text", {"text": " "}), ("a list", [])):
@@ -421,10 +432,11 @@ def main():
     except ImportError:
         return print("left out: numpy is not here")
     text_checks()
+    history_checks()
     engine = up(http.server.ThreadingHTTPServer(("127.0.0.1", 0), Model))
     voice.NeuTTS.runs = staticmethod(lambda: False)
     house = voice.House(types.SimpleNamespace(language="de", voice="auto", engine="http://127.0.0.1:%d/v1" % engine, model=None, threads=1, rest=0,
-                                                stt="parakeet", hear=None, turn="silence", bridge=False, reference=None,
+                                                stt="parakeet", hear=None, turn="silence", bridge=False, steady_talk=False, reference=None,
                                                 speaker=None, pause=0, sensitivity="normal"))
     house.ear, house.own = Ear(), Mouth()
     port = up(voice.Server(("127.0.0.1", 0), type("Handler", (voice.Handler,), {"house": house})))

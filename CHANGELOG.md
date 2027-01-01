@@ -4,6 +4,7 @@ One line per change; every single commit is in the [history](https://github.com/
 
 ## 2027-01-01
 
+- **Voice: `--steady-talk` (off by default) keeps a long talk from being read again at every turn** (#127 C): beyond 40 pieces the oldest then leave 20 at a time. Not run with a model.
 - **`shelf_entropy.py` also measures the difference from token to token and says whether packing the shelf is worth it** (#127 D), with the speed unpacking would need. Only tried on made-up files.
 - **[One command measures the switches that were never measured](docs/benchmarking.md#switches-never-measured)** (`switchbench`, also in `cardtest` and the night shift after `cardtest --switches on`, off by default; #127 B): without and with, three runs each, "faster" or "no gain", no verdict with swap in use. Never run on a card.
 - **[A quality test for switches that change answers](docs/benchmarking.md#quality-with-and-without-a-switch)** (`quality`, #127 E): fixed tasks with one right result, against a running engine, without and with the switch. Never run against a model.

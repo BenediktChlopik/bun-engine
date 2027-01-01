@@ -127,6 +127,7 @@ bin/bun-engine voice measure     # how fast this PC speaks and hears: runs/measu
 - **Phone:** a browser gives the microphone only to the PC itself or over https. `--lan` opens https on port 8443 with a certificate of this PC (the
   browser warns once) and prints an address with a key. Open it only in a network you trust.
 - **Languages:** Thorsten speaks German. For others: `--language en --voice neutts` with `start speak` running.
+- **Long talks:** the model gets the last 40 pieces, so from then on it reads the talk again at every turn. `start voice --steady-talk` (off by default) keeps 40 to 59 and lets the old ones leave 20 at a time: read anew only every tenth turn, answers can differ. Not on the web page.
 - **Memory:** about 1.1 GB of RAM while it listens; after 10 quiet minutes (`--rest`) the recognition leaves the RAM.
 - **For other programs:** `POST /v1/audio/transcriptions` and `POST /v1/audio/speech` (`wav`, `pcm`), on this PC.
 - **Measured** on a 2-core cloud processor, with a synthetic voice as the microphone and a stand-in as the model: a sentence of 4 s is heard in
