@@ -6,7 +6,8 @@ direct answering. No code of the authors or of others is used.
 
 **State:** the parts work ([test](../../tests/checks/stepjepa_check.py): masks, cached inference equals the training pass, losses fall).
 In short runs with three seeds StepJEPA did not get ahead of answering directly ([numbers](#three-seeds)). **Those runs had a fault of ours;** without it,
-and from a model that can already reason in writing, it does much better in a single try ([numbers](#29-december-a-fault-found)). The comparison with three seeds is still to be run.
+and from a model that can already reason in writing, it does much better in a single try ([numbers](#29-december-a-fault-found)). The comparison with three seeds is still to be run: a try on 1 January 2027 got
+one seed to 2,400 of 6,000 steps, with StepJEPA level with direct answering ([results](results-2027-01-01.md)).
 
 ```bash
 # tiny model from scratch, CPU; needs torch and transformers. 3,000 steps on one core: about 25 minutes for StepJEPA (and its control), 3 for Chain-of-Thought

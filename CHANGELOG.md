@@ -4,6 +4,7 @@ One line per change; every single commit is in the [history](https://github.com/
 
 ## 2027-01-01
 
+- **[StepJEPA, repaired, run on a CPU](research_notes/stepjepa/results-2027-01-01.md)** (#67): preliminary, one seed to 2,400 of 6,000 steps, not the three seeds asked for. Level with answering directly, far behind Chain-of-Thought.
 - **[`swarm`: several small models of the pool instead of one](docs/swarm.md)** (#67): a router names the roles, their models answer, a judge makes one answer. Off until the pool file has a `"swarm"` part. Tested only with stand-ins; not measured against one large model.
 - **[New FPGA core: two parts of the sparse attention](docs/new-fpga-core.md#sparse-attention)** (#67, patch 08): choice of the KV cells and softmax, simulated only, too slow as they are. Sequencer, weight packer and second PCIe window stay open.
 - **[Memory for 256K of the models over 100B, and Kimi](research_notes/large_models_256k/README.md)** (#67): calculated, nothing measured; DeepSeek on RustingStrata would need about 25 GB of RAM; Kimi has no file that fits. [JEPA papers](docs/jepa.md#papers-behind-jepa-from-a-video-part-1-of-3) added.
