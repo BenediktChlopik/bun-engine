@@ -102,6 +102,8 @@ bin/bun-engine cardtest --list            # the tests and what each lacks here
 bin/bun-engine cardtest --only LL-BATCH   # one test now; stop your server first
 ```
 
+The tests `AB-...` measure [switches that were built and never measured](benchmarking.md#switches-never-measured), without and with, three runs each. They take many hours on their own, so they are off: `cardtest --switches on` adds them after the others, also in the night shift, until `--switches off`; `cardtest --only AB-DRAFTS` runs one group without it.
+
 Two of the tests are for the [GPU unlock](speed.md#gpu-unlock) and only read and measure: `UNLOCK-CARDS` notes every card's PCI device ID and VBIOS, `UNLOCK-READ`
 measures on an RTX 20 how much of reading goes to FP16 on the tensor cores (on any other card it is `skipped`). The second is not measured again after an update that left
 the built engine, its patches, the card, the model file, the options and the `STRATA_` switches as they were; `cardtest --only UNLOCK-READ` does. Both end up in `runs/cardtest/REPORT.md` with the other

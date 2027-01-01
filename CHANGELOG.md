@@ -4,6 +4,7 @@ One line per change; every single commit is in the [history](https://github.com/
 
 ## 2027-01-01
 
+- **[One command measures the switches that were never measured](docs/benchmarking.md#switches-never-measured)** (`switchbench`, also in `cardtest` and the night shift after `cardtest --switches on`, off by default; #127 B): without and with, three runs each, "faster" or "no gain", no verdict with swap in use. Never run on a card.
 - **[A quality test for switches that change answers](docs/benchmarking.md#quality-with-and-without-a-switch)** (`quality`, #127 E): fixed tasks with one right result, against a running engine, without and with the switch. Never run against a model.
 - **[Three whole copies instead of one model](docs/pools.md#three-copies)** (#127 A8): the commands, with what is there already.
 - **[`cluster tune --compare`](docs/pools.md#tune-compare)** (#127 A6, off by default): also each PC alone, and it says which way is the fastest, also if that leaves PCs out. Tested by calling its functions, not run.

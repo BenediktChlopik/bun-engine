@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""bin/bun-engine cardtest [--list] [--only ID,ID] [--fresh] [--pc me@laptop] [-- options of "rusting run"]
+"""bin/bun-engine cardtest [--list] [--only ID,ID] [--fresh] [--pc me@laptop] [--switches on|off] [-- options of "rusting run"]
 
 The open points of this project that need a real graphics card, as tests: what each needs, its commands, a time limit and a result that is "passed",
 "failed", "measured" or "skipped" with the reason. The night shift runs them after "featuretest", 30 minutes after the last request.
@@ -8,6 +8,8 @@ The open points of this project that need a real graphics card, as tests: what e
 --only     these tests, also again if they are done
 --fresh    all from the start
 --pc PC    the second PC (without it the first one of the pool file, "cluster pcs"). A test is skipped while a game runs there
+--switches on|off   the tests AB-..., which measure switches that were never measured and take many hours: off unless you say on. "on" stays, also
+           for the night shift, until "off"; it only notes it and starts nothing. --only AB-... runs one without it
 
 A stopped run goes on where it was: the command that ran begins anew. What has a result is not repeated before the repository changes; "skipped" is looked
 at again each time. A result that "fieldtest", "featuretest" or the night's tuning found for this commit is taken over instead of measured twice; that of UNLOCK-READ
@@ -95,6 +97,22 @@ def second_pc(named):
     except OSError as e:
         why = str(e)
     return (None, "the second PC: %s" % why) if why else (pc, None)
+
+
+def wanted(test):
+    """the tests that take many hours run only after "cardtest --switches on" """
+    return not test.get("asked") or os.path.exists(OUT + "/switches.on")
+
+
+def switch(to):
+    """notes whether the AB tests run too; starts nothing"""
+    os.makedirs(OUT, exist_ok=True)
+    if to == "on":
+        with open(OUT + "/switches.on", "w") as f:
+            f.write("cardtest and the night shift also run the tests AB-...; \"bin/bun-engine cardtest --switches off\" ends that\n")
+    elif os.path.exists(OUT + "/switches.on"):
+        os.remove(OUT + "/switches.on")
+    print("cardtest: the tests AB-... %s" % ("run too, after the others, also in the night shift" if to == "on" else "are left out"))
 
 
 def missing(test, found, pc):
@@ -213,9 +231,11 @@ def outcome(p, log, deadline, began_at):
 def figures(folder):
     out = []
     for file in sorted(glob.glob(glob.escape(folder) + "/*/*.json")):
-        rows = (read(file) or {}).get("results") or []
-        if rows:
-            out.append(fieldtest.figures({"figures": rows, "output": [], "state": "done"}))
+        got = read(file) or {}
+        if got.get("results"):
+            out.append(fieldtest.figures({"figures": got["results"], "output": [], "state": "done"}))
+        if got.get("switch"):  # switch_bench.py: one switch without and with
+            out.append("%s: %s" % (got["switch"], got.get("verdict")))
     return " / ".join(x for x in out if x)
 
 
@@ -298,17 +318,18 @@ def stop_server(server, folder, log):
 def report(state, found):
     """REPORT.md: a table of all tests, then the end of each log that has a result"""
     done = state["tests"]
+    cases = [t for t in CASES if wanted(t) or t["id"] in done]
     count = {r: sum(x.get("result") == r for x in done.values()) for r in ("passed", "failed", "measured", "skipped")}
     row = lambda text: " ".join(str(text).split()).replace("|", "\\|")
     lines = ["# Tests that need a graphics card", "", "Commit `%s`, %s, card: %s, options `%s`." % (
         state["commit"], time.strftime("%Y-%m-%d %H:%M"), ", ".join("%s (%d MiB)" % x for x in found) or "none", " ".join(state["options"]) or "none"), "",
-        ", ".join("%d %s" % (n, r) for r, n in count.items()) + ", %d open." % (len(CASES) - sum(count.values())), "",
+        ", ".join("%d %s" % (n, r) for r, n in count.items()) + ", %d open." % (len(cases) - sum(count.values())), "",
         "| Test | Question | Result | Minutes | Reason or figures | Points |", "|---|---|---|---:|---|---|"]
-    for t in CASES:
+    for t in cases:
         got = done.get(t["id"], {})
         lines.append("| %s | %s | %s | %s | %s | %s |" % (t["id"], row(t["what"]), got.get("result", "open"), got.get("minutes", ""), row(got.get("reason", "")),
                                                      " ".join(t["points"])))
-    for t in CASES:
+    for t in cases:
         log = "%s/%s/log.txt" % (OUT, t["id"])
         if done.get(t["id"], {}).get("result") in ("failed", "measured", "passed") and os.path.isfile(log):
             with open(log, errors="replace") as f:
@@ -328,6 +349,7 @@ def arguments(argv):
     ap.add_argument("--fresh", action="store_true")
     ap.add_argument("--only", type=lambda x: x.split(","), default=[])
     ap.add_argument("--pc")
+    ap.add_argument("--switches", choices=("on", "off"))
     a = ap.parse_args(argv)
     unknown = set(a.only) - {c["id"] for c in CASES}
     if unknown:
@@ -363,11 +385,16 @@ def one(test, state, found, a, save):
 
 def main(argv):
     a, extra = arguments(argv)
+    if a.switches:
+        return switch(a.switches)
     state, found = load(a, extra), cards()
     if a.list:
         for t in CASES:
             got = state["tests"].get(t["id"], {}).get("result")
-            print("%-13s %-8s %s%s" % (t["id"], got or "open", t["what"], "" if got else "   [%s]" % (missing(dict(t, needs=[n for n in t["needs"] if n != "pc"]), found, a.pc) or "ready")))
+            why = missing(dict(t, needs=[n for n in t["needs"] if n != "pc"]), found, a.pc) or "ready"
+            if not wanted(t):
+                why = "off: cardtest --switches on; " + why
+            print("%-13s %-8s %s%s" % (t["id"], got or "open", t["what"], "" if got else "   [%s]" % why))
         return
     os.makedirs(OUT, exist_ok=True)
 
@@ -384,7 +411,7 @@ def main(argv):
     try:
         holds_card()
         for t in CASES:
-            if (t["id"] in a.only) if a.only else state["tests"].get(t["id"], {}).get("result") in (None, "skipped"):
+            if (t["id"] in a.only) if a.only else wanted(t) and state["tests"].get(t["id"], {}).get("result") in (None, "skipped"):
                 one(t, state, found, a, save)
                 save()
                 report(state, found)

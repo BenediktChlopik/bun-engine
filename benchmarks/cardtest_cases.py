@@ -20,6 +20,13 @@ def case(name, what, points, needs="", minutes=30, *commands, adopt=None, check=
 
 RS = "rusting model"
 TAIL = " -- {run} -- {engine}"
+
+
+def switches(name, what, needs, *names, tail=TAIL):
+    """switches without and with, three runs each: one command a switch, so that a stopped night goes on at the next one. They take many hours, so
+    they run only when asked for: "cardtest --switches on", or --only"""
+    return dict(case(name, what, "", needs, 45 * len(names), *("switch_bench.py --only %s%s" % (n, tail) for n in names)), asked=True)
+
 PLAIN = "measure rusting --only =plain --fill 22500"
 STRATA = "measure qwen --only =strata --fill 22500"
 LLAMA = "measure qwen --only =llama.cpp"
@@ -117,4 +124,13 @@ CASES = (
 
     case("SPEAK", "does speaking NeuTTS cost the model speed?", "1011 2020", RS + " path:runs/speak/venv", 40, SERVE, BENCH, "&speak measure --repeat 20", BENCH),
     case("VOICE", "does the voice assistant cost the model speed?", "1002 1048", RS + " path:runs/voice/venv", 40, SERVE, BENCH, "&voice measure --repeat 5", BENCH),
+
+    switches("AB-DRAFTS", "built, never measured: other ways to draft", RS, "specfit", "bridge", "lookup", "cache-draft"),
+    switches("AB-EXPERTS", "built, never measured: where the experts are and how they are read", RS, "tiering", "block-cache", "lend", "ssd-reader", "ple", "swap-defer", "short-cpu"),
+    switches("AB-READING", "built, never measured: reading a long prompt and a long window", RS, "layered", "index-fuse"),
+    switches("AB-CHANGES", "built, never measured, answers can differ", RS, "coprune", "route-near", "loops2"),
+    switches("AB-RTX20", "built, never measured: an RTX 20's settings", "rtx20 " + RS, "turing-i8", "qsa-tc", "gemm-fma"),
+    switches("AB-STRATA", "built, never measured: Strata's settings and kernels", "strata model", "strata-gemm-fma", "strata-cpu-share", "strata-kernels", tail=""),
+    switches("AB-LLAMA", "built, never measured: llama.cpp with larger batches, three runs each", "llama model", "llama-batch", tail=""),
+    switches("AB-MUSE", "built, never measured: LibraSpec's drafts for Muse", "llama", "draft-alpha", tail=""),
 )

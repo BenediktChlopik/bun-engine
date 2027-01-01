@@ -312,12 +312,12 @@ def on_disk(file):
 
 
 # what somebody types in a terminal and may take minutes: the page lists it with the jobs, so that both show the same
-LONG = ("download", "get", "measure", "bench", "idletest", "fieldtest", "featuretest", "night", "cardtest", "quality", "update", "tandem", "cpu-speed", "lora", "trunk4", "split-model", "pack", "layers")
+LONG = ("download", "get", "measure", "bench", "idletest", "fieldtest", "featuretest", "night", "cardtest", "quality", "switchbench", "update", "tandem", "cpu-speed", "lora", "trunk4", "split-model", "pack", "layers")
 LONG_SECOND = ("build", "tune", "setup", "check", "load", "run", "download", "now")  # "rusting tune", "math setup", "rusting run", ...
 
 
 CARD_WORDS = ("rusting tune", "rusting check", "strata tune", "strata check", "llama tune", "cardtest", "tuneupdate now")  # they need the card for themselves
-CARD_TOOLS = CARD_WORDS + ("measure", "fieldtest", "featuretest")  # typed by you, they end a run of the night shift first
+CARD_TOOLS = CARD_WORDS + ("measure", "fieldtest", "featuretest", "switchbench")  # typed by you, they end a run of the night shift first
 NIGHT_WAIT = float(os.environ.get("NIGHT_WAIT", 900))  # seconds for the night shift to bring its server back; the tests take less
 
 
@@ -326,7 +326,7 @@ def note_terminal(words):
     second = words[1] if len(words) > 1 and words[1] in LONG_SECOND and words[0] not in ("job", "autostart", "web", "share") else ""
     if not (words[0] in LONG or second) or {"-h", "--help", "--dry-run"} & set(words):
         return
-    if " ".join([words[0], second]).strip() in CARD_TOOLS and "--list" not in words:
+    if " ".join([words[0], second]).strip() in CARD_TOOLS and not {"--list", "--switches"} & set(words):  # these two start nothing
         night_gives_way()
     me = stat(os.getpid())
     if not me:

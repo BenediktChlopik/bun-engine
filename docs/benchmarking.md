@@ -60,6 +60,25 @@ bin/bun-engine quality --url http://127.0.0.1:8080 --with http://127.0.0.1:8081 
 It names the tasks that were right only without and only with, counts the answers that are the same word for word, and ends with exit 1 if fewer are right with the switch. `--think` lets the model think first (longer).
 62 tasks show a switch that breaks answers, not one that makes them a little worse. **Only checked with made-up replies, never against a model.**
 
+## Switches never measured
+
+Many switches are built and off, and no card has said whether they gain anything ([#127](https://github.com/BenediktChlopik/bun-engine/issues/127), package B). One command measures them on your PC:
+
+```bash
+bin/bun-engine switchbench --list        # the switches, their patches, what this PC lacks for each
+bin/bun-engine switchbench               # all that can run here; stopped, the same command goes on
+bin/bun-engine switchbench --only specfit,tiering --runs 5
+```
+
+- Each switch: one start that does not count, then three without and three with, in turn. Without means the settings of `rusting tune`, if it has run.
+- **faster:** every run with the switch beat every run without it, by 2 % or more in the middle. Else **no gain**. Writing, writing behind a long prompt and reading that prompt are judged.
+- **Swap:** a run with more than 0.5 GiB of swap in use before it, or with swap filling while it ran, does not count. Then there is no verdict. Empty the swap and measure again.
+- About half an hour a switch (a guess), so all of them take many hours. The night shift does the same as part of [`cardtest`](quiet-hours.md#tests-that-need-a-graphics-card), but only after `bin/bun-engine cardtest --switches on`.
+- The report is `runs/switch-bench/REPORT.md` (at night: in `runs/cardtest/REPORT.md`). Where answers can differ, `bin/bun-engine quality` is the other half.
+- Not measured this way: the switches for several chats (`rusting tune` does those), chats on the SSD, `pool talk`, the loop guard and build options. `--list` says so too.
+
+**Never run on a card.**
+
 ## What stays unused
 
 `idletest` watches a model that runs, while you use it as always or leave it alone. It asks the model nothing, so it shows what normal use leaves over
