@@ -168,7 +168,7 @@ for two requests at a time, one chat does not get faster (scripts/launchers/dual
 what runs, and code and programs move only if every one of those builds works and starts (a PC with changes of its own: in place, as before).
 It asks nothing. Another version of an engine is taken only with --new-engine, else it changes nothing and ends with 3.
 A GitHub job offers new versions of RustingStrata as a pull request (scripts/update_engine.py).""",
-    "autoupdate": """bun-engine autoupdate [on | off | auto | run | watch]   updates that come by themselves: on until you say off. The web page's server, or a
+    "autoupdate": """bun-engine autoupdate [on | off | auto | run | watch]   updates that come by themselves: off until you say on. The web page's server, or a
 small process beside every server started here, looks once an hour and, at most once a day, takes the newest release that passed the checks, if nothing is in
 use: no request, job, game or load on the card. Unused servers are started again afterwards. Never another version of an engine (docs/install.md)""",
     "releases": """bun-engine releases [on | off]   RustingStrata from this repository's GitHub release instead of compiling it: off unless you say on. It needs "gh" with

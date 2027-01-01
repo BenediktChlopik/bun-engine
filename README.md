@@ -154,7 +154,7 @@ Off until you switch a provider on, then the model `freellm` of the cluster, wit
 
 - **Chats:** our own servers pass them to the engine on this PC, or to the PCs you named (pool, cluster, `tunnel`). The context diet's `--memory` (off) keeps the text of chats on this PC, not encrypted.
 - **Downloads:** models from Hugging Face, with a checksum; the engines' sources as git submodules; `voice setup` and `speak setup` install Python environments of their own.
-- **Updates by themselves are on** (`autoupdate off` stops them). Code from the main branch then runs on your PC with your rights without anybody looking at it first; the checks are all that stands between. It needs `gh` with your login here or on a PC you named, and takes at most one release a day that passed the checks. [How](docs/install.md#updates)
+- **Updates by themselves are off** until `autoupdate on`. Code from the main branch then runs on your PC with your rights without anybody looking at it first; the checks are all that stands between. It needs `gh` with your login here or on a PC you named, and takes at most one release a day that passed the checks. [How](docs/install.md#updates)
 - **Telemetry** is off (above). The night shift sends nothing.
 - **Programs from other PCs** (a compiled engine through SSH) are taken only from a PC you named.
 

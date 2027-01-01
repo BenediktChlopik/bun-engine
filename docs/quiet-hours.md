@@ -66,7 +66,7 @@ A list to decide by; what it says about "today" is what the code does, the last 
 | `idletest` | part of the night shift; only watches | yes |
 | `cardtest`, `fieldtest`, `featuretest` | part of the night shift; download and build nothing, write no default | yes, the server is away for hours |
 | `rusting tune`, `cluster tune` | night shift (switch on by default); writes the settings the server then starts with, **by default also ones that change answers** (`nightshift lossy off`) | yes without `--lossy`; with it your decision |
-| [Updates](install.md) | on by default (`autoupdate off`): runs the code of a newer release, builds it | your decision: nobody looks at the code before it runs |
+| [Updates](install.md) | off by default (`autoupdate on`): runs the code of a newer release, builds it | your decision: nobody looks at the code before it runs |
 | `telemetry send` | off | only after you switched it on: it pushes to the repository |
 | Downloads, terms of a model, system changes (kernel, power, unlock), removing models or files | never by itself | no |
 | Programs that give a model tools (agents with a shell, `harness`) | not started by the night shift or by `later` | no: a wrong call changes files |

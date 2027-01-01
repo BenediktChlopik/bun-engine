@@ -1,4 +1,5 @@
-"""bin/bun-engine autoupdate: updates that come by themselves while this PC is unused. On until "autoupdate off".
+"""bin/bun-engine autoupdate: updates that come by themselves while this PC is unused. Off until "autoupdate on" (since 1 January 2027; a PC that
+had already updated itself by then goes on until "autoupdate off").
 
 Asked every minute ("autoupdate auto") by the web page's server, and by "autoupdate watch", a small process that runs beside every server started here
 (cli_start.keep_updating), so that a PC without the web page updates too; there is no service or timer of its own. It looks once an hour and updates at most
@@ -45,7 +46,9 @@ def keep(**changes):
 
 
 def on():
-    return os.environ.get("BUN_ENGINE_AUTOUPDATE") != "0" and notes().get("on", True)
+    """off unless switched on. Without a choice of its own, only a PC that has already updated itself goes on: it did so while "on" was the standard"""
+    n = notes()
+    return os.environ.get("BUN_ENGINE_AUTOUPDATE") != "0" and bool(n.get("on", "updated" in n))
 
 
 def switch(yes):

@@ -139,7 +139,7 @@ engine commit and patches, whose SHA256 fits, and that starts here. The checksum
 changed one. GitHub keeps the 14 newest nightly releases; the release job deletes older ones. The program is for x86-64-v3, not for your CPU (speed against your own build: not measured). Built under Debian: on NixOS and Unraid it
 is not tried, and where it does not start it is compiled.
 
-**Updates by themselves are on** unless you say `bin/bun-engine autoupdate off` (or on the web page). With them, code from main runs on your PC with
+**Updates by themselves are off** until you say `bin/bun-engine autoupdate on` (or on the web page); a PC that had already updated itself before 1 January 2027 goes on until `autoupdate off`. With them, code from main runs on your PC with
 your rights without anybody there looking at it; the checks are what stands between. There is no service or timer beside what you have: the web page's
 server asks every minute, and so does a small process (`autoupdate watch`) that runs beside every server started here, also a share, a front door or one
 that started with the PC. A PC on which nothing of bun-engine runs does not update. It looks once an hour and updates at most once a day, only to the

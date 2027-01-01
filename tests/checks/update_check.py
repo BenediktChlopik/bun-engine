@@ -260,6 +260,9 @@ def by_itself(c):
     commit = c.patch("good-v7")
     newer = c.patch("good-v8")
     c.release(commit, "unused")
+    r = c.tool("autoupdate", "run")
+    check("autoupdate: off until it is switched on", "autoupdate: off" in r.stdout and c.has() == (old, program, []), r.stdout + r.stderr)
+    c.tool("autoupdate", "on")
     busy = subprocess.Popen(["bash", "-c", "exec -a llama-server sleep 60"])
     time.sleep(0.3)
     r = c.tool("autoupdate", "run")
@@ -279,6 +282,16 @@ def by_itself(c):
     c.tool("autoupdate", "off")
     r = c.tool("autoupdate", "run")
     check("autoupdate off: nothing happens", "off" in r.stdout and c.has()[0] == commit, r.stdout)
+    path = c.pc + "/runs/cli/autoupdate.json"
+    with open(path) as f:
+        chosen = json.load(f)
+    write(path, json.dumps({k: v for k, v in chosen.items() if k != "on"}))
+    r = c.tool("autoupdate")
+    check("... a PC that updated itself and never chose goes on", "updated" in chosen and r.stdout.startswith("autoupdate: on"), r.stdout)
+    write(path, json.dumps({k: v for k, v in chosen.items() if k not in ("on", "updated")}))
+    r = c.tool("autoupdate")
+    check("... one that never did is off", r.stdout.startswith("autoupdate: off"), r.stdout)
+    write(path, json.dumps(chosen))
     c.tool("autoupdate", "on")
     other, pin = c.engine("newer")
     c.git(c.dev, "update-index", "--cacheinfo", "160000,%s,third_party/rustingstrata" % pin)
@@ -286,7 +299,7 @@ def by_itself(c):
     r = c.tool("autoupdate", "run")
     check("autoupdate: another engine version waits for the user", "another version of rustingstrata" in r.stdout and c.has() == (commit, "good-v7", []), r.stdout + r.stderr)
     notes = c.pc + "/runs/cli/autoupdate.json"
-    os.remove(notes)  # as a day later
+    write(notes, json.dumps({"on": True}))  # as a day later: only the choice is left
     c.tool("autoupdate", "auto")
     with open(notes) as f:
         said = f.read()
@@ -390,7 +403,7 @@ def servers(c):
 def by_the_watcher(c, port):
     """no web page: the process beside the server updates"""
     c.tool("stop", "door")
-    os.remove(c.pc + "/runs/cli/autoupdate.json")  # as a day later
+    write(c.pc + "/runs/cli/autoupdate.json", json.dumps({"on": True}))  # as a day later: only the choice is left
     commit = release_of(c, "good-v10", door_broken=False)
     r = c.tool("start", "door", "--port", str(port), "--wait", "123", STRATA_MINE="a b", MY_KEY="secret-0123456789")
     first = door(c)
@@ -413,7 +426,7 @@ def terminal(c, port):
     """a server in a terminal could not be started again"""
     c.tool("autoupdate", "off")
     end_watchers(c)
-    os.remove(c.pc + "/runs/cli/autoupdate.json")
+    write(c.pc + "/runs/cli/autoupdate.json", json.dumps({"on": True}))
     p = subprocess.Popen([sys.executable, c.pc + "/bin/bun-engine", "door", "--port", str(port)], env=c.env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     wait_until(lambda: os.path.exists(c.pc + "/runs/cli/door.json"), 30)
     release_of(c, "good-v11")

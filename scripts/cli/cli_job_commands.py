@@ -125,7 +125,7 @@ def nightshift(names, got, extra):
         "answers   : its tuning runs without --lossy (bin/bun-engine nightshift lossy on: faster settings that change answers, too)")
 
 
-@command("autoupdate", "updates by themselves while this PC is unused: on unless you say off; auto: starts one if it is due; watch: asks for that while a server runs",
+@command("autoupdate", "updates by themselves while this PC is unused: off unless you say on; auto: starts one if it is due; watch: asks for that while a server runs",
          args=[arg("WHAT", hint="on | off | auto | run | watch", required=False)], own=True)
 def autoupdate(names, got, extra):
     what = names[0] if names else ""
