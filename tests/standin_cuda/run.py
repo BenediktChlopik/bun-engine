@@ -56,6 +56,11 @@ usage: run.py plan ENGINE [--mem MB] [--used MB] [--ctx N] [--prompt N] [--chats
            its server with STRATA_WARM (patch 51): while nobody asks it reads the experts that are not on the card into the RAM, in quarters by use,
            each quarter in the order of the file (patch 62). warm.cpp, loaded into the engine, says that none of them is cached and notes what the
            warm-up asks for. Fails unless that is the order of patch 62 and the answer is the same as without STRATA_WARM
+       run.py prompt ENGINE [-- engine options]
+           "score" of a prompt of 600 tokens in pieces of 128, with all its logits, without and with the switches of patches 84 to 87 and 93 and 94. Fails unless
+           STRATA_STAGE_PREDICT, STRATA_COPY_READY (with some experts counting as not in RAM), STRATA_STAGE_EARLY with STRATA_STAGE_MIN and
+           STRATA_PF_IDLE give the same bits, and unless STRATA_APTO stays as close to them as --prefill-cpu can, computes every expert once and
+           gives the CPU some, and unless STRATA_PF_STATS gives the same bits and one line per prompt
        run.py ahead ENGINE [-- engine options]
            its server and a chat with a loop of "tools" whose thinking disappears with the user's next message (patch 44), once because the
            request says preserve_thinking false, once because the program leaves it out; then the same with a title asked in between, and with
@@ -97,6 +102,7 @@ FK_ECHO=1: sessions and users with a model whose drafts are often right (model.p
 It shows that something is computed right and that it fits, never how fast it is, and no fault of a real card or driver.
 Needs clang++ (or CXX), Python with numpy, and 5 minutes for the first run of every kernel version. Files: runs/standin_cuda.
 """
+import array
 import base64
 import contextlib
 import glob
@@ -740,6 +746,75 @@ def calls(program, model, env, options):
     sys.exit(not (one == two and not none and opened and ended))
 
 
+def pf_idle_experts(log):
+    """{(layer, position): (experts on the card, on the CPU)} from the lines of STRATA_PF_IDLE"""
+    return {(int(x[1]), int(x[2])): (int(x[3]), int(x[4])) for x in re.finditer(r"pf_idle L(\d+) pos (\d+) t \d+: .*?experts: card (\d+), cpu (\d+)", log)}
+
+
+def prompt(program, model, env, options):
+    for name, value in dict(STRATA_FIXED_EXPERTS="1", FK_MEM="2000", STRATA_EXPERT_MB="40", STRATA_PRELOAD="0").items():
+        env.setdefault(name, value)
+    shim, given = OUT + "/warm.so", OUT + "/prompt-switches.json"
+    if not newer(shim, HERE + "/warm.cpp"):
+        subprocess.run(compiler() + ["-O2", "-std=c++17", "-shared", "-fPIC", HERE + "/warm.cpp", "-o", shim, "-lpthread"], check=True)
+    r = random.Random(7)
+    with open(given, "w") as f:
+        json.dump({"prompt": [r.randrange(300, 3000) for _ in range(600)], "continuation": [5, 6, 7, 8]}, f)
+
+    def score(name, more, extra=()):
+        out = "%s/prompt-%s.logits" % (OUT, name)
+        if os.path.exists(out):
+            os.remove(out)
+        p = subprocess.run([program, "score", "--gpu", "--backend", "cuda", "--vram-margin", "256", "--model", model, "--ctx", "1024", "--chunk", "128", "--mtp", "0",
+                            "--input", given, "--full-logits", out, *extra, *options], env=dict(env, **more), capture_output=True, text=True)
+        if p.returncode:
+            sys.exit("%s failed:\n%s" % (name, p.stderr[-2000:]))
+        with open(out, "rb") as f:
+            return array.array("f", f.read()), p.stderr
+
+    far = lambda a, b: max(abs(x - y) for x, y in zip(a, b))
+    failed = []
+
+    def check(what, ok):
+        print("%s %s" % ("ok  " if ok else "FAIL", what))
+        if not ok:
+            failed.append(what)
+
+    off, quiet = score("off", {})
+    check("without a switch no line of STRATA_PF_IDLE or STRATA_PF_STATS", "pf_idle" not in quiet and "pf_stats" not in quiet)
+    stats = lambda log: [tuple(map(float, x)) for x in re.findall(r"pf_stats: (\d+) tokens read anew, (\d+) reused, in [\d.]+ s \| CPU experts ([\d.]+) ms \| copies to the card [\d.]+ ms on the host, "
+                                                                r"([\d.]+) MiB \| card waited for copies [\d.]+ ms \((\d+) timed waits\)", log)]
+    got, log = score("stats", {"STRATA_PF_STATS": "1", "STRATA_STAGE_EARLY": "256", "STRATA_STAGE_MIN": "64"})
+    lines = stats(log)
+    check("STRATA_PF_STATS: the same bits; (new, reused, CPU ms, MiB, waits) per prompt: %s" % lines,
+          got == off and bool(lines) and sum(x[0] + x[1] for x in lines) >= 600 and sum(x[3] for x in lines) > 0 and sum(x[4] for x in lines) > 0)
+    idle, log = score("idle", {"STRATA_PF_IDLE": "1"})
+    plain = pf_idle_experts(log)
+    check("STRATA_PF_IDLE: the same bits, and a line for each layer of each piece (%d)" % len(plain), idle == off and len(plain) >= 16 and "pf_idle piece" in log)
+    for name, more in (("predict", {"STRATA_STAGE_PREDICT": "1"}), ("ready", {"STRATA_COPY_READY": "1", "LD_PRELOAD": shim, "FK_COLD": "1"}),
+                       ("early", {"STRATA_STAGE_EARLY": "256", "STRATA_STAGE_MIN": "64"}),
+                       ("all", {"STRATA_STAGE_PREDICT": "1", "STRATA_COPY_READY": "1", "STRATA_SSD_ASK": "1", "STRATA_STAGE_EARLY": "256", "STRATA_STAGE_MIN": "64",
+                                "LD_PRELOAD": shim, "FK_COLD": "1"})):
+        check("%s: the same bits" % name, score(name, more)[0] == off)
+    cpu = ("--prefill-cpu",)
+    every = far(score("cpu-all", {}, cpu + ("--cpu-frac", "1"))[0], off)
+    usual = far(score("cpu", {}, cpu)[0], off)
+    print("     largest difference of a logit from the card alone: --prefill-cpu %.5f, with the CPU computing every missing expert %.5f" % (usual, every))
+    for name, more in (("apto", {"STRATA_APTO": "1", "STRATA_PF_IDLE": "1", "STRATA_PF_STATS": "1"}),
+                       ("apto-all", {"STRATA_APTO": "1", "STRATA_PF_IDLE": "1", "STRATA_STAGE_PREDICT": "1", "STRATA_COPY_READY": "1", "STRATA_STAGE_EARLY": "16",
+                                     "STRATA_STAGE_MIN": "64", "LD_PRELOAD": shim, "FK_COLD": "1"})):
+        got, log = score(name, more, cpu)
+        lines = pf_idle_experts(log)
+        d, on_cpu = far(got, off), sum(x[1] for x in lines.values())
+        first = [k for k in plain if k[1] == min(p for _, p in plain)]  # later pieces route by sums that differ in the last bit
+        check("%s: %.5f from the card alone" % (name, d), d <= 2 * every + 1e-3)
+        check("%s: the CPU computed %d experts, the card %d" % (name, on_cpu, sum(x[0] for x in lines.values())), on_cpu > 0)
+        check("%s: every expert of the first piece once" % name, all(sum(lines.get(k, (0, 0))) == sum(plain[k]) for k in first))
+        if "STRATA_PF_STATS" in more:
+            check("%s: STRATA_PF_STATS books the CPU's time" % name, sum(x[2] for x in stats(log)) > 0)
+    sys.exit(1 if failed else 0)
+
+
 def users(program, model, env, options, cluster=False):
     r = random.Random(3)
     words = lambda n: " ".join(r.choice(("wind", "rain", "north", "seven", "station", "low", "tide", "report")) for _ in range(n))
@@ -776,7 +851,7 @@ def users(program, model, env, options, cluster=False):
 
 
 def main():
-    if len(sys.argv) < 3 or sys.argv[1] not in ("plan", "sessions", "users", "cluster", "turns", "restart", "ahead", "scores", "gone", "cycles", "long", "drafts", "pictures", "waits", "rest", "parks", "test", "calls", "store", "stages", "warm", "experts"):
+    if len(sys.argv) < 3 or sys.argv[1] not in ("plan", "sessions", "users", "cluster", "turns", "restart", "ahead", "scores", "gone", "cycles", "long", "drafts", "pictures", "waits", "rest", "parks", "test", "calls", "store", "stages", "warm", "experts", "prompt"):
         sys.exit(__doc__)
     what, program, rest = sys.argv[1], os.path.abspath(sys.argv[2]), sys.argv[3:]
     if what == "calls":
@@ -786,7 +861,7 @@ def main():
         return users(program, model, env, rest[1:] if rest[:1] == ["--"] else rest, int(os.environ.get("WORKERS", "1")))
     if what == "parks":
         return parks(program, model, env, rest[1:] if rest[:1] == ["--"] else rest, int(os.environ.get("WORKERS", "0")))
-    if what in ("users", "turns", "restart", "ahead", "gone", "cycles", "long", "drafts", "pictures", "waits", "rest", "calls", "store", "stages", "warm", "experts"):
+    if what in ("users", "turns", "restart", "ahead", "gone", "cycles", "long", "drafts", "pictures", "waits", "rest", "calls", "store", "stages", "warm", "experts", "prompt"):
         return globals()[what](program, model, env, rest[1:] if rest[:1] == ["--"] else rest)
     if what == "test":
         env.setdefault("STRATA_FIXED_EXPERTS", "1")

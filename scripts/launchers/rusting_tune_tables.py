@@ -61,6 +61,9 @@ PROMPTS = [("prompts: streams written, normed and rounded in one kernel start (p
            ("prompts: experts placed after every second piece", {"STRATA_PF_ADAPT": "2"}),
            ("prompts: 96 experts copied ahead of each layer", {"STRATA_STAGE_EARLY": "96"}),
            ("prompts: 192 experts copied ahead, fewer for short ones", {"STRATA_STAGE_EARLY": "192", "STRATA_STAGE_EARLY_SCALE": "1"}),
+           ("prompts: the experts copied ahead picked by what the prompt used (patch 84)", {"STRATA_STAGE_PREDICT": "1"}),
+           ("prompts: experts in RAM copied first, each group computed when it is there (patch 84)", {"STRATA_COPY_READY": "1"}),
+           ("prompts: all experts copied ahead, also in pieces of 512 (patch 85)", {"STRATA_STAGE_EARLY": "256", "STRATA_STAGE_MIN": "512"}),
            ("prompts: the n-gram input in slices of 1024 tokens", {"STRATA_PLE_TILE": "1024"}),
            ("prompts: n-gram rows read when needed, not ahead", {"STRATA_PLE_AHEAD": "0"}),
            ("prompts: a smaller buffer at rest (128 tokens)", {"STRATA_CHUNK_MIN": "128"}),
@@ -109,12 +112,12 @@ LEFT_OUT = {
     "slower or no use here, says the engine's documentation or source": "QSA_SCORE QSA_TILE_SKIP NO_GRAPH NO_GPU_TOPK MTP_FILL_STEP MTP_FILL_FULL MTP_ADAPT_THRESH PRELOAD_THREADS PRELOAD_DEFER "
         "REGISTER_EXPERTS CUDA_QSA_GATHER_FACTOR RPW GEMV_BLOCK_MOE GEMV_BLOCK_DENSE RESET_COUNTS KV_GROW_MOE KV_WINDOW PAIR_ROWS CPU_WAIT_TIMEOUT_MS ZERO_COPY_EXPERTS CKPT_DIR CKPT_EVERY SHELF_END SHELF_EVERY "
         "PLE_CACHE_MB",
-    "other kinds of weights, more cards, or a CPU without a card": "PF_PIPE PF_PINNED SPLIT RPC_KEY RPC_TIMEOUT Q4K_X8 Q6K_REPACK KPREFILL Q8O CPU_SHARED_INT PTQ1_REPACK TQ_F32 RPW_TQ CPU_PREFILL_CHUNK "
+    "other kinds of weights, more cards, or a CPU without a card": "PF_PIPE PF_PINNED SPLIT RPC_KEY RPC_TIMEOUT RPC_GUESS_FIRST RPC_GUESS_SECOND RPC_ROUNDS Q4K_X8 Q6K_REPACK KPREFILL Q8O CPU_SHARED_INT PTQ1_REPACK TQ_F32 RPW_TQ CPU_PREFILL_CHUNK "
         "SMEM_CARVEOUT KQUANT_FMA CPU_FLASH_ATTN LORA_HOST GEMM_TC WDDM_SLACK_MB SHARED_SSSE3 DFLASH_GEMM DFLASH_BLOCK DFLASH_STEPS DFLASH_RECONVERT DFLASH_PMIN DFLASH_TOPK_CHECK DFLASH_Q8 DFLASH_Q4 DFLASH_CPU_TOPK EAGLE3_RECONVERT "
         "COMBINE_SCALE",
     "AMD, Intel, Apple and integrated GPUs": "HIP* VK_* SPV_DIR METAL_* WMMA* IDX_WMMA QSA_GATHER QSA_GATHER_WMMA CTRL_TILE MMA_AMD MOE_BATCH MAP_EXPERTS DENSE_PREFETCH SMEM_LIMIT",
     "other models": "DS_* DSPARK_* G4_* GLM_* NEMO_* KOL_* HY4* INK_* RAON_* MUSE_* SPEC CASCADE_* MELLUM_* GIGA_* SPARK* MLA_SIMT QWEN4",
-    "logs, tests and comparisons": "RPC_TIMES DRAFT_MISSES DRAFT_EXPERTS KPROF PF_PROF KV_PROF KV_DEBUG DUMP FORCE TOP5 MOE_STATS QSA_STATS QSA_SCORE_CHECK MTP_TRACE NAN_TRACE VERBOSE STATUS_INTERVAL TEST_* CALIB_CHILD RPC_QWEN4 CPU_PARITY_MODEL CPU_REF BENCH_DEVICE WRITE_TABLES LLAMA_NUMERICS "
+    "logs, tests and comparisons": "RPC_TIMES DRAFT_MISSES DRAFT_EXPERTS KPROF PF_IDLE PF_PROF PF_STATS KV_PROF KV_DEBUG DUMP FORCE TOP5 MOE_STATS QSA_STATS QSA_SCORE_CHECK MTP_TRACE NAN_TRACE VERBOSE STATUS_INTERVAL TEST_* CALIB_CHILD RPC_QWEN4 CPU_PARITY_MODEL CPU_REF BENCH_DEVICE WRITE_TABLES LLAMA_NUMERICS "
         "SCALAR AVX512 AVXVNNI_VARIANT NO_AVXVNNI NO_DP4A FORCE_AVX2 IQ3_FAST_ALL VIT_SCALAR CUDA_SYNC HA_PROF LEND_CHECK KV_RESIZE_TEST_MODEL RPC_QWEN4 CUBIN_CACHE_DIR NVRTC_OPTS WARMUP VERIFY_TIMES PLACES_COUNT FORCED_COUNT",
     # upstream 1.9.3, never tried here
     "only with the engine's --kv-stream or --resident-layers, which nothing of ours passes": "KV_STREAM KV_STREAM_MTP KV_RESIDENT_MIB KV_RESIDENT_MIB_DECODE KV_RING_PAGES "
@@ -126,7 +129,9 @@ LEFT_OUT = {
 }
 # These change the answers: only told, never kept
 LOSSY = [("weak experts of a check left out (LuckySpec, patch 07)", {"STRATA_COPRUNE": "1"}, True), ("experts on the card preferred (CECAR, PSR, patch 08)", {"STRATA_ROUTE_NEAR": "1.5"}, False),
-         ("experts on the card preferred, the model's two strongest stay (cache prior, patch 42)", {"STRATA_ROUTE_NEAR": "1.5,2"}, False)]
+         ("experts on the card preferred, the model's two strongest stay (cache prior, patch 42)", {"STRATA_ROUTE_NEAR": "1.5,2"}, False),
+         # who computes an expert is settled while the prompt is read, so answers can differ as with --prefill-cpu, the only case in which it acts
+         ("prompts: CPU and card take experts from both ends (Apto, patch 87)", {"STRATA_APTO": "1"}, False)]
 # "tune --lossy" takes what changes answers, where it is faster: LOSSY above and every try whose offer says "answers". This one is only tried then
 BLAS = ("prompts: the card's matrix library (CUDA BLAS, RTX 30 and newer)", {"STRATA_CUDA_BLAS": "1"})
 # Both read prompts in integers, as the engine itself does on a GTX 16 and from RTX 30 on; only an RTX 20 gets fp16 from it. So the faster one is kept.
@@ -143,7 +148,7 @@ GATHER = ("window search: only the chosen cells", {"STRATA_CUDA_QSA_GATHER": "au
 FAR = 120000  # tokens of the prompt that shows what GATHER and GATHER_FAR give; an RTX 3060 needs 2 minutes for it, a GTX 1660 about 7
 # "cluster tune --lossy" (one model over all PCs): the same, but not what a cluster has no place for (--boards), and --kv q4 also where no long prompt
 # is tried. Values as text, they stand in the pool file
-SPLIT_LOSSY = [(x[0], x[1]) for x in LOSSY + KERNELS_ROUND + SHORT + [DRAFTS_GEMM, HOST_KV_FAST, INDEX, BLAS]] + [
+SPLIT_LOSSY = [(x[0], x[1]) for x in [x for x in LOSSY if "STRATA_APTO" not in x[1]] + KERNELS_ROUND + SHORT + [DRAFTS_GEMM, HOST_KV_FAST, INDEX, BLAS]] + [
     (TAIL[0], {"--tail-skip": "6"}), (SHORT_WORDS[0], {"--short": "128"}), ("the window in 4 bits (--kv q4)", {"--kv": "q4"})]
 CHECKED = {k for _, env in SWITCHES + OURS + BLOCKS + PROMPTS + SYSTEM + KERNELS + HOST_KV + SEARCH + DRAFTS_ON + WAVES + [GATHER, LEND, GROW, WHOLE_CARD, TENSOR] for k in env} | {x[1] for x in SET} | {"STRATA_HA_THREADS", "STRATA_MLOCK_EXPERTS"}
 HOLD = {"gen": 0.97, "prompt": 0.9, "filled": 0.97, "read": 0.95, "all": 0.95, "quick": 0.8, "share": 0.8}  # what gains elsewhere may cost, of the best value kept so far (not try by try)
