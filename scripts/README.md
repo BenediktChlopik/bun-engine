@@ -159,7 +159,7 @@ What the others share, and what does a job of its own.
 | [`tune_values.py`](tools/tune_values.py) | the file of recommended tuning values: what it may hold, which entry fits, how one is made from packages |
 | [`jlens_convert.py`](tools/jlens_convert.py) | a J-Lens saved by torch as one flat file, read without torch ([#120](https://github.com/BenediktChlopik/bun-engine/issues/120)) |
 | [`ports.py`](tools/ports.py) | every standard port (engine 8080, embed 8081, speak 8082, voice 8083, diet 8088, web 8090, ahead 8091, door 8092, thoughts 8093, share 8100, pool 8000, worker 50052) |
-| [`shelf_entropy.py`](tools/shelf_entropy.py) | how much smaller the chats on the SSD (`--shelf`) could get without losing a bit; reads only, prints no text ([guide](../docs/long-chats.md#chats-on-the-ssd)) |
+| [`shelf_entropy.py`](tools/shelf_entropy.py) | how much smaller the chats on the SSD (`--shelf`) could get without losing a bit, and whether that is worth building; reads only, prints no text ([guide](../docs/long-chats.md#chats-on-the-ssd)) |
 | [`releases.py`](tools/releases.py) | `releases`: RustingStrata from this repository's GitHub release, through `gh` ([updates](../docs/install.md#updates)) |
 | [`ram.py`](tools/ram.py) | the RAM of this PC; in a container its limit counts |
 | [`hardware.py`](tools/hardware.py) | `hardware`: what limits this PC (PCIe, NUMA, RAM speed, IOMMU, video memory, temperatures, free disk); changes nothing |

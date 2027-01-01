@@ -4,10 +4,14 @@
 usage: python3 scripts/tools/shelf_entropy.py [FOLDER or FILE]     default: runs/rusting/shelf
        --max-mb N               bytes measured per model folder, of rows and of states each (128); 0: everything
        --kv q8|q4|f16 --head-dim N      the layout of the rows, where it is not found by itself (f16 never is)
+       --worth PCT              from this saving on the last line says that packing is worth building (20: our own line, not a measured one)
+       --disk MB                speed of the disk the shelf lies on, MB/s (500, a SATA SSD), for how fast unpacking has to be
 
 It only reads, and prints sizes and numbers: no tokens, no text, no bytes of a chat. replies.log is not opened. A file that is not a whole,
 undamaged page of the shelf is counted as rejected and not measured. "per position" is what a fixed code for each channel would reach (the
-tables themselves not counted); lzma on a sample stands beside it. Packing that is not built: this only says whether it would pay off (#114)."""
+tables themselves not counted); "diff" is the same for each byte less the one of the token before, which a packer can undo without losing a
+bit. zlib and lzma on a sample stand beside it, with the speed of unpacking. The estimate takes the better of the two for each part of the rows.
+Packing that is not built: this only says whether it would pay off (#114, #127)."""
 import argparse
 import collections
 import lzma
@@ -17,6 +21,8 @@ import re
 import stat
 import struct
 import sys
+import time
+import zlib
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 MAGIC = b"BUNSHLF1"
@@ -154,6 +160,16 @@ def layout(piece, width, asked):
     return found[0] if len(found) == 1 else None
 
 
+def difference(piece, width):
+    """each byte less the one `width` before it, mod 256: the same place of the token before. Nothing is lost: adding it up gives the piece back"""
+    n = len(piece) - width
+    if n <= 0:
+        return b""
+    a, b = int.from_bytes(piece[width:], "little"), int.from_bytes(piece[:n], "little")
+    high = int.from_bytes(b"\x80" * n, "little")  # byte by byte in one number: the top bit is set apart, so that nothing borrows from the next byte
+    return (((a | high) - (b & ~high)) ^ ((a ^ ~b) & high)).to_bytes(n, "little")
+
+
 def bits(counts, total):
     """entropy in bits a byte, with the usual correction for a small sample (Miller-Madow)"""
     if not total:
@@ -168,7 +184,7 @@ class Measure:
     def __init__(self, asked):
         self.asked, self.layouts = asked, {}
         self.tables = {}  # (group, class, piece, position) -> Counter
-        self.lzma = {g: [bytearray(), bytearray()] for g in ("rows", "states")}  # as they are, sorted by position
+        self.lzma = {g: [bytearray(), bytearray()] for g in ("rows", "diff", "states")}  # as they are, sorted by position
 
     def add(self, group, key, piece, stride, codes=0, name=""):
         for j in range(stride):
@@ -191,10 +207,11 @@ class Measure:
                 return self.add("rows", i, piece, 2, name="other")
             self.layouts[i] = found
         found = self.layouts[i]
-        if found is None:
-            return self.add("rows", i, piece, 2, name="other")
-        row, codes = row_of(*found)
-        self.add("rows", i, piece, row, codes, "f16")
+        row, codes = row_of(*found) if found else (2, 0)
+        name = "f16" if found else "other"
+        self.add("rows", i, piece, row, codes, name)
+        if delta := difference(piece, width):
+            self.add("diff", i, delta, row, codes, name)
 
     def state(self, piece, i):
         if piece:  # f32 numbers: a table for each of the four bytes
@@ -271,6 +288,47 @@ def mb(n):
     return "%.1f MB" % (n / 1e6)
 
 
+def best_ratios(classes):
+    """{"rows" | "states": size against now, in parts of 1}; for each part of the rows the better of as it is and as differences"""
+    out = {}
+    for group in ("rows", "states"):
+        mine = [(n, min(coded, classes.get(("diff", name), (0, 0, coded))[2]) if group == "rows" else coded)
+                for (g, name), (n, _, coded) in classes.items() if g == group]
+        if mine:
+            out[group] = sum(n * coded for n, coded in mine) / sum(n for n, _ in mine) / 8
+    return out
+
+
+def unpack_speed(data, codec):
+    """(size of `data` packed, in parts of 1; MB/s at which this PC unpacks it again, one core)"""
+    packed = codec.compress(data)
+    began, times = time.perf_counter(), 0
+    while time.perf_counter() - began < 0.1:
+        codec.decompress(packed)
+        times += 1
+    return len(packed) / len(data), len(data) * times / (time.perf_counter() - began) / 1e6
+
+
+def codec_lines(m):
+    """what two packers of the standard library do with a sample of each group"""
+    for group, (plain, sorted_) in m.lzma.items():
+        if plain:
+            what = "rows as differences" if group == "diff" else group
+            one, two = (len(lzma.compress(bytes(x), preset=6)) / len(x) for x in (plain, sorted_))
+            print("  lzma, %s of %s: %.0f%% as they are, %.0f%% sorted by position" % (mb(len(plain)), what, 100 * one, 100 * two))
+            ratio, speed = unpack_speed(bytes(sorted_), zlib)
+            print("  zlib, the same sorted by position: %.0f%%, unpacks at %.0f MB/s" % (100 * ratio, speed))
+
+
+def verdict(saved, both, worth, disk):
+    """two lines: is packing worth building, and how fast must unpacking be for a chat to load sooner"""
+    share = saved / both
+    print("verdict   : packing would save about %.0f%% of the shelf: %s (the line is %g%%, --worth)"
+          % (100 * share, "worth building" if 100 * share >= worth else "not worth building", worth))
+    if share > 0:
+        print("            a chat loads sooner only if unpacking runs above %.0f MB/s (a disk of %g MB/s, --disk)" % (disk / share, disk))
+
+
 def report(m, disk, split):
     """print one folder; (bytes on disk, bytes that packing would save)"""
     classes = m.classes()
@@ -279,15 +337,11 @@ def report(m, disk, split):
         how = "as asked" if m.asked else "found by itself"
         print("  rows are  : %s" % (", ".join(found) + " (" + how + ")" if found else "of no layout that was found (f16?): --kv and --head-dim say it"))
     print("  %-26s %12s %9s %13s %9s" % ("", "measured", "order-0", "per position", "packed"))
-    ratio = {}
-    for group in ("rows", "states"):
-        mine = sorted((c, v) for c, v in classes.items() if c[0] == group)
-        for (_, name), (n, plain, coded) in mine:
-            label = "states (f32)" if group == "states" else "rows " + ("other" if name == "other" else name)
+    for group in ("rows", "diff", "states"):
+        for (_, name), (n, plain, coded) in sorted((c, v) for c, v in classes.items() if c[0] == group):
+            label = "states (f32)" if group == "states" else "%s %s" % (group, name)
             print("  %-26s %12s %9.2f %13.2f %8.0f%%" % (label, mb(n), plain, coded, 100 * coded / 8))
-        if mine:
-            total = sum(v[0] for _, v in mine)
-            ratio[group] = sum(v[0] * v[2] for _, v in mine) / total / 8
+    ratio = best_ratios(classes)
     if "states" in ratio:
         by = [[0, 0] for _ in range(4)]
         for (group, _, _, j), table in m.tables.items():
@@ -296,11 +350,8 @@ def report(m, disk, split):
                 by[j][0] += n
                 by[j][1] += n * bits(table.values(), n)
         print("  states by byte of a number, lowest first, bits of 8: %s" % "  ".join("%.2f" % (h / n) for n, h in by if n))
-    print("  (bits of 8 a byte; packed: size by the per-position code, in percent of now)")
-    for group, (plain, sorted_) in m.lzma.items():
-        if plain:
-            one, two = (len(lzma.compress(bytes(x), preset=6)) / len(x) for x in (plain, sorted_))
-            print("  lzma, %s of %s: %.0f%% as they are, %.0f%% sorted by position" % (mb(len(plain)), group, 100 * one, 100 * two))
+    print("  (bits of 8 a byte; packed: size by the per-position code, in percent of now; diff: each byte less that of the token before)")
+    codec_lines(m)
     saved = sum(disk[g] * (1 - ratio[g]) for g in ratio)
     for group in ratio:
         sizes = [sum(t.values()) for (g, _, _, _), t in m.tables.items() if g == group]
@@ -347,7 +398,11 @@ def main(argv=None):
     ap.add_argument("--max-mb", type=float, default=128)
     ap.add_argument("--kv", choices=("q8", "q4", "f16"))
     ap.add_argument("--head-dim", type=int)
+    ap.add_argument("--worth", type=float, default=20)
+    ap.add_argument("--disk", type=float, default=500)
     a = ap.parse_args(argv)
+    if a.disk <= 0:
+        ap.error("--disk: MB/s, more than 0")
     if bool(a.kv) != bool(a.head_dim):
         ap.error("--kv and --head-dim go together")
     if a.head_dim is not None and (a.head_dim <= 0 or a.head_dim % 32 or a.head_dim > 4096):
@@ -381,6 +436,8 @@ def main(argv=None):
         return 1
     if len(folders) > 1 and both:
         print("all folders: %s of %s could be saved (%.0f%%)" % (mb(saved), mb(both), 100 * saved / both))
+    if both:
+        verdict(saved, both, a.worth, a.disk)
     return 0
 
 

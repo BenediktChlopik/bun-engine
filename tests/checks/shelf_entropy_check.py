@@ -107,8 +107,26 @@ with tempfile.TemporaryDirectory() as tmp:
         check(mode + ": nothing of the chat is printed", "HUSH" not in out and str(int.from_bytes(b"HUSH", "little")) not in out, out)
         check(mode + ": nothing is changed", snapshot(top) == before)
     code, asked = run(model, "--kv", "q4", "--head-dim", "64")
+    check("... and a last line that says whether packing is worth building", "verdict   :" in out and "unpacks at" in out and "diff q" in out, out)
     check("the layout can be said", code == 0 and "head size 64 (as asked)" in asked, asked)
     check("--kv without --head-dim is refused", run(model, "--kv", "q4")[0] == 2)
+
+    # the difference to the token before: nothing is lost, and rows that change slowly pack far better that way
+    data = bytes(rnd.randrange(256) for _ in range(5000))
+    delta, back = E.difference(data, 70), bytearray(data[:70])
+    for i, d in enumerate(delta):
+        back.append((back[i] + d) & 255)
+    check("difference: byte by byte, and the piece comes back from it", bytes(back) == data and E.difference(data[:70], 70) == b"", len(delta))
+    slow = tmp + "/slow"
+    os.makedirs(slow)
+    first = rows("q8", 1)
+    page(slow + "/r-00000000000000aa-0.shelf", [1] * 1024, [first * 1024, first * 1024, b"", b""])
+    code, out = run(slow, "--kv", "q8", "--head-dim", "64")
+    check("rows that repeat from token to token: seen by the difference, not by the position alone", code == 0 and per_position(out, "diff q8 codes") < 0.1
+          and "worth building" in out and "not worth" not in out, out)
+    code, out = run(slow, "--kv", "q8", "--head-dim", "64", "--worth", "101")
+    check("--worth moves the line", "not worth building" in out, out)
+    check("--disk 0 is refused", run(slow, "--disk", "0")[0] == 2)
 
     # rows of 16 bits: no scales to find, so no layout is claimed
     half = tmp + "/f16"

@@ -4,6 +4,7 @@ One line per change; every single commit is in the [history](https://github.com/
 
 ## 2027-01-01
 
+- **`shelf_entropy.py` also measures the difference from token to token and says whether packing the shelf is worth it** (#127 D), with the speed unpacking would need. Only tried on made-up files.
 - **[One command measures the switches that were never measured](docs/benchmarking.md#switches-never-measured)** (`switchbench`, also in `cardtest` and the night shift after `cardtest --switches on`, off by default; #127 B): without and with, three runs each, "faster" or "no gain", no verdict with swap in use. Never run on a card.
 - **[A quality test for switches that change answers](docs/benchmarking.md#quality-with-and-without-a-switch)** (`quality`, #127 E): fixed tasks with one right result, against a running engine, without and with the switch. Never run against a model.
 - **[Three whole copies instead of one model](docs/pools.md#three-copies)** (#127 A8): the commands, with what is there already.
