@@ -1,0 +1,183 @@
+bun-engine: one chat on three PCs or more, where only the first worker guesses (`STRATA_RPC_GUESS_FIRST=1`, with `STRATA_RPC_GUESS`). Patch 38
+guesses only with one worker. With this switch a chat with two workers or more guesses too: the first worker computes the guessed token ahead,
+and when the guess comes true its rows go through the other workers one after the other, as in any step, so only the first worker's share can
+be saved. The other workers are never asked ahead. No protocol change; only the machine that writes reads the switch. Off unless set:
+cluster --rusting PC --helper PC2 --users 1 -- --set STRATA_RPC_GUESS_FIRST=1. From the research for bun-engine's issue #114; ours, no code
+taken from elsewhere. Checked on the simulated card: tests/rpc.rs qwen4_rpc_guess_three gives the same bits as three cards of one machine, with
+right and wrong guesses. Never run on real PCs, no speed measured.
+
+diff --git a/docs/RPC.md b/docs/RPC.md
+index d401c45..683907d 100644
+--- a/docs/RPC.md
++++ b/docs/RPC.md
+@@ -77,6 +77,10 @@ worker goes back by one token. Every token is picked from its own logits, so the
+ `auto` tries this and the usual drafts (checked two or more at a time) for 44 steps each, stays with the faster way for
+ 600 steps and tries again; with a temperature the same seed can then give another answer, as with drafts.
+ 
++With two workers or more (three PCs) there is no guess unless `STRATA_RPC_GUESS_FIRST=1` is set on the main machine as well.
++Then only the first worker guesses. When its guess is right, its rows go on through the other workers and the main machine,
++which compute that token one after the other as without a guess: what is saved is the first worker's share.
++
+ Several conversations (bun-engine): `--parallel N` works with `--rpc`. A decode step of several slots is one message
+ (STEP_ROWS). With `STRATA_RPC_AHEAD=1` and two or more chats writing, their steps go to the first worker in two halves:
+ while the main machine computes the step of one half of the chats, the worker computes the step of the other half, so
+diff --git a/src/gpu_model.rs b/src/gpu_model.rs
+index 78a7a14..1e4455b 100644
+--- a/src/gpu_model.rs
++++ b/src/gpu_model.rs
+@@ -5037,6 +5037,7 @@ impl<'a> GpuModel<'a> {
+                 Err(err) => { let _ = self.rpc_unguess(); return Err(err); }
+             };
+             self.times_wait(0, since);
++            let rows = self.rpc_early_on(tokens, &e.pe, rows)?;
+             self.gpu.put(&rows, &self.x, 0)?;
+             if self.ple_ring.is_some() {
+                 self.ple_undo = (self.ple_prev, tokens.to_vec());
+diff --git a/src/gpu_model/guess.rs b/src/gpu_model/guess.rs
+index 82eb933..81cc5e4 100644
+--- a/src/gpu_model/guess.rs
++++ b/src/gpu_model/guess.rs
+@@ -6,6 +6,10 @@
+ //! the slower machine alone. If another one comes, the worker goes back by the one token (UNDO), and the step costs what it does
+ //! without a guess. Every token is computed by itself and picked from its own logits, so the answers are those without drafts.
+ //!
++//! With two workers or more (three PCs) this is off unless `STRATA_RPC_GUESS_FIRST=1`: then only the first worker guesses. When its
++//! guess comes true, its rows go through the other workers one after the other, as in any step, so what is saved is its share alone.
++//! The other workers are never asked ahead, so they never have anything to take back.
++//!
+ //! Drafts that are checked in one forward of several rows (`spec_step`) are the other way to use the head. Which is faster depends on
+ //! the cards, the split and the text: `auto` measures both.
+ 
+@@ -24,6 +28,8 @@ const STAY: usize = 600;
+ /// Which way the next step goes, and what was measured.
+ pub struct Pace {
+     pub mode: Mode,
++    /// `STRATA_RPC_GUESS_FIRST=1`: also with two workers or more, where only the first one guesses.
++    pub first: bool,
+     /// 0: trying guesses, 1: trying drafts, 2: staying with the faster one.
+     phase: usize,
+     calls: usize,
+@@ -36,11 +42,13 @@ pub struct Pace {
+ }
+ 
+ impl Pace {
+-    pub fn new(mode: Mode) -> Pace { Pace { mode, phase: 0, calls: 0, tokens: 0, secs: 0.0, speed: [0.0; 2], script: Default::default() } }
++    pub fn new(mode: Mode) -> Pace { Pace { mode, first: false, phase: 0, calls: 0, tokens: 0, secs: 0.0, speed: [0.0; 2], script: Default::default() } }
+ 
+     /// `STRATA_RPC_GUESS`: `1` always guesses, `auto` measures guesses against drafts; anything else: off.
+     pub fn from_env() -> Pace {
+-        Pace::new(match std::env::var("STRATA_RPC_GUESS").as_deref() { Ok("1") => Mode::Always, Ok("auto") => Mode::Auto, _ => Mode::Off })
++        let mut p = Pace::new(match std::env::var("STRATA_RPC_GUESS").as_deref() { Ok("1") => Mode::Always, Ok("auto") => Mode::Auto, _ => Mode::Off });
++        p.first = std::env::var("STRATA_RPC_GUESS_FIRST").is_ok_and(|v| v == "1");
++        p
+     }
+ 
+     /// Whether the next step guesses.
+@@ -70,7 +78,8 @@ impl Pace {
+ impl GpuModel<'_> {
+     /// Whether a step of the current chat can guess. Not beside other slots: there the worker has their steps to compute.
+     pub(super) fn can_guess(&self) -> bool {
+-        self.guess.mode != Mode::Off && self.rpc.len() == 1 && self.k > 0 && self.slots() == 1 && self.kv_row(self.pos) + self.k + 1 <= self.ctx
++        let workers = self.rpc.len() == 1 || self.guess.first && self.rpc.len() > 1;
++        self.guess.mode != Mode::Off && workers && self.k > 0 && self.slots() == 1 && self.kv_row(self.pos) + self.k + 1 <= self.ctx
+             && (self.nsnap > 0 || !self.has_delta()) && !self.has_dflash() && !self.has_ext_draft()
+             && self.tail().mtp.as_ref().is_some_and(|h| h.eagle.is_none())
+     }
+@@ -105,6 +114,19 @@ impl GpuModel<'_> {
+         Ok((vec![t], next, 0))
+     }
+ 
++    /// The rows of `toks` that the first worker computed ahead go through the other workers' layers, as in a step without a guess.
++    /// Nothing to do with one worker.
++    pub(super) fn rpc_early_on(&mut self, toks: &[u32], pe: &[f32], mut rows: Vec<f32>) -> anyhow::Result<Vec<f32>> {
++        let len = rows.len();
++        for i in 1..self.rpc.len() {
++            let since = std::time::Instant::now();
++            // What was asked ahead of the first worker is for nobody then.
++            if let Err(e) = self.rpc[i].step(self.cur, self.pos, toks, &mut rows, pe, len) { let _ = self.rpc_unguess(); return Err(e); }
++            self.times_wait(i, since);
++        }
++        Ok(rows)
++    }
++
+     /// Hand the first worker the token `tok` at `pos` of the current slot; `prev`: the n-gram context before it. As a `guess` the
+     /// worker can take it back.
+     fn rpc_early_ask(&mut self, tok: u32, pos: usize, prev: [i64; 2], guess: bool) -> anyhow::Result<()> {
+diff --git a/tests/rpc.rs b/tests/rpc.rs
+index 5bdd2e0..8d68d55 100644
+--- a/tests/rpc.rs
++++ b/tests/rpc.rs
+@@ -420,14 +420,22 @@ fn qwen4_rpc_pictures() {
+ /// guesses that do not, in turns and in rows, a state saved and one restored while a guess is with the worker, a change to drafts and
+ /// back: the bits of plain steps with the same layers on a second card here.
+ #[test]
+-fn qwen4_rpc_guess() {
++fn qwen4_rpc_guess() { qwen4_guess(1) }
++
++/// `STRATA_RPC_GUESS_FIRST`: the same with the layers on two workers, as on three PCs, where only the first one guesses. Without
++/// the switch nothing is guessed there.
++#[test]
++fn qwen4_rpc_guess_three() { qwen4_guess(2) }
++
++fn qwen4_guess(workers: usize) {
+     let _gpu = common::gpu_lock();
+     let Some(p) = qwen4() else { return };
+     let g = Gguf::open(&p).unwrap();
+     let m = Model::load(&g).unwrap();
+     let n = m.cfg.n_layer;
+-    let b = n / 2;
+-    let addr = worker(p.clone(), "cuda");
++    // The layers of each machine, the workers first.
++    let share: Vec<f64> = (0..=workers).map(|i| ((i + 1) * n / (workers + 1) - i * n / (workers + 1)) as f64).collect();
++    let addrs: Vec<String> = (0..workers).map(|_| worker(p.clone(), "cuda")).collect();
+     let gpus = |n: usize| (0..n).map(|_| open("cuda").unwrap()).collect::<Vec<_>>();
+     // `said`: the tokens of the run without guesses, from which the run with them takes its guesses: true where `hit` says so.
+     let run = |gm: &mut GpuModel, said: Option<&[u32]>| -> (Vec<Vec<f32>>, Vec<u32>) {
+@@ -469,11 +477,26 @@ fn qwen4_rpc_guess() {
+         }
+         (logits, out)
+     };
+-    let mut local = GpuModel::load_split_auto(&m, gpus(2), Q4_CTX, Q4_CHUNK, &[MARGIN; 2], Some(&[b as f64, (n - b) as f64]), 0, 1, None).unwrap();
++    let mut local = GpuModel::load_split_auto(&m, gpus(workers + 1), Q4_CTX, Q4_CHUNK, &vec![MARGIN; workers + 1], Some(&share), 0, 1, None).unwrap();
+     let want = run(&mut local, None);
+     drop(local);
+-    let mut gm = qwen4_rpc(&m, &addr, gpus(1), b, 1, 1);
+-    gm.guess = strata_guess::Pace::new(strata_guess::Mode::Always);
++    let free: Vec<f64> = gpus(1).iter().map(|g| g.mem_info().unwrap().0 as f64).collect();
++    let ask = rpc::Ask { ctx: Q4_CTX, chunk: Q4_CHUNK, k: 1, kv: KV, llama_numerics: false, spec_snap: false, slots: 1 };
++    let (remotes, start, split) = rpc::load_workers(&m, &addrs, &free, Some(share.clone()), &ask).unwrap();
++    let mut gm = GpuModel::load_split_from(&m, gpus(1), Q4_CTX, Q4_CHUNK, &[MARGIN], split.as_deref(), 1, 1, None, start).unwrap();
++    gm.set_rpc(remotes);
++    // With two workers and no `STRATA_RPC_GUESS_FIRST` the head's draft is checked as usual: the guess in the script is not used.
++    let pace = |mode: strata_guess::Mode| { let mut p = strata_guess::Pace::new(mode); p.first = workers > 1; p };
++    if workers > 1 {
++        gm.guess = strata_guess::Pace::new(strata_guess::Mode::Always);
++        gm.guess.script = [1].into();
++        let t = ops::argmax(&gm.prefill_cached(&[40, 41, 42, 43], 0, 3).unwrap().0) as u32;
++        gm.spec_step(t, 0, &mut ops::Sampler::greedy()).unwrap();
++        assert_eq!(gm.guess.script.len(), 1, "a guess without the switch");
++        gm.reset().unwrap();
++        gm.drafts = (0, 0);
++    }
++    gm.guess = pace(strata_guess::Mode::Always);
+     let got = run(&mut gm, Some(&want.1));
+     assert_eq!(gm.drafts, (16, 10), "guesses and the ones that came true");
+     qwen4_same(&got, &want, "with guesses");
+@@ -491,7 +514,7 @@ fn qwen4_rpc_guess() {
+     let mut t = ops::argmax(&gm.prefill_cached(&prompt, 0, 29).unwrap().0) as u32;
+     let (mut out, mut row) = (vec![t], 0);
+     for mode in [strata_guess::Mode::Always, strata_guess::Mode::Off, strata_guess::Mode::Always, strata_guess::Mode::Off] {
+-        gm.guess = strata_guess::Pace::new(mode);
++        gm.guess = pace(mode);
+         gm.guess.script = want.get(out.len()).copied().into_iter().collect();
+         let (toks, next, r) = gm.spec_step(t, row, &mut smp).unwrap();
+         out.extend(&toks[1..]);
+@@ -500,7 +523,7 @@ fn qwen4_rpc_guess() {
+     }
+     assert_eq!(out[..], want[..out.len()], "guesses and drafts in turns");
+     drop(gm);
+-    park(&addr);
++    for a in &addrs { park(a); }
+ }
+ 
+ /// Three conversations at once (`--parallel 3`): prompts, steps that share a forward, a long prompt in one slot while
