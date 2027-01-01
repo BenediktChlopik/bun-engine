@@ -5,6 +5,8 @@
   bin/bun-engine sources add NAME --url http://127.0.0.1:9000/search [--least X]     your tool is asked
   bin/bun-engine sources list | on NAME | off NAME | key NAME | remove NAME
   bin/bun-engine sources forget                    removes the vectors of your questions that "diet --jepa" keeps
+  bin/bun-engine sources chats list | show ID | delete ID | forget     the earlier chats that "diet --memory" and agents with "memory" keep on this PC,
+                                                   NOT ENCRYPTED, in runs/diet/chats/ (diet_chats.py)
 
 Push, to a running diet, with the header "Authorization: Bearer KEY":
   POST   http://127.0.0.1:8088/v1/sources/NAME   {"source": "a.py", "text": "..."} or {"documents": [{"source": .., "text": ..}, ..]}
@@ -85,8 +87,11 @@ def key_of(text):
 
 
 def own_words(text):
-    """a message without the material that was put in front of it: what diet searches with and keeps as passages of a chat"""
-    return text.partition(END)[2].lstrip() if text.startswith(HEAD) else text
+    """a message without the material that was put in front of it (also several blocks: sources and earlier chats): what diet searches with and keeps
+    as passages of a chat"""
+    while text.startswith(HEAD):
+        text = text.partition(END)[2].lstrip()
+    return text
 
 
 def halves(v):
@@ -523,6 +528,9 @@ def add(sources, name, options):
 
 
 def main(argv):
+    if argv[:1] == ["chats"]:
+        import diet_chats
+        return diet_chats.main(argv[1:])
     sources, store = registry(), Store()
     if argv[:1] == ["add"] and len(argv) > 1:
         return add(sources, argv[1], argv[2:])
