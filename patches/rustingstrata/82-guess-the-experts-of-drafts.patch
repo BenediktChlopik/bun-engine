@@ -1,0 +1,249 @@
+bun-engine: STRATA_DRAFT_EXPERTS=1 (N above 1: every N checks): guess the experts a draft will need from its token, and count how often that is right.
+
+The first step of #141 point 5 (H-OPT, arXiv 2612.35846). A drafted token names no experts; H-OPT trains a model that predicts them. Here:
+a table, for each layer and token the experts the router took the last time that token was checked (at most 2^19 entries, about 40 MB).
+The log says every 256 checks with drafts (or N): how many of the experts the drafts needed were named (also of those not on the card), how
+many of the named ones were needed, and the same for a guess that needs no table: the experts of the first token of the step before. The guess
+is made before the table learns the check it is judged by. Alone it loads nothing and changes nothing. Off unless set:
+rusting run --set STRATA_DRAFT_EXPERTS=1. Checked on the simulated card (run.py experts) and by unit tests. Never run on a real card or model:
+how good the guess is, is not known. No code of others.
+Ours, for RustingStrata 1.9.3 by Vasyl Trefilov (RustingStrata License 1.0: LICENSE-RustingStrata, next to this patch; the patch is under the
+same licence).
+
+diff --git a/src/gpu_model/draft_watch.rs b/src/gpu_model/draft_watch.rs
+index 52e8f59a8306e8db5a237e96b04b604c56a0ce0d..1a1c90e0359f6580e5a7fafeb84f56ba14912336 100644
+--- a/src/gpu_model/draft_watch.rs
++++ b/src/gpu_model/draft_watch.rs
+@@ -7,19 +7,105 @@
+ //! MoE layer of each draft before the rest, this engine checks all layers in one pass, so only what places cost so far is known). Draft
+ //! `i` is checked only while its chance to be kept, times what the decided token misses, is at least R times what place `i` misses
+ //! first. With R the share of a step that goes into missed experts, that is where a draft still brings tokens faster than none.
++//! `STRATA_DRAFT_EXPERTS` measures a guess of the experts a draft will need before it is checked, because a drafted token names none
++//! (H-OPT, arXiv 2612.35846, trains a model for it; this is a table): those the same token took the last time, layer by layer.
+ use super::GpuModel;
+ use crate::ops::Sampler;
++use std::collections::HashMap;
+ 
+ /// Places of a block that are counted: the token already decided and 31 drafts.
+ const PLACES: usize = 32;
++/// Experts of a token at a layer that are kept, and (layer, token) pairs (40 MB at most).
++const PICKS: usize = 16;
++const TABLE: usize = 1 << 19;
+ /// `STRATA_DRAFT_MISSES=1`: a report every so many checks with drafts.
+ const EVERY: u64 = 256;
+ /// The cut rule: a place is judged after it was seen this often, and every so many drafts are all checked to keep it seen.
+ const KNOWN: u32 = 32;
+ const LOOK: u64 = 16;
+ 
++/// The experts of one token at one layer; `u16::MAX` fills the rest.
++type Taken = [u16; PICKS];
++
++fn taken(row: &[(i32, f32, i32)]) -> Taken {
++    let mut t = [u16::MAX; PICKS];
++    for (slot, &(e, _, _)) in t.iter_mut().zip(row) { *slot = u16::try_from(e).unwrap_or(u16::MAX); }
++    t
++}
++
++/// What one way of guessing scored on the draft tokens.
++#[derive(Default, Clone, Copy)]
++struct Score { named: u64, right: u64, right_missed: u64 }
++
++impl Score {
++    fn add(&mut self, guess: Option<&Taken>, row: &[(i32, f32, i32)]) {
++        let Some(guess) = guess else { return };
++        self.named += guess.iter().filter(|&&e| e != u16::MAX).count() as u64;
++        for &(e, _, slot) in row {
++            if u16::try_from(e).is_ok_and(|e| e != u16::MAX && guess.contains(&e)) {
++                self.right += 1;
++                self.right_missed += u64::from(slot < 0);
++            }
++        }
++    }
++
++    fn sum(self, o: Score) -> Score { Score { named: self.named + o.named, right: self.right + o.right, right_missed: self.right_missed + o.right_missed } }
++
++    fn line(&self, needed: u64, missed: u64) -> String {
++        let part = |a: u64, b: u64| 100.0 * a as f64 / b.max(1) as f64;
++        format!("{:.0}% of the experts the drafts needed ({:.0}% of those not on the card), {:.0}% of the {} named ones were needed",
++            part(self.right, needed), part(self.right_missed, missed), part(self.right, self.named), self.named)
++    }
++}
++
++/// The counts of the guesses since the model loaded: what the drafts needed, and the two ways.
++#[derive(Default, Clone, Copy)]
++struct Hits { needed: u64, missed: u64, token: Score, last: Score }
++
++impl Hits {
++    fn sum(self, o: Hits) -> Hits { Hits { needed: self.needed + o.needed, missed: self.missed + o.missed, token: self.token.sum(o.token), last: self.last.sum(o.last) } }
++
++    fn report(&self) -> String {
++        format!("experts of drafts guessed from the draft token: {}; from the first token of the step before instead: {}",
++            self.token.line(self.needed, self.missed), self.last.line(self.needed, self.missed))
++    }
++}
++
++/// This part's layers: the experts each token took last, and the first token of the last check took.
++#[derive(Default)]
++struct Guess {
++    table: HashMap<u64, Taken>,
++    last: HashMap<usize, Taken>,
++    hits: Hits,
++}
++
++impl Guess {
++    fn key(il: usize, token: u32) -> u64 { u64::from(token) << 16 | il as u64 }
++
++    /// One layer's routing of a check: first every draft is guessed with what was known before it, then the rows are learnt.
++    fn layer(&mut self, il: usize, tokens: &[u32], picks: &[(i32, f32, i32)]) {
++        let k = picks.len() / tokens.len();
++        let last = self.last.get(&il).copied();
++        for (row, &token) in picks.chunks(k).zip(tokens).skip(1) {
++            self.hits.needed += row.len() as u64;
++            self.hits.missed += row.iter().filter(|x| x.2 < 0).count() as u64;
++            let guess = self.table.get(&Self::key(il, token)).copied();
++            self.hits.token.add(guess.as_ref(), row);
++            self.hits.last.add(last.as_ref(), row);
++        }
++        for (row, &token) in picks.chunks(k).zip(tokens) {
++            let key = Self::key(il, token);
++            if self.table.len() < TABLE || self.table.contains_key(&key) { self.table.insert(key, taken(row)); }
++        }
++        self.last.insert(il, taken(&picks[..k]));
++    }
++}
++
+ #[derive(Default)]
+ pub(super) struct Watch {
++    /// `STRATA_DRAFT_MISSES` asked for its report; `STRATA_DRAFT_EXPERTS` for the guess.
++    misses: bool,
++    guess: Option<Box<Guess>>,
+     every: u64,
+     /// The tokens of the check that runs (empty: none).
+     block: Vec<u32>,
+@@ -56,9 +142,12 @@ fn cut_asked(v: Option<&str>) -> f64 { v.and_then(|v| v.trim().parse::<f64>().ok
+ impl Watch {
+     pub(super) fn from_env() -> Option<Box<Watch>> {
+         let var = |name| std::env::var(name).ok();
+-        let every = every_asked(var("STRATA_DRAFT_MISSES").as_deref());
++        let misses = every_asked(var("STRATA_DRAFT_MISSES").as_deref());
++        let experts = every_asked(var("STRATA_DRAFT_EXPERTS").as_deref());
+         let cut = cut_asked(var("STRATA_DRAFT_CUT").as_deref());
+-        (every > 0 || cut > 0.0).then(|| Box::new(Watch { every, cut, ..Default::default() }))
++        let every = if misses > 0 { misses } else { experts };
++        let guess = (experts > 0).then(Box::default);
++        (every > 0 || cut > 0.0).then(|| Box::new(Watch { misses: misses > 0, guess, every, cut, ..Default::default() }))
+     }
+ 
+     /// How many of `len` drafts to check. All of them while a place is little known, every `LOOK` time, and while the decided token
+@@ -81,9 +170,10 @@ impl Watch {
+     }
+ 
+     /// One layer's routing of the check that runs: `k` picks (expert, weight, slot; slot below 0: not on the card) for each token.
+-    pub(super) fn layer(&mut self, _il: usize, picks: &[(i32, f32, i32)]) {
++    pub(super) fn layer(&mut self, il: usize, picks: &[(i32, f32, i32)]) {
+         let n = self.block.len();
+         if n == 0 || picks.is_empty() || picks.len() % n != 0 { return; }
++        if let Some(g) = self.guess.as_mut() { g.layer(il, &self.block, picks); }
+         let mut before: Vec<i32> = Vec::new();
+         for (place, row) in picks.chunks(picks.len() / n).enumerate().take(PLACES) {
+             for &(e, _, slot) in row {
+@@ -97,8 +187,9 @@ impl Watch {
+         }
+     }
+ 
+-    /// The check is through: of its `tokens - 1` drafts the first `kept` were right. `now`: the misses of all parts. The report, if due.
+-    fn checked(&mut self, now: &[(u32, u32); PLACES], tokens: usize, kept: usize) -> Option<String> {
++    /// The check is through: of its `tokens - 1` drafts the first `kept` were right. `now`, `hits`: the counts of all parts.
++    /// The report, if due.
++    fn checked(&mut self, now: &[(u32, u32); PLACES], hits: Hits, tokens: usize, kept: usize) -> Option<String> {
+         let drafts = tokens.saturating_sub(1).min(PLACES - 1);
+         for (place, &(missed, fresh)) in now.iter().enumerate().take(drafts + 1) {
+             self.rows[place] += 1;
+@@ -116,7 +207,12 @@ impl Watch {
+         }
+         if drafts == 0 { return None; }
+         self.blocks += 1;
+-        (self.every > 0 && self.blocks % self.every == 0).then(|| self.report())
++        (self.every > 0 && self.blocks % self.every == 0).then(|| {
++            let mut lines = Vec::new();
++            if self.misses { lines.push(self.report()); }
++            if self.guess.is_some() { lines.push(hits.report()); }
++            lines.join("\n")
++        })
+     }
+ 
+     fn report(&self) -> String {
+@@ -163,12 +259,13 @@ impl<'a> GpuModel<'a> {
+     /// After that check, of whose drafts the first `kept` were right.
+     pub(super) fn watch_kept(&mut self, kept: usize) {
+         if self.watch.is_none() { return; }
+-        let (mut now, mut tokens) = ([(0, 0); PLACES], 0);
++        let (mut now, mut tokens, mut hits) = ([(0, 0); PLACES], 0, Hits::default());
+         let mut part = Some(&mut *self);
+         while let Some(p) = part {
+             if let Some(w) = p.watch.as_mut() {
+                 for (sum, x) in now.iter_mut().zip(w.now) { *sum = (sum.0 + x.0, sum.1 + x.1); }
+                 tokens = tokens.max(w.block.len());
++                if let Some(g) = &w.guess { hits = hits.sum(g.hits); }
+                 w.block.clear();
+             }
+             part = p.next.as_deref_mut();
+@@ -176,7 +273,7 @@ impl<'a> GpuModel<'a> {
+         if tokens == 0 { return; }
+         // A model with no expert cache (a draft model of its own) has nothing to report.
+         let cached = self.parts().any(|p| p.cache.is_some());
+-        if let Some(line) = self.watch.as_mut().and_then(|w| w.checked(&now, tokens, kept)).filter(|_| cached) { crate::say!("{line}"); }
++        if let Some(lines) = self.watch.as_mut().and_then(|w| w.checked(&now, hits, tokens, kept)).filter(|_| cached) { crate::say!("{lines}"); }
+     }
+ 
+     /// `verify_spec_sampled_inner`, watched.
+@@ -214,13 +311,13 @@ mod tests {
+ 
+     #[test]
+     fn misses_by_place_and_first_misses() {
+-        let mut w = Watch { every: 1, block: vec![10, 11, 12], ..Default::default() };
++        let mut w = Watch { every: 1, misses: true, block: vec![10, 11, 12], ..Default::default() };
+         // two picks a token: place 1 misses expert 5 again and 6 anew, place 2 nothing new
+         w.layer(0, &[p(5, -1), p(1, 0), p(5, -1), p(6, -1), p(6, -1), p(2, 0)]);
+         w.layer(1, &[p(5, 0), p(1, 0), p(5, -1), p(1, 0), p(5, -1), p(1, 0)]);
+         assert_eq!(w.now[..3], [(1, 1), (3, 2), (2, 0)]);
+         let now = w.now;
+-        let line = w.checked(&now, 3, 0).unwrap();
++        let line = w.checked(&now, Hits::default(), 3, 0).unwrap();
+         assert!(line.contains("decided token 1.00 (1.00) in 1 tokens; draft 1 3.00 (2.00) in 1 tokens, right 0% of 1; draft 2 2.00 (0.00) in 1 tokens, right 0% of 0"), "{line}");
+     }
+ 
+@@ -236,7 +333,7 @@ mod tests {
+         let mut now = [(0, 0); PLACES];
+         now[0] = (10, 10);
+         for (i, &x) in first.iter().enumerate() { now[i + 1] = (x, x); }
+-        for _ in 0..40 { w.checked(&now, 4, 3); }
++        for _ in 0..40 { w.checked(&now, Hits::default(), 4, 3); }
+         w
+     }
+ 
+@@ -268,6 +365,24 @@ mod tests {
+         assert_eq!(w.cut_len(5), 0, "the first place decides, unknown ones after it do not matter");
+     }
+ 
++    #[test]
++    fn a_token_is_guessed_by_what_it_took_the_last_time() {
++        let mut g = Guess::default();
++        // tokens 7 (decided) and 8 (draft), two experts each; nothing is known yet
++        g.layer(3, &[7, 8], &[p(1, 0), p(2, 0), p(3, -1), p(4, -1)]);
++        assert_eq!((g.hits.needed, g.hits.missed, g.hits.token.named, g.hits.last.named), (2, 2, 0, 0));
++        // token 8 again: its experts are named, one of them is needed, and that one is not on the card
++        g.layer(3, &[9, 8], &[p(5, 0), p(6, 0), p(3, -1), p(9, 0)]);
++        assert_eq!((g.hits.token.named, g.hits.token.right, g.hits.token.right_missed), (2, 1, 1));
++        // the step before began with experts 1 and 2: neither is needed
++        assert_eq!((g.hits.last.named, g.hits.last.right), (2, 0));
++        // another layer knows nothing of token 8
++        g.layer(4, &[9, 8], &[p(5, 0), p(6, 0), p(3, 0), p(9, 0)]);
++        assert_eq!(g.hits.token.named, 2);
++        let line = g.hits.report();
++        assert!(line.contains("guessed from the draft token: 17% of the experts the drafts needed (33% of those not on the card), 50% of the 2 named"), "{line}");
++    }
++
+     #[test]
+     fn a_layer_of_another_shape_is_left_out() {
+         let mut w = Watch { block: vec![1, 2], ..Default::default() };
