@@ -92,6 +92,7 @@ WRITING = [
     own("STRATA_VERIFY_TIMES", "Log how long guesses take to check", "By the number of guesses. Only counts. " + NEVER),
     own("STRATA_PLACES_COUNT", "Log how good the text's guesses could be", "Only counts, with guesses from the text on. " + NEVER),
     own("STRATA_FORCED_COUNT", "Log words that a format fixes", "With a grammar or the tool check. Only counts. " + NEVER),
+    own("STRATA_FORCED_DRAFT", "Guess the words a format fixes", "With a grammar, at temperature 0. " + NEVER),
     own("STRATA_DRAFT_MISSES", "Log the experts that guesses miss", "Only counts. " + NEVER),
     own("STRATA_DRAFT_SHARED", "Log the experts that guesses share", "Only counts. " + NEVER),
     own("STRATA_DRAFT_EXPERTS", "Log how well the experts of guesses are foreseen", "Only measures. " + NEVER),

@@ -1,0 +1,134 @@
+bun-engine: STRATA_FORCED_DRAFT=1: draft the text that a request's grammar fixes.
+
+The second step of #141 point 14 (forced text: arXiv 2610.09139, Grammar-as-a-Drafter, arXiv 2611.28349); patch 98 is the first, the count.
+A request with its own grammar or response_format gets no drafts so far. With the switch, where the grammar allows only one character after
+another, that text (at most 64 characters) is tokenized and checked in one step like any draft. Every token is still picked from the model's
+own logits under the grammar: a draft that the model tokenizes otherwise is taken back, so the reply stays the model's. As with other drafts,
+the block is computed in one pass, so at a near tie it can differ from one token at a time.
+Only at temperature 0 (with sampling, accepting a draft and drawing a token cut the candidates differently under a grammar), only on one card's
+path (not --parallel slots), not for --tool-check (patch 64), not while the reply still thinks. Off unless set:
+rusting run --set STRATA_FORCED_DRAFT=1.
+Checked: compiles, the grammar's unit tests; never run with a model or a card, no speed measured: a wrong guess of the tokenization costs the
+rows it was checked in. No code of others.
+Ours, for RustingStrata 1.9.3 by Vasyl Trefilov (RustingStrata License 1.0: LICENSE-RustingStrata, next to this patch; the patch is under the
+same licence). Goes on top of patches 01 to 100.
+
+diff --git a/src/gpu_model.rs b/src/gpu_model.rs
+index 48fe6391a6596141b4e4813b1545459ec41ac8a4..6849ac4c5f3c8c64a987889afce1521db1b5c51e 100644
+--- a/src/gpu_model.rs
++++ b/src/gpu_model.rs
+@@ -8333,6 +8333,24 @@ impl<'a> GpuModel<'a> {
+         Ok((toks, next))
+     }
+ 
++    /// bun-engine: `STRATA_FORCED_DRAFT` (#141, 14): `t` and the tokens of the text that the request's grammar fixes behind it, at
++    /// most `room` of them, checked as any draft: each token is still picked from the model's logits under the grammar. A draft that
++    /// was tokenized otherwise than the model writes it is taken back.
++    pub fn forced_spec_step(&mut self, t: u32, fixed: &[u32], smp: &mut Sampler, room: usize) -> anyhow::Result<(Vec<u32>, u32)> {
++        // No drafts where they cannot be taken back: no snapshots of the recurrent state, or layers streamed from RAM.
++        let most = if self.stream.is_some() || self.has_delta() && self.nsnap == 0 { 0 } else { self.tmax() - 1 };
++        let m = fixed.len().min(room).min(most).min(self.limit().saturating_sub(self.pos + 1));
++        let mut toks = vec![t];
++        toks.extend_from_slice(&fixed[..m]);
++        let start = self.pos;
++        let (n, next) = self.verify_spec_sampled(&toks, smp)?;
++        self.drafts.0 += m;
++        self.drafts.1 += n;
++        if n < m { self.rollback_tokens(start, n + 1, &toks)?; }
++        toks.truncate(n + 1);
++        Ok((toks, next))
++    }
++
+     /// bun-engine: SpecFit for drafts from the context (`STRATA_SPECFIT=1`): how many of `len` to check, by how often the
+     /// drafts at each place were kept so far and what a check of that many takes.
+     fn fit_own(&mut self, len: usize) -> usize {
+diff --git a/src/grammar.rs b/src/grammar.rs
+index 2e83856cd912d28774dcde4e01ea56232dd78f4c..8b57f5880d9f449302f15bc33e1da0920eb76674 100644
+--- a/src/grammar.rs
++++ b/src/grammar.rs
+@@ -764,15 +764,42 @@ impl Forced {
+     }
+ }
+ 
++/// bun-engine: the most characters of fixed text that are drafted at once (a check takes fewer tokens than this).
++const FOLLOWS: usize = 64;
++
++/// bun-engine: `STRATA_FORCED_DRAFT=1` (#141, 14): text that a request's grammar fixes is drafted (`Constraint::follows`). Off unless asked.
++static FORCED_DRAFT: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| std::env::var_os("STRATA_FORCED_DRAFT").is_some_and(|v| v == "1"));
++
+ impl Grammar {
++    /// bun-engine: the one character that the grammar allows next, where it may not end either.
++    fn only(&self, stacks: &[Vec<(usize, usize, usize)>]) -> Option<char> {
++        let mut one = None;
++        for st in stacks {
++            let &(r, a, e) = st.last()?;
++            let Elem::Chars(false, rs) = &self.rules[r][a][e] else { return None };
++            if rs.is_empty() || rs.iter().any(|&(lo, hi)| lo != hi || *one.get_or_insert(lo) != lo) { return None; }
++        }
++        one.and_then(char::from_u32)
++    }
++
++    /// bun-engine: the text that has to follow, at most `FOLLOWS` characters of it.
++    fn follows(&self, stacks: &[Vec<(usize, usize, usize)>]) -> String {
++        let (mut cur, mut text) = (stacks.to_vec(), String::new());
++        for _ in 0..FOLLOWS {
++            let Some(c) = self.only(&cur) else { break };
++            text.push(c);
++            cur = self.advance(&cur, c as u32, &mut STEPS.clone());
++        }
++        text
++    }
++
+     /// bun-engine: whether each character of `bytes` is the only one the grammar allows at its place, where it may not end either. A token
+     /// that starts or ends inside a character does not count.
+     fn forced(&self, stacks: &[Vec<(usize, usize, usize)>], bytes: &[u8]) -> bool {
+         let Ok(text) = std::str::from_utf8(bytes) else { return false };
+         let mut cur = stacks.to_vec();
+         !text.is_empty() && text.chars().all(|c| {
+-            let only = !cur.is_empty() && cur.iter().all(|st| st.last().is_some_and(|&(r, a, e)|
+-                matches!(&self.rules[r][a][e], Elem::Chars(false, rs) if !rs.is_empty() && rs.iter().all(|&(lo, hi)| lo == c as u32 && hi == lo))));
++            let only = self.only(&cur) == Some(c);
+             if only { cur = self.advance(&cur, c as u32, &mut STEPS.clone()); }
+             only
+         })
+@@ -852,6 +879,16 @@ impl Constraint {
+     /// is being checked ends here (`Sampler::in_call`).
+     pub fn holds(&self) -> bool { self.open.is_some() && !self.idle }
+ 
++    /// bun-engine: with `STRATA_FORCED_DRAFT`, the text that the request's own grammar fixes from here: "" where it fixes none, while
++    /// the reply still thinks, and for the tool check (patch 64), whose drafts end at a call.
++    pub fn follows(&self) -> String {
++        if !*FORCED_DRAFT || self.open.is_some() || self.wait.is_some() || self.think.is_some() { return String::new(); }
++        match &self.gram {
++            Some(m) if m.part.is_empty() => m.g.follows(&m.stacks),
++            _ => String::new(),
++        }
++    }
++
+     /// The reply starts inside a think block that `close` ends: the grammar waits for it.
+     pub fn after_think(&mut self, close: u32) {
+         if self.gram.is_some() { self.wait = Some(close); }
+diff --git a/src/main.rs b/src/main.rs
+index 38cdf74244bdbe1f26d7a757ed8e5e9972458092..33a18824c9898fd21293d7d8d739402d375a4d17 100644
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -6375,7 +6375,19 @@ fn decode(r: &mut Runner, tok: &Tokenizer, mtp: bool, smp: &mut Sampler, mut log
+             && !tok.decode(&fed[fed.len().saturating_sub(4)..])?.ends_with(char::is_whitespace) {
+             g.mark_reply(fed.len(), row)?;
+         }
++        // bun-engine, `STRATA_FORCED_DRAFT` (#141, 14): the tokens of the text that the request's grammar fixes behind `next`. Only
++        // without sampling: at a temperature, a draft is accepted from other candidates than a token is drawn from.
++        let fixed = match (&smp.limit, &*r) {
++            (Some(c), Runner::Gpu(_)) if !free && smp.temp <= 0.0 && smp.latent.is_none() && smp.jlens.is_none() => c.follows(),
++            _ => String::new(),
++        };
++        let fixed = if fixed.is_empty() { vec![] } else { tok.encode(&fixed)? };
+         let toks = match r {
++            Runner::Gpu(g) if !fixed.is_empty() => {
++                let (toks, nx) = g.forced_spec_step(next, &fixed, smp, (n - out.len()).saturating_sub(usize::from(!first)))?;
++                ahead = Some(nx);
++                toks
++            }
+             Runner::Gpu(g) if free && mtp && g.ngram.is_some() && n - out.len() > g.k + 1 => {
+                 let (toks, nx, rw) = g.hybrid_spec_step(next, row, smp)?;
+                 (ahead, row) = (Some(nx), rw);

@@ -213,7 +213,13 @@ All three compile and have unit tests; never run with a model.
 |---|---|---|---|
 | 100 | `STRATA_DRAFT_SHARED=1` (N above 1: every N checks) | only a count: for every two drafts of a check and every layer, whether they share an expert and how many of the later one's are the earlier one's too, also of those not on the card. No draft is chosen by it ([EcoSpec](https://arxiv.org/abs/2607.12696) would) | the same |
 
-100 compiles; never run with a model or a card.
+**Text that a format fixes** ([#141](https://github.com/BenediktChlopik/bun-engine/issues/141), point 14, second step)
+
+| Patch | Switch | What changes | Answers |
+|---|---|---|---|
+| 101 | `STRATA_FORCED_DRAFT=1` | a request with a grammar or `response_format` gets no drafts so far. Here the text that the grammar fixes (at most 64 characters) is tokenized and checked in one step; a token that the model would write otherwise is taken back. Only at temperature 0, not with `--parallel` or for the tool check | each token is picked from the logits under the grammar; can differ at a near tie, as with other drafts |
+
+100 and 101 compile (101: also the grammar's unit tests); never run with a model or a card, no speed known.
 
 **Between two models**
 
