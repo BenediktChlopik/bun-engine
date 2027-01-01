@@ -159,6 +159,7 @@ It is RustingStrata's pull request 268 (by rislanov), rebuilt after what the mai
 | Patch | Switch | What changes | Answers |
 |---|---|---|---|
 | 72 | none, always on | `GET /slots` also has `n_decoded`, the tokens each chat's reply has so far, so the start page has a speed for every chat of `cluster run`. Compiled and the server's tests pass; never run with a model | same |
+| 73 | `STRATA_RPC_STAGES=2`, set by hand: `cluster --rusting PC --helper PC2 --stages -- --set STRATA_RPC_STAGES=2` | as `--stages` (66); while every PC has a step or a piece of a prompt, the writing PC first passes the next one on to the last helper and computes then, so that helper is not left waiting ([#129](https://github.com/BenediktChlopik/bun-engine/issues/129)). Also makes patch 71 count that waiting as the helper's | the same bits on the simulated card; there, with two worker processes and kernels that only sleep, 12 to 18 % more tok/s while writing than `--stages` alone. A model of the schedule with made-up times gave -8 to +49 %, nothing with 1 or 2 chats. Never run on real PCs |
 
 **Between two models**
 

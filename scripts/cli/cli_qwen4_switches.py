@@ -124,7 +124,8 @@ TWO_PCS = [
     pick("STRATA_RPC_GUESS", "Keep both PCs busy in one chat", "One computes a guessed word ahead. STRATA_RPC_GUESS. " + NEVER, choice("", "Automatic"),
          choice("on", "Always", "", sets("STRATA_RPC_GUESS=1")), choice("off", "Off", "", sets("STRATA_RPC_GUESS=0")), sets=True, **PCS),
     pick("STRATA_RPC_STAGES", "Three PCs at once", "Each PC computes its own chats. From 3 chats on. STRATA_RPC_STAGES. " + NEVER, choice("", "Automatic"),
-         choice("on", "On", "", sets("STRATA_RPC_STAGES=1")), sets=True, **PCS),
+         choice("on", "On", "", sets("STRATA_RPC_STAGES=1")),
+         choice("deeper", "On, pass on earlier", "", sets("STRATA_RPC_STAGES=2")), sets=True, **PCS),
     pick("STRATA_RPC_TIMES", "Measure where the time goes", "The log says per word: computing of each PC, network, drive, waiting. STRATA_RPC_TIMES. " + NEVER, choice("", "Off"),
          choice("on", "On", "", sets("STRATA_RPC_TIMES=1")), sets=True, **PCS),
 ]

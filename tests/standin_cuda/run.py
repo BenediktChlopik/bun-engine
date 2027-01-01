@@ -21,6 +21,11 @@ usage: run.py plan ENGINE [--mem MB] [--used MB] [--ctx N] [--prompt N] [--chats
            PCs ("users ENGINE -- --device 0,1,2", FK_NAME="a;b;c"). --kv and --kv-host go to all. Each
            process computes on one CPU core, so the seconds also show whether both work at the same time (STRATA_RPC_AHEAD=0 before it:
            one after the other)
+       run.py stages ENGINE [-- engine options]
+           as "cluster" with two workers and six chats that write at once, with STRATA_RPC_STAGES unset, 1 and 2 (patches 66, 73). Every kernel
+           takes FK_SLOW_US microseconds longer (300), asleep, so the three processes can overlap on few cores. Fails unless the answers are the
+           same; the seconds and the lines of STRATA_RPC_TIMES (patch 71) say how much the PCs worked at the same time. Made-up speeds.
+           With FK_DRY=1 nothing is computed, only the sleeping is left: that times the schedule alone, and the answers say nothing
        run.py turns ENGINE [-- engine options]
            its server and three turns of a chat with thinking, for a program that sends the thinking back, one that leaves it out, and one that
            speaks the Messages API: how many tokens each turn reads. Compare STRATA_KEEP_THINKING=0, 1 and 2 (patch 34)
@@ -197,6 +202,36 @@ def server(program, model, env, options, name, ctx=1024, card=("--gpu", "--backe
         for worker in workers:
             worker.terminate()
             worker.wait()
+
+
+def stages(program, model, env, options):
+    r = random.Random(3)
+    words = lambda n: " ".join(r.choice(("wind", "rain", "north", "seven", "station", "low", "tide", "report")) for _ in range(n))
+    chats, env = [words(12) for _ in range(6)], dict(env)
+    env.setdefault("FK_SLOW_US", "300")
+    seen = []
+    for mode in ("0", "1", "2"):
+        got = [None] * len(chats)
+
+        def ask(i, send):
+            a = send("/v1/chat/completions", {"messages": [{"role": "user", "content": chats[i]}], "max_tokens": 80, "temperature": 0, "ignore_eos": True})
+            got[i] = a["choices"][0]["message"]
+
+        with server(program, model, dict(env, STRATA_RPC_STAGES=mode, STRATA_RPC_TIMES="120"), ["--parallel", "6"] + options, "stages-" + mode, cluster=2) as send:
+            threads = [threading.Thread(target=ask, args=(i, send)) for i in range(len(chats))]
+            began = time.time()
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join()
+            took = time.time() - began
+        seen.append(got)
+        with open("%s/stages-%s.log" % (OUT, mode), errors="replace") as f:
+            told = [x.rstrip() for x in f if "rpc-times:" in x]
+        print("STRATA_RPC_STAGES=%s: %d answers in %.1f s, %s" % (mode, sum(x is not None for x in got), took,
+                                                              "same as with 0" if got == seen[0] else "DIFFERENT from 0"), flush=True)
+        print("\n".join(told[:8]), flush=True)
+    sys.exit(0 if all(x == seen[0] for x in seen) and None not in seen[0] else 1)
 
 
 def turns(program, model, env, options):
@@ -657,7 +692,7 @@ def users(program, model, env, options, cluster=False):
 
 
 def main():
-    if len(sys.argv) < 3 or sys.argv[1] not in ("plan", "sessions", "users", "cluster", "turns", "restart", "ahead", "scores", "gone", "cycles", "long", "drafts", "pictures", "waits", "rest", "parks", "test", "calls", "store"):
+    if len(sys.argv) < 3 or sys.argv[1] not in ("plan", "sessions", "users", "cluster", "turns", "restart", "ahead", "scores", "gone", "cycles", "long", "drafts", "pictures", "waits", "rest", "parks", "test", "calls", "store", "stages"):
         sys.exit(__doc__)
     what, program, rest = sys.argv[1], os.path.abspath(sys.argv[2]), sys.argv[3:]
     if what == "calls":
@@ -667,7 +702,7 @@ def main():
         return users(program, model, env, rest[1:] if rest[:1] == ["--"] else rest, int(os.environ.get("WORKERS", "1")))
     if what == "parks":
         return parks(program, model, env, rest[1:] if rest[:1] == ["--"] else rest, int(os.environ.get("WORKERS", "0")))
-    if what in ("users", "turns", "restart", "ahead", "gone", "cycles", "long", "drafts", "pictures", "waits", "rest", "calls", "store"):
+    if what in ("users", "turns", "restart", "ahead", "gone", "cycles", "long", "drafts", "pictures", "waits", "rest", "calls", "store", "stages"):
         return globals()[what](program, model, env, rest[1:] if rest[:1] == ["--"] else rest)
     if what == "test":
         env.setdefault("STRATA_FIXED_EXPERTS", "1")

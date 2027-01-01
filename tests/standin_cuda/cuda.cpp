@@ -1,6 +1,6 @@
 // A libcuda.so.1 without a card: device memory is host memory (counted against a limit), streams run at once, kernels come
 // from cc.sh. For functional tests of bun-engine's engine patches. Settings: FK_NAME (the card, or several: "A;B"), FK_CC (75),
-// FK_MEM (MB, of each card or "A;B"), FK_USED (MB that others use, the same way), FK_LOG=1 (allocations, time per kernel), FK_SEEN=1 (name every kernel at its first launch), FK_DRY=1 (compute and copy nothing: only the memory plan).
+// FK_MEM (MB, of each card or "A;B"), FK_USED (MB that others use, the same way), FK_LOG=1 (allocations, time per kernel), FK_SEEN=1 (name every kernel at its first launch), FK_DRY=1 (compute and copy nothing: only the memory plan), FK_SLOW_US (every kernel takes so much longer, asleep).
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -14,6 +14,7 @@
 #include <dlfcn.h>
 #include <sys/mman.h>
 #include <sched.h>
+#include <unistd.h>
 #define API extern "C" __attribute__((visibility("default"))) int
 typedef unsigned long long ptr;
 enum { OK = 0, INVALID = 1, OOM = 2, NOT_FOUND = 500, ALREADY = 712, NOTREG = 713 };
@@ -189,6 +190,8 @@ API cuLaunchKernel(void* f, unsigned gx, unsigned gy, unsigned gz, unsigned bx, 
     if (!gx || !gy || !gz || !bx) { fprintf(stderr, "fakecuda: %s launched with grid %ux%ux%u, block %u\n", k->name, gx, gy, gz, bx); return INVALID; }
     for (int i = 0; i < k->n; i++) if (k->sizes[i] == 8) { ptr v; memcpy(&v, params[i], 8); std::lock_guard<std::recursive_mutex> l(mu); if (!own(s, v, k->name)) return INVALID; }
     return go(s, [=]() mutable {
+        static const useconds_t slow = envn("FK_SLOW_US", 0);
+        if (slow) usleep(slow);
         if (dry()) { if (logging()) calls[k->name].n++; return; }
         double t0 = now();
         std::vector<void*> p(k->n + 1); for (int i = 0; i < k->n; i++) p[i] = a[i].data();
