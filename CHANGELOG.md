@@ -4,6 +4,8 @@ One line per change; every single commit is in the [history](https://github.com/
 
 ## 2027-01-01
 
+- **Web page: the Tools page is gone; its sections now live on the Settings page** (Beside Qwen4, Other models and servers, More commands, below the start settings). The Tools entry left the menu and `#/tools` now opens Settings. The embedding page's switch links point there too.
+
 - **[Sub-agents for other programs](docs/pools.md#subagents)**: `bin/bun-engine subagents mcp` is an MCP server with `Agent`, `SendMessage`, `TaskOutput` and `TaskStop` on your agent profiles. The sub-agents have no tools of their own. Never run with a real model or program.
 - **[Claude's models can be chosen](docs/pools.md#claude-confidence)** (#138): Haiku 5.5, Sonnet 5.6, Opus 5.6, Fable 5.2 for the checks (API), Claude's answer and the chat; `claude-api-opus-5-6` and so on at the cluster's address. The 1 $ limit counts each model's price. Standards as before, all off. Only tried with stand-ins.
 - **Updates by themselves are off until `autoupdate on`** (before: on until `autoupdate off`), so that a fresh copy of the repository runs no newer code unasked. A PC that had already updated itself goes on as before. `update_check.py` starts from "off". Not run on a real PC.

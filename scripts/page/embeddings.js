@@ -16,7 +16,7 @@ function paintRerank() {
   redraw($("rerankfile"), [here, on, fetching()], () => [
     el("div", { className: "line" }, el("span", { className: "grow", textContent: "Qwen3-Reranker-0.6B (" + size(spec.qwen4.extras.rerank.bytes) + "), on the processor: " + (here ? "on this PC" : "not on this PC") + (on ? ", the context diet runs with it" : "") }),
       here ? null : button("Get", () => job("download", "rerank"), "", fetching())),
-    el("p", { className: "dim" }, "No Start or Stop of its own: it starts and stops with the context diet (switch \"Rerank what was found\" under ", el("a", { href: "#/tools", textContent: "Tools" }),
+    el("p", { className: "dim" }, "No Start or Stop of its own: it starts and stops with the context diet (switch \"Rerank what was found\" under ", el("a", { href: "#/settings", textContent: "Settings" }),
       "), or with the cluster for an agent that has it. Needs \"llama build\".")]);
 }
 
@@ -51,12 +51,12 @@ function paintConnections() {
 
 // what uses the embeddings: [name, what it does, where its switch is: text and [page, its name], real model]. The facts are those of docs/
 const USERS = [
-  ["Context diet", "Finds the passages of an older chat that fit the question.", ["Start it and set its switches under ", ["tools", "Tools"], "; for one agent under ", ["settings", "Settings"], "."], "No: stand-ins for both models."],
+  ["Context diet", "Finds the passages of an older chat that fit the question.", ["Start it and set its switches under ", ["settings", "Settings"], " (Beside Qwen4); for one agent, pick it as the profile there."], "No: stand-ins for both models."],
   ["Sources of agents and the diet", "What fits a question from your databases goes in front of it.", ["Each database above has its switch. Per agent: ", ["settings", "Settings"], ", pick it as the profile, Context, \"Sources\"."], "No: stand-ins only."],
-  ["Memory across chats", "Uses no embeddings: earlier chats are found by words only.", ["Switch: ", ["tools", "Tools"], " (context diet), or an agent under ", ["settings", "Settings"], "."], "No: stand-ins only."],
-  ["Reranker", "A second small model, not an embedding: puts the best found passages first.", ["Switch \"Rerank what was found\": ", ["tools", "Tools"], ", or an agent under ", ["settings", "Settings"], "."], "No. Its time on a processor is not measured."],
-  ["Thinking in circles (thoughts)", "Notices the same thought in new words. Only counts without \"--act\".", ["A server to start under ", ["tools", "Tools"], " or ", ["agents", "Agents"], "."], "No: stand-ins for both models. Its threshold is a guess."],
-  ["JEPA order", "Moves what the databases found by a guess of your next question. A heuristic, not a trained JEPA.", ["Switch: ", ["tools", "Tools"], " (context diet), or an agent under ", ["settings", "Settings"], "."], "No: stand-ins only. Better answers are not measured."],
+  ["Memory across chats", "Uses no embeddings: earlier chats are found by words only.", ["Switch: ", ["settings", "Settings"], " (Beside Qwen4, context diet), or an agent as the profile there."], "No: stand-ins only."],
+  ["Reranker", "A second small model, not an embedding: puts the best found passages first.", ["Switch \"Rerank what was found\": ", ["settings", "Settings"], " (Beside Qwen4), or an agent as the profile there."], "No. Its time on a processor is not measured."],
+  ["Thinking in circles (thoughts)", "Notices the same thought in new words. Only counts without \"--act\".", ["A server to start under ", ["settings", "Settings"], " or ", ["agents", "Agents"], "."], "No: stand-ins for both models. Its threshold is a guess."],
+  ["JEPA order", "Moves what the databases found by a guess of your next question. A heuristic, not a trained JEPA.", ["Switch: ", ["settings", "Settings"], " (Beside Qwen4, context diet), or an agent as the profile there."], "No: stand-ins only. Better answers are not measured."],
   ["JEPA listener", "Listens while two models of the cluster talk and notices repetition.", ["No switch on this web page. In a terminal: bin/bun-engine cluster talk TOPIC (--no-jepa: without it)."], "No: stand-ins only."],
 ];
 

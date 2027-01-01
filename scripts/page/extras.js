@@ -1,4 +1,4 @@
-// ---- "Tools": the switches of the context diet (spec.qwen4.beside, fields from scripts/cli/cli_diet_fields.py), and "Embeddings": the memory across chats
+// ---- "Settings" (Beside Qwen4): the switches of the context diet (spec.qwen4.beside, fields from scripts/cli/cli_diet_fields.py), and "Embeddings": the memory across chats
 // ("bun-engine sources chats"). Everything that comes from a chat is put in as text.
 
 // -> { node, words(): what goes behind "start diet", or null if a warning was refused }

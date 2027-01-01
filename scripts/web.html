@@ -18,7 +18,6 @@
   <a href="#/voice" data-to="voice"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2a3 3 0 013 3v4a3 3 0 01-6 0V5a3 3 0 013-3zM4.5 9a5.5 5.5 0 0011 0M10 14.5V18M7 18h6"/></svg><span>Voice</span></a>
   <a href="#/settings" data-to="settings"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 6h8M15 6h2M3 14h2M9 14h8M13 4v4M7 12v4"/></svg><span>Settings</span></a>
   <a href="#/tasks" data-to="tasks"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7 5h10M7 10h10M7 15h10M3 5h1M3 10h1M3 15h1"/></svg><span>Tasks</span><b id="jobcount" hidden></b></a>
-  <a href="#/tools" data-to="tools"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M12.5 3.5a4 4 0 00-4.6 5.2L3 13.600V17h3.4l4.900-4.900a4 4 0 005.200-4.6L14 10l-2.400-.600L11 7z"/></svg><span>Tools</span></a>
   <a href="#/pool" data-to="pool"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 4h14v4H3zM3 12h14v4H3zM6 6h1M6 14h1"/></svg><span>Cluster</span></a>
   <a href="#/agents" data-to="agents"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7 9a3 3 0 100-6 3 3 0 000 6zM1.500 17c0-3 2.500-5 5.500-5s5.500 2 5.500 5M13 3.300a3 3 0 010 5.400M15 12.300c2 .600 3.500 2.300 3.500 4.700"/></svg><span>Agents</span></a>
   <a href="#/embeddings" data-to="embeddings"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 5c0-1.700 2.700-3 6-3s6 1.300 6 3-2.700 3-6 3-6-1.300-6-3zM4 5v10c0 1.700 2.700 3 6 3s6-1.300 6-3V5M4 10c0 1.700 2.700 3 6 3s6-1.300 6-3"/></svg><span>Embeddings</span></a>
@@ -89,7 +88,6 @@
     <label id="withpc" class="toggle" hidden><input type="checkbox" role="switch"><span>Start with the PC</span></label>
   </section>
 
-  <p class="note" data-page="tools" id="elsestate"></p>
   <p class="note" data-page="agents" id="agentsnote"></p>
 
   <div id="jobs" data-page="start tasks voice" aria-live="polite"></div>
@@ -169,7 +167,8 @@
       <div class="line"><button type="button" id="copyrun">Copy</button><button type="button" id="dryrun">Check without starting</button><button type="button" id="usual">Back to the usual settings</button></div></div></details>
   </section>
 
-  <div class="tools" data-page="tools">
+  <div class="tools" data-page="settings">
+    <p class="note" id="elsestate"></p>
     <section>
       <h3>Beside Qwen4</h3>
       <div id="beside" class="rows card"></div>

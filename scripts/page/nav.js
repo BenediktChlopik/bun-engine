@@ -3,7 +3,7 @@
 const PAGES = [...document.querySelectorAll("#side a[data-to]")].map(a => a.dataset.to);
 
 function show() {
-  const hash = location.hash.slice(2), wanted = hash === "vectors" ? "embeddings" : hash, at = PAGES.includes(wanted) ? wanted : "start";
+  const hash = location.hash.slice(2), wanted = hash === "vectors" ? "embeddings" : hash === "tools" ? "settings" : hash, at = PAGES.includes(wanted) ? wanted : "start";
   document.body.dataset.at = at;
   for (const a of document.querySelectorAll("#side a[data-to]")) {
     if (a.dataset.to === at) a.setAttribute("aria-current", "page");
