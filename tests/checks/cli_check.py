@@ -151,6 +151,7 @@ def web_checks(d, env, cli):
               and set(spec["servers"]) == {"muse", "qwen", "rusting", "bantam", "cluster", "ternary", "fpga", "embed", "speak", "voice", "thoughts", "pool", "share", "diet", "door", "web", "harness", "deepseek", "other", "minicpm-o", "ahead"}, text[:300])
         sources = page + json.dumps(spec["qwen4"]["beside"])
         own = [" ".join(c["words"]) for c in spec["commands"] if c["web"] and c["own"]]
+        own = [n for n in own if n not in ("unlock cards", "unlock report")]  # their job left the page (3140a04): the night shift runs it
         check("web: every command with a place of its own has one on the page", all('"%s"' % n in sources for n in own), [n for n in own if '"%s"' % n not in sources])
         asked = set(re.findall(r'(?:cmd|read)\("([a-z ]+)"', page))
         check("web: every command the page names is one it may run", asked <= {" ".join(c["words"]) for c in spec["commands"] if c["web"]}, asked)

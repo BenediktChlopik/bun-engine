@@ -193,7 +193,7 @@ def more_pcs_beside_qwen():
     n = len(calls())
     out = night("--tests", "--quiet", "0.5").communicate(timeout=120)[0]
     ran = [c["argv"][:3] for c in calls()[n:] if c["argv"][0] != "rusting" or c["argv"][1] == "tune"]
-    check("... and the night runs it between that tuning and the tests", ran == [["rusting", "tune", "--minutes"], ["cluster", "tune", "--minutes"], ["idletest", "--url", "http://127.0.0.1:%d" % port], ["fieldtest"], ["featuretest"], ["cardtest"]]
+    check("... and the night runs it between that tuning and the tests", ran == [["rusting", "tune", "--minutes"], ["cluster", "tune", "--minutes"], ["idletest", "--url", "http://127.0.0.1:%d" % port], ["bench", "qwen"], ["jepa", "bench", "--url"], ["fieldtest"], ["featuretest"], ["cardtest"]]
           and "everything is tried for the PCs together" in out and "tuning and tests are through" in out and up(), (ran, out))
     os.remove(d + "/pools.json")
 
@@ -430,8 +430,10 @@ try:
     tune("done")
     n = len(calls())
     out = night("--tests", "--quiet", "0.5").communicate(timeout=60)[0]
-    check("--tests: first the tuning, then idletest beside the running server, then fieldtest, featuretest and cardtest, then the server comes back and the night ends",
-          ran(n) == [["rusting", "tune", "--minutes", "20", "--lossy"], ["idletest", "--url", "http://127.0.0.1:%d" % port], ["fieldtest"], ["featuretest"], ["cardtest"]] and "tuning and tests are through" in out and up()
+    url = "http://127.0.0.1:%d" % port
+    asked = [["bench", "qwen"], ["jepa", "bench", "--url", url], ["pool", "talk", "--check"]]  # the experiments that ask the running server
+    check("--tests: first the tuning, then idletest and the experiments beside the running server, then fieldtest, featuretest and cardtest, then the server comes back and the night ends",
+          ran(n) == [["rusting", "tune", "--minutes", "20", "--lossy"], ["idletest", "--url", url], *asked, ["fieldtest"], ["featuretest"], ["cardtest"]] and "tuning and tests are through" in out and up()
           and calls("run")[-1]["argv"] == first["argv"], (ran(n), out))
     tune("findings")
     out = night("--tests", "--quiet", "0.5").communicate(timeout=60)[0]
