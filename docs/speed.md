@@ -28,6 +28,8 @@
 | 206,523 tokens, the longest prompt so far | 8 to 13 min | 22:42 min (measured) |
 | an answer of 500 tokens | 14 to 16 s | 15 s |
 
+RustingStrata 1.9.0 on the GTX 1660 would read 16,000 tokens in about 45 s, if its 343-366 tok/s hold for a prompt that is new to it.
+
 - **16 GB of RAM:** measured on the RTX 2060 only, where 3.9 to 4.9 GB of swap were in use. The GTX 1660 had 31 GiB; with 16 GB expect less.
 - **Two names for one model** (`--like`) take turns and share its speed. **Two models at once** (`per-card`) also share the CPU and the RAM's bandwidth, so each is slower than alone; how much is not measured.
 - Estimates for Strata and llama.cpp: [all speed tables](#speed-estimates-with-a-256k-window-toks) · [Muse details](muse.md#expected-speed).

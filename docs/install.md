@@ -232,7 +232,7 @@ Q4_MODELS=/path/to/unsloth bin/bun-engine start qwen --dry-run    # check: "comm
 ```bash
 git clone --recurse-submodules https://github.com/BenediktChlopik/bun-engine && cd bun-engine
 bin/bun-engine download UD-IQ3_XXS
-bin/bun-engine rusting build                           # several minutes. NixOS: in "nix-shell shell-rusting.nix". Check: a line starting with "built   :"
+bin/bun-engine rusting build                           # several minutes (5 to 7 on a tester's two PCs). NixOS: in "nix-shell shell-rusting.nix". Check: a line starting with "built   :"
 bin/bun-engine start qwen --dry-run                    # check: "card    :" says GTX 1660, "command :" names the model file
 bin/bun-engine start qwen                              # check: "ready   : http://127.0.0.1:8080/v1"; the window is 256K by itself
 ```

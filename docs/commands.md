@@ -101,6 +101,41 @@ Settings come from the shell, for example `CARDS=0` (no FPGA board) or `Q4_HOST`
 **Coming from `scripts/bantam.sh`?** It is gone. Put `bin/bun-engine` in its place; the commands kept their names, only `model` is now
 `split-model`. Old `start-tuned.sh` files are updated at the next run.
 
+<a id="pick-your-setup"></a>
+## Pick your setup: the commands for each wish
+
+All run as `bin/bun-engine <command>`.
+
+| You want | Commands | More |
+|---|---|---|
+| **Qwen4 on one GTX 1660, RTX 2060 or RTX 3060** | `download UD-IQ3_XXS`, `rusting build`, `start qwen`, later `rusting tune` | [guide](install.md#qwen4-on-a-gtx-1660-16-gb-ram-256k-window), [RTX 2060](install.md#with-the-rtx-2060), [engine](rustingstrata.md) |
+| **Muse on one RTX 3060** | `llama build`, `download muse-iq3`, `start muse --llama` | [guide](muse.md#one-rtx-3060-alone) |
+| Both models, one at a time | `download muse`, `pool mode bundled`, `start pool`, `pool switch muse` | [pool](install.md#pool-qwen-muse) |
+| **Two small cards in one PC** | `start qwen`: a free second card joins by itself | [one model on both, or one on each](rustingstrata.md#rusting-two-cards) |
+| **Two PCs, two chats at once** | `pool add laptop --url http://...`, `pool add both --among laptop,qwen` | [one address for both](two-pcs.md#rusting-two-pcs) |
+| **Several PCs, tuned together** | `cluster tune` (one model over all), or `cluster tune laptop=me@laptop` (copies) | [how](pools.md#pool-tune) |
+| **Two PCs, one model** (half of the RAM each) | `cluster --rusting me@laptop` | [how](two-pcs.md#qwen4-as-one-model-on-two-pcs) |
+| A gaming PC's RTX 3060 helps while nobody plays | there `start share`, here `pool remote qwen ADDRESS` | [how](two-pcs.md#the-gaming-pc-helps-while-nobody-plays) |
+| Several people at once | `start qwen --users 4`, with keys: `serve --users 4` | [switches](rusting-research.md#several-users-at-once-and-faster-prompts-the-switches) |
+| A coding agent for a whole day | `start qwen`, then `logs --day` tells where the time went | [thinking that stays](long-chats.md#preserved-thinking), [circles](long-chats.md#replies-that-go-in-circles) |
+| Requests that wait while the engine restarts; work for the hours when nobody asks | `start door`, `later "TASK"`, `night`, `nightshift` | [quiet hours](quiet-hours.md) |
+| The model's earlier thinking kept or dropped, chat by chat | `start door`, then `#preserve off` in the chat, or `preserve off` | [how](long-chats.md#preserve-per-chat) |
+| Chats that survive a restart | `start rusting --shelf 8` | [on the SSD](long-chats.md#chats-on-the-ssd) |
+| **A PC used all day:** no long waits, less RAM | `start rusting --smooth --users 2` | [in the engine itself](quiet-hours.md#quiet-times) |
+| Chats longer than the window | `start rusting --endless`, or `start diet` in front of a model | [without an end](long-chats.md#chats-without-an-end) |
+| Pictures in the chat | `download vision`, then `start qwen` | [how](rustingstrata.md#rusting-vision) |
+| Guesses from your own project | `start qwen --lookup /your/project` | [docs](lookup.md) |
+| Search in your own files | `download embed`, `start embed` | [embeddings](extras.md#embeddings-for-search-in-your-own-files) |
+| Text to speech | `speak setup`, `download neutts`, `start speak` | [speech](extras.md#speech-text-to-speech) |
+| Thinking that goes in circles **in new words**; or two heads of the last layer off, for very long chats | `start thoughts`, `heads off` | [circles](long-chats.md#the-same-thought-in-new-words), [heads](long-chats.md#layer-39-two-heads-off-for-very-long-chats) |
+| **Talk with the model** by microphone, also from the phone; the card stays free | `voice setup`, `download voice`, `start voice` | [voice](extras.md#talk-with-the-model-voice) |
+| Fewer refusals | `start qwen --model abliterated` | [file](two-pcs.md#abliterated) |
+| A coding adapter (LoRA) | `lora` | [docs](lora.md) |
+| Two Qwen4 work on one task | `pool talk "TOPIC" --task` | [how](pools.md#two-qwen4-talk-with-each-other) |
+| FPGA 1768 boards | `rusting build --boards`, `start rusting --boards 1` | [as helpers](rustingstrata.md#rusting-boards), [setup](fpga.md#set-up-the-boards) |
+
+What `start qwen` sets by itself: [RustingStrata](rustingstrata.md#set-by-itself).
+
 ## Which engine `start` takes
 
 **`start qwen` and `start muse` run on RustingStrata,** `--llama` puts them on llama.cpp, `--engine strata` puts Qwen4 on Strata. An option that RustingStrata does not know means the engine

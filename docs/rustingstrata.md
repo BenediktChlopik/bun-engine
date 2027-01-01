@@ -3,7 +3,18 @@
 **The standard engine since 29 December 2026** for `start qwen`, `start muse`, `start share` and the [pool](pools.md#pool-engines).
 [RustingStrata](https://github.com/RustingStudio/RustingStrata) 1.9.3 (by Vasyl Trefilov, [its own licence](../patches/rustingstrata/LICENSE-RustingStrata)) is
 written in Rust and takes the same model files. On gredo11dev's GTX 1660 (31 GiB of RAM) version 1.9.0 wrote about as fast as Strata with a third of the RAM. **With our patches 01 to 24 it ran on their RTX 2060;
-on a GTX 1660, and with patches 25 to 65, it has not run yet.** Those runs were with 1.9.1 and 1.9.0: 1.9.3 has not run on a card, and its speed is not measured. [What each patch does](../RUSTING_PATCHES.md) · [what is set by itself](../README.md#at-a-glance)
+on a GTX 1660, and with patches 25 to 65, it has not run yet.** Those runs were with 1.9.1 and 1.9.0: 1.9.3 has not run on a card, and its speed is not measured. [What each patch does](../RUSTING_PATCHES.md) · [what is set by itself](#set-by-itself)
+
+<a id="set-by-itself"></a>**What `start qwen` sets by itself** (`--dry-run` shows it, your own options win, `--plain` leaves our switches out):
+
+| | GTX 1660, 16 GB RAM | RTX 2060, 16 GB RAM | RTX 3060, 24 GB RAM |
+|---|---|---|---|
+| Window of 256K | in RAM, 4 bits | in RAM, 4 bits | on the card, 8 bits |
+| Tokens of a prompt read at once, up to | 2,048 | 4,096 | 4,096 |
+| Drafts | 1 (MTP) | 1 (MTP) | 1 (MTP) |
+| While a prompt is read | the CPU helps | the CPU helps | the CPU helps |
+| Chats put aside | 2 GB of RAM at most | 2 GB at most | 2 GB at most |
+| Always | earlier thinking is not read again, a program that hangs up leaves the queue, going in circles is counted | the same | the same |
 
 | In this section | |
 |---|---|

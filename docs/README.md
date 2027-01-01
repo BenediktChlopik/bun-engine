@@ -5,6 +5,7 @@
 | Document | Purpose |
 |---|---|
 | [`install.md`](install.md) | Installation step by step, also for AI agents; NixOS, Docker, troubleshooting. |
+| [`overview.md`](overview.md) | How it works, what this fork adds to TritFabric, and the diagrams: who talks to whom, one request, where the code is, builds, several PCs, releases. |
 | [`commands.md`](commands.md), [`fieldtest.md`](fieldtest.md) | The command line and the web page, also as a systemd service; measuring and testing on your own PC. |
 | [`rustingstrata.md`](rustingstrata.md), [`llama-cpp.md`](llama-cpp.md), [`strata.md`](strata.md), [`fpga.md`](fpga.md) | The four engines: set up, tune, options. |
 | [`long-chats.md`](long-chats.md) | Kept thinking, chats on the SSD or longer than the window, going in circles, a program that hangs up. |
@@ -14,7 +15,7 @@
 | [`extras.md`](extras.md) | Embeddings, mathematics that is checked, speech. |
 | [`vectors.md`](vectors.md) | Vektoranschlüsse: embedding databases on the web page and over HTTP, the JEPA connector. |
 | [`harness.md`](harness.md) | A second web interface, CPM-o Desktop of OpenBMB: an agent that talks and does tasks with our model. |
-| [`speed.md`](speed.md), [`results.md`](results.md) | Figures, estimates and bottlenecks; every measured result. |
+| [`speed.md`](speed.md), [`results.md`](results.md) | Figures, estimates and bottlenecks; every measured result. Testers' hardware and logs: issue #142. |
 | [`jepa.md`](jepa.md) | What JEPA can bring here, what is built, papers. |
 | [`rusting-research.md`](rusting-research.md) | What was researched for small cards. Forks: [#115](https://github.com/BenediktChlopik/bun-engine/issues/115). Papers and which of them are built: [#114](https://github.com/BenediktChlopik/bun-engine/issues/114). |
 | [open work, as issues](https://github.com/BenediktChlopik/bun-engine/issues/93), [`security.md`](security.md), [`../CHANGELOG.md`](../CHANGELOG.md) | Open work, the security review, what changed. |

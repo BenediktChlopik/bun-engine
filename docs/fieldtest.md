@@ -11,6 +11,8 @@ bin/bun-engine fieldtest --short     # about 50 minutes: the engine as it starts
 bin/bun-engine fieldtest             # about two hours: also "rusting tune --quick", the answers compared, and the tuned engine
 ```
 
+`bin/bun-engine logs --day` counts a day of real use ([other steps](results.md#adding-a-result)).
+
 **`rusting tune` makes the same report at its end** ([how](rustingstrata.md#tune-report)): whoever tunes anyway does not need this command.
 
 Ctrl-C stops it, the same command goes on from there. It sends and downloads nothing; addresses and names are masked in the report. The durations are estimates: tried with a stand-in only, not on a card.
