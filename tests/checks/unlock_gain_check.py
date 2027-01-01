@@ -122,10 +122,12 @@ def check_measure(tmp):
     check("measure: with an RTX 20 and a 3060 it takes the RTX 20, with its factor", err is None and "card      : NVIDIA GeForce RTX 2060" in said and "1.51 times as fast" in said, (said, err))
     said, err = ran(["measure", "--", "--main", "0"])
     check("measure: the named RTX 3060 is measured, with its own factor", err is None and "card      : NVIDIA GeForce RTX 3060" in said and "1.80 times as fast, reading is at most 12.5 %" in said, (said, err))
+    check("measure: the RTX 3060 hint points at the int8 experts", "lever     : most of this read is int8" in said, said)
     said, err = ran(["measure", "--", "--main", "1"])
     # 500 ms of FP16 in a read of 2000 ms (the first table, with 9999 ms, does not count)
     check("measure: the shares", err is None and "tensor cores 25 %, other kernels 25 %" in said and "waiting) 50 %" in said, (said, err))
     check("measure: the bound and the verdict", "at most 9.3 % faster" in said and "above the 8 %" in said, said)
+    check("measure: the RTX 20 hint points at Patch 06 (int8), and the verdict stays last", "Patch 06" in said and said.strip().splitlines()[-1].startswith("verdict"), said)
     check("measure: the report", os.path.isfile(tmp + "/out/report.md") and "verdict" in open(tmp + "/out/report.md").read())
     said = ran(["measure", "--noise", "20", "--", "--main", "1"])[0]
     check("measure: within the noise", "not above the 20 %" in said, said)

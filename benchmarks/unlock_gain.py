@@ -202,6 +202,10 @@ def report(card, a, reads, table, every):
             "bound     : with the FP16 products %.2f times as fast, reading is at most %.1f %% faster (computed, not measured; writing is not looked at)" % (a.factor, b["gain"])]
     if b["over"]:
         out.append("warning   : the kernels take longer than the read (loading is counted in them): the shares are too high")
+    if RTX3060.search(card["name"]):
+        out.append("lever     : most of this read is int8 (gemmi_*), which the unlock does not speed up; only the FP16/BF16 share above could gain")
+    elif not os.environ.get("STRATA_TURING_I8"):
+        out.append("lever     : on an RTX 20 the int8 read (Patch 06, STRATA_TURING_I8=1) leaves this FP16 path out without any unlock; others put int8 at ~2x even an unlocked FP16 path (issue #125), so try it first")
     if b["gain"] > a.noise:
         out.append("verdict   : above the %g %% by which runs differ. An A/B with the unlock can be asked about; the owner's approvals of issue #125 come first" % a.noise)
     else:

@@ -148,7 +148,7 @@ python3 benchmarks/unlock_gain.py measure     # RTX 20 or RTX 3060; stop a runni
   It is about the tensor cores only: switched-off blocks that come back (TPCs, a GPC) would speed other kernels too, and writing is not looked at.
 - **On an RTX 3060 most of the reading is int8** (the quantized experts run as `gemmi_*`, which the unlock does not touch), so the FP16/BF16 share it prints is usually small and
   the bound low — which is the honest answer that the unlock buys our Qwen4 path little there. The figure is higher for FP16/BF16 work such as image generation (not what this measures).
-- Options of `rusting run` go behind `--`. With `STRATA_TURING_I8=1` set in the environment (patch 06: the matrix products of a prompt in int8) it shows how much FP16 is left then.
+- Options of `rusting run` go behind `--`. With `STRATA_TURING_I8=1` set in the environment (patch 06: the matrix products of a prompt in int8) it shows how much FP16 is left then. Others put int8 at about 2x even a fully unlocked FP16 path ([#125](https://github.com/BenediktChlopik/bun-engine/issues/125)), so on an RTX 20 patch 06 is usually the better lever than asking about the unlock; `measure` says so in a `lever` line. Two research rounds with the findings are in the issue.
 - Clock and memory clock without any unlock: set them with a tool of your own (for example LACT) and compare `bin/bun-engine measure rusting --only =plain` before and after.
   bun-engine changes no clock.
 
