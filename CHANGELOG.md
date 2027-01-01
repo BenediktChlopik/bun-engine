@@ -4,6 +4,7 @@ One line per change; every single commit is in the [history](https://github.com/
 
 ## 2027-01-01
 
+- **[Your vector databases and the model from another network](docs/vectors.md#from-home)**: `bin/bun-engine tunnel USER@SERVER` (run at home) carries the model, embeddings, databases and web page over SSH; `--tool PORT` lets the model ask a search tool at home. No server changes what it listens on. Never run between two networks.
 - **[J-Space and JEPA in agent profiles](docs/rustingstrata.md#rusting-jlens)** (#143): `jlens` per agent (off; the log gets numbers, no words), a group "JEPA & J-Space" on **Settings**, and [`jepa bench`](docs/extras.md#jepa-bench) on made-up sources, also in the night shift. Stand-ins only, not run with a real model or lens.
 - **[The web page "Vectors" is now "Embeddings"](docs/vectors.md#web-page-and-commands)** (#143): the embedding model and the reranker moved there from Models and Tools, with the connections and who uses the embeddings. Only checked without a server or a browser.
 - **[`idletest`: a card that waits is not "at work"](docs/benchmarking.md#what-stays-unused)** (#136): while nobody asks the model, a busy card that draws under a third of its power counts as at rest, and the report names the programs that computed on it and each card's free video memory at the fullest. Tried with stand-ins only.

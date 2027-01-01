@@ -26,7 +26,11 @@ function connections() {
   const vectors = runs(embed) ? embed.url : "http://127.0.0.1:" + spec.servers.embed.port + spec.servers.embed.path;
   const base = (runs(diet) ? diet.url : "http://127.0.0.1:" + spec.servers.diet.port + spec.servers.diet.path) + "/sources/NAME";
   const ask = (path, body) => "curl -s " + base + path + " -H 'Authorization: Bearer KEY' -d '" + body + "'";
+  const port = n => spec.servers[n].port;
+  const remote = "ssh -N " + ["embed", "diet"].map(n => "-L " + port(n) + ":127.0.0.1:" + port(n)).join(" ") + " USER@SERVER";
   return [
+    ["From another network (SSH)", "Run this on your PC at home, then use the addresses below there. SERVER needs to be reachable by SSH (VPN or router). For a tool of yours that the model asks, add -R 9000:127.0.0.1:9000. With bun-engine at home: bin/bun-engine tunnel USER@SERVER.",
+     "No: never run between two networks.", remote],
     ["Vectors for texts", "The embedding model's own server. No key.", "No: tried on a CPU with a small stand-in model only.",
       "curl -s " + vectors + " -H 'Content-Type: application/json' -d '{\"input\":[\"hello\"]}'"],
     ["Write and delete", "Needs the running context diet and the key of the database (\"Key for tools\" above).", "No: stand-ins only.",

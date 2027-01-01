@@ -4,7 +4,7 @@ A **database** here is one of your [sources](extras.md#your-own-sources): named 
 the vectors, finds by meaning and shared words, and has a [JEPA connector](#jepa-connector). **Only tried with stand-ins: never run with the real embedding model or a real chat model.**
 How well the right text is found, nobody has measured.
 
-- [Start](#start) · [web page and commands](#web-page-and-commands) · [HTTP for tools](#http-for-tools) · [JEPA connector](#jepa-connector) · [settings](#settings-of-a-database) · [who gets in](#who-gets-in)
+- [Start](#start) · [web page and commands](#web-page-and-commands) · [from another network](#from-home) · [HTTP for tools](#http-for-tools) · [JEPA connector](#jepa-connector) · [settings](#settings-of-a-database) · [who gets in](#who-gets-in)
 
 ## Start
 
@@ -36,6 +36,34 @@ bin/bun-engine sources off code               # the model no longer gets it; "on
 bin/bun-engine sources key code               # "renew code": another key
 bin/bun-engine sources remove code            # the database with its text
 ```
+
+<a id="from-home"></a>
+## From another network, over SSH
+
+Your PC at home, the model on another one: SSH carries the ports over, and the servers there keep listening on that PC only. You need to reach it by SSH (a VPN such as WireGuard or Tailscale, or a port of its router; `--jump` goes through a PC in between).
+
+With bun-engine on your PC (Linux):
+
+```bash
+bin/bun-engine tunnel USER@SERVER
+```
+
+Without it (also Windows and macOS), embeddings and databases only:
+
+```bash
+ssh -N -L 8081:127.0.0.1:8081 -L 8088:127.0.0.1:8088 USER@SERVER
+```
+
+Then at home, as if the model ran there: **fill a database** with [HTTP for tools](#http-for-tools) (`http://127.0.0.1:8088/v1/sources/NAME`, with its key; make it first with `sources add NAME` on the server or on its web page), get vectors at `:8081/v1/embeddings`. The diet and the embedding model have to run on the server.
+
+**A vector database that stays at home:** give it a search address (it gets `POST` `{"query":"...","k":8}` and answers `[{"text":"...","source":"...","score":0.7}]`, the best first), and let the model ask it through the tunnel:
+
+```bash
+bin/bun-engine tunnel USER@SERVER --tool 9000                          # at home (ssh: -R 9000:127.0.0.1:9000)
+bin/bun-engine sources add home --url http://127.0.0.1:9000/search     # on the server
+```
+
+Other accounts of the server can reach port 9000 while the tunnel is up. Never run between two networks.
 
 ## HTTP for tools
 

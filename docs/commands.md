@@ -304,7 +304,7 @@ bun-engine stop                       # check: "muse   stopped"
 Nothing starts by itself after a reboot, except the web page after [`web install`](#always-there-the-dashboard-as-a-systemd-service) and what you gave [`autostart`](#always-there-the-dashboard-as-a-systemd-service).
 
 **Web page.** `bun-engine web` prints a link like `http://127.0.0.1:8090/#...`. [What it shows](#the-dashboard-web-page); its buttons run the commands of this tool. The part after `#` is the key: whoever has the link can start and stop servers and set their options, so do not pass it on.
-The page listens on this PC only; from another one, run `ssh -L 8090:127.0.0.1:8090 USER@THIS-PC` there and open the same link. Servers started from
+The page listens on this PC only; from another one, run `ssh -L 8090:127.0.0.1:8090 USER@THIS-PC` there and open the same link (or `bin/bun-engine tunnel USER@THIS-PC`, which also carries the model, embeddings and [databases](vectors.md#from-home)). Servers started from
 the page get the environment (`CARDS`, `Q4_HOST`, ...) of the shell that ran `bun-engine web`.
 
 **Updates.** The page has no list of commands of its own: its servers, buttons and forms come from the tables in `scripts/cli/` (Qwen4's settings: `cli_qwen4.py`, JEPA: `cli_jepa.py`). A new option of `rusting run` shows up by itself ("More options"), and what does not go together is asked of the launcher. After an update
