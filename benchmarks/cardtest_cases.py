@@ -126,7 +126,7 @@ CASES = (
     case("SPEAK", "does speaking NeuTTS cost the model speed?", "1011 2020", RS + " path:runs/speak/venv", 40, SERVE, BENCH, "&speak measure --repeat 20", BENCH),
     case("VOICE", "does the voice assistant cost the model speed?", "1002 1048", RS + " path:runs/voice/venv", 40, SERVE, BENCH, "&voice measure --repeat 5", BENCH),
 
-    switches("AB-DRAFTS", "built, never measured: other ways to draft", RS, "specfit", "bridge", "lookup", "cache-draft"),
+    switches("AB-DRAFTS", "built, never measured: other ways to draft", RS, "specfit", "bridge", "lookup", "cache-draft", "draft-cut", "draft-preload"),
     switches("AB-EXPERTS", "built, never measured: where the experts are and how they are read", RS, "tiering", "block-cache", "lend", "ssd-reader", "ple", "swap-defer", "short-cpu"),
     switches("AB-READING", "built, never measured: reading a long prompt and a long window", RS, "layered", "index-fuse"),
     switches("AB-CHANGES", "built, never measured, answers can differ", RS, "coprune", "route-near", "loops2"),

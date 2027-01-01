@@ -239,7 +239,7 @@ def together(fill):
 
 
 ONE_CHAT = ("--mtp", "--spec", "--bridge", "--specfit", "--draft-min-p", "--draft-skip", "--dflash")  # drafts: with --parallel only the draft layer's, while one chat writes (patch 33)
-ONE_CHAT_ENV = ("STRATA_SNAP_DRAFTS", "STRATA_CACHE_DRAFT", SKIP, "STRATA_LEND_PREFILL", "STRATA_CARD_KV_GROW", "STRATA_KV_BLOCK_CACHE", "STRATA_MTP_ADAPT", "STRATA_MTP_FULL_VOCAB", "STRATA_VERIFY_GEMM", "STRATA_DRAFT_MIN_P")
+ONE_CHAT_ENV = ("STRATA_SNAP_DRAFTS", "STRATA_CACHE_DRAFT", SKIP, "STRATA_LEND_PREFILL", "STRATA_CARD_KV_GROW", "STRATA_KV_BLOCK_CACHE", "STRATA_MTP_ADAPT", "STRATA_MTP_FULL_VOCAB", "STRATA_VERIFY_GEMM", "STRATA_DRAFT_MIN_P", "STRATA_DRAFT_CUT", "STRATA_DRAFT_PRELOAD")
 
 
 def for_several(best, n):
@@ -399,6 +399,11 @@ def draft_tries(t, card, several):
         t.go("drafts: one, checked only if it is likely (SpecFit, patches 01, 08)", {"--specfit": True, "--mtp": 1}, NO_RULE, **head())
     if not a.quick:
         t.go("drafts: only as many as pay off (SpecFit, patches 01, 08)", {"--specfit": True, "--mtp": 4}, NO_RULE, **head())
+        # 81 checks other lengths, which can change an answer at a near tie: told, not taken
+        t.go("drafts: up to 3, fewer where they miss experts (patch 81)", {"--mtp": 3, "--bridge": None, "--specfit": None},
+             dict(NO_RULE, **NOT_OWN, STRATA_MTP_ADAPT="0", STRATA_DRAFT_CUT="0.5"), offer=ROUNDS)
+        if t.counting or t.on("--mtp") != 0:  # only the draft head drafts further than the check
+            t.go("drafts: 4 more than are checked, their experts loaded ahead (patch 83)", {}, {"STRATA_DRAFT_PRELOAD": "4"}, **WRITES)
         if not several:  # the engine does that on one card only
             t.go(OWN_DRAFTS[0], {"--mtp": 0, "--bridge": None, "--specfit": None, "--spec": None}, dict(NO_RULE, **OWN_DRAFTS[1]))
             for layers in SKIPS:

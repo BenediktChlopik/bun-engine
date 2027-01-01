@@ -48,11 +48,14 @@ def engine(name, patch, what, variable, value="1", **more):
 
 
 RTX20 = "rtx20 rusting model"
+MTP3 = ("--mtp", "3", "--set", "STRATA_MTP_ADAPT=0")  # both sides draft the same, so that only the switch differs
 SWITCHES = (
     row("specfit", "01", "SpecFit: as many drafts as pay off", ("--specfit",), drop=("--mtp", "--draft-min-p")),
     row("bridge", "01", "DraftBridge: longer drafts from the text", ("--bridge",)),
     row("lookup", "-", "drafts from the text of the folder docs/ (AgSpec)", ("--lookup", ROOT + "/docs")),
     engine("cache-draft", "08", "drafts by the experts on the card alone", "STRATA_CACHE_DRAFT", "2"),
+    engine("draft-cut", "81", "HybridSpec's question: drafts that miss experts not checked", "STRATA_DRAFT_CUT", "0.5", both=MTP3, drop=("--mtp", "--specfit", "--draft-min-p")),
+    engine("draft-preload", "83", "H-OPT: 4 drafts more than checked, their experts loaded ahead", "STRATA_DRAFT_PRELOAD", "4", both=MTP3, drop=("--mtp", "--specfit", "--draft-min-p")),
     engine("tiering", "05", "Expert Tiering: experts in RAM computed while others load", "STRATA_EXPERT_TIERING"),
     engine("block-cache", "09", "85 MB of the window in RAM kept on the card", "STRATA_KV_BLOCK_CACHE", "85"),
     engine("lend", "03", "experts use the prompt buffer between prompts (pieces of 1,024)", "STRATA_LEND_PREFILL", both=("--chunk", "1024")),

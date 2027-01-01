@@ -73,6 +73,10 @@ usage: run.py plan ENGINE [--mem MB] [--used MB] [--ctx N] [--prompt N] [--chats
            its server and two turns without drafts, with DFlash2, and with DFlash2 that keeps the last 64 positions (patch 46,
            STRATA_DFLASH_WINDOW), which is all its tiny model looks back at: the same replies, and the same drafts with the window as without.
            Fails if not
+       run.py experts ENGINE [-- engine options]
+           its server with 3 MTP drafts a step on the tiny model, experts partly on the card: as it is, with the counts (STRATA_DRAFT_MISSES,
+           patch 80, and STRATA_DRAFT_EXPERTS, 82) and STRATA_DRAFT_PRELOAD (83), and with the counts and STRATA_DRAFT_CUT (81). Fails unless
+           the replies are the same all three times, the drafts the same without the cut, and each switch reports. Slow: about 170 checks
        run.py pictures ENGINE [-- engine options]
            its server with a tiny image reader (projector.py), which the card runs too: a picture, the same one again, the next turn, another
            picture of that size, a bigger one behind other text, text alone, the first picture once more; with "--parallel 2" also a picture
@@ -160,7 +164,7 @@ def free_port():
 
 
 @contextlib.contextmanager
-def server(program, model, env, options, name, ctx=1024, card=("--gpu", "--backend", "cuda", "--vram-margin", "256"), cluster=False):
+def server(program, model, env, options, name, ctx=1024, card=("--gpu", "--backend", "cuda", "--vram-margin", "256"), cluster=False, wait=1500):
     """the engine's server on the tiny model; gives a function that sends it a request. Its output: NAME.log.
     cluster: so many more processes of the engine compute the first layers, as a second and third PC do (worker.log, worker2.log)"""
     port = free_port()
@@ -188,7 +192,7 @@ def server(program, model, env, options, name, ctx=1024, card=("--gpu", "--backe
 
     def send(path, body=None):
         body = None if body is None else json.dumps(body).encode()
-        return json.load(open_url(urllib.request.Request("http://127.0.0.1:%d%s" % (port, path), body, {"Content-Type": "application/json"}), timeout=1500 if body else 2))
+        return json.load(open_url(urllib.request.Request("http://127.0.0.1:%d%s" % (port, path), body, {"Content-Type": "application/json"}), timeout=wait if body else 2))
 
     try:
         while True:
@@ -574,6 +578,39 @@ def drafts(program, model, env, options):
     sys.exit(not (said[0] == said[1] == said[2] and guessed[1] == guessed[2]))
 
 
+def experts(program, model, env, options):
+    """the switches of patches 80 to 83 change no reply (and no draft, but for the cut), and each says what it counted"""
+    env.update(STRATA_MTP_ADAPT="0", STRATA_MTP_TRACE="1")
+    env.setdefault("STRATA_WARMUP", "0")
+    counts = {"STRATA_DRAFT_MISSES": "16", "STRATA_DRAFT_EXPERTS": "16"}
+    runs = (("off", {}), ("counts", dict(counts, STRATA_DRAFT_PRELOAD="4")), ("cut", dict(counts, STRATA_DRAFT_CUT="100")))
+    said, drafted, reports = [], [], []
+    for name, more in runs:
+        with server(program, model, dict(env, **more), options + ["--mtp", "3"], "experts-" + name, wait=7200) as send:  # a check takes seconds on the stand-in
+            a = send("/v1/chat/completions", {"messages": [{"role": "user", "content": "tide wind north"}], "max_tokens": 56, "temperature": 0,
+                                              "chat_template_kwargs": {"enable_thinking": False}})
+            texts = [a["choices"][0]["message"]["content"]]
+        lines = open("%s/experts-%s.log" % (OUT, name), errors="replace").readlines()
+        said.append(texts)
+        drafted.append([l for l in lines if l.startswith("mtp-trace")])
+        reports.append([l.rstrip() for l in lines if "draft misses after" in l or "experts of drafts" in l])
+        print("%-8s %4d checks with drafts, %s" % (name, len(drafted[-1]), json.dumps(texts)[:60]), flush=True)
+        for line in {next((w for w in ("draft misses after", "drafts guessed", "loaded ahead") if w in l), ""): l for l in reports[-1]}.values():
+            print("    " + line)
+    last = lambda name, words: next((l for l in reversed(reports[[r[0] for r in runs].index(name)]) if words in l), "")
+    number = lambda line, words: int(next(iter(re.findall(words, line)), 0))
+    good = {"the replies are the same": all(s == said[0] for s in said),
+            "the drafts are the same with the counts and the preload": drafted[0] == drafted[1] and drafted[0],
+            "nothing is reported without a switch": not reports[0],
+            "experts are missed and counted": "draft 1 " in last("counts", "draft misses"),
+            "experts are guessed": number(last("counts", "drafts guessed"), r"of the (\d+) named"),
+            "experts of drafts are named for loading": number(last("counts", "loaded ahead"), r"(\d+) named that were not on the card"),
+            "drafts are cut": number(last("cut", "draft misses"), r"(\d+) drafts not checked")}
+    for what, ok in good.items():
+        print("%s %s" % ("ok  " if ok else "FAIL", what))
+    sys.exit(not all(good.values()))
+
+
 def pictures(program, model, env, options):
     sys.path.insert(0, HERE)
     import projector
@@ -739,7 +776,7 @@ def users(program, model, env, options, cluster=False):
 
 
 def main():
-    if len(sys.argv) < 3 or sys.argv[1] not in ("plan", "sessions", "users", "cluster", "turns", "restart", "ahead", "scores", "gone", "cycles", "long", "drafts", "pictures", "waits", "rest", "parks", "test", "calls", "store", "stages", "warm"):
+    if len(sys.argv) < 3 or sys.argv[1] not in ("plan", "sessions", "users", "cluster", "turns", "restart", "ahead", "scores", "gone", "cycles", "long", "drafts", "pictures", "waits", "rest", "parks", "test", "calls", "store", "stages", "warm", "experts"):
         sys.exit(__doc__)
     what, program, rest = sys.argv[1], os.path.abspath(sys.argv[2]), sys.argv[3:]
     if what == "calls":
@@ -749,7 +786,7 @@ def main():
         return users(program, model, env, rest[1:] if rest[:1] == ["--"] else rest, int(os.environ.get("WORKERS", "1")))
     if what == "parks":
         return parks(program, model, env, rest[1:] if rest[:1] == ["--"] else rest, int(os.environ.get("WORKERS", "0")))
-    if what in ("users", "turns", "restart", "ahead", "gone", "cycles", "long", "drafts", "pictures", "waits", "rest", "calls", "store", "stages", "warm"):
+    if what in ("users", "turns", "restart", "ahead", "gone", "cycles", "long", "drafts", "pictures", "waits", "rest", "calls", "store", "stages", "warm", "experts"):
         return globals()[what](program, model, env, rest[1:] if rest[:1] == ["--"] else rest)
     if what == "test":
         env.setdefault("STRATA_FIXED_EXPERTS", "1")

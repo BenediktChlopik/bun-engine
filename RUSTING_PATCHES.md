@@ -1,13 +1,13 @@
 # The patches for RustingStrata
 
-State: 31 December 2026, RustingStrata 1.9.3 by Vasyl Trefilov, 71 patches in [`patches/rustingstrata`](patches/rustingstrata/README.md). They are made for a
+State: 31 December 2026, RustingStrata 1.9.3 by Vasyl Trefilov, 77 patches in [`patches/rustingstrata`](patches/rustingstrata/README.md). They are made for a
 GTX 1660 or an RTX 2060 with 6 GB, 16 GB of RAM and a window of 256K. **01 to 24 have run on a user's RTX 2060, with 1.9.1** ([numbers](docs/results.md#rtx-2060-measured)): 36 tok/s writing and 275 reading at 256K; 02, 12, 14 and 16 stayed on, the
-others were not kept by the tuner of that day, though 01 (SpecFit), 07 (LuckySpec) and 20 were clearly faster in single tries ([list](docs/results.md#rtx-2060-tries)). **25 to 72 have not run on a real card.** **With 1.9.3 no patch has run on one:**
+others were not kept by the tuner of that day, though 01 (SpecFit), 07 (LuckySpec) and 20 were clearly faster in single tries ([list](docs/results.md#rtx-2060-tries)). **25 to 72 and 80 to 83 have not run on a real card.** **With 1.9.3 no patch has run on one:**
 the port was tested only with a simulated card (64 and 65, ported later, were only compiled with `cargo check`, not tested), the speed is not measured, and every PC needs `rusting build` again. What was checked without a card is [below](#what-was-checked).
 
 - **Set by themselves** on a card below 24 GB: 02, 12, 15 (its first switch), 16, 30 (its first switch), 31 and 49 (its first two switches); with the window in RAM, as on both 6 GB cards, also 14; with `--parallel` between 8 and 24 GB also 33. On every card: 34 and 39; with Qwen4 also 41, which only tells more in the server's statistics, 44, which only works where earlier thinking leaves a chat, and the first switch of 51, which only works where the model does not fit in RAM. On every card also 43, which by itself only reports.
   Always on: 13, 18, 26, 50, 72 (only tells more in `GET /slots`) and the first half of 31.
-- **Off until you ask:** 01, 03 to 11, 19 to 24, 32, 40, 53, 54, 56 to 59, 63 and 64 (from 40 on made for the RTX 3060 first). `rusting tune` tries every one that fits the card and keeps what is faster.
+- **Off until you ask:** 01, 03 to 11, 19 to 24, 32, 40, 53, 54, 56 to 59, 63, 64 and 80 to 83 (40 to 79 made for the RTX 3060 first). `rusting tune` tries every one that fits the card and keeps what is faster (80 and 82 only count; what 81 would give it only tells).
 - **Only with the draft model DFlash2:** 46, with `rusting run --dflash` ([how](docs/rusting-research.md#rusting-dflash)). `rusting tune` tries it if the file is there.
 - **Only for [`pool talk`](docs/pools.md#two-qwen4-talk-with-each-other):** 17. It changes nothing else.
 - **Only with FPGA boards:** 25, with `rusting run --boards N` ([how](docs/rustingstrata.md#rusting-boards)).
@@ -162,6 +162,22 @@ It is RustingStrata's pull request 268 (by rislanov), rebuilt after what the mai
 | 72 | none, always on | `GET /slots` also has `n_decoded`, the tokens each chat's reply has so far, so the start page has a speed for every chat of `cluster run`. Compiled and the server's tests pass; never run with a model | same |
 | 73 | `STRATA_RPC_STAGES=2`, set by hand: `cluster --rusting PC --helper PC2 --stages -- --set STRATA_RPC_STAGES=2` | as `--stages` (66); while every PC has a step or a piece of a prompt, the writing PC first passes the next one on to the last helper and computes then, so that helper is not left waiting ([#129](https://github.com/BenediktChlopik/bun-engine/issues/129)). Also makes patch 71 count that waiting as the helper's | the same bits on the simulated card; there, with two worker processes and kernels that only sleep, 12 to 18 % more tok/s while writing than `--stages` alone. A model of the schedule with made-up times gave -8 to +49 %, nothing with 1 or 2 chats. Never run on real PCs |
 
+**Drafts and the experts they need** ([#141](https://github.com/BenediktChlopik/bun-engine/issues/141), points 4 and 5)
+
+| Patch | Switch | What changes | Answers |
+|---|---|---|---|
+| 80 | `STRATA_DRAFT_MISSES=1` (N above 1: every N checks) | only a count: for the decided token and for each draft of a check, how many experts were not on the card, how many of them no earlier place of that check missed, and how often the draft was right. A line in the log every 256 checks | the same |
+| 81 | `STRATA_DRAFT_CUT=0.5` | a draft is not checked where it misses more experts than its chance to be right pays for (the number: the share of a step that goes into missed experts; 0.5 is a first guess). All are checked while little is known and every 16th time. [HybridSpec](https://arxiv.org/abs/2611.04055) asks the same, but looks at each draft before it checks it; here only what each place cost so far is known. Not for `--draft-model` | as with other draft lengths: can differ at a near tie or with sampling |
+| 82 | `STRATA_DRAFT_EXPERTS=1` (N: every N checks) | only a measurement: the experts of a draft are guessed from its token (what that token took the last time), and the log says how often the guess was right, beside a guess by the token before. [H-OPT](https://arxiv.org/abs/2612.35846) trains a model for this | the same |
+| 83 | `STRATA_DRAFT_PRELOAD=4` (`4,64`: 64 MB a step instead of 32) | the draft head drafts 4 tokens more than are checked, and the drive is asked for the experts guessed for all drafts that are not on the card, so that they are in RAM when the CPU computes them. **Only from the SSD into RAM, nothing is copied to the card**, as H-OPT does. Helps only where the experts do not all fit in RAM; the extra drafts cost a run of the head each | the same |
+
+To measure them on a PC with a card (`rusting build` first; the counts are lines in the server's output):
+
+```bash
+bin/bun-engine rusting run --mtp 3 --set STRATA_MTP_ADAPT=0 --set STRATA_DRAFT_MISSES=64 --set STRATA_DRAFT_EXPERTS=64   # what drafts miss, how good the guess is
+bin/bun-engine switchbench --only draft-cut,draft-preload                                                               # whether 81 and 83 are faster
+```
+
 **Between two models**
 
 | Patch | Switch | What changes |
@@ -226,6 +242,8 @@ It is RustingStrata's pull request 268 (by rislanov), rebuilt after what the mai
 A second patch for the RTX 2060's integers was left out, because 06 does the same.
 
 ## What was checked
+
+**80 to 83** (on 1.9.3): their unit tests, and [the simulated card](tests/standin_cuda/run.py) (`run.py experts`). There every expert is in RAM, so 83 never read from a drive, and its tiny model says nothing about how good the guess is. Never run on a card or a real model; no speed is known.
 
 **All of this was done with RustingStrata 1.9.1, before the patches were ported to 1.9.3.** The port was tested only with a simulated card; 64 and 65 were only compiled (`cargo check`), not tested.
 
