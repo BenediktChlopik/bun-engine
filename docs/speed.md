@@ -129,6 +129,29 @@ With an RTX 3060 and an RTX 2060 the better **Q4_K** file (`download muse-q4k`) 
 One to four boards change none of the Strata and ternary figures (with both of RTX 2060 + GTX 1660: Strata 55-79 chat and 69-98 code, Muse 9-12
 and ~23). A new FPGA core (not finished) with 4 boards: 56-73 chat, 112-146 code.
 
+## GPU unlock: what can be checked without it
+
+<a id="gpu-unlock"></a>The plan is [issue #125](https://github.com/BenediktChlopik/bun-engine/issues/125): a foreign program (nv-uefi-unlocker) lifts locks of the card before the driver
+starts. bun-engine does not contain, fetch or run it, and whether to use it is the owner's decision. Two commands only read and measure, to tell whether asking is worth it:
+
+```
+python3 benchmarks/unlock_gain.py cards       # name, PCI device ID and VBIOS of every card, and what the issue's table says about it
+python3 benchmarks/unlock_gain.py measure     # RTX 20 only; stop a running server first
+```
+
+- `measure` starts RustingStrata twice: once with `STRATA_KPROF=1` (the card's time by kernel), once without (the time that reading a prompt of about 8,000 tokens takes). It
+  prints the share of the read that goes to FP16 products on the tensor cores, to other kernels and to everything outside the kernels (copies from RAM and SSD, CPU, waiting),
+  and writes `runs/unlock/report.md`. The engine's warm-up of 512 tokens is counted with the kernels, so their shares and the bound err high. Both are ordinary starts
+  (a running night shift gives way), without the updates that come by themselves.
+- **The bound is computed, not measured:** it takes those kernels as 1.51 times as fast (FP16 26.1 → 39.5 TFLOPS on an RTX 2060, measured by others; `--factor` for another
+  figure) and sets the result against the 8 % by which runs on the RTX 2060 differed (`--noise`). It is about the tensor cores only: switched-off blocks that come back
+  (TPCs, a GPC) would speed other kernels too, and writing is not looked at.
+- Options of `rusting run` go behind `--`. With `STRATA_TURING_I8=1` set in the environment (patch 06: the matrix products of a prompt in int8) it shows how much FP16 is left then.
+- Clock and memory clock without any unlock: set them with a tool of your own (for example LACT) and compare `bin/bun-engine measure rusting --only =plain` before and after.
+  bun-engine changes no clock.
+
+**Neither command has run on a real card**, and no figure of the unlock is ours.
+
 ## Speed details
 
 **llama.cpp** (needed for boards in the same chat). New chat / window nearly full.

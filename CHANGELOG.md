@@ -4,6 +4,7 @@ One line per change; every single commit is in the [history](https://github.com/
 
 ## 2027-01-01
 
+- **[GPU unlock (#125): what can be checked without it](docs/speed.md#gpu-unlock)**: `python3 benchmarks/unlock_gain.py cards` reads each card's ID, `measure` (RTX 20) how much of reading goes to FP16 on the tensor cores and computes the most an unlock of those could gain. The unlock tool itself is neither used nor fetched. Tested only with stand-ins, never on a card.
 - **The README's picture is a new diagram**: from what you use through the engines and models to the hardware, with ports, sizes and the optional parts dashed.
 - **[Diagrams for programmers](README.md#diagrams)**: who talks to whom, one request, where the code is, the build, several PCs, checks and releases.
 
