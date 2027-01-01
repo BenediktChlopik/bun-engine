@@ -191,6 +191,7 @@ What the others share, and what does a job of its own.
 | [`kept_logs.py`](tools/kept_logs.py) | keeps the logs of earlier starts for `logs --day` |
 | [`ports.py`](tools/ports.py) | every standard port (engine 8080, embed 8081, speak 8082, voice 8083, diet 8088, web 8090, ahead 8091, door 8092, thoughts 8093, freellm 8095, share 8100, pool 8000, worker 50052) |
 | [`shelf_entropy.py`](tools/shelf_entropy.py) | how much smaller the chats on the SSD (`--shelf`) could get without losing a bit, and whether that is worth building; reads only, prints no text ([guide](../docs/long-chats.md#chats-on-the-ssd)) |
+| [`shelf_stats.py`](tools/shelf_stats.py) | one saved chat of the shelf, piece by piece: what zlib and lzma make of it and how much is recurrent state; reads only, prints sizes |
 | [`releases.py`](tools/releases.py) | `releases`: RustingStrata from this repository's GitHub release, through `gh` ([updates](../docs/install.md#updates)) |
 | [`ram.py`](tools/ram.py) | the RAM of this PC; in a container its limit counts |
 | [`hardware.py`](tools/hardware.py) | `hardware`: what limits this PC (PCIe, NUMA, RAM speed, IOMMU, video memory, temperatures, free disk); changes nothing |
