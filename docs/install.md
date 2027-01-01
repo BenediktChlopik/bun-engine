@@ -124,11 +124,15 @@ it could build on: `first`, `new source`, `unchanged`, `other settings`, `unknow
 `update` asks no questions. It ends with 0 when it is done and with another number when not. Where it would bring another version of an engine (the
 recorded commit of llama.cpp, Strata, RustingStrata or TritFabric), it changes nothing and ends with 3; `bin/bun-engine update --new-engine` takes it.
 
+`update --pcs` then runs `update` on the other PCs of `cluster pcs`, one after the other through SSH, and says for each whether it is at the same
+commit as this PC (`--new-engine` goes along). It restarts no server, here or there. `status` and the web page show the last update, the last failure and
+what the other PCs said then; they do not ask them again. Tried with stand-ins only, not on a second PC.
+
 **Ready-made programs**, off unless you say `bin/bun-engine releases on` (or on the web page): RustingStrata then comes from a GitHub release of this
 repository instead of being compiled. One PC needs `gh` with your login (`gh auth login`); bun-engine keeps no token. That PC hands the program to
 your other PCs through SSH, once their code is as new. Taken is only a release of the workflow, after all checks, of a commit on main with the same
 engine commit and patches, whose SHA256 fits, and that starts here. The checksum comes from the same release: it finds a broken download, not a
-changed one. The program is for x86-64-v3, not for your CPU (speed against your own build: not measured). Built under Debian: on NixOS and Unraid it
+changed one. GitHub keeps the 14 newest nightly releases; the release job deletes older ones. The program is for x86-64-v3, not for your CPU (speed against your own build: not measured). Built under Debian: on NixOS and Unraid it
 is not tried, and where it does not start it is compiled.
 
 **Updates by themselves are on** unless you say `bin/bun-engine autoupdate off` (or on the web page). With them, code from main runs on your PC with
