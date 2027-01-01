@@ -1,0 +1,45 @@
+bun-engine: STRATA_STAGE_MIN=N: STRATA_STAGE_EARLY also holds for a prompt buffer below 1,024 tokens, from N on. Without the switch as before. Never run on a
+card. RustingStrata 1.9.3 is by Vasyl Trefilov (RustingStrata License 1.0: LICENSE-RustingStrata, next to this patch; the patch is under the same licence).
+
+diff --git a/src/gpu_model/prefill.rs b/src/gpu_model/prefill.rs
+index 93519253a4699cb06ca58f98e0e6837d8143ffc1..f45986826c19e3b246abe9a484d4788e1f6b9fcd 100644
+--- a/src/gpu_model/prefill.rs
++++ b/src/gpu_model/prefill.rs
+@@ -83,6 +83,13 @@ fn in_ram(m: &Model, lx: &crate::expert_cache::LayerExperts, il: usize, e: usize
+ /// Chunks below this keep the three sections: a resting buffer does not pay slab bytes for the early window.
+ const EARLY_MIN_CHUNK: usize = 1024;
+ 
++/// bun-engine: `STRATA_STAGE_MIN=N`: `STRATA_STAGE_EARLY` holds from a buffer of N tokens on, not only from `EARLY_MIN_CHUNK`. Without it
++/// `STRATA_STAGE_EARLY=256` does nothing for a prompt read 512 tokens at a time, which needs nearly every expert too: with both, all experts that are not
++/// on the card are copied without waiting for the router (the idea of llama.cpp issue 25859). The sections for them take card memory at that size too.
++static STAGE_MIN: std::sync::LazyLock<usize> = std::sync::LazyLock::new(|| stage_min(std::env::var("STRATA_STAGE_MIN").ok().as_deref()));
++
++fn stage_min(v: Option<&str>) -> usize { v.and_then(|v| v.trim().parse().ok()).filter(|&n| n > 0).unwrap_or(EARLY_MIN_CHUNK) }
++
+ /// Experts the early window holds for a chunk of `t` tokens (`STRATA_STAGE_EARLY`), at least the three sections.
+ fn early_window(n: usize, t: usize) -> usize {
+     let n = if *STAGE_EARLY_SCALE { n * t / 16384 } else { n };
+@@ -92,7 +99,7 @@ fn early_window(n: usize, t: usize) -> usize {
+ /// Staging sections for a buffer of `chunk` tokens.
+ fn stage_groups(chunk: usize) -> usize {
+     match *STAGE_EARLY {
+-        Some(n) if chunk >= EARLY_MIN_CHUNK => early_window(n, chunk).div_ceil(STAGE),
++        Some(n) if chunk >= *STAGE_MIN => early_window(n, chunk).div_ceil(STAGE),
+         _ => STAGE_GROUPS,
+     }
+ }
+@@ -2478,7 +2485,13 @@ impl GpuModel<'_> {
+ 
+ #[cfg(test)]
+ mod tests {
+-    use super::{GpuModel, STAGE, pack_expert_rows, ready_first, split_cpu_experts};
++    use super::{EARLY_MIN_CHUNK, GpuModel, STAGE, pack_expert_rows, ready_first, split_cpu_experts, stage_min};
++
++    #[test]
++    fn the_smallest_buffer_for_early_staging_is_the_old_one_unless_named() {
++        assert_eq!([None, Some("0"), Some("x")].map(stage_min), [EARLY_MIN_CHUNK; 3]);
++        assert_eq!(stage_min(Some("512")), 512);
++    }
+ 
+     #[test]
+     fn experts_in_ram_come_first_and_each_group_is_ascending() {
