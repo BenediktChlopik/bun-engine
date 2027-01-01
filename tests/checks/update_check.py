@@ -197,6 +197,43 @@ def updates(c):
     check("update: same engine source, nothing is compiled", r.returncode == 0 and c.has() == (docs, "good-v3", []), r.stdout + r.stderr)
 
 
+# a stand-in for ssh: the other PC "good" is at this PC's commit after its update, "old" stays behind, "waits" wants --new-engine
+SSH = """#!/bin/sh
+for last; do :; done
+case "$*" in *good*) pc=good;; *old*) pc=old;; *waits*) pc=waits;; *) exit 255;; esac
+echo "$pc $last" >> "$SSH_LOG"
+case "$last" in
+  *rev-parse*) if [ $pc = good ]; then cat "$SSH_HEAD"; else printf '%040d\\n' 0; fi;;
+  *) [ $pc = waits ] && exit 3; exit 0;;
+esac
+"""
+
+
+def others(c):
+    """"update --pcs": the PCs of "cluster pcs" update themselves, and it is said who is not at the same commit"""
+    write(c.d + "/bin/ssh", SSH, 0o755)
+    next_one = c.patch("good-v9")
+    write(c.d + "/head", next_one + "\n")
+    env = dict(SSH_LOG=c.d + "/ssh.log", SSH_HEAD=c.d + "/head")
+    pools = c.pc + "/runs/pools.json"
+    write(pools, json.dumps({"pcs": {"files": "me@good", "helpers": []}, "pools": {}}))
+    r = c.tool("update", "rusting", "--pcs", **env)
+    with open(c.d + "/ssh.log") as f:
+        said = f.read()
+    check("update --pcs: this PC, then the other one, which is at the same commit", r.returncode == 0 and c.has()[:2] == (next_one, "good-v9")
+          and "bin/bun-engine update" in said and "me@good: the same as here" in r.stdout, r.stdout + r.stderr + said)
+    write(pools, json.dumps({"pcs": {"files": "me@good", "helpers": ["me@old", "me@waits", "me@gone"]}, "pools": {}}))
+    r = c.tool("update", "rusting", "--pcs", **env)
+    check("update --pcs: a PC that is behind, waits for a new engine or does not answer is named, and it ends with an error", r.returncode != 0
+          and "not the same state everywhere: me@old, me@waits, me@gone" in r.stdout + r.stderr and "--new-engine" in r.stdout, r.stdout + r.stderr)
+    r = c.tool("status", "--json")
+    note = json.loads(r.stdout or "{}").get("autoupdate", {}).get("note", "")
+    check("... and status keeps the last update and what the other PCs said", "last update: " + next_one[:10] in note and "other PCs: me@good: the same" in note, r.stdout[-2000:] + r.stderr)
+    os.remove(pools)
+    r = c.tool("update", "rusting", "--pcs", **env)
+    check("update --pcs without other PCs: said, nothing done", r.returncode != 0 and "no other PCs" in r.stdout + r.stderr, r.stdout + r.stderr)
+
+
 def releases(c):
     if platform.machine() != "x86_64":
         return print("ok   releases: left out, this is no x86-64")
@@ -538,6 +575,7 @@ def main():
         updates(c)
         counted()
         releases(c)
+        others(c)
         by_itself(c)
         own(c)
     with tempfile.TemporaryDirectory() as d:

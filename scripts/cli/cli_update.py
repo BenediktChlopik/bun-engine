@@ -6,14 +6,16 @@ not work changes nothing. The other engines are built in place afterwards, and s
 
 import contextlib
 import fcntl
+import json
 import os
 import shlex
 import shutil
 import signal
 import subprocess
 import sys
+import time
 
-from cli_base import binaries_module, die, engines, one_at_a_time, POOLS, ROOT, RUSTING, say, STATE
+from cli_base import binaries_module, die, engines, one_at_a_time, POOLS, read_json, ROOT, RUSTING, say, STATE
 from cli_build import env, LLAMA, own_cmake_options, PLUGIN
 
 UPDATES = ROOT + "/runs/update"
@@ -38,6 +40,25 @@ def git(*args, folder=ROOT, timeout=None, alone=False):
     except (OSError, subprocess.SubprocessError) as error:
         return 1, str(error)
     return r.returncode, (r.stdout if r.returncode == 0 else r.stderr).strip()
+
+
+def recorded():
+    """how the last updates ended, typed or by themselves: {"last", "error", "pcs"}; "status" and the page show it"""
+    return read_json(STATE + "/update.json") or {}
+
+
+def record(**changes):
+    """None: forgotten"""
+    os.makedirs(STATE, exist_ok=True)
+    new = "%s/update.json.%d" % (STATE, os.getpid())
+    with open(new, "w") as f:
+        json.dump({k: v for k, v in dict(recorded(), **changes).items() if v is not None}, f)
+    os.replace(new, STATE + "/update.json")
+
+
+def reached(commit):
+    """what record(last=...) says of an update that worked"""
+    return "%s on %s" % (commit[:10], time.strftime("%Y-%m-%d %H:%M"))
 
 
 def stageable(name):

@@ -60,7 +60,9 @@ def info():
     down = [name for name, _ in n.get("pending") or [] if not alive(name)]
     if down and not alive(job_name("update")):
         return {"on": on(), "note": "NOT running since an interrupted update: %s (bin/bun-engine start NAME, with your settings)" % ", ".join(down)}
-    return {"on": on(), "note": n.get("note", "")}
+    r = cli_update.recorded()
+    said = [n.get("note", "")] + ["%s: %s" % (what, r[key]) for key, what in (("last", "last update"), ("error", "last failure"), ("pcs", "other PCs")) if r.get(key)]
+    return {"on": on(), "note": "; ".join(x for x in said if x)}
 
 
 def releases_info():
@@ -374,8 +376,10 @@ def run():
         raise
     except (SystemExit, OSError, subprocess.SubprocessError) as error:
         keep(failed=commit, error=str(error)[:300], note="the update to %s did not work; the old state stays (bun-engine job log update)" % commit[:10])
+        cli_update.record(error="%s (%s)" % (str(error)[:300], time.strftime("%Y-%m-%d %H:%M")))
         raise
     rest = [n for n in built if n not in names]
-    keep(updated=time.time(), failed=None, note="updated to %s on %s%s" % (
-        commit[:10], time.strftime("%Y-%m-%d %H:%M"), "; not built by itself: %s (bun-engine NAME build)" % ", ".join(rest) if rest else ""))
+    cli_update.record(last=cli_update.reached(commit), error=None)
+    keep(updated=time.time(), failed=None, note="updated to %s%s" % (
+        cli_update.reached(commit), "; not built by itself: %s (bun-engine NAME build)" % ", ".join(rest) if rest else ""))
     say("autoupdate: " + notes()["note"])

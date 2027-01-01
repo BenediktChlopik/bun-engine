@@ -4,9 +4,10 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 
 import cli_update
-from cli_base import die, ROOT, RUSTING, say, STRATA, STRATA_OWN, TOOL
+from cli_base import binaries_module, die, POOLS, read_json, ROOT, RUSTING, say, STRATA, STRATA_OWN, TOOL
 from cli_build import boards_source, build, call, cards, check_plugin, engine_built, env, executable, of_script
 from cli_run import cluster, host_server
 
@@ -14,16 +15,50 @@ from cli_run import cluster, host_server
 NEW_ENGINE_WAITS = 3  # the exit code of "update" that waits for --new-engine
 
 
+def other_pcs():
+    """[[USER@]PC:DIR] of "cluster pcs": the ones you named for one model over several PCs"""
+    pcs = (read_json(POOLS) or {}).get("pcs") or {}
+    return ["%s:%s" % (x, pcs.get("repo") or "bun-engine") for x in [pcs.get("files"), *pcs.get("helpers", [])] if x]
+
+
+def update_others(pcs, new_engine):
+    """each of the other PCs runs its own "update" through SSH; then their commit is compared with this PC's. Ends with an error if one is not there"""
+    b, mine, said, bad = binaries_module(), cli_update.here()[0], [], []
+    for pc in pcs:
+        name = b.split(pc)[0]
+        say("update  : on %s" % name)
+        code = subprocess.call(b.ssh(pc, "rusting", "bin/bun-engine update" + " --new-engine" * new_engine), stdin=subprocess.DEVNULL)
+        r = subprocess.run(b.ssh(pc, "rusting", "git rev-parse HEAD"), stdin=subprocess.DEVNULL, capture_output=True, text=True)
+        there = next((x for x in reversed(r.stdout.split()) if len(x) == 40), "") if r.returncode == 0 else ""
+        if code == NEW_ENGINE_WAITS:
+            why = "another engine version waits: bin/bun-engine update --pcs --new-engine"
+        elif code:
+            why = "the update did not work (does \"ssh %s true\" work without a password?)" % name
+        else:
+            why = "" if there == mine else "is at %s, this PC at %s" % (there[:10] or "an unknown commit", mine[:10])
+        said.append("%s: %s" % (name, why or "the same as here, " + mine[:10]))
+        bad += [name] if why else []
+    cli_update.record(pcs="%s (%s)" % ("; ".join(said), time.strftime("%Y-%m-%d %H:%M")))
+    for line in said:
+        say("update  : " + line)
+    if bad:
+        die("update: not the same state everywhere: %s" % ", ".join(bad))
+
+
 def update(args):
     """the newest bun-engine with its engines ("git pull": a newer engine comes with it once its pull request is merged), then built: the named engines, else
     those that are built on this PC, else the standard one. cmake options alone: llama.cpp, as before. RustingStrata and llama.cpp are built beside what
     runs and taken only when they work (cli_update.py); the others are built in place afterwards.
+    --pcs: then the other PCs of "cluster pcs" too. Servers that run, here or there, keep their old state until they are started again.
     It asks nothing. Ends with 0 when done, with NEW_ENGINE_WAITS when another engine version would come and --new-engine is not given (then nothing
     is changed), else with another number"""
     names = [engine_word(a) for a in args if not a.startswith("-")]
-    options = [a for a in args if a.startswith("-") and a != "--new-engine"]
+    options = [a for a in args if a.startswith("-") and a not in ("--new-engine", "--pcs")]
     if None in names or names and options:
         die("update [ENGINE...]: %s" % ", ".join(ENGINES))
+    pcs = other_pcs() if "--pcs" in args else []
+    if "--pcs" in args and not pcs:
+        die("update --pcs: no other PCs are set up (bin/bun-engine cluster pcs)")
     if not names:
         names = ["llama"] if options else [n for n, e in ENGINES.items() if e["built"]()] or ["rusting"]
     call(["git", "-C", ROOT, "fetch", "-q"])
@@ -32,6 +67,18 @@ def update(args):
     if others and "--new-engine" not in args:
         say("update  : nothing changed: this brings another version of %s. If you want it: bin/bun-engine update --new-engine" % ", ".join(others))
         sys.exit(NEW_ENGINE_WAITS)
+    try:
+        take(names, options, coming)
+    except (SystemExit, OSError, subprocess.SubprocessError) as error:
+        cli_update.record(error="%s (%s)" % (str(error)[:300], time.strftime("%Y-%m-%d %H:%M")))
+        raise
+    cli_update.record(last=cli_update.reached(cli_update.here()[0]), error=None)
+    if pcs:
+        update_others(pcs, "--new-engine" in args)
+
+
+def take(names, options, coming):
+    """the code to COMING (cli_update.coming) and NAMES built"""
     own = "llama" in names and cli_update.own_cmake_options()
     if own:
         say("update  : llama.cpp has cmake switches of your own (%s), so it is built in place, which keeps them" % ", ".join(own))

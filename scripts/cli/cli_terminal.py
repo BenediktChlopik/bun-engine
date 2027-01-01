@@ -36,7 +36,7 @@ for row in (
         ("split-model", "the trunk file of the AitherZeal model, for Bantam", split_model),
         ("pack", "expert images for the boards behind llama.cpp (AitherZeal)", pack),
         ("layers", "which expert layers go to the boards", layers),
-        ("update", "git pull, then build the engines that are built here, or the named ones: [ENGINE...]", update),
+        ("update", "git pull, then build the engines that are built here, or the named ones: [ENGINE...]; --pcs: on the PCs of \"cluster pcs\" too", update),
         ("measure", "all measuring steps in one report: muse | qwen | rusting", of_script("measure.py")),
         ("idletest", "what of the hardware stays idle while the model runs, only watching: this PC, or \"cluster\" (\"pool\") for every PC", of_script("idletest.py")),
         ("fieldtest", "the measurements this project misses most, one after the other, in one file to send back: --short | --list | --fresh", of_script("fieldtest.py")),
