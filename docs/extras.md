@@ -106,6 +106,28 @@ On NixOS run these inside `nix-shell`: the package's libraries need what the she
 - **Japanese** needs `download neutts-japanese` (107 MB).
 - **Beside the chat model:** run `bin/bun-engine bench` once alone and once during `speak measure --repeat 20` to see what speaking costs it.
 
+## MiniCPM-o 5.5 (text only)
+
+[MiniCPM-o 5.5](https://huggingface.co/openbmb/MiniCPM-o-5_5) (Apache 2.0) has a Qwen 35B-A3B inside (`qwen35moe`), which RustingStrata runs as
+"another model": chat only, no hearing, speech or pictures, a window of 8,192 tokens unless `--ctx N` says more. **Never loaded here:** whether it
+starts, answers right or calls tools, and how fast, is not known.
+
+```bash
+bin/bun-engine get minicpm-o      # asks first: 21.2 GB (Q4_K_M, checked by SHA-256), more than 16 GB of RAM holds
+bin/bun-engine start minicpm-o    # http://127.0.0.1:8080/v1
+```
+
+Also on the web page under **Models**. Another file of this model: `start minicpm-o --other FILE.gguf`.
+
+- **3 bits** (looked up on 1 January 2027): no IQ3 file was found. Others than OpenBMB offer K-quants, for example
+  [prithivMLmods](https://huggingface.co/prithivMLmods/MiniCPM-o-5_5-GGUF) Q3_K_S (15.2 GB) and Q3_K_M (16.8 GB); RustingStrata's list of types has Q2_K
+  to Q6_K. Nothing of it was checked: `get prithivMLmods/MiniCPM-o-5_5-GGUF --file MiniCPM-o-5_5.Q3_K_S.gguf`.
+- **MTP drafts:** `config.json` names one MTP layer (`mtp_num_hidden_layers`); whether the GGUF files hold it is not checked.
+- **LES** ([ModelBest's figures](https://pandaily.com/modelbest-les-lookahead-expert-scheduling-35b-moe-on-device)) guesses the next layer's experts for
+  each token, by giving the next layer's router this layer's router input (about 80 % of them found), and reads them ahead; the model card says LES 2.0
+  does that while reading a prompt too. Ours guesses by use instead: the 16 most used experts of the next layer
+  ([patch 49](../patches/rustingstrata/49-experts-in-ram-in-time.patch)). A guess by the router is not built.
+
 ## Talk with the model (voice)
 
 `voice` is a page with one button: speak, and the running model answers aloud. Speaking while it answers interrupts it. Hearing and speaking both run

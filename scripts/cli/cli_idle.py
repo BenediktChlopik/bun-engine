@@ -20,7 +20,7 @@ STALE = 60  # seconds without a look: nobody watches
 # engines and their helpers, however they were started: in a terminal, or by another PC
 PROGRAMS = ("rustingstrata", "llama-server", "llama-cli", "tandem-server", "rpc-server", "ggml-rpc-server", "strata", "bun-engine-server", "glimmer_runner")
 LOAD = 15  # % of the card's full speed from which something runs on it, as "share" counts
-ENGINE_SERVERS = ("muse", "qwen", "rusting", "deepseek", "other", "bantam", "cluster", "ternary", "fpga")  # they have to say "idle" themselves
+ENGINE_SERVERS = ("muse", "qwen", "rusting", "deepseek", "other", "minicpm-o", "bantam", "cluster", "ternary", "fpga")  # they have to say "idle" themselves
 UNTELLABLE = ("harness",)
 GATES = ("pool", "share")  # one gate (pools_server.py): its /health says how long nobody asked
 NEVER = "nobody can tell that it is unused: "

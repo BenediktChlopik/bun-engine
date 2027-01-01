@@ -4,6 +4,7 @@ One line per change; every single commit is in the [history](https://github.com/
 
 ## 2027-01-01
 
+- **[MiniCPM-o 5.5, its text part](docs/extras.md#minicpm-o-55-text-only)** ([#106](https://github.com/BenediktChlopik/bun-engine/issues/106)): `get minicpm-o` (21.2 GB, asks first), `start minicpm-o`, also under "Models" on the web page, whose "Other models" list now asks before a download of 20 GB or more. Never loaded: only checked with stand-ins.
 - **Voice: `--steady-talk` (off by default) keeps a long talk from being read again at every turn** (#127 C): beyond 40 pieces the oldest then leave 20 at a time. Not run with a model.
 - **`shelf_entropy.py` also measures the difference from token to token and says whether packing the shelf is worth it** (#127 D), with the speed unpacking would need. Only tried on made-up files.
 - **[One command measures the switches that were never measured](docs/benchmarking.md#switches-never-measured)** (`switchbench`, also in `cardtest` and the night shift after `cardtest --switches on`, off by default; #127 B): without and with, three runs each, "faster" or "no gain", no verdict with swap in use. Never run on a card.

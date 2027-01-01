@@ -9,6 +9,7 @@ ABOUT is what the page's "Tools" writes under each server, in words for somebody
 # the key is that of "bun-engine get KEY"; "server" is what "start" takes; "bytes": what "get" fetches
 READY = [
     {"key": "muse", "server": "muse", "name": "Muse Glimmer 1.5 30B", "about": "ternary, on RustingStrata", "bytes": 11.7e9},
+    {"key": "minicpm-o", "server": "minicpm-o", "name": "MiniCPM-o 5.5, text only", "about": "on RustingStrata; more than 16 GB of RAM holds, never run here", "bytes": 21.2e9},
     {"key": "voice", "server": "voice", "name": "Voice: talk with the model", "about": "hears (Parakeet) and speaks German (Thorsten) on the processor", "bytes": 555e6},
     {"key": "speak", "server": "speak", "name": "Speak: NeuTTS Mini (reads text aloud)",
      "about": "on the processor; once, first accept its terms on Hugging Face and log in there in a terminal (docs/extras.md)", "bytes": 205e6},
@@ -42,6 +43,7 @@ ABOUT = {
     "muse": "A second chat model beside Qwen4: Muse Glimmer 30B, ternary (each weight is -1, 0 or 1). Fetch it first on \"Models\".",
     "rusting": "The same Qwen4 as on \"Start\", under the name of its engine.",
     "deepseek": "DeepSeek-V4.1-Flash, a very large chat model: 214 GB on disk, far more than 16 GB of RAM can hold.",
+    "minicpm-o": "MiniCPM-o 5.5 as a chat model, its text part only: no hearing, speech or pictures. Fetch it first on \"Models\" (21.2 GB).",
     "other": "Any other model that RustingStrata runs, from a .gguf file. Easiest from \"Models\": fetch the file, then Start it there.",
     "bantam": "Qwen4 on the llama.cpp engine instead of RustingStrata; it can use FPGA boards if there are any.",
     "cluster": "One model split over several graphics cards (and FPGA boards), for when one card is not enough.",

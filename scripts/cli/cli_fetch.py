@@ -6,7 +6,7 @@ import os
 import shutil
 
 import cli_voice
-from cli_base import die, pools_module, qwen4_files, ROOT, RUSTING, say
+from cli_base import die, MINICPM_O, pools_module, qwen4_files, ROOT, RUSTING, say
 from cli_build import (
     BANTAM, call, cards, dflash_file, engine_built, env, MUSE_DIR, MUSE_DRAFT_SMALL, MUSE_FAST, need_submodule, output, python, TRUNK)
 
@@ -96,6 +96,18 @@ def fetch_flash_next(name, verify_only):
     say("ready   : bin/bun-engine start other %s   (never run here)" % name)
 
 
+def fetch_minicpm_o(verify_only):
+    """the text part of MiniCPM-o 5.5 (Apache 2.0) at a fixed commit, if the disk has room for it"""
+    folder = os.path.dirname(MINICPM_O)
+    if not verify_only:
+        os.makedirs(folder, exist_ok=True)
+        free = shutil.disk_usage(folder).free
+        if not any(os.path.exists(MINICPM_O + end) for end in ("", ".part")) and free < 21.3e9:
+            die("MiniCPM-o needs 21.2 GB in %s, only %.1f GB are free" % (folder, free / 1e9))
+        fetch("openbmb/MiniCPM-o-5_5-gguf", os.path.basename(MINICPM_O), folder, "e955c56b2e3ecb10041cf2a9f51d1de17a788610")
+    check_sha256(MINICPM_O, "20988ab7be8e2236c7d6fd3eed3647bb2ff240d09a8c02a3c0e94f63d194389b")
+
+
 def fetch_loops(verify_only):
     """the two loop adapters, each with the file that names its checksum"""
     for n, wanted in (("2", "2795b9111492ce5a1a4afab373f322f85dd66e1e47d9450642dbb6aa537ab23b"), ("3", "0ea469a73beed5b4efbe1e629bbd96318e6579055a1c185bcc147655f352cddc")):
@@ -163,6 +175,8 @@ def download(args):
         fetch_deepseek(get, verify_only)
     elif name in ("flash-next-iq2xs", "flash-next-iq3xxs"):  # for "start other NAME"
         fetch_flash_next(name, verify_only)
+    elif name == "minicpm-o":  # for "start minicpm-o"
+        fetch_minicpm_o(verify_only)
     elif name == "embed":  # Qwen3-Embedding-0.6B (Apache 2.0), many languages, 640 MB
         get("Qwen/Qwen3-Embedding-0.6B-GGUF", "Qwen3-Embedding-0.6B-Q8_0.gguf", ROOT + "/models/embed")
         check_sha256(ROOT + "/models/embed/Qwen3-Embedding-0.6B-Q8_0.gguf", "06507c7b42688469c4e7298b0a1e16deff06caf291cf0a5b278c308249c3e439")
@@ -224,6 +238,8 @@ def models():
         "qwen": ("Qwen4 on RustingStrata (about 28 GB)", qwen and ready, ([] if qwen else [["download", env("QUANT_NAME", "UD-IQ3_XXS")]]) + engine),
         "muse": ("Muse Glimmer 1.5 30B, ternary hybrid (11.7 GB), on RustingStrata", os.path.isfile(muse_file()) and ready, [["download", "muse"]] + engine),
         "deepseek": ("DeepSeek-V4.1-Flash (214 GB), on RustingStrata", deepseek_here() and ready, [["download", "deepseek"]] + engine),
+        "minicpm-o": ("MiniCPM-o 5.5, text only, Q4_K_M (21.2 GB, more than 16 GB of RAM holds; never run here), on RustingStrata",
+                      qwen4_files().whole(MINICPM_O) and ready, [["download", "minicpm-o"]] + engine),
         "embed": ("Qwen3-Embedding-0.6B (640 MB)", os.path.isfile(embed_file) and engine_built(), [["download", "embed"]] + build),
         "speak": ("NeuTTS Mini 1, text to speech (accept its terms on Hugging Face first)",
                   os.path.isdir(env("SPEAK_MODEL") or ROOT + "/models/speak/neutts-mini-1"), [["speak", "setup"], ["download", "neutts"]]),

@@ -19,7 +19,7 @@ function paintOthers() {
     return el("div", { className: "file" }, el("span", {}, m.name, el("small", { textContent: [size(m.bytes), m.about, on ? "running" : "", room].filter(Boolean).join(", ") })),
       on ? button("Stop", () => run(cmd("stop"), [m.server], { sure: true }), "danger")
         : here[m.key] ? button("Start", () => run(cmd("start"), [m.server], file ? { extra: "--other " + m.key } : {}))
-          : button("Get", () => (m.bytes < 50e9 || confirm("Fetch " + size(m.bytes) + " to this PC?")) && job("get", m.key), "", fetching() || Boolean(full), room));
+          : button("Get", () => (m.bytes < 20e9 || confirm("Fetch " + size(m.bytes) + " to this PC?")) && job("get", m.key), "", fetching() || Boolean(full), room));
   }));
   redraw($("moreothers"), 0, () => [...more.map(m => el("div", { className: "file" }, el("span", {}, m.name, el("small", { textContent: m.about + ", " + m.repo })),
     button("Show files", () => { findFiles(m.repo); $("found").scrollIntoView({ behavior: "smooth", block: "nearest" }); }))),

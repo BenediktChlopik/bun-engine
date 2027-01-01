@@ -39,6 +39,7 @@ embed            the embedding model of "embed"
 deepseek         DeepSeek V4.1 Flash for "rusting run --deepseek": 214 GB, checksums checked
 flash-next-iq2xs, flash-next-iq3xxs      Qwen3.8-Flash-Next GSQ-RCO (68 / 76 GB, FLASH_NEXT_DIR=/folder for another disk), checksums checked;
                  then "start other NAME". Never run here
+minicpm-o        MiniCPM-o 5.5, text only, for "start minicpm-o": 21.2 GB, checksum checked, ask first. Never run here
 voice                                   the ear and the German voice of "voice" (555 MB)
 neutts, neutts-clone, neutts-japanese   the model of "speak" (terms to accept on Hugging Face), cloning, Japanese
 muse, muse-dflash    Muse Glimmer 1.5 30B, ternary hybrid (11.7 GB) / its draft model (1.9 GB)
@@ -190,7 +191,7 @@ SHORT = """  bun-engine status               what runs, what is installed, what 
   bun-engine jepa                 everything about JEPA here
   bun-engine jspace               J-Space (the J-Lens): what is there; also jspace convert LENS.pt, jspace read TEXT
 
-MODEL: qwen, muse, deepseek, embed, speak, voice, aitherzeal or a GGUF file.
+MODEL: qwen, muse, deepseek, minicpm-o, embed, speak, voice, aitherzeal or a GGUF file.
 start: --ctx N, --port N, --fast (muse), --gpu N, --users N, --keys FILE, --lora FILE (qwen), --engine NAME, --foreground, --dry-run,
 the engine's own behind "--". Without --engine it is the one that was faster in "bench MODEL --report".
 "bun-engine help --all": the older commands, which still work."""

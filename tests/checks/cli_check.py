@@ -148,7 +148,7 @@ def web_checks(d, env, cli):
         spec = json.loads(text)
         listed = json.loads(cli("help", "--json").stdout)
         check("web: the page gets the tool's own table of commands", code == 200 and spec == listed and ["pool", "switch"] in [c["words"] for c in spec["commands"]]
-              and set(spec["servers"]) == {"muse", "qwen", "rusting", "bantam", "cluster", "ternary", "fpga", "embed", "speak", "voice", "thoughts", "pool", "share", "diet", "door", "web", "harness", "deepseek", "other"}, text[:300])
+              and set(spec["servers"]) == {"muse", "qwen", "rusting", "bantam", "cluster", "ternary", "fpga", "embed", "speak", "voice", "thoughts", "pool", "share", "diet", "door", "web", "harness", "deepseek", "other", "minicpm-o"}, text[:300])
         sources = page + json.dumps(spec["qwen4"]["beside"])
         own = [" ".join(c["words"]) for c in spec["commands"] if c["web"] and c["own"]]
         check("web: every command with a place of its own has one on the page", all('"%s"' % n in sources for n in own), [n for n in own if '"%s"' % n not in sources])
@@ -814,6 +814,8 @@ def six_checks(d, env, cli):
     check("six: get lists the models", r.returncode == 0 and all(n in r.stdout for n in ("qwen", "muse", "embed", "speak")), r.stdout + r.stderr)
     r = cli("get", "qwen")
     check("six: get asks before it downloads", r.returncode != 0 and "--yes" in r.stderr, r.stdout + r.stderr)
+    r = cli("get", "minicpm-o", "--dry-run")
+    check("six: get minicpm-o fetches its own file", r.returncode == 0 and "step    : bun-engine download minicpm-o" in r.stdout, r.stdout + r.stderr)
     port = free_port()
     r = cli("start", "--port", port)
     check("six: start without a model is the web page", r.returncode == 0 and "web     : http://127.0.0.1:%s/#" % port in r.stdout, r.stdout + r.stderr)
@@ -846,6 +848,9 @@ def engine_checks(d, env, cli):
 
     r, words, _ = begun("qwen")
     check("engine: qwen is RustingStrata", r.returncode == 0 and words == "rusting run --port P", r.stdout + r.stderr + words)
+    r, words, shown = begun("minicpm-o")
+    check("engine: minicpm-o is RustingStrata with its text file", r.returncode == 0 and words.startswith("rusting run --other ")
+          and words.endswith("/models/minicpm-o/MiniCPM-o-5_5-Q4_K_M.gguf --port P") and "minicpm-o" in shown, r.stdout + r.stderr + words + shown)
     check("engine: muse too; --llama and options of its launcher mean llama.cpp", begun("muse")[1] == "rusting run --muse --port P" and begun("muse", "--llama")[1] == "muse --port P"
           and begun("muse", "--fast")[1] == "muse --fast --port P" and begun("muse", "--ctx", "8192", "--glimmer15")[1] == "muse --port P --ctx 8192 --glimmer15")
     note("tandem", "llama.cpp, tandem")

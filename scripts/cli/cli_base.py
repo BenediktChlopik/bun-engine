@@ -62,6 +62,9 @@ LOCAL = urllib.request.build_opener(urllib.request.ProxyHandler({}))  # a proxy 
 MARK = "BUN_ENGINE_SERVER"  # in the environment of every server and of all it starts, so that "stop" also finds what left its process group
 
 
+# MiniCPM-o 5.5: its text part alone (a qwen35moe, which RustingStrata runs as "other" model), OpenBMB's own file; "download minicpm-o" fetches it
+MINICPM_O = ROOT + "/models/minicpm-o/MiniCPM-o-5_5-Q4_K_M.gguf"
+
 # The servers. "run": the command of this tool that is started; "path": of the API; "gpu": it wants the card; "options": it takes further ones (the
 # text is the example in the web page's field); "dry_run": it can show its plan only; "models": it serves the models of the pool file; "llama": --llama puts it on llama.cpp;
 # "web": False = the web page does not start or stop it; "usual": it has a place of its own there, the others are behind "More servers";
@@ -77,6 +80,8 @@ SERVERS = {
                  "help": "DeepSeek-V4.1-Flash (214 GB) on RustingStrata; first \"get deepseek\""},
     "other": {"run": ["rusting", "run"], "port": ports.ENGINE, "path": "/v1", "gpu": True, "options": "--other FILE.gguf",
               "help": "another model on RustingStrata: start other FILE.gguf, a file of \"bun-engine get LINK\", without Qwen4's switches"},
+    "minicpm-o": {"run": ["rusting", "run", "--other", MINICPM_O], "port": ports.ENGINE, "path": "/v1", "gpu": True, "options": "--ctx 16384", "dry_run": True,
+                  "help": "MiniCPM-o 5.5 (21.2 GB), text only, on RustingStrata; first \"get minicpm-o\". Never run with the model"},
     "bantam": {"run": ["run"], "port": ports.ENGINE, "path": "/v1", "gpu": True, "options": "--quant UD-IQ3_XXS", "dry_run": True,
                "help": "llama.cpp, with the FPGA boards if there are any; options as for \"bun-engine run\""},
     "cluster": {"run": ["cluster", "run"], "port": ports.ENGINE, "path": "/v1", "gpu": True, "options": "--ctx 32768", "dry_run": True,
