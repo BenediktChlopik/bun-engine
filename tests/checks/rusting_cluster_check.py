@@ -194,6 +194,17 @@ with tempfile.TemporaryDirectory() as d:
     code, out, did = run(*q, "--dry-run")
     check("rusting --dry-run: shows the commands, starts nothing and asks the other PC nothing", code == 0 and not did and "<its model folder>" in out and "--parallel 4" in out
           and "--kv q4 --kv-host all" in out and "STRATA_KV_STEPS=1" in out and "STRATA_PF_LEND" not in out, out + did)
+    code, out, did = run(*q, "--other", "flash-next-iq3xxs", "--dry-run")
+    there = out.split("there   : ")[-1]
+    check("rusting --other: Flash-Next over the network, one chat of 8192 tokens, none of Qwen4's switches", code == 0 and not did and "--other flash-next-iq3xxs" in there
+          and "--ctx 8192 --chunk 512" in there and "Flash-Next-GSQ-RCO-IQ3_XXS-00001-of-00002.gguf" in out and "--parallel" not in out and "--kv" not in out
+          and "STRATA_" not in out, out + did)
+    r = subprocess.run([sys.executable, ROOT + "/scripts/launchers/rusting.py", "run", "--other", "flash-next-iq3xxs", "--rpc", "127.0.0.1:50052", "--ctx", "8192", "--chunk", "512",
+                        "--split", "40,60", "--dry-run"], capture_output=True, text=True, timeout=60)
+    check("... the engine there takes the worker, and of the network switches only that it ends with it", r.returncode == 0 and "--rpc 127.0.0.1:50052" in r.stdout
+          and "--chunk 512" in r.stdout and "--split 40,60" in r.stdout and "STRATA_RPC_EXIT=1" in r.stdout and "STRATA_RPC_AHEAD" not in r.stdout, r.stdout + r.stderr)
+    check("... what is Qwen4's is refused", all(run(*q, "--other", "flash-next-iq2xs", "--dry-run", *x)[0] != 0 for x in
+          (("--users", "4"), ("--kv-store", "me@gaming"), ("--endless",), ("--split", "memory"))))
     code, out, did = run(*q, "--dry-run", RUSTING_RAM_GIB="7.5")
     code2, out2, _ = run(*q, "--dry-run", "--users", "4", RUSTING_RAM_GIB="7.5")
     check("rusting: with too little RAM for four chats fewer are taken, and it is said; a typed number wins", code == 0 == code2 and "--parallel 3" in out

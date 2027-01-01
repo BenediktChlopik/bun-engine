@@ -6,7 +6,7 @@ that the page and the terminal start the same thing. tests/checks/cluster_web_ch
 A kind is one of the three clusters: {id, label, help, lead: words it always starts with, bare: words added if no option is set, fields}.
 A field: {id, label, help, type, default: what holds while it is left alone, rare: behind "More"}
   type "flag"     words: what it adds
-  type "choice"   choices: [{value, label, words}], the first one is value "" (nothing is added)
+  type "choice"   choices: [{value, label, words}], the first one is value "" (nothing is added). bars: what cannot go with any other choice of it
   type "int", "float"   low, high
   type "text"     form: the rule for the whole value (with "many": for each of at most so many words, one flag each)
   flag            of a value: its option. env: instead, the variable of the shell that gets the value
@@ -82,6 +82,10 @@ def rusting_fields():
         text("pc", "PC with the model files", "[USER@]PC, reached through SSH without a password. Both PCs compute.", "--rusting", PC, "the PCs of \"cluster pcs\"", always=True),
         text("helper", "Helper PCs", "PCs that compute layers in the middle, with spaces between. Never run on real PCs.", "--helper", PC, "those of \"cluster pcs\"", many=8),
         choice("model", "Model", "Which file of Qwen4. It has to be on the PC with the model files.", "UD-IQ3_XXS", of("--model", models), "UD-IQ3_XXS"),
+        choice("flash", "Flash-Next instead of Qwen4", "Qwen3.8-Flash-Next, one chat, 8192 tokens without \"Window\". It has to be on the PC with the model files. Untested on a card.", "Off: Qwen4",
+               [(v, "Flash-Next %s, untested on a card" % q, ["--other", v]) for v, q in (("flash-next-iq2xs", "IQ2_XS"), ("flash-next-iq3xxs", "IQ3_XXS"))],
+               # what the launcher refuses beside it (rusting_cluster.py, for_flash); {field: the values it still takes, "": none}
+               bars={"model": "", "users": "1", "kvstore": "off", "stages": "", "handover": "", "endless": "", "trim": "", "lossy": "", "split": SPLIT}),
         number("users", "Chats at the same time", "Each has the whole window. 1: one chat, with guessing ahead.", "--users", 1, 64, "4, or 3 or 2 where memory seems too small"),
         number("ctx", "Window", "Tokens of one chat.", "--ctx", 1024, 1048576, "262144"),
         text("split", "Share of each PC", "Percent such as 40,60, one number for each PC; or \"lanes\" or \"memory\".", "--split", NAMED_SPLIT, "by the speed of the cards"),
@@ -97,8 +101,8 @@ def rusting_fields():
         choice("trim", "Thinking that looped", "Earlier thinking that went in circles.", "Hidden", [("off", "Shown as it was", ["--trim-loops", "off"])], rare=True),
         text("threads", "Processor threads of one PC", "PC=NUMBER, \"here\" for this PC, several with spaces between.", "--threads-on", r"(?:here|" + PC + r")=[1-9]\d{0,2}", "automatic", many=10, rare=True),
         text("margin", "Room left on one PC's card", "PC=MB, \"here\" for this PC.", "--margin-on", r"(?:here|" + PC + r")=\d{1,5}", "automatic", many=10, rare=True),
-        flag("download", "Fetch the model on the other PC first", "Up to 28 GB onto the other PC's disk, if it is not there. The page asks before. Not with a model folder.",
-             "--download --yes", confirm="Fetch the model (up to 28 GB) onto the other PC's disk if it is not there, then start?", rare=True),
+        flag("download", "Fetch the model on the other PC first", "Up to 28 GB (Flash-Next: 76 GB) onto the other PC's disk, if it is not there. The page asks before. Not with a model folder.",
+             "--download --yes", confirm="Fetch the model (up to 28 GB, Flash-Next up to 76 GB) onto the other PC's disk if it is not there, then start?", rare=True),
         text("kvstore", "PC that keeps chats put aside", "[USER@]PC: it keeps the chats that no longer fit in RAM and computes nothing; \"off\": none. Never run on real PCs.",
              "--kv-store", PC, "a PC with an RTX 3060 that an earlier cluster named", rare=True),
         text("lossy", "Switches with which answers can differ", "STRATA_NAME=VALUE for every PC, several with spaces between, as \"cluster tune --lossy\" writes them.",

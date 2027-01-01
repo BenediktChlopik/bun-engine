@@ -28,6 +28,9 @@ usage: bin/bun-engine cluster --rusting [USER@]OTHER_PC [options]       Qwen4 (t
                      refuses less, by SC117: a GSQ-RCO IQ3_XXS file of 15.5 GB, which leaves both PCs more RAM)
        --download    fetch that file on the other PC first if it is not there ("bin/bun-engine download NAME" through SSH; it asks before,
                      --yes: it does not). The files go to the other PC's disk, none to this one's. Not with --dir
+       --other NAME  Qwen3.8-Flash-Next instead: flash-next-iq2xs or flash-next-iq3xxs ("bin/bun-engine download NAME" on the other PC, or
+                     --download here; another folder there: --dir). One chat, 8192 tokens without --ctx, none of Qwen4's switches, nothing of
+                     "rusting tune", no store, no --stages, --hand-over or --endless. Never run, also not the engine with this model over a network
        --users N     chats at once (4; 3 or 2 where the memory seems too small for more), each with the whole window. While two or more write, both PCs compute all the time: one works
                      on the step of some chats, the other on the step of the rest. A chat that writes alone goes through one PC after
                      the other, without drafts; with --users 1 it drafts (MTP)
@@ -101,7 +104,7 @@ import rusting_drive
 import rusting_handover
 import rusting_stream
 import rusting_tuned
-from launchlib import DEEPSEEK_FILES, gpu_speed
+from launchlib import DEEPSEEK_FILES, FLASH_NEXT, gpu_speed
 
 PORT = standard.WORKER  # of the worker, on 127.0.0.1 of both PCs
 STORE = standard.KVSTORE  # of the store for chats put aside (--kv-store), on 127.0.0.1 of its PC, this one and the other one
@@ -176,6 +179,7 @@ def parser(deepseek):
     else:
         ap.add_argument("--users", type=int)
         ap.add_argument("--model")
+        ap.add_argument("--other", dest="flash", choices=tuple(FLASH_NEXT))  # dest: "other" is the other PC
         ap.add_argument("--download", action="store_true")
         ap.add_argument("--yes", action="store_true")
         ap.add_argument("--kv", choices=("q4", "q8", "f16"))
@@ -194,6 +198,17 @@ def parser(deepseek):
         for flag in ("--threads-on", "--margin-on"):  # one PC's CPU threads and MB of its card kept free ("cluster tune" tries them)
             ap.add_argument(flag, action="append", default=[], type=on_one, metavar="PC=N")
     return ap
+
+
+def for_flash(a, ctx_typed):
+    """--other NAME: what was only made or measured for Qwen4 is refused where it was asked for by name, and is off where it would come by itself"""
+    wrong = [flag for flag, asked in (("--model", a.model), ("--users above 1", (a.users or 1) > 1), ("--kv-store", a.kv_store not in (None, "off")), ("--stages", a.stages),
+                                      ("--hand-over", a.hand_over), ("--endless", a.endless), ("--trim-loops", a.trim_loops), ("--lossy-set", a.lossy_set),
+                                      ("--split " + str(a.split), a.split in NAMED)) if asked]  # "lanes" and "memory" count Qwen4's 40 layers
+    if wrong:
+        rusting.die("not together with --other: %s" % ", ".join(wrong))
+    a.users, a.kv_store, a.tuned = 1, "off", "off"
+    a.ctx = a.ctx if ctx_typed else rusting.OTHER_WINDOW
 
 
 def on_every(text):
@@ -272,7 +287,7 @@ def ask(a, found=None):
     """what the other PC says about itself: {"commit", "model", "have": the file is there, "card": its name, "mib": of its memory, "ram": GiB}.
     FOUND: the shell words that say "model" and "have" (default: Qwen4's file, as "rusting run" finds it there)"""
     found = found or ("m=$(bin/bun-engine rusting model%s); echo \"model=$m\"; [ -f \"$m\" ] && [ ! -e \"$m.aria2\" ] && echo have=1; "
-                      % (" " + shlex.quote(a.model) if getattr(a, "model", None) else ""))
+                      % "".join(" " + shlex.quote(x) for x in (getattr(a, "flash", None) or getattr(a, "model", None),) if x))
     line = ("echo commit=$(git rev-parse HEAD); " + found +
             "echo card=$(nvidia-smi --query-gpu=name,memory.total --format=csv,noheader,nounits | head -n 1); "
             "python3 scripts/binaries.py here rusting 2>/dev/null; command -v sshfs >/dev/null && echo sshfs=1; python3 scripts/launchers/rusting_tuned.py 2>/dev/null; "
@@ -300,7 +315,7 @@ def mounting(a, folder, here):
 
 def fetch_there(a):
     """--download: the model's files go to the other PC, which keeps them; nothing of them is stored on this one"""
-    name = a.model or qwen4_files.asked_as(os.environ.get("QUANT_NAME", "UD-IQ3_XXS"))
+    name = getattr(a, "flash", None) or a.model or qwen4_files.asked_as(os.environ.get("QUANT_NAME", "UD-IQ3_XXS"))
     line = "bin/bun-engine download " + shlex.quote(name)
     if a.dir:
         rusting.die("--download puts the model where the other PC's \"rusting run\" looks for it: not together with --dir")
@@ -308,7 +323,7 @@ def fetch_there(a):
     if a.dry_run:
         return
     if not a.yes:
-        sys.stdin.isatty() or rusting.die("--download asks before it fetches up to 28 GB; without a terminal add --yes")
+        sys.stdin.isatty() or rusting.die("--download asks before it fetches up to %d GB; without a terminal add --yes" % (76 if getattr(a, "flash", None) else 28))
         if input("          fetch it there, if it is not there yet? [y/N] ").strip().lower() not in ("y", "yes"):
             rusting.die("nothing fetched")
     if subprocess.call(ssh(a, there(a, line), False), stdin=subprocess.DEVNULL):
@@ -540,6 +555,20 @@ def with_store(a, cluster_pcs, over):
     return a.store, tunnel(a.store.other, STORE, there(a.store, "exec python3 scripts/servers/kv_store.py --port %d" % STORE), remote=STORE)
 
 
+def engine_words(a, order, flags, split, taken):
+    """the command of the engine on the other PC. ORDER: the PCs in the order of their layers; TAKEN: what "rusting tune" found for that PC"""
+    run = ["bin/bun-engine", "rusting", "run", "--rpc", ",".join("127.0.0.1:%d" % (PORT + i) for i in order[:-1]), "--port", str(a.port), "--ctx", str(a.ctx), "--chunk", str(a.chunk)]
+    run += ["--kv", dict(flags)["--kv"]] if "--kv" in dict(flags) else []
+    run += ["--parallel", str(a.users)] if a.users > 1 else []
+    run += ["--split", split] if split else []
+    run += ["--endless"] if a.endless else []
+    run += ["--trim-loops", a.trim_loops] if a.trim_loops else []
+    run += ["--model", a.model] if a.model and not a.dir else []  # with --dir the file is named below
+    run += ["--other", a.flash] if a.flash else []
+    run += on(a, a.other, rusting_tuned.options(taken)) + a.more
+    return run
+
+
 def qwen(a, use):
     """the plan for Qwen4: {"mount", "here", "file", "worker", "env", "ssh"}"""
     if a.users is not None and a.users < 1 or a.chunk < 64:
@@ -563,8 +592,9 @@ def qwen(a, use):
     for x, t in zip([a] + others, [said] + theirs):
         if t.get("build"):  # the engine is compiled on one of them
             binaries.two("%s:%s" % (x.other, x.repo), binaries.answer("build=" + t["build"]))
-    name = os.path.basename(said.get("model") or rusting.model())
-    lacking = rusting_stream.without_files(others, theirs, name, DOCKER, a.model or qwen4_files.asked_as(os.environ.get("QUANT_NAME", "UD-IQ3_XXS")))
+    wanted = a.flash or a.model or qwen4_files.asked_as(os.environ.get("QUANT_NAME", "UD-IQ3_XXS"))  # the NAME for "download"
+    name = os.path.basename(rusting.flash_next_file(a.flash) if a.flash else said.get("model") or rusting.model())
+    lacking = rusting_stream.without_files(others, theirs, name, DOCKER, wanted)
     folder = a.dir or (os.path.dirname(said["model"]) if said.get("model") else "<its model folder>")
     # the PCs in the order of their layers: 0 is this one, then the helpers, the last is the one with the files; --first puts a helper in front
     names = ["this PC", *a.helper, a.other]
@@ -580,7 +610,9 @@ def qwen(a, use):
     least = lambda *x: min((v for v in x if v), default=0)
     size, ram = least(own, *(t.get("mib") for t in theirs + [said])), least(rusting.ram_gib(), *(t.get("ram") for t in theirs + [said]))
     a.users = a.users or rusting.cluster_chats(a.ctx, a.kv, size, ram, len(names), said.get("size", 0))
-    flags, switches = rusting.rpc_settings(a.ctx * a.users, size, ram, a.chunk, [c[1] for c in use], own)
+    # Flash-Next: the engine's own window and no switches, on every PC
+    settings = (lambda *_: ([("--chunk", str(a.chunk))], {})) if a.flash else rusting.rpc_settings
+    flags, switches = settings(a.ctx * a.users, size, ram, a.chunk, [c[1] for c in use], own)
     flags = [(f, a.kv if f == "--kv" and a.kv else v) for f, v in flags] + ([("--kv", a.kv)] if a.kv and "--kv" not in dict(flags) else [])
     if a.hand_over:
         order = rusting_handover.order_for(a, said, order, dict(flags).get("--kv", "f16"))
@@ -592,23 +624,18 @@ def qwen(a, use):
     window = [x for flag, value in flags if flag != "--chunk" for x in (flag, value)]
     helpers = []
     for i, (x, t) in enumerate(zip(others, theirs)):  # each worker has the switches for its own card; yours of this PC count there too
-        set_there = rusting.rpc_settings(a.ctx * a.users, size, ram, a.chunk, [t.get("card", "")], t.get("mib", 0))[1]
+        set_there = settings(a.ctx * a.users, size, ram, a.chunk, [t.get("card", "")], t.get("mib", 0))[1]
         set_there.update(rusting_tuned.switches(tuned[1 + i]))
         helpers.append(helper_tunnel(a, x, i, ["env", *("%s=%s" % (k, os.environ.get(k, v)) for k, v in set_there.items()),
                                                "python3", "scripts/launchers/rusting_cluster.py", "--worker", rusting_stream.MARK + name if x.other in lacking else t.get("model") or "<its model file>",
                                                *on(a, x.other, window)]))
     worker = [rusting.BIN, "rpc-worker", "--backend", "cuda", "--device", "0", "--addr", "127.0.0.1:%d" % PORT, "--model", here + "/" + name]
     worker += on(a, "here", window)
-    run = ["bin/bun-engine", "rusting", "run", "--rpc", ",".join("127.0.0.1:%d" % (PORT + i) for i in order[:-1]), "--port", str(a.port), "--ctx", str(a.ctx), "--chunk", str(a.chunk)]
-    run += ["--kv", dict(flags)["--kv"]] if "--kv" in dict(flags) else []
-    run += ["--parallel", str(a.users)] if a.users > 1 else []
-    run += ["--split", split] if split else []
-    run += ["--endless"] if a.endless else []
-    run += ["--trim-loops", a.trim_loops] if a.trim_loops else []
-    run += ["--model", a.model] if a.model and not a.dir else []  # with --dir the file is named below
-    run += on(a, a.other, rusting_tuned.options(tuned[-1])) + a.more
+    run = engine_words(a, order, flags, split, tuned[-1])
     # --dir: the folder may be given from the home folder on; the engine there wants all of it
     first = "RUSTING_MODEL=$(cd %s && pwd)/%s && export RUSTING_MODEL && " % (shlex.quote(a.dir), shlex.quote(name)) if a.dir else ""
+    if a.dir and a.flash:  # its name is looked up in FLASH_NEXT_DIR there
+        first = "FLASH_NEXT_DIR=$(cd %s && pwd) && export FLASH_NEXT_DIR && " % shlex.quote(a.dir)
     over = ["STRATA_RPC_HANDOVER=" + os.environ.get("STRATA_RPC_HANDOVER", "1")] if a.hand_over else []
     over += ["STRATA_RPC_STAGES=1"] if a.stages else []
     over += rusting_tuned.told(differ)
@@ -619,7 +646,7 @@ def qwen(a, use):
             "streams": [rusting_stream.commands(a.other, x.other, folder, functools.partial(there, x)) for x in others if x.other in lacking],
             "store": store, "ssh": ssh(a, first + there(a, started(run, over)), True, 1 + len(others)),
             "missing": "no %%s in %s: is the model on the other PC (\"bin/bun-engine download %s\" there, or --download here), or --dir right?"
-                       % (a.copy or folder, a.model or qwen4_files.asked_as(os.environ.get("QUANT_NAME", "UD-IQ3_XXS")))}
+                       % (a.copy or folder, wanted)}
 
 
 def placed(pcs, cards, split):
@@ -938,6 +965,8 @@ def cluster(argv):
     ds = "--deepseek" in argv
     a = parser(ds).parse_args([x for x in argv if x not in ("--deepseek", "--rusting")])
     a.more = more
+    if not ds and a.flash:
+        for_flash(a, any(x.split("=")[0] == "--ctx" for x in argv))
     docker_known(getattr(a, "docker", []))
     if a.other.startswith("-") or any(x.startswith("-") for x in getattr(a, "helper", ())):
         rusting.die("the other PC first, such as me@192.168.1.20")

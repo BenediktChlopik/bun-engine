@@ -144,7 +144,13 @@ function buildCluster() {
 // why the cluster cannot be started with what is set; "" if nothing speaks against it here
 function clusterAgainst(kind) {
   const values = clusterValues(kind.id), wrong = kind.fields.find(f => values[f.id] && !clusterFits(f, values[f.id])), missing = kind.fields.find(f => f.required && !values[f.id]);
-  return wrong ? wrong.label + ": this value is not possible." : missing ? missing.label + ": it is needed." : "";
+  if (wrong) return wrong.label + ": this value is not possible.";
+  if (missing) return missing.label + ": it is needed.";
+  for (const f of kind.fields.filter(f => f.bars && values[f.id])) {
+    const barred = kind.fields.filter(g => g.id in f.bars && values[g.id] && !new RegExp("^(?:" + f.bars[g.id] + ")$").test(values[g.id]));
+    if (barred.length) return "Not together with \"" + f.label + "\": " + barred.map(g => g.label).join(", ") + ". Leave that at its usual setting.";
+  }
+  return "";
 }
 
 async function clusterStart(dry) {

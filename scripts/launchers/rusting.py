@@ -84,7 +84,7 @@ import script_folders  # noqa: E402,F401  every folder of scripts/ is on the imp
 import binaries
 import rusting_tuned
 from rusting_files import (
-    ANY, any_build, BIN, board_env, BOARDS, cards, deepseek, die, flash_next_file, image_reader, LOOPS, model, muse, muse_env, MUSE_MARGIN, MUSE_WINDOW, OTHER_WINDOW, STATE,
+    ANY, any_build, BIN, board_env, BOARDS, cards, deepseek, die, FLASH_NEXT, flash_next_file, image_reader, LOOPS, model, muse, muse_env, MUSE_MARGIN, MUSE_WINDOW, OTHER_WINDOW, STATE,
     use_model)
 from rusting_options import (
     card_env, chats_fit, chats_in_ram, CPU_READS, cpu_reads, DFLASH_DRAFTS, dflash_file, DFLASH_WINDOW, FEW_RAM, join_free, LARGE, LONG_ENV, long_window, network,
@@ -166,8 +166,10 @@ def start_refusals(r):
 def refuse_for_other(r, ds, muses):
     """--other FILE is a model that none of our switches was made for; its window starts small, because many end far below Qwen4's"""
     a = r.a
-    wrong = (["--deepseek"] if ds else []) + (["--muse"] if muses else []) + [x for x in QWEN_ONLY if getattr(a, x[2:].replace("-", "_"))]
-    wrong += ["--parallel"] * ((a.parallel or 1) > 1) + ["--rpc"] * bool(getattr(a, "rpc", None))
+    network = a.other in FLASH_NEXT and bool(getattr(a, "rpc", None))  # "cluster --rusting --other NAME": Flash-Next's first layers on another PC
+    own = ("--split", "--chunk", "--kv") if network else ()  # what that needs of the options that are else Qwen4's
+    wrong = (["--deepseek"] if ds else []) + (["--muse"] if muses else []) + [x for x in QWEN_ONLY if x not in own and getattr(a, x[2:].replace("-", "_"))]
+    wrong += ["--parallel"] * ((a.parallel or 1) > 1) + ["--rpc"] * bool(getattr(a, "rpc", None) and not network)
     if wrong:
         die("not together with --other: %s" % ", ".join(wrong))
     if not any(x.split("=")[0] == "--ctx" for x in r.argv[:r.cut]):
@@ -325,7 +327,8 @@ def start_environment(r):
             mine.update({k: v for k, v in our_switches(size, [c[1] for c in use], given("--kv-host") or usual and lies > SMALL, given("--kv-host")).items() if k not in env})
         if rpc:
             mine = {k: v for k, v in mine.items() if k not in RPC_OFF}
-            mine.update({} if a.plain else {k: v for k, v in dict(RPC_ENV, **(RPC_ONE if many == 1 else {})).items() if k not in env})
+            over = dict(RPC_ENV, **(RPC_ONE if many == 1 else {})) if qwen else {"STRATA_RPC_EXIT": "1"}  # another model: only that it ends with its worker
+            mine.update({} if a.plain else {k: v for k, v in over.items() if k not in env})
         if many > 1 and not a.plain and qwen and not rpc and (a.mtp or slots and a.mtp is None):
             mine.update({k: v for k, v in SLOT_DRAFTS.items() if k not in env and k not in mine})
         kept, shelf_says = shelf(a.shelf) if qwen and not rpc and "STRATA_SHELF" not in env else ({}, "")
@@ -478,9 +481,12 @@ if __name__ == "__main__":
     elif what == "cluster":
         import rusting_cluster
         rusting_cluster.cluster(rest)
-    elif what == "model" and len(rest) < 2:  # for "cluster --rusting" on another PC; NAME: as "run --model NAME"
-        use_model(rest[0] if rest else None)
-        print(model())
+    elif what == "model" and len(rest) < 2:  # for "cluster --rusting" on another PC; NAME: as "run --model NAME", or as "run --other" for Flash-Next
+        if rest and rest[0] in FLASH_NEXT:
+            print(flash_next_file(rest[0]))
+        else:
+            use_model(rest[0] if rest else None)
+            print(model())
     elif what == "ahead":
         import read_ahead
         read_ahead.main(rest)
