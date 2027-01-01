@@ -4,12 +4,13 @@ MODEL stands for the server or engine behind it; the longer words still work."""
 import os
 import sys
 
-from cli_base import alive, before_dashes, die, engine_choice, load, ON_GPU, say, server_runs, SERVERS, TOOL
+import ports
+from cli_base import alive, before_dashes, die, engine_choice, load, ON_GPU, POOLS, say, server_runs, SERVERS, TOOL
 from cli_build import become, call, env, need_submodule, python
 from cli_fetch import models
 from cli_table import COMMANDS, terminal
-from cli_start import launch_command, note_server, PICKED, TYPED
-from cli_pool import cards_now, config, start_pool
+from cli_start import free_to_start, launch_command, note_server, PICKED, TYPED
+from cli_pool import cards_now, config, save, start_pool
 from cli_commands import port_of, refuse_card_job
 from cli_jobs import night_gives_way
 from cli_pool_commands import load_models, models_named
@@ -122,6 +123,11 @@ def start_several(names, args):
         if not config()["pools"]:
             call([sys.executable, TOOL, "pool", "mode", "per-card"])
         cfg = models_named(chats)
+        if not alive("pool") and cfg.get("port", ports.POOL) == ports.POOL:  # one address for "start": the port of one model (#108)
+            free_to_start("pool", ports.ENGINE)  # says who holds it
+            cfg["port"] = ports.ENGINE
+            save(cfg)
+            say("note    : the models answer on port %d, as one alone does (\"port\" in %s; it was %d)" % (ports.ENGINE, POOLS, ports.POOL))
         load_models(cfg, chats, "--no-wait" not in args)
         if not alive("pool"):
             start_pool("--no-wait" not in args)

@@ -35,7 +35,7 @@ One line per change; every single commit is in the [history](https://github.com/
 - **[Recommended tuning values](docs/install.md#recommended-tuning-values)** (`tuneupdate`, [#126](https://github.com/BenediktChlopik/bun-engine/issues/126); off): values of this repository are tried on your PC and taken only with the same answers and a measured gain; `back` undoes it. The values file is still empty. Stand-ins only, not run on a card
 - **Updates and releases** ([#108](https://github.com/BenediktChlopik/bun-engine/issues/108)): the checks run on GitHub in parts (all on one machine took longer than the job may); the 14 newest
   nightly releases are kept; a release changed by hand does not count; `update --pcs` brings the PCs of `cluster pcs` to the same state, and `status` and the page show the last update and failure;
-  a commit of documents alone no longer starts the night shift and its tests over; `bench qwen --check`. Stand-ins only, not run on GitHub yet, not tried on a second PC.
+  a commit of documents alone no longer starts the night shift and its tests over; `bench qwen --check`; `autoupdate` takes the PCs of `cluster pcs` along; `start qwen muse` answers on port 8080 (was 8000). Stand-ins only, not run on GitHub yet, not tried on a second PC.
 - **The README's picture is a new diagram**: from what you use through the engines and models to the hardware, with ports, sizes and the optional parts dashed.
 - **[Diagrams for programmers](README.md#diagrams)**: who talks to whom, one request, where the code is, the build, several PCs, checks and releases.
 

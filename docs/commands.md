@@ -16,6 +16,9 @@ bin/bun-engine cluster             # several models: what is loaded; add, load, 
 Everything runs through one tool, `bin/bun-engine`. The dashboard is its web page: it shows what runs and starts and stops it. Building,
 downloading, tuning and measuring stay in the terminal.
 
+Two chat models together (`start qwen muse`) answer on port 8080, as one alone does: a pool file that had the port 8000 is changed to 8080 then
+(`"port"` in it), so point programs that used 8000 there. `start pool` alone leaves the port as it is.
+
 | Older words | Short |
 |---|---|
 | `strata`, `muse`, `run`, `cluster`, `ternary`, `embed`, `speak`, `fpga`, `web` | `start MODEL`; without a model the web page |
@@ -25,10 +28,9 @@ downloading, tuning and measuring stay in the terminal.
 | `measure`, `ENGINE tune`, `rusting check` | `bench MODEL --report`, `--tune`, `--check` |
 | `lora on` | `start qwen --lora FILE` |
 
-Three things are not yet as short as planned ([#108](https://github.com/BenediktChlopik/bun-engine/issues/108)):
+Two things are not yet as short as planned ([#108](https://github.com/BenediktChlopik/bun-engine/issues/108)):
 
 - The web page is on port 8090 (`start` without a model), the models answer on 8080.
-- Two chat models together (`start qwen muse`) answer on the pool's port, 8000.
 - `--fast` is not the same for both: `start muse --fast` takes a smaller 3-bit file with a draft model (`get muse-fast`), `start qwen --fast` only switches on
   more drafting in RustingStrata (`rusting run --fast`, not measured).
 
