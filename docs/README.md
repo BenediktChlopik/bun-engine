@@ -12,6 +12,7 @@
 | [`pools.md`](pools.md), [`two-pcs.md`](two-pcs.md) | Several models behind one address; several PCs, one model on two PCs, a gaming PC that helps. |
 | [`swarm.md`](swarm.md) | Several small models of the pool instead of one: router, workers, judge. Off by default, not measured. |
 | [`extras.md`](extras.md) | Embeddings, mathematics that is checked, speech. |
+| [`vectors.md`](vectors.md) | Vektoranschlüsse: embedding databases on the web page and over HTTP, the JEPA connector. |
 | [`harness.md`](harness.md) | A second web interface, CPM-o Desktop of OpenBMB: an agent that talks and does tasks with our model. |
 | [`speed.md`](speed.md), [`results.md`](results.md) | Figures, estimates and bottlenecks; every measured result. |
 | [`jepa.md`](jepa.md) | What JEPA can bring here, what is built, papers. |

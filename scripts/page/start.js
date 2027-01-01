@@ -12,6 +12,7 @@ function paint() {
   paintQwen();
   paintJepa();
   paintJSpace();
+  paintVectors();
   paintMore();
   paintClusterStart();
   paintAgents();

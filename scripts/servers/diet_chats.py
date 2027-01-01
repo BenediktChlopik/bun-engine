@@ -211,7 +211,7 @@ class Source(diet_sources.Sources):
             return None
         self.store.without = {id_ for _, id_, _ in turns(messages)}  # what is in the request already
         query = " ".join(w for w in diet_sources.WORD.findall(diet_sources.searched(said).lower()) if w not in FILLER)
-        hits = self.stored([NAME], query, [])
+        hits = self.stored([NAME], query, [], specs={})  # no settings of a source of yours that is named alike
         hits = diet_sources.fit([h for h in hits.get(NAME, []) if h.key not in recent], self.tokens)
         return diet_sources.Had(diet_sources.block(hits), {h.key for h in hits}, {NAME}) if hits else None
 

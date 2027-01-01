@@ -1,0 +1,101 @@
+# Vektoranschlüsse: embedding databases for your tools
+
+A **database** here is one of your [sources](extras.md#your-own-sources): named text, cut into pieces, each with its vector. The model and your tools use the same one. bun-engine makes
+the vectors, finds by meaning and shared words, and has a [JEPA connector](#jepa-connector). **Only tried with stand-ins: never run with the real embedding model or a real chat model.**
+How well the right text is found, nobody has measured.
+
+- [Start](#start) · [web page and commands](#web-page-and-commands) · [HTTP for tools](#http-for-tools) · [JEPA connector](#jepa-connector) · [settings](#settings-of-a-database) · [who gets in](#who-gets-in)
+
+## Start
+
+```bash
+bin/bun-engine download embed                 # once: the small embedding model (needs "llama build")
+bin/bun-engine sources add code               # prints "key     : src-..."
+bin/bun-engine start diet --url http://127.0.0.1:8080/v1      # HTTP on port 8088; it starts the embedding model itself
+```
+
+The diet gives new text its vectors, also text that was written while it was not running. A database works without a chat model behind the diet: only chats need one.
+Without `start diet` the commands and the web page still write, show and search, by words (by meaning with `start embed` and vectors that the diet has made).
+
+## Web page and commands
+
+The page **Vectors** (`bin/bun-engine web`) does all of it: new database, add text or text files, search, view and delete documents, settings, show and renew the key, on and off, delete.
+It only runs these commands:
+
+```bash
+bin/bun-engine sources add code               # --url http://127.0.0.1:9000/search: a tool of yours that is asked instead
+bin/bun-engine sources put code app.py notes.md           # each file a document under its name; the same name replaces it
+bin/bun-engine sources put code --doc todo --stdin < todo.txt
+bin/bun-engine sources search code how do I start the server
+bin/bun-engine sources list                   # show code; show code --doc app.py
+bin/bun-engine sources drop code --doc app.py             # one document
+bin/bun-engine sources set code --hits 5 --least 0.4 --tokens 600
+bin/bun-engine sources off code               # the model no longer gets it; "on" again
+bin/bun-engine sources key code               # "renew code": another key
+bin/bun-engine sources remove code            # the database with its text
+```
+
+## HTTP for tools
+
+Base: `http://127.0.0.1:8088/v1/sources/NAME` (the running diet). Every request carries `Authorization: Bearer KEY`, the key of that database. Bodies and answers are JSON in UTF-8.
+
+| Request | Body | Answer (200) |
+|---|---|---|
+| `POST NAME` | `{"source":"app.py","text":"..."}` or `{"documents":[{"source":..,"text":..}, ...]}` | `{"documents":1,"pieces":12}` (pieces: all of the database) |
+| `DELETE NAME?source=app.py` | none; without `?source=` everything in it | `{"removed":3}` (pieces) |
+| `POST NAME/search` | `{"query":"...","k":8}` (`k` optional, 1 to 50) | `{"by":"meaning","pending":0,"hits":[{"source":"app.py","text":"...","score":0.81}]}` |
+| `POST NAME/jepa` | `{"texts":["older","newest"],"query":"...","k":8}` (`query`, `k` optional) | [below](#jepa-connector) |
+
+- `source` is the name of a document. Writing it again replaces it; an empty `text` removes it. A text is cut into pieces of 1,200 characters; a database holds 20,000 at most.
+- `by`: `meaning`, or `words` if there is no vector for the question. `pending`: pieces that have no vector yet and are found by their words only; right after a push, wait until it is 0.
+- Errors are `{"error":{"message":"..."}}`: 400 (what was sent), 401 (key), 403 (not from this PC), 404, 413 (over 64 MiB, or no length), 500, 503 (`jepa` without an embedding model).
+- For a client of your own (C++ and others): send `Content-Length`, no chunked bodies; the server answers with HTTP/1.0 and closes the connection after each answer.
+- A database that is a tool of yours (`--url`) has no key and no HTTP of this kind: ask the tool.
+
+```bash
+K='Authorization: Bearer KEY'; U=http://127.0.0.1:8088/v1/sources/code
+curl -s $U -H "$K" -d '{"source":"app.py","text":"def start(): ..."}'
+curl -s $U/search -H "$K" -d '{"query":"how is it started?","k":3}'
+curl -s -X DELETE "$U?source=app.py" -H "$K"
+```
+
+Vectors without a database: `POST http://127.0.0.1:8081/v1/embeddings` with `{"input":["..."]}` (the embedding model's own server, no key).
+
+## JEPA connector
+
+`POST NAME/jepa` takes a sequence of texts, the newest last (1 to 64; of each the last 2,000 characters), and predicts the vector of the text that follows.
+**It is a heuristic, not a trained JEPA:** a frozen embedding model and a linear predictor (ridge regression). It is the same one that orders what the model gets with
+[`diet --jepa`](extras.md#with-jepa-for-one-model) or an agent's setting "JEPA".
+
+```json
+{"method":"ridge heuristic, not a trained JEPA","ready":true,"state":"at work (...)","dim":1024,"next":[0.01, -0.03],"by":"meaning","hits":[{"source":"app.py","text":"...","score":0.9}]}
+```
+
+- **With `query`:** `texts` is what came before, `query` the newest question. The hits are those of `search`, moved up or down by the guess: what the model gets for that question.
+- With a diet that runs `--rerank`, `search` and `jepa` with a `query` hand out the hits in the reranker's order, as the model gets them.
+- **Without `query`:** the pieces nearest to `next` (`"by":"guess"`), with `k` and the token limit of the database, but without its threshold.
+- `dim` is the length of the embedding model's vectors, `next` has length 1.
+- **Not ready is normal at first:** `"ready":false`, `"next":null`, `state` says why. It learns only from the questions of chats that went through `diet --jepa` (or an agent with JEPA):
+  at least 5 chats and 20 guessable questions, and it has to beat simple guesses on chats it did not learn from. It needs numpy. It learns anew at a start of the diet.
+- What you send here is not kept and it does not learn from it. Whether the order makes answers better has not been measured.
+
+A program such as SolveSpace can use the same database and the same connector as the model: same name, same key.
+
+## Settings of a database
+
+`sources set NAME`, or on the page; `default` (on the page: an empty field) takes one back. They hold for the model, `search` and `jepa`, from the next request on.
+
+| Setting | Means | Usual |
+|---|---|---|
+| `--hits` | pieces at most (1 to 50) | 8 |
+| `--least` | lowest score: nearness of the vectors plus up to 0.4 for shared words; by words only, the share of the question's words | 0.55 (by words 0.3); a guess |
+| `--tokens` | at most so many tokens of this database in one answer (100 to 8,000, about 3.5 characters each) | no limit of its own |
+
+The model gets at most `start diet --source-tokens` (1,000) from all databases together. For a tool that is asked (`--url`), `--least` is on the tool's own score.
+
+## Who gets in
+
+- The diet answers only programs of this PC, checks `Host` and `Origin` (a web page of another site is refused), and asks for the key of the database. A diet that is open to the network (`Q4_HOST`) serves no database.
+- The page **Vectors** works only in a browser on this PC, also when the web page is open to the home network (`--lan`).
+- Text, vectors and keys are in `runs/diet/sources/`, readable by you only; logs hold names and counts, no text. Other accounts of this PC can reach the port, but not a database without its key.
+- What the model gets goes where the model is: to another PC if it runs there.

@@ -11,9 +11,10 @@ from cli_cluster_start import cluster_start_table
 COMMANDS = []
 
 
-def arg(name, source=None, required=True, many=False, hint=""):
-    """a word of a command; source: the web page offers the "servers", "models" or "gpu_pools" there are; hint: example in its field"""
-    return {"name": name, "from": source, "required": required, "many": many, "hint": hint}
+def arg(name, source=None, required=True, many=False, hint="", web=True):
+    """a word of a command; source: the web page offers the "servers", "models" or "gpu_pools" there are; hint: example in its field;
+    web: False = the web page must not pass it (a file of this PC)"""
+    return {"name": name, "from": source, "required": required, "many": many, "hint": hint, "web": web}
 
 
 def opt(name, value=None, label="", short=None, choices=None, required=False, web=True, button=None, needs=None, hint="", long=False):
@@ -112,7 +113,7 @@ def parse(c, args):
     elif not first and names:
         more = [x["words"][1] for x in COMMANDS if x["words"][:1] == c["words"][:1] and len(x["words"]) == 2]
         die("%s what? %s" % (c["words"][0], ", ".join(more)) if more else "usage: " + usage(c))
-    elif first and (len(names) < sum(a["required"] for a in c["args"]) or (len(names) > len(c["args"]) and not first["many"])):
+    elif first and (len(names) < sum(a["required"] for a in c["args"]) or (len(names) > len(c["args"]) and not c["args"][-1]["many"])):  # only the last name may be several
         die("usage: " + usage(c))
     if any(o["required"] and o["name"] not in got for o in c["options"]):
         die("usage: " + usage(c))

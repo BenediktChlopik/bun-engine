@@ -85,14 +85,14 @@ async function look() {
   }
 }
 
-async function run(c, args, { options = {}, extra = "", sure = false, cluster } = {}) {
+async function run(c, args, { options = {}, extra = "", sure = false, cluster, input } = {}) {
   if (busy || (c.confirm && !sure && !confirm(c.confirm.replace("{0}", args.join(" "))))) return false;
   busy = true;
   paint();
   tell([c.label, ...args].join(" ") + " …");
   let ok = false;
   try {
-    const got = await api("/api/run", { command: c.words, args, options, extra, cluster });  // cluster: clusterstart.js
+    const got = await api("/api/run", { command: c.words, args, options, extra, cluster, input });  // cluster: clusterstart.js
     output = { title: got.command, text: got.output };
     ok = got.code === 0;
     tell(got.output || "Done", !ok);

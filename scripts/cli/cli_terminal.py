@@ -26,7 +26,7 @@ for row in (
         ("harness", "a second web interface (CPM-o Desktop): build | run", of_script("harness.py")),
         ("math", "mathematics that is checked: setup | integrate | solve | ode | ... | connect (a tool for Qwen4)", of_script("math_tool.py")),
         ("diet", "long chats, shortened to what fits the question: a server in front of the model", of_script("diet.py")),
-        ("sources", "your own tools' text, put in front of the question it fits (needs \"start diet\"): add | list | on | off | remove", of_script("diet_sources.py")),
+        ("sources", "your own tools' text and embedding databases (needs \"start diet\"): add | list | show | put | drop | search | set | on | off | key | renew | remove | forget", of_script("diet_sources.py")),
         ("door", "one address that is always there: requests wait while the engine loads or restarts", of_script("door.py")),
         ("thoughts", "notices thinking that goes in circles in other words: counts, or ends it (--act)", of_script("thoughts.py")),
         ("heads", "attention heads of Qwen4 off and on in the model file, against loops in very long chats: status | off | on", of_script("heads.py")),

@@ -7,11 +7,13 @@
   bin/bun-engine sources forget                    removes the vectors of your questions that "diet --jepa" keeps
   bin/bun-engine sources chats list | show ID | delete ID | forget     the earlier chats that "diet --memory" and agents with "memory" keep on this PC,
                                                    NOT ENCRYPTED, in runs/diet/chats/ (diet_chats.py)
+  As a database of embeddings for your own tools (sources_more.py): show | put | drop | search | set | renew.
 
 Push, to a running diet, with the header "Authorization: Bearer KEY":
   POST   http://127.0.0.1:8088/v1/sources/NAME   {"source": "a.py", "text": "..."} or {"documents": [{"source": .., "text": ..}, ..]}
                                                  a document of the same "source" is replaced; an empty text removes it
   DELETE http://127.0.0.1:8088/v1/sources/NAME   removes all of it (?source=a.py: that document)
+Search and the JEPA connector, with the same key: POST /v1/sources/NAME/search and /v1/sources/NAME/jepa (diet_vectors.py, docs/vectors.md).
 Pull: POST URL {"query": "...", "k": 8}, answered with [{"text": "...", "source": "...", "score": 0.7}, ...], the best first.
 --least X leaves out what the tool scores below X (without it the tool decides: [] when nothing fits).
 
@@ -50,7 +52,8 @@ LEAST = 0.55  # nearness (cosine) plus up to 0.4 for shared words. A guess: not 
 WORDS_LEAST = 0.3  # without vectors: this share of the question's words, the rare ones counting more
 GUESSED = 0.3  # how much the nearness to a guessed vector (diet_jepa.py) moves a found piece up
 SHORT = 120  # characters: a question this short is searched together with the one before it ("and how do I change that?"). A rule of thumb
-K = 8  # the best of one source
+K = 8  # the best of one source, unless its settings say otherwise ("sources set")
+HITS_MOST = 50  # of one source
 MOST = 20000  # pieces of one source
 PATIENCE = 1.0  # seconds for the vector of a question; then by words
 ASK = 2.0  # seconds for a tool that is asked
@@ -267,19 +270,33 @@ def asked_tool(name, spec, query):
     u = urllib.parse.urlsplit(spec["url"])
     c = http.client.HTTPConnection(u.hostname, u.port or 80, timeout=ASK)  # no proxy, no redirect: it stays on this PC
     try:
-        c.request("POST", (u.path or "/") + ("?" + u.query if u.query else ""), json.dumps({"query": query[-2000:], "k": K}), {"Content-Type": "application/json"})
+        k = spec.get("k", K)
+        c.request("POST", (u.path or "/") + ("?" + u.query if u.query else ""), json.dumps({"query": query[-2000:], "k": k}), {"Content-Type": "application/json"})
         r = c.getresponse()
         if r.status != 200:
             raise ValueError("status %d" % r.status)
         got = json.loads(r.read(4 * 2**20))
         hits = [Hit(name, str(d.get("source") or "?"), d["text"], key_of(d["text"]), float(d.get("score") or 0))
                 for d in got if isinstance(d.get("text"), str) and d["text"].strip()]
-        return [h for h in hits if "least" not in spec or h.score >= spec["least"]][:K]
+        return limited([h for h in hits if "least" not in spec or h.score >= spec["least"]][:k], spec.get("tokens"))
     except (OSError, ValueError, TypeError, KeyError, AttributeError, http.client.HTTPException) as e:
         print("sources : %s does not answer as agreed (%s)" % (name, type(e).__name__), flush=True)
         return []
     finally:
         c.close()
+
+
+def limited(hits, tokens):
+    """the first of HITS within a source's own limit of TOKENS (about 3.5 characters each); a first one that is too long is cut. None: no limit"""
+    if not tokens:
+        return hits
+    room, out = int(tokens * 3.5), []
+    for h in hits:
+        if len(h.text) > room:
+            return out or [h._replace(text=h.text[:room] + "\n[cut]")]
+        out.append(h)
+        room -= len(h.text)
+    return out
 
 
 def fit(hits, tokens):
@@ -367,9 +384,10 @@ class Sources:
         except (OSError, ValueError, KeyError, RuntimeError, sqlite3.Error, http.client.HTTPException):
             return []
 
-    def stored(self, names, query, asked, guess=None):
+    def stored(self, names, query, asked, guess=None, specs=None):
         """{name: hits, best first} of the pushed pieces. asked: the vectors of the query; guess: a vector that was guessed before the query was
-        seen. It finds nothing by itself, it only moves what the query found up or down"""
+        seen. It finds nothing by itself, it only moves what the query found up or down. specs: the settings of the sources (registry())"""
+        specs = registry() if specs is None else specs
         rows = [r for r in self.store.rows() if r.source in names]
         words = set(WORD.findall(query[-2000:].lower()))
         match = re.compile(r"(?<!\w)(?:%s)(?!\w)" % "|".join(map(re.escape, words))) if words else None
@@ -381,11 +399,11 @@ class Sources:
             near = max((dot(v, r.vector) for v in asked if r.vector and len(v) == len(r.vector)), default=None)
             share = sum(weight[w] for w in f) / full
             score, least = (share, WORDS_LEAST) if near is None else (near + 0.4 * share, self.least)
-            if score >= least:
+            if score >= specs.get(r.source, {}).get("least", least):
                 if guess and near is not None and len(guess) == len(r.vector):
                     score += GUESSED * dot(guess, r.vector)
                 by[r.source].append(Hit(r.source, r.doc, r.text, r.key, score))
-        return {n: sorted(h, key=lambda x: -x.score)[:K] for n, h in by.items()}
+        return {n: limited(sorted(h, key=lambda x: -x.score)[:specs.get(n, {}).get("k", K)], specs.get(n, {}).get("tokens")) for n, h in by.items()}
 
     def lookup(self, query, guess=None, skip=()):
         """the hits for a question; the sources take turns, the best of each first"""
@@ -393,12 +411,12 @@ class Sources:
         sources = {n: s for n, s in known.items() if n in on}
         pushed = [n for n, s in sources.items() if not s.get("url")]
         asked = self.vectors([INSTRUCT + query[-2000:]]) if pushed else []
-        lists = list(self.stored(pushed, query, asked, guess).values()) if pushed else []
+        lists = list(self.stored(pushed, query, asked, guess, sources).values()) if pushed else []
         tools = [(n, s) for n, s in sources.items() if local_url(s.get("url") or "")]
         if tools:
             with concurrent.futures.ThreadPoolExecutor(len(tools)) as pool:
                 lists += pool.map(lambda t: asked_tool(*t, query), tools)
-        turns = [hits[i] for i in range(K) for hits in lists if i < len(hits)]
+        turns = [hits[i] for i in range(max(map(len, lists), default=0)) for hits in lists if i < len(hits)]
         turns = [h for h in turns if h.key not in skip]
         if self.reranker:  # only what was above the threshold gets here
             turns = self.reranker.order(query[-2000:], turns, lambda h: h.text)
@@ -457,12 +475,15 @@ class Sources:
             return data
 
     def request(self, method, path, headers, body):
-        """a push or a removal: (status, what to answer). body() reads the request's"""
+        """a push, a removal, or a question of diet_vectors.py: (status, what to answer). body() reads the request's"""
         url = urllib.parse.urlsplit(path)
-        name = url.path[len("/v1/sources/"):]
+        name, more, action = url.path[len("/v1/sources/"):].partition("/")
         spec = registry().get(name)
         if not spec or not spec.get("key") or front.key_name(headers, {spec["key"]: name}) is None:
             return 401, {"error": {"message": "the key of this source is needed (bin/bun-engine sources key NAME)"}}
+        if more:
+            import diet_vectors
+            return diet_vectors.answer(self, method, name, spec, action, body)
         try:
             if method == "DELETE":
                 given = urllib.parse.parse_qs(url.query, keep_blank_values=True)
@@ -535,6 +556,9 @@ def main(argv):
     if argv[:1] == ["chats"]:
         import diet_chats
         return diet_chats.main(argv[1:])
+    if argv[:1] and (argv[0] in ("show", "put", "drop", "set", "renew", "search") or argv == ["list", "--json"]):
+        import sources_more
+        return sources_more.main(argv)
     sources, store = registry(), Store()
     if argv[:1] == ["add"] and len(argv) > 1:
         return add(sources, argv[1], argv[2:])

@@ -20,7 +20,7 @@ These keep their place.
 | [`update_engine.py`](update_engine.py) | moves an engine to a newer version of its repository and keeps our patches; run by the GitHub job |
 | [`binaries.py`](binaries.py) | an engine compiled on one PC, used by all PCs of the pool: what `rusting build`, `build` and the starts do through SSH |
 | [`web.py`](web.py) | the web page of `bun-engine`, built from its command table |
-| [`web.html`](web.html), [`page/`](page/) | the page itself: its frame, and in `page/` its look (`style.css`) and its code: `base.js`, `live.js` (speed), `qwen4.js`, `cluster.js` (every PC of the pool and its speed), `terminal.js` (the logs of all models), `nav.js` (which page shows), `others.js` (the models beside Qwen4), `jepa.js`, `voice.js` (the voice assistant: parts, settings, install, start, try it), `more.js` (all other servers and commands), `start.js`. `web.py` puts them into one file |
+| [`web.html`](web.html), [`page/`](page/) | the page itself: its frame, and in `page/` its look (`style.css`) and its code: `base.js`, `live.js` (speed), `qwen4.js`, `cluster.js` (every PC of the pool and its speed), `terminal.js` (the logs of all models), `nav.js` (which page shows), `others.js` (the models beside Qwen4), `jepa.js`, `voice.js` (the voice assistant: parts, settings, install, start, try it), `more.js` (all other servers and commands), `vectors.js` (the embedding databases), `start.js`. `web.py` puts them into one file |
 | [`script_folders.py`](script_folders.py) | puts every folder below on the import path, so that the scripts find each other by their plain names |
 | [`start_server.sh`](start_server.sh) | starts the original engine (boards + CPU) |
 | [`setup_linux_fpga.sh`](setup_linux_fpga.sh) | hands the boards to VFIO |
@@ -57,6 +57,7 @@ The code of [`../bin/bun-engine`](../bin/bun-engine), in the order in which the 
 | [`cli_commands.py`](cli/cli_commands.py) | `start`, `stop`, `status`, `autostart`, `hardware`, `logs`, `web` |
 | [`cli_agents.py`](cli/cli_agents.py) | `pool agent`, `pool agents` |
 | [`cli_pool_commands.py`](cli/cli_pool_commands.py) | `pool` and `pool add | load | use | unload | switch | swap | remote | remove | mode | group | talk`; `swarm` |
+| [`cli_sources.py`](cli/cli_sources.py) | the words of `sources` that the web page runs (page "Vectors") |
 | [`cli_job_commands.py`](cli/cli_job_commands.py) | `job start | stop | log`, `hf LINK`, `jepa` |
 | [`cli_terminal.py`](cli/cli_terminal.py) | the commands that run in this terminal: `rusting`, `llama`, `strata`, `fpga`, `muse`, `download`, `measure`, ... |
 | [`cli_short.py`](cli/cli_short.py) | `get`, `bench`, and what `start`, `stop` and `logs` understand in place of a server's name |
@@ -124,6 +125,8 @@ What stands in front of an engine or beside it.
 | [`diet_chats.py`](servers/diet_chats.py) | `diet --memory` and `sources chats`: memory across chats, kept unencrypted on this PC ([guide](../docs/long-chats.md#shorter-tool-results-memory-repaired-calls-reranking)) |
 | [`tool_repair.py`](servers/tool_repair.py) | `diet --tool-repair`: the model's tool calls checked against the request's tools, mended or asked for once more |
 | [`rerank.py`](servers/rerank.py) | `diet --rerank`: a small reranker on the CPU orders what was found |
+| [`diet_vectors.py`](servers/diet_vectors.py) | search and the JEPA connector of a source over HTTP, served by the diet ([guide](../docs/vectors.md)) |
+| [`sources_more.py`](servers/sources_more.py) | the words of `sources` that treat one as a database: `show`, `put`, `drop`, `search`, `set`, `renew` |
 | [`front.py`](servers/front.py) | what the servers in front of an engine share (`users.py`, `pools.py`, `diet.py`, `read_ahead.py`, `door.py`): who may ask, what goes on, refusals, passing an answer back |
 | [`harness.py`](servers/harness.py) | a second web interface, CPM-o Desktop: fetches, compiles and starts it with our model ([guide](../docs/harness.md)) |
 | [`share.py`](servers/share.py) | a gaming PC's card for the pool of another PC while nobody plays: the watcher on that PC |

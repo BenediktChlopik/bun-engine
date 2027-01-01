@@ -76,7 +76,8 @@ main { display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr); align-co
 /* which page is shown: the address says it (nav.js), these lines do it */
 body[data-at=start] main > [data-page]:not([data-page~=start]), body[data-at=models] main > [data-page]:not([data-page~=models]), body[data-at=settings] main > [data-page]:not([data-page~=settings]),
 body[data-at=tasks] main > [data-page]:not([data-page~=tasks]), body[data-at=tools] main > [data-page]:not([data-page~=tools]), body[data-at=pool] main > [data-page]:not([data-page~=pool]),
-body[data-at=agents] main > [data-page]:not([data-page~=agents]), body[data-at=jepa] main > [data-page]:not([data-page~=jepa]), body[data-at=voice] main > [data-page]:not([data-page~=voice]), body[data-at=jspace] main > [data-page]:not([data-page~=jspace]) { display: none !important; }
+body[data-at=agents] main > [data-page]:not([data-page~=agents]), body[data-at=jepa] main > [data-page]:not([data-page~=jepa]), body[data-at=voice] main > [data-page]:not([data-page~=voice]), body[data-at=jspace] main > [data-page]:not([data-page~=jspace]),
+body[data-at=vectors] main > [data-page]:not([data-page~=vectors]) { display: none !important; }
 .note { color: var(--dim); font-size: .87rem; }
 .note:empty { display: none; }
 
@@ -299,3 +300,10 @@ dialog pre { margin-top: 8px; max-height: 70vh; }
 .filepick input { position: absolute; width: 1px; height: 1px; opacity: 0; }
 .filepick[hidden], #voicerecord[hidden] { display: none; }
 .filepick:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* ---- Vectors: what comes out of a database is long text */
+#vectorlist details > * + * { margin-top: 8px; }
+#vectorlist form:not(.line) { grid-template-columns: minmax(0, 1fr); }
+#vectorlist label.filepick { display: inline-flex; color: var(--onaccent); font-size: inherit; }
+#vectorlist pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 14rem; overflow: auto; }
+#vectorlist summary { overflow-wrap: anywhere; }

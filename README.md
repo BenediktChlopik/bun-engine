@@ -272,13 +272,22 @@ trunk4       --in X --out X --bin X --dry-run
 
 </details>
 
+## Vektoranschlüsse
+
+Embedding databases for your tools and the model: fill and search them on the web page **Vectors** or over HTTP, with a JEPA connector (a ridge heuristic, not a trained JEPA).
+Only tried with stand-ins. [Guide with examples](docs/vectors.md)
+
+```bash
+bin/bun-engine sources add code && bin/bun-engine start diet --url http://127.0.0.1:8080/v1
+```
+
 ## Where things are
 
 | | |
 |---|---|
 | **Set up** | [Installation, step by step](docs/install.md) · [commands and the web page](docs/commands.md) · [pool: several models](docs/pools.md) · [several PCs](docs/two-pcs.md) |
 | **Engines** | [RustingStrata](docs/rustingstrata.md), the standard, and [its patches](RUSTING_PATCHES.md) · [llama.cpp](docs/llama-cpp.md) · [Strata](docs/strata.md) · [FPGA boards and our own engine](docs/fpga.md) |
-| **Use** | [Long chats](docs/long-chats.md) · [quiet hours](docs/quiet-hours.md) · [Muse](docs/muse.md) · [embeddings, mathematics, speech](docs/extras.md) · [coding LoRA](docs/lora.md) · [drafts from your files](docs/lookup.md) · [a second web interface](docs/harness.md) · [questions and answers](docs/faq.md) |
+| **Use** | [Long chats](docs/long-chats.md) · [quiet hours](docs/quiet-hours.md) · [Muse](docs/muse.md) · [embeddings, mathematics, speech](docs/extras.md) · [Vektoranschlüsse](docs/vectors.md) · [coding LoRA](docs/lora.md) · [drafts from your files](docs/lookup.md) · [a second web interface](docs/harness.md) · [questions and answers](docs/faq.md) |
 | **Speed** | [Figures, estimates, bottlenecks](docs/speed.md) · [every measured result](docs/results.md) · [how to measure](docs/benchmarking.md) · [testers' hardware](SPECIFICATIONS.md) |
 | **Research** | [Small cards](docs/rusting-research.md) · [forks](https://github.com/BenediktChlopik/bun-engine/issues/115) · [papers](https://github.com/BenediktChlopik/bun-engine/issues/114) · [reports](reports/) · [notes](research_notes/) |
 | **The project** | [Open work](https://github.com/BenediktChlopik/bun-engine/issues/93) · [what changed](CHANGELOG.md) · [security](docs/security.md) · [handoff, German](HANDOFF.md) · [rules for contributors and agents](AGENTS.md) · [all documents](docs/README.md) · [tests](tests/README.md) |

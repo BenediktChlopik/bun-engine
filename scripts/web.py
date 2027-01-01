@@ -74,10 +74,12 @@ def voice_port():
         return ports.VOICE
 
 
-def cli(args, env=None):
-    """env: variables of the shell that this one command gets on top"""
+def cli(args, env=None, text=None):
+    """env: variables of the shell that this one command gets on top; text: its standard input (a document or a question must not become a
+    word of the command: the process list shows those)"""
     try:
-        r = subprocess.run(CLI + args, capture_output=True, text=True, errors="replace", timeout=600, stdin=subprocess.DEVNULL,
+        stdin = {"stdin": subprocess.DEVNULL} if text is None else {"input": text, "encoding": "utf-8"}
+        r = subprocess.run(CLI + args, capture_output=True, text=True, errors="replace", timeout=600, **stdin,
                            env=dict(os.environ, **env) if env else None)
     except subprocess.TimeoutExpired:
         return 1, "bun-engine: no answer after 600 s"
@@ -128,10 +130,11 @@ def command(body, known):
     if c is None:
         return no("this page does not run that")
 
-    first = c["args"][0] if c["args"] else None
+    names = [a for a in c["args"] if a.get("web", True)]
+    first = names[0] if names else None
     if any(not a or a.startswith("-") for a in args):
         return no("a name cannot be empty or begin with \"-\"")
-    if (args and not first) or (first and (len(args) < sum(a["required"] for a in c["args"]) or (len(args) > len(c["args"]) and not first["many"]))):
+    if (args and not first) or (first and (len(args) < sum(a["required"] for a in names) or (len(args) > len(names) and not names[-1]["many"]))):
         return no("that is not the number of names this takes")
     server = None
     if first and first["from"] == "servers":
@@ -161,6 +164,20 @@ def command(body, known):
     if any(len(d["words"]) > len(words) and argv[:len(d["words"])] == d["words"] for d in known["commands"]):
         return no("this page does not run that")
     return argv, c["reads"], None
+
+
+def input_of(body, args):
+    """(the standard input of the command or None, None) or (None, why not): "input" goes only to a command that says it reads it (--stdin)"""
+    text = body.get("input")
+    if text is None:
+        return None, None
+    if not isinstance(text, str) or "--stdin" not in args:
+        return None, "input: a text, for a command with the option \"stdin\""
+    try:
+        text.encode("utf-8")
+    except UnicodeError:
+        return None, "input: not text"
+    return text, None
 
 
 def checked(f, value):
@@ -259,6 +276,14 @@ class Handler(BaseHTTPRequestHandler):
         # --lan: the address of this PC that was asked, or its name
         return self.lan and at_home(self.client_address[0]) and (host == self.connection.getsockname()[0] or host in NAMES)
 
+    def at_pc(self):
+        """the browser is on this PC itself (--lan lets others in), also through a server here that says for whom it forwards"""
+        came = [self.client_address[0]] + [a.strip() for v in self.headers.get_all("X-Forwarded-For") or [] for a in v.split(",") if a.strip()]
+        try:
+            return all(ipaddress.ip_address(a).is_loopback for a in came)
+        except ValueError:
+            return False
+
     def allowed(self):
         return hmac.compare_digest(self.headers.get("X-Bun-Key", "").encode(), self.key.encode())
 
@@ -337,7 +362,7 @@ class Handler(BaseHTTPRequestHandler):
         if not self.local() or not self.allowed():
             return self.refuse(401, "the key is missing: use the link that \"bun-engine web\" prints")
         n = self.headers.get("Content-Length", "")
-        most = {"/api/run": 65536, "/api/voice": 24 * 2**20, "/api/hf": 4096}.get(self.path, 0)  # a recording is larger than a command
+        most = {"/api/run": 8 * 2**20, "/api/voice": 24 * 2**20, "/api/hf": 4096}.get(self.path, 0)  # a recording is larger than a command
         if not most or self.headers.get("Content-Type", "").split(";")[0] != "application/json" or not n.isdigit() or int(n) > most:
             return self.refuse(400, "not a command")
         if self.path == "/api/voice":
@@ -350,6 +375,11 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError
         except ValueError:
             return self.refuse(400, "not a JSON object")
+        if int(n) > 65536 and "input" not in body:  # only a text for a command's standard input may be long
+            return self.refuse(400, "not a command")
+        words = body.get("command")
+        if isinstance(words, list) and words[:1] == ["sources"] and not self.at_pc():
+            return self.refuse(403, "your sources are only shown on the PC itself: open the page there")
         env = None
         try:
             if "cluster" in body:
@@ -358,15 +388,16 @@ class Handler(BaseHTTPRequestHandler):
                 args, reads, why = command(body, table())
         except (OSError, RuntimeError, ValueError) as e:
             return self.refuse(500, str(e))
+        text, why = (None, why) if why else input_of(body, args)
         if why:
             return self.refuse(400, why)
         if reads:  # a log can be read while another command runs
-            return self.ran(args)
+            return self.ran(args, text=text)
         with ONE_AT_A_TIME:  # answered inside, so that a restart after an update cannot swallow the answer
-            self.ran(args, env)
+            self.ran(args, env, text)
 
-    def ran(self, args, env=None):
-        code, out = cli(args, env)
+    def ran(self, args, env=None, text=None):
+        code, out = cli(args, env, text)
         shown = "".join("%s=%s " % (k, shlex.quote(v)) for k, v in (env or {}).items())
         self.answer(200, {"code": code, "command": shown + "bun-engine " + shlex.join(args), "output": out})
 

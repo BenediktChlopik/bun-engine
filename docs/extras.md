@@ -39,6 +39,8 @@ embedding model or a real chat model.** How well the right text is found, and wh
 bin/bun-engine start diet --url http://127.0.0.1:8080/v1     # your program talks to http://127.0.0.1:8088/v1 (a pool: --url http://127.0.0.1:8000/v1)
 ```
 
+As databases with a web page, search over HTTP and a JEPA connector: [Vektoranschlüsse](vectors.md).
+
 **Push:** your tool sends the text; it is cut into pieces of 1,200 characters, gets its vectors from `embed` and stays in `runs/diet/sources/`.
 
 ```bash
