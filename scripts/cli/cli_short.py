@@ -61,13 +61,17 @@ def get(args):
 
 
 def bench(args):
-    """tok/s of a running server; --report: all measuring steps; --tune: keep the fastest settings"""
-    report, tune = "--report" in args, "--tune" in args
-    args = [a for a in args if a not in ("--report", "--tune")]
+    """tok/s of a running server; --report: all measuring steps; --tune: keep the fastest settings; --check: same answers as before tuning?"""
+    report, tune, answers = "--report" in args, "--tune" in args, "--check" in args
+    args = [a for a in args if a not in ("--report", "--tune", "--check")]
     name = ALIASES.get(args[0], args[0]) if args and args[0] in [*SERVERS, *ALIASES] else None
     more = args[1:] if name else args
-    if report and tune:
-        die("--report or --tune, not both")
+    if report + tune + answers > 1:
+        die("one of --report, --tune and --check")
+    if answers:
+        if name not in (None, "qwen", "rusting"):
+            die("bench --check is for qwen and rusting")
+        become([sys.executable, TOOL, "rusting", "check"] + more)
     if report:
         if name not in ("muse", "qwen", "rusting"):
             die("bench --report what? muse, qwen or rusting")
@@ -287,4 +291,4 @@ def six(argv, typed=False):
 
 
 terminal("get", "download and prepare a model: [MODEL], or a LINK of Hugging Face [--file BUILD] [--new: also in place of an earlier version]; without it the list", get)
-terminal("bench", "tok/s of a running server: [MODEL] [--report | --tune]", bench)
+terminal("bench", "tok/s of a running server: [MODEL] [--report | --tune | --check]", bench)

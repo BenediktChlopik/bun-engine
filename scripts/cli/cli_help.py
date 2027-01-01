@@ -177,7 +177,7 @@ SHORT = """  bun-engine status               what runs, what is installed, what 
   bun-engine autostart MODEL      this model starts with the PC, too; "autostart off MODEL": no longer
   bun-engine logs [MODEL] [-f]    its output; "logs all": all models in one
   bun-engine job                  work in the background: job start setup | download | build | tune | ..., job stop, job log
-  bun-engine bench [MODEL]        tok/s; --report: all measuring steps; --tune: keep the fastest settings
+  bun-engine bench [MODEL]        tok/s; --report: all measuring steps; --tune: keep the fastest settings; --check: same answers?
   bun-engine ENGINE build         compile an engine: rusting (the standard), llama, strata, fpga, glimmer15; also run, tune, check ("help rusting")
   bun-engine cluster ...          which models run where: add, load, unload, swap, remove, plan, mode ("help cluster"; "pool" is the same)
   bun-engine cluster pcs me@laptop me@gaming   one Qwen4 over several PCs, its layers divided (RPC); the first has the model files
@@ -192,7 +192,7 @@ SHORT = """  bun-engine status               what runs, what is installed, what 
   bun-engine jspace               J-Space (the J-Lens): what is there; also jspace convert LENS.pt, jspace read TEXT
 
 MODEL: qwen, muse, deepseek, minicpm-o, embed, speak, voice, aitherzeal or a GGUF file.
-start: --ctx N, --port N, --fast (muse), --gpu N, --users N, --keys FILE, --lora FILE (qwen), --engine NAME, --foreground, --dry-run,
+start: --ctx N, --port N, --fast (muse: a smaller 3-bit file with drafting), --gpu N, --users N, --keys FILE, --lora FILE (qwen), --engine NAME, --foreground, --dry-run,
 the engine's own behind "--". Without --engine it is the one that was faster in "bench MODEL --report".
 "bun-engine help --all": the older commands, which still work."""
 
