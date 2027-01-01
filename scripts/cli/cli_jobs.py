@@ -9,6 +9,7 @@ import os
 import shutil
 import re
 import shlex
+import shutil
 import signal
 import subprocess
 import sys
@@ -46,6 +47,9 @@ JOBS = {
     "autoupdate": {"lane": "update", "title": "Updating bun-engine", "words": ["autoupdate", "run"]},
     "tuneupdate": {"lane": "update", "title": "Trying recommended tuning values", "words": ["tuneupdate", "run"], "needs": "card"},
 }
+# Jobs that only fetch or build: they give way to whatever else runs. Not one that measures or tunes (its numbers would be other), and not one that starts
+# servers: they would keep the low priority
+LOW = ("setup", "download", "get", "build", "jlensconvert", "math")
 QWEN = ("qwen", "rusting")  # the servers that are Qwen4 on RustingStrata
 # "[12/75, about 40 min left] ..." of the tuner, "[3.10/17.21 GB, about 9 min left] FILE" of a download
 STEP = re.compile(r"\[([\d.]+)/([\d.]+)( GB)?(?:, about (\d+) min left)?\]\s*([^\r\n]*)")
@@ -252,6 +256,14 @@ def start_job(kind, title, steps, watch=(), total=0):
     say("started : %s. See: bun-engine job; stop: bun-engine job stop %s" % (title, lane))
 
 
+def lowered(kind):
+    """(what stands before the command of a step, what the new process does before it starts)"""
+    if kind not in LOW:
+        return [], None
+    idle = shutil.which("ionice")  # best effort, the last of its levels: "idle" could stand still for hours beside a busy disk
+    return [idle, "-c", "2", "-n", "7"] if idle else [], lambda: os.nice(10)
+
+
 def run_job(lane):
     """the job's own process: one step after the other, then what came of it"""
     job, stopped = load(job_name(lane)), []
@@ -265,7 +277,8 @@ def run_job(lane):
         say("$ %s%s" % ("" if step["words"][0].endswith(".py") else "bun-engine ", shlex.join(step["words"])))
         first = step["words"][0]  # LAUNCH: the checks put a stand-in there. A .py file is a program of this repository, not a word of this tool
         tool = LAUNCH if first == "rusting" else [sys.executable] if first.endswith(".py") else [sys.executable, TOOL]
-        got = subprocess.call(tool + step["words"], stdin=subprocess.DEVNULL, cwd=ROOT, env=dict(os.environ, BUN_ENGINE_JOB="1"))
+        before, first_of_all = lowered(job["kind"])
+        got = subprocess.call(before + tool + step["words"], stdin=subprocess.DEVNULL, cwd=ROOT, env=dict(os.environ, BUN_ENGINE_JOB="1"), preexec_fn=first_of_all)
         code = code or got
     job.update(ended=time.time(), code=code, stopped=bool(stopped))
     write_job(lane, job)

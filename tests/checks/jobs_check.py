@@ -25,7 +25,7 @@ def check(what, ok, more=""):
 def stand_in(a):
     """rusting build | tune | run"""
     if a[1] == "build":
-        print("   Compiling a thing\nbuilt   : here")
+        print("   Compiling a thing\nnice %d\nbuilt   : here" % os.nice(0))
         sys.exit(3 if "--any-cpu" in a else 0)
     if a[1] == "tune":
         try:
@@ -78,7 +78,9 @@ def main():
             code, out = cli("job", "start", "build")
             now = until(lambda j: j["work"]["state"] != "running")
             check("a job runs to its end in the background", code == 0 and "started : Building the engine" in out and now["work"]["state"] == "done" and now["work"]["last"] == "built   : here", (out, now))
-            check("... its output", "$ bun-engine rusting build" in cli("job", "log", "work")[1])
+            log = cli("job", "log", "work")[1]
+            check("... its output", "$ bun-engine rusting build" in log)
+            check("... a build runs with low priority", "nice %d\n" % min(os.nice(0) + 10, 19) in log, log)
             check("... it is taken off the list", "forgotten" in cli("job", "stop", "work")[1] and jobs() == {})
             cli("job", "start", "build", "--", "--any-cpu")
             now = until(lambda j: j["work"]["state"] != "running")
