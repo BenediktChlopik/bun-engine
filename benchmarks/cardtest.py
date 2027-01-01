@@ -10,7 +10,8 @@ The open points of this project that need a real graphics card, as tests: what e
 --pc PC    the second PC (without it the first one of the pool file, "cluster pcs"). A test is skipped while a game runs there
 
 A stopped run goes on where it was: the command that ran begins anew. What has a result is not repeated before the repository changes; "skipped" is looked
-at again each time. A result that "fieldtest", "featuretest" or the night's tuning found for this commit is taken over instead of measured twice.
+at again each time. A result that "fieldtest", "featuretest" or the night's tuning found for this commit is taken over instead of measured twice; that of UNLOCK-READ
+also from an earlier commit, while the built engine, its patches, the card, the model, the options and the STRATA_ switches are the same (--only measures again).
 
 The report is runs/cardtest/REPORT.md, on this PC only. Nothing is downloaded, built, sent or posted, and no default or tuning file of yours is written:
 what the tests measure and tune stays in runs/cardtest. It needs the card for itself: stop your servers first. The tests: benchmarks/cardtest_cases.py,
@@ -102,6 +103,8 @@ def missing(test, found, pc):
         return "no graphics card (nvidia-smi)"
     for need in test["needs"]:
         kind, _, value = need.partition(":")
+        if kind == "rtx20" and not any(re.search(r"RTX 20[678]0", name) for name, _ in found):
+            return "needs an RTX 20"
         if kind == "cards" and len(found) < int(value):
             return "needs %s cards" % value
         if kind == "vram" and max(m for _, m in found) < float(value):
@@ -117,9 +120,12 @@ def missing(test, found, pc):
     return None
 
 
-def adopted(test, commit):
+def adopted(test, commit, options=()):
     """(result, reason) out of what the night shift ran before this, or None"""
     kind, *names = test["adopt"] or ("",)
+    if kind == "unlock":
+        import unlock_gain  # its report outlasts a commit that changed neither engine nor patches
+        return unlock_gain.kept(OUT + "/unlock", list(options))
     if kind == "tune" and (read(RUSTING + "/tune-state.json") or {}).get("done"):
         return "measured", "\"rusting tune\" is through (runs/rusting)"
     if kind == "clustertune" and (read(POOLTUNE + "/best.json") or {}).get("finished") is True:
@@ -162,7 +168,7 @@ def environment(folder, n, more):
     """for one command: its reports, the engine that "measure" picks and what "tune" writes stay in runs/cardtest; nothing is fetched"""
     for sub in ("strata-tune", "tune"):
         os.makedirs("%s/%s" % (OUT, sub), exist_ok=True)
-    return dict(os.environ, MEASURE_DIR="%s/%d" % (folder, n), BUN_ENGINE_ENGINES=OUT + "/engines.json", STRATA_TUNE_DIR=OUT + "/strata-tune", TUNE_DIR=OUT + "/tune",
+    return dict(os.environ, MEASURE_DIR="%s/%d" % (folder, n), UNLOCK_DIR=OUT + "/unlock", BUN_ENGINE_ENGINES=OUT + "/engines.json", STRATA_TUNE_DIR=OUT + "/strata-tune", TUNE_DIR=OUT + "/tune",
                 BUN_ENGINE_JOB="1", HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1", PYTHONUNBUFFERED="1", **{MARK: str(os.getpid())}, **more)
 
 
@@ -182,10 +188,11 @@ def end(p, seconds=10):
 
 
 def start(words, env, log):
+    script = words[0].endswith(".py")  # of benchmarks/, and no command of the tool
     with open(log, "a") as f:
-        f.write("$ bin/bun-engine %s\n" % shlex.join(words))
+        f.write("$ %s %s\n" % ("python3" if script else "bin/bun-engine", shlex.join((["benchmarks/" + words[0]] + words[1:]) if script else words)))
         f.flush()
-        return subprocess.Popen(TOOL + words, stdin=subprocess.DEVNULL, stdout=f, stderr=f, env=env, start_new_session=True)
+        return subprocess.Popen([sys.executable, HERE + "/" + words[0]] + words[1:] if script else TOOL + words, stdin=subprocess.DEVNULL, stdout=f, stderr=f, env=env, start_new_session=True)
 
 
 def outcome(p, log, deadline, began_at):
@@ -343,7 +350,7 @@ def one(test, state, found, a, save):
     entry = state["tests"].setdefault(test["id"], {})
     if entry.get("result") == "skipped" or a.only:
         entry.clear()
-    got = None if a.only else adopted(test, state["commit"])
+    got = None if a.only else adopted(test, state["commit"], state["options"])
     why = None if got else missing(test, found, a.pc) or (not test["commands"] and "the night shift has not run this step (bin/bun-engine night --tests)")
     if got or why:
         entry.update(zip(("result", "reason"), got or ("skipped", why)), minutes=0)

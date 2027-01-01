@@ -1,11 +1,16 @@
 #!/usr/bin/env python3
 """benchmarks/unlock_gain.py (issue #125) against a stand-in nvidia-smi and a stand-in engine: what it says about a card, which kernels it
-counts as FP16 on the tensor cores, its bound, and one whole "measure". No model, no card, nothing is downloaded."""
+counts as FP16 on the tensor cores, its bound, one whole "measure", and both as tests of "cardtest", which the night shift runs: skipped
+without an RTX 20, not measured twice, and no engine left when cardtest is stopped. No model, no card, nothing is downloaded."""
 import contextlib
 import io
+import json
 import os
+import signal
+import subprocess
 import sys
 import tempfile
+import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path[:0] = [ROOT + "/benchmarks", ROOT + "/scripts"]
@@ -19,6 +24,7 @@ import json, os, signal, sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 HEAD = "kprof: kernel                  total ms    calls    avg us      %"
+HERE = os.path.dirname(os.path.abspath(__file__))
 
 
 def end(*_):
@@ -39,7 +45,7 @@ class Server(BaseHTTPRequestHandler):
         self.wfile.write(raw)
 
     def do_GET(self):
-        self.reply({"status": "ok"})
+        self.reply({"status": "loading" if os.path.exists(HERE + "/hang") else "ok"})
 
     def do_POST(self):
         self.rfile.read(int(self.headers["Content-Length"]))
@@ -52,6 +58,8 @@ class Server(BaseHTTPRequestHandler):
 if os.environ.get("BUN_ENGINE_AUTOUPDATE") != "0":
     sys.exit("this start would leave \\"autoupdate watch\\" behind")
 signal.signal(signal.SIGTERM, end)
+with open(HERE + "/starts", "a") as f:
+    f.write(json.dumps({"pid": os.getpid(), "argv": sys.argv[1:]}) + "\\n")
 ThreadingHTTPServer(("127.0.0.1", int(sys.argv[sys.argv.index("--port") + 1])), Server).serve_forever()
 '''
 
@@ -65,8 +73,9 @@ def check(name, ok, note=""):
 def smi(tmp, *cards):
     """a stand-in nvidia-smi with these (name, PCI id) cards"""
     rows = "".join("echo '%d, NVIDIA GeForce %s, 0x%s10DE, 90.06.00.00.01'\n" % (i, n, d.upper()) for i, (n, d) in enumerate(cards))
-    with open(tmp + "/nvidia-smi", "w") as f:
-        f.write("#!/bin/sh\n" + rows)
+    sizes = "".join("echo 'NVIDIA GeForce %s, 6144'\n" % n for n, _ in cards)
+    with open(tmp + "/nvidia-smi", "w") as f:  # what cardtest asks, what unlock_gain asks; anything else gets nothing
+        f.write('#!/bin/sh\ncase "$*" in\n*query-gpu=name,memory.total*)\n%s;;\n*pci.device_id*)\n%s;;\nesac\n' % (sizes, rows))
     os.chmod(tmp + "/nvidia-smi", 0o755)
 
 
@@ -109,7 +118,10 @@ def check_measure(tmp):
     err = ran(["measure"])[1]
     check("measure: not for a card without tensor cores", "RTX 20" in str(err), err)
     smi(tmp, ("RTX 3060", "2504"), ("RTX 2060", "1f08"))
-    check("measure: several cards want --main", "--main" in str(ran(["measure"])[1]))
+    said, err = ran(["measure"])
+    check("measure: with several cards it takes the RTX 20 by itself", err is None and "card      : NVIDIA GeForce RTX 2060" in said, (said, err))
+    err = ran(["measure", "--", "--main", "0"])[1]
+    check("measure: not for another card that is named", "nothing to do:" in str(err), err)
     said, err = ran(["measure", "--", "--main", "1"])
     # 500 ms of FP16 in a read of 2000 ms (the first table, with 9999 ms, does not count)
     check("measure: the shares", err is None and "tensor cores 25 %, other kernels 25 %" in said and "waiting) 50 %" in said, (said, err))
@@ -117,6 +129,93 @@ def check_measure(tmp):
     check("measure: the report", os.path.isfile(tmp + "/out/report.md") and "verdict" in open(tmp + "/out/report.md").read())
     said = ran(["measure", "--noise", "20", "--", "--main", "1"])[0]
     check("measure: within the noise", "not above the 20 %" in said, said)
+
+
+def starts(tmp):
+    try:
+        with open(tmp + "/starts") as f:
+            return [json.loads(x) for x in f]
+    except OSError:
+        return []
+
+
+def cardtest(tmp, *words):
+    """benchmarks/cardtest.py with its two unlock tests only, as a process of its own"""
+    only = "import sys, cardtest; cardtest.CASES = tuple(c for c in cardtest.CASES if c['id'].startswith('UNLOCK')); cardtest.main(sys.argv[1:])"
+    env = dict(os.environ, PYTHONPATH=ROOT + "/benchmarks", UNLOCK_LAUNCH="%s %s/engine.py" % (sys.executable, tmp), CARDTEST_LAUNCH="true",
+               CARDTEST_DIR=tmp + "/cardtest", BUN_ENGINE_STATE=tmp + "/state", BUN_ENGINE_POOLS=tmp + "/pools.json", RUSTING_DIR=tmp + "/rusting",
+               RUSTING_BIN=tmp + "/rustingstrata", RUSTING_MODEL=tmp + "/model.gguf")
+    return subprocess.Popen([sys.executable, "-c", only, *words], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+
+
+def night_of(tmp, *words):
+    """(what it printed, exit code, {test: entry}) of a whole run; the state is dropped first, as after an update of the repository"""
+    if os.path.exists(tmp + "/cardtest/state.json"):
+        os.remove(tmp + "/cardtest/state.json")
+    p = cardtest(tmp, *words)
+    said = p.communicate(timeout=90)[0]
+    with open(tmp + "/cardtest/state.json") as f:
+        return said, p.returncode, json.load(f)["tests"]
+
+
+def check_cardtest(tmp):
+    for name in ("rustingstrata", "model.gguf"):
+        with open(tmp + "/" + name, "w") as f:
+            f.write("stand-in")
+    os.remove(tmp + "/starts")
+    smi(tmp, ("GTX 1660", "2184"))
+    said, code, got = night_of(tmp)
+    check("cardtest without an RTX 20: cards runs, the measurement is skipped, no failure", code == 0 and got["UNLOCK-CARDS"]["result"] == "measured"
+          and got["UNLOCK-READ"]["result"] == "skipped" and "RTX 20" in got["UNLOCK-READ"]["reason"] and not starts(tmp), said)
+    smi(tmp, ("RTX 3060", "2504"), ("RTX 2060", "1f08"))
+    said, code, got = night_of(tmp, "--", "--", "--chunk", "512")
+    argv = starts(tmp)[0]["argv"] if starts(tmp) else []
+    report = open(tmp + "/cardtest/REPORT.md").read()
+    check("cardtest: measured on the RTX 20, the report is in cardtest's", code == 0 and got["UNLOCK-READ"]["result"] == "measured" and len(starts(tmp)) == 2
+          and "verdict   : above the 8 %" in report and os.path.isfile(tmp + "/cardtest/unlock/report.md"), said)
+    check("cardtest: --main of the RTX 20, and --port in front of the engine's options", argv[:2] == ["--main", "1"] and argv[2] == "--port"
+          and argv[4:] == ["--", "--chunk", "512"], argv)
+    said, code, got = night_of(tmp, "--", "--", "--chunk", "512")
+    check("cardtest after a commit that changed nothing of it: not measured again", code == 0 and len(starts(tmp)) == 2
+          and "not measured again" in got["UNLOCK-READ"]["reason"] and "verdict" in got["UNLOCK-READ"]["reason"], said)
+    with open(tmp + "/rustingstrata", "a") as f:
+        f.write(", built anew")
+    night_of(tmp, "--", "--", "--chunk", "512")
+    check("cardtest with another engine program: measured again", len(starts(tmp)) == 4)
+    smi(tmp, ("RTX 3060", "2504"), ("RTX 2070", "1f02"))
+    night_of(tmp, "--", "--", "--chunk", "512")
+    check("cardtest with another card: measured again", len(starts(tmp)) == 6)
+    os.environ["STRATA_TURING_I8"] = "1"
+    night_of(tmp, "--", "--", "--chunk", "512")
+    del os.environ["STRATA_TURING_I8"]
+    check("cardtest with another STRATA_ switch: measured again", len(starts(tmp)) == 8)
+
+
+def alive(pid):
+    try:
+        with open("/proc/%d/stat" % pid) as f:
+            return f.read().rsplit(") ", 1)[1][0] != "Z"
+    except OSError:
+        return False
+
+
+def check_stopped(tmp):
+    """somebody asks or uses the PC: the night shift ends cardtest with a signal, and the engine of the measurement has to go with it"""
+    with open(tmp + "/hang", "w"):
+        pass
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        n = len(starts(tmp))
+        p = cardtest(tmp, "--only", "UNLOCK-READ")
+        end = time.time() + 40
+        while len(starts(tmp)) == n and p.poll() is None and time.time() < end:
+            time.sleep(0.1)
+        engine = starts(tmp)[-1]["pid"] if len(starts(tmp)) > n else 0
+        p.send_signal(sig)
+        said = p.communicate(timeout=60)[0]
+        time.sleep(0.5)
+        check("cardtest stopped by %s: its engine is gone, no report counts as finished" % sig.name, engine and not alive(engine) and p.returncode == 130
+              and not os.path.exists(tmp + "/cardtest/unlock/report.json"), said)
+    os.remove(tmp + "/hang")
 
 
 def main():
@@ -127,6 +226,8 @@ def main():
         check_cards(tmp)
         check_numbers()
         check_measure(tmp)
+        check_cardtest(tmp)
+        check_stopped(tmp)
     sys.exit(1 if failed else 0)
 
 

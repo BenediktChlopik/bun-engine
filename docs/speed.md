@@ -150,6 +150,9 @@ python3 benchmarks/unlock_gain.py measure     # RTX 20 only; stop a running serv
 - Clock and memory clock without any unlock: set them with a tool of your own (for example LACT) and compare `bin/bun-engine measure rusting --only =plain` before and after.
   bun-engine changes no clock.
 
+The [night shift](quiet-hours.md#tests-that-need-a-graphics-card) runs both by itself, as the tests `UNLOCK-CARDS` and `UNLOCK-READ` of `cardtest`; their report is then in
+`runs/cardtest`. It is switched off with the rest of the night: `bin/bun-engine nightshift off`.
+
 **Neither command has run on a real card**, and no figure of the unlock is ours.
 
 ## Speed details

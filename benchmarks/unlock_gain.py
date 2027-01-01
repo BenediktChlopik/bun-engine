@@ -11,11 +11,15 @@ measure   RTX 20 only: how much of RustingStrata's reading of a prompt is FP16 p
           the unlock of the tensor cores speeds up. One start with STRATA_KPROF=1 (the card's time by kernel), one without it (the time
           that reading takes). From both the most that reading could gain is computed, not measured. Needs "rusting build" and the
           model; stop a running server first. The report is also in runs/unlock/report.md.
+          Among several cards it takes the first RTX 20 (another one: -- --main N).
+
+Both are tests of "bin/bun-engine cardtest" (UNLOCK-CARDS, UNLOCK-READ), so the night shift runs them; there the report is in runs/cardtest.
 """
 import argparse
 import json
 import os
 import re
+import shlex
 import signal
 import statistics
 import subprocess
@@ -25,12 +29,16 @@ import urllib.request
 
 sys.path[:0] = [os.path.dirname(os.path.abspath(__file__)), os.path.dirname(os.path.dirname(os.path.abspath(__file__))) + "/scripts"]
 import script_folders  # noqa: E402,F401  every folder of scripts/ is on the import path from here on (scripts/script_folders.py)
+import binaries  # noqa: E402  what this repository asks the engine to be
+import rusting_files  # noqa: E402
 from bench_tps import ask, lines  # noqa: E402
-from rusting_tune_tables import LAUNCH  # noqa: E402
+from rusting_tune_tables import LAUNCH as RUSTING_RUN  # noqa: E402
 from rusting_tune_tries import own_lists  # noqa: E402
 from tune import free_port  # noqa: E402
 
-OUT = os.path.dirname(os.path.dirname(os.path.abspath(__file__))) + "/runs/unlock"
+OUT = os.environ.get("UNLOCK_DIR") or os.path.dirname(os.path.dirname(os.path.abspath(__file__))) + "/runs/unlock"
+LAUNCH = shlex.split(os.environ.get("UNLOCK_LAUNCH", "")) or RUSTING_RUN  # the tests replace it
+RTX20 = re.compile(r"RTX 20[678]0")  # not the "RTX 2000 Ada"
 FACTOR = 39.5 / 26.1  # FP16 TFLOPS of an RTX 2060 6 GB after and before, measured by others (nv-uefi-unlocker issue 460)
 NOISE = 8.0  # percent by which runs on the RTX 2060 differed last (docs/results.md#rtx-2060-measured)
 # The kernels of kernels.cu and qsa_turing.cu that multiply FP16 on the tensor cores of an RTX 20 (they call mma16816)
@@ -81,28 +89,56 @@ def cards():
 
 
 def measured_card(extra):
-    """the card that "rusting run" with these options takes, if it is one this measurement is made for"""
+    """(the card to measure, the options of "rusting run" that take it). "nothing to do:" marks what cardtest counts as skipped"""
     found = read_cards()
     if "--cards" in extra:
-        die("one card only: name it with -- --main N")
+        die("nothing to do: one card only: name it with -- --main N")
     if "--main" in extra:
-        found = [c for c in found if str(c["index"]) == (extra + [""])[extra.index("--main") + 1]] or die("no card of that number")
-    if len(found) > 1:
-        die("several cards: name the RTX 20 with -- --main N")
-    if not re.search(r"RTX 20[678]0", found[0]["name"]):  # not the "RTX 2000 Ada"
-        die("measure is for an RTX 20 (its kernels are the ones listed here), this is: %s" % found[0]["name"])
+        found = [c for c in found if str(c["index"]) == (extra + [""])[extra.index("--main") + 1]] or die("nothing to do: no card of that number")
+    rtx = [c for c in found if RTX20.search(c["name"])]
+    if not rtx:
+        die("nothing to do: measure is for an RTX 20 (its kernels are the ones listed here), this is: %s" % ", ".join(c["name"] for c in found))
     if os.environ.get("STRATA_GEMM_FMA"):
-        die("STRATA_GEMM_FMA is set: the engine then does not use the tensor cores")
-    return found[0]
+        die("nothing to do: STRATA_GEMM_FMA is set: the engine then does not use the tensor cores")
+    return rtx[0], (["--main", str(rtx[0]["index"])] if len(found) > 1 else []) + extra
+
+
+def trimmed(options):
+    """without a "--" behind which nothing stands"""
+    return options[:-1] if options[-1:] == ["--"] else list(options)
+
+
+def measured_with(card, options):
+    """what a report holds for: the engine this repository asks for and the built program, the card, the options, the model file and the
+    STRATA_ switches of the environment; None without a program"""
+    if not os.path.isfile(rusting_files.BIN):
+        return None
+    model = rusting_files.model()
+    switches = sorted("%s=%s" % (k, v) for k, v in os.environ.items() if k.startswith("STRATA_") and not k.endswith("_DIR") and k != "STRATA_KPROF")
+    return [binaries.wanted("rusting"), binaries.sha(rusting_files.BIN), card["name"], card["id"], card["vbios"], trimmed(options),
+            model, os.path.getsize(model) if os.path.isfile(model) else 0, switches]
+
+
+def kept(folder, options):
+    """(result, reason) for "cardtest" if the finished report in folder still holds, else None: then it is measured again"""
+    try:
+        with open(folder + "/report.json") as f:
+            old = json.load(f)
+        if old["for"] != measured_with(measured_card(list(options))[0], options):
+            return None
+        return "measured", "not measured again, same engine, patches, card, model and options. %s" % old["verdict"]
+    except (OSError, ValueError, KeyError, TypeError, SystemExit):
+        return None
 
 
 def served(extra, env, log, prompts):
     """starts RustingStrata, lets it read each prompt once and stops it: [timings]"""
     port = free_port()
     url = "http://127.0.0.1:%d" % port
+    cut = extra.index("--") if "--" in extra else len(extra)  # behind it: options of the engine
     with open(log, "w") as f:
         # no "autoupdate watch" beside these starts: it would stay behind, and update the repository later
-        p = subprocess.Popen(LAUNCH + extra + ["--port", str(port)], env=dict(env, BUN_ENGINE_AUTOUPDATE="0"), stdout=f, stderr=f)
+        p = subprocess.Popen(LAUNCH + extra[:cut] + ["--port", str(port)] + extra[cut:], env=dict(env, BUN_ENGINE_AUTOUPDATE="0"), stdout=f, stderr=f)
     try:
         end = time.time() + 1800
         while True:
@@ -177,22 +213,26 @@ def measure(argv):
         die("--fill from 512, --reads from 1, --factor above 1")
     if "--port" in extra:
         die("--port is chosen by itself")
-    card = measured_card(extra)
+    card, run = measured_card(extra)
     signal.signal(signal.SIGTERM, lambda *_: die("ended by SIGTERM"))  # as an exception: served() then stops its server
     os.makedirs(OUT, exist_ok=True)
+    if os.path.exists(OUT + "/report.json"):  # a run that is stopped leaves no finished report
+        os.remove(OUT + "/report.json")
     text = lambda i: "Log %d.\n%sSay OK." % (i, lines(a.fill // 16))  # about 16 tokens a line; each starts differently, so none is cached
     env = lambda: {k: v for k, v in own_lists().items() if k != "STRATA_KPROF"}  # each start with the same list of experts
     print("1 of 2    : one start with STRATA_KPROF=1", flush=True)
-    served(extra, dict(env(), STRATA_KPROF="1"), OUT + "/kprof.log", [text(0)])  # first: it also brings the model file into the page cache
+    served(run, dict(env(), STRATA_KPROF="1"), OUT + "/kprof.log", [text(0)])  # first: it also brings the model file into the page cache
     with open(OUT + "/kprof.log", errors="replace") as f:
         table, every = kernel_table(f.read())
     if not table:
         die("no kernel table in %s/kprof.log (the engine prints it when it ends)" % OUT)
     print("2 of 2    : one start without it", flush=True)
-    reads = served(extra, env(), OUT + "/plain.log", [text(i) for i in range(a.reads)])
+    reads = served(run, env(), OUT + "/plain.log", [text(i) for i in range(a.reads)])
     out = report(card, a, reads, table, every)
     with open(OUT + "/report.md", "w") as f:
         f.write("```\n%s```\n" % out)
+    with open(OUT + "/report.json", "w") as f:
+        json.dump({"for": measured_with(card, extra), "verdict": out.strip().splitlines()[-1]}, f)
     print(out, end="")
 
 

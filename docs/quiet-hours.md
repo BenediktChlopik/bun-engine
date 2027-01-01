@@ -102,6 +102,11 @@ bin/bun-engine cardtest --list            # the tests and what each lacks here
 bin/bun-engine cardtest --only LL-BATCH   # one test now; stop your server first
 ```
 
+Two of the tests are for the [GPU unlock](speed.md#gpu-unlock) and only read and measure: `UNLOCK-CARDS` notes every card's PCI device ID and VBIOS, `UNLOCK-READ`
+measures on an RTX 20 how much of reading goes to FP16 on the tensor cores (on any other card it is `skipped`). The second is not measured again after an update that left
+the built engine, its patches, the card, the model file, the options and the `STRATA_` switches as they were; `cardtest --only UNLOCK-READ` does. Both end up in `runs/cardtest/REPORT.md` with the other
+results, and `nightshift off` switches them off with the rest of the night.
+
 To switch it on for the night: `bin/bun-engine start qwen`, `bin/bun-engine start door` with your programs behind the door, and the web page's server
 (`bin/bun-engine web install`) with its switch on, which it is unless you turned it off. Without the web page: `bin/bun-engine night --tests`.
 

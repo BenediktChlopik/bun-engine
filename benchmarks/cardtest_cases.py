@@ -3,12 +3,13 @@
 One row per measurement, so points that ask for the same figure share it. "points" are the numbers of benchmarks/cardtest_points.md (issue #93).
 
 needs    checked before anything is started; a test that lacks one is "skipped" with the reason. Every test needs a card. Also: model (Qwen4 UD-IQ3_XXS),
+         rtx20 (an RTX 2060 to 2080),
          rusting (built), strata (set up), strata-own ("strata build"), llama (built), tuned ("rusting tune" was through), strata-tuned (after ST-TUNE),
          cards:N, vram:MiB, ram:GB, pc (a second PC of the pool file, or --pc), path:FILE (below the repository)
-commands words behind "bin/bun-engine", in this order. In front NAME=VALUE: environment. "&": runs beside the next command. {port} {url}: a free port for
+commands words behind "bin/bun-engine", in this order; "NAME.py ...": a script of benchmarks/. In front NAME=VALUE: environment. "&": runs beside the next command. {port} {url}: a free port for
          a server of the test's own, which is stopped afterwards. {run} {engine}: what stands behind "--" of cardtest (options of "rusting run")
 adopt    the result of a step that the night shift ran before for this commit: ("tune",) ("clustertune",) ("idletest",) ("fieldtest", STEP)
-         ("featuretest", CASE...). Without one the commands run; a test without commands is then "skipped"
+         ("featuretest", CASE...) ("unlock",): its report of an earlier commit, while engine, patches, card, model, options and STRATA_ switches are the same. Without one the commands run; a test without commands is then "skipped"
 check    True: "passed" or "failed". Otherwise "measured" or "failed"
 """
 
@@ -58,6 +59,9 @@ CASES = (
          "STRATA_ROWS_DENSE=1 STRATA_RPW_DENSE=1 measure rusting --only =plain --ctx 262144 --fill 90000" + TAIL,
          "measure rusting --only =plain --ctx 262144 --fill 90000" + TAIL),
     case("RS-PROFILE", "where the time goes while RustingStrata reads a prompt", "B043", RS, 30, "STRATA_PF_PROF=1 " + PLAIN + TAIL),
+    case("UNLOCK-CARDS", "GPU unlock (issue #125): every card's PCI device ID and VBIOS", "", "", 5, "unlock_gain.py cards"),
+    case("UNLOCK-READ", "GPU unlock (issue #125): how much of reading goes to FP16 on the tensor cores of an RTX 20", "", "rtx20 rusting model", 60,
+         "unlock_gain.py measure -- {run} -- {engine}", adopt=("unlock",)),
 
     case("FT-BASIC", "does what is new on main run: answers, a long prompt, tool calls?", "2250", RS, 60,
          "featuretest --only usual,long-prompt,tool-check" + TAIL, adopt=("featuretest", "usual", "long-prompt", "tool-check"), check=True),
