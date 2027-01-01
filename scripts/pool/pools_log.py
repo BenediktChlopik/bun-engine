@@ -144,6 +144,16 @@ class Record:
         self.done("it broke off")
         self.book.note("#%d %s: not answered: %s" % (self.number, self.name or "-", text), self.person)
 
+    def phases(self, got, new, now):
+        """seconds of a complete answer: "wait" before a server took it, "read" until its first word, "write" after it, "total" at the server. An answer
+        in one piece shows no first word: then from the engine's speeds, and without them "read" and "write" are 0"""
+        if self.first is not None:
+            read, write = self.first - self.start, now - self.first
+        else:
+            read = new / got["read_rate"] if new and got["read_rate"] else 0
+            write = got["out"] / got["write_rate"] if got["out"] and got["write_rate"] else 0
+        return {"wait": max(self.start - self.came, 0), "read": read, "write": write, "total": now - self.start}
+
     def done(self, why=None):
         """the answer is complete, or not: why"""
         if self.over or not self.server:
@@ -161,6 +171,8 @@ class Record:
         if self.used:
             self.used((new or 0) + (got["out"] if got["out"] is not None else self.written // 4))  # four characters are about a token
         head = "stopped, %s" % why if why else "done" if self.status in (None, 200) else "refused with HTTP %d" % self.status
+        if head == "done":
+            self.book.timed(self.server, self.phases(got, new, now))
         text = summary(first=self.first - self.start if self.first is not None else None, total=now - self.start, **got)
         self.book.note("#%d %s: %s: %s" % (self.number, self.server, head, text), self.person)
 
@@ -172,6 +184,7 @@ class Book:
         self.lock, self.say, self.number, self.began = threading.Lock(), say, 0, time.time()
         self.lines, self.next = collections.deque(maxlen=KEPT), 0  # (text, whose request or None)
         self.open, self.last, self.sums = {}, {}, {}
+        self.spent, self.busy_since, self.busy_for = {}, {}, {}  # {server: seconds by phase}, since when it has a request, seconds it had one before
         self.heard = {}  # {server: (when, what its engine said)}
 
     def request(self, name, path, body, size, person):
@@ -193,6 +206,8 @@ class Book:
     def begin(self, record):
         with self.lock:
             there = self.open.setdefault(record.server, [])
+            if not there:
+                self.busy_since[record.server] = time.monotonic()
             there.append(record)
             return len(there) - 1
 
@@ -200,6 +215,8 @@ class Book:
         with self.lock:
             if record in self.open.get(record.server, ()):
                 self.open[record.server].remove(record)
+                if not self.open[record.server]:
+                    self.busy_for[record.server] = self.busy_for.get(record.server, 0) + time.monotonic() - self.busy_since.pop(record.server)
             s = self.sums.setdefault(record.server, {"requests": 0, "failed": 0, "prompt": 0, "cached": 0, "written": 0})
             s["requests"] += 1
             s["failed"] += bool(why) or record.status not in (None, 200)
@@ -208,6 +225,28 @@ class Book:
             if got["prompt"] is not None or got["out"] is not None:
                 self.last[record.server] = {"read": new or 0, "written": got["out"] or 0, "read_rate": got["read_rate"] and round(got["read_rate"], 1),
                                             "write_rate": got["write_rate"] and round(got["write_rate"], 1)}
+
+    def timed(self, name, phases):
+        """one complete answer of a server"""
+        with self.lock:
+            spent = self.spent.setdefault(name, {"answers": 0, "wait": 0, "read": 0, "write": 0, "total": 0})
+            spent["answers"] += 1
+            for k, v in phases.items():
+                spent[k] += v
+
+    def times(self, name):
+        """"times" of a server in /v1/cluster, None before it had a request: "answers" complete ones, the sums of their seconds "wait_s", "read_s",
+        "write_s" and "total_s" (chats at once count each for itself), "busy_s" the seconds in which it had at least one request, "busy_share" the
+        part of the time since the pool began, and "longest": "wait", "read" or "write", where most of the time of the answers went, or None"""
+        with self.lock:
+            spent, since = self.spent.get(name), self.busy_since.get(name)
+            if not spent and since is None and name not in self.busy_for:
+                return None
+            busy = self.busy_for.get(name, 0) + (time.monotonic() - since if since is not None else 0)
+            spent = spent or {"answers": 0, "wait": 0, "read": 0, "write": 0, "total": 0}
+            longest = max(("wait", "read", "write"), key=lambda k: spent[k])
+            return {"answers": spent["answers"], **{k + "_s": round(spent[k], 1) for k in ("wait", "read", "write", "total")}, "busy_s": round(busy, 1),
+                    "busy_share": round(min(busy / max(time.time() - self.began, 1e-3), 1), 3), "longest": longest if spent[longest] > 0 else None}
 
     def since(self, at, person):
         """(the lines from number AT on, the next number). Somebody with a key sees whose a line is only if it is their own"""
@@ -276,11 +315,11 @@ class Book:
         for n, x in servers.items():
             here = isinstance(x, int)
             devices.append({"name": n, "here": here, "state": "ready" if n in where else "loading" if here and desk.alive.get(n) else "ended" if here else "away", "live": now.get(n),
-                            "chats": desk.places.shown(n, desk.running.get(n, 0)), "sums": self.sums.get(n), "running": self.chats(n, now.get(n))})
+                            "chats": desk.places.shown(n, desk.running.get(n, 0)), "sums": self.sums.get(n), "times": self.times(n), "running": self.chats(n, now.get(n))})
         for n, other in dict(desk.far).items():  # the same model on a PC that helps out
             name = n + " (other PC)"
             devices.append({"name": name, "here": False, "state": {"ready": "ready", "busy": "in use there"}.get(other.state, other.state), "live": self.guessed(name) if other.state == "ready" else None,
-                            "chats": None, "sums": self.sums.get(name), "running": self.chats(name, None)})
+                            "chats": None, "sums": self.sums.get(name), "times": self.times(name), "running": self.chats(name, None)})
         return {"object": "cluster", "at": time.time(), "began": int(self.began), "pc": socket.gethostname() if open_door else None, "devices": devices, "names": sorted(desk.among)}
 
 

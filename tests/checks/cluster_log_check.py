@@ -142,6 +142,30 @@ print("ready   : far on 192.168.7.7:8080, http://laptop.lan:8080/v1 and [fe80::1
 lines = book.since(0, None)[0]
 check("what the pool prints is in it too, the addresses masked", len(lines) == 1 and "192.168.7.7" in out.getvalue() and not any(x in lines[0] for x in ("192.168", "laptop.lan", "fe80")), lines)
 
+# ---- where the time of each PC goes
+book = L.Book(say=lambda text, flush=True: None)
+clock = L.time.monotonic
+L.time.monotonic = lambda: 100.0
+one, two = (book.request("near", CHAT, {"stream": True}, 10, "anna") for _ in range(2))
+book.began = L.time.time() - 40
+L.time.monotonic = lambda: 103.0  # both waited 3 s for a place
+one.goes("near"), two.goes("near")
+L.time.monotonic = lambda: 104.0
+one.add(stream[0]), two.add(stream[0])
+check("times: nothing of a PC that had no request, and no phase before the first answer is complete", book.times("far") is None and book.times("near")["longest"] is None and book.times("near")["busy_s"] == 1.0, book.times("near"))
+L.time.monotonic = lambda: 113.0
+one.done(), two.done("the client left")
+got = book.times("near")
+check("... of a complete answer: how long it waited, read and wrote, and where most went; one that broke off only counts as busy", got == {"answers": 1, "wait_s": 3.0, "read_s": 1.0,
+      "write_s": 9.0, "total_s": 10.0, "busy_s": 10.0, "busy_share": got["busy_share"], "longest": "write"} and 0.2 < got["busy_share"] < 0.3, got)
+L.time.monotonic = clock
+seen = json.loads(ask("/v1/cluster"))["devices"]
+usual = cli_cluster.ask
+cli_cluster.ask = lambda url, path: {"devices": seen} if path == "/v1/cluster" else None
+shown = cli_cluster.cluster_info({}, [])["devices"]
+cli_cluster.ask = usual
+check("... in /v1/cluster for each server, and in status", all(d["times"]["answers"] >= 1 for d in seen) and [d["times"] for d in shown] == [d["times"] for d in seen], seen, shown)
+
 # ---- the engines' own logs, as they are shown
 line = "[15:45:12] request 7: done: key=anna model=qwen4 prompt=1000 tok (900 cached) -> 300 tok in 8.00 s, decode 37.5 tok/s, prefill 200.0 tok/s, experts 68% on the card, finish=stop"
 check("RustingStrata's last line of a request in the same words", cli_logs.told(line) == "[15:45:12] request 7: done: input 1,000 tok (900 cached, 100 read) at 200.0 tok/s | output 300 tok at 37.5 tok/s | first word 0.5 s, 8.5 s in total | "

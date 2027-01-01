@@ -311,7 +311,19 @@ A program reaches an agent in two ways:
 Tokens and speeds are the engine's own; for an engine that names none they come from the clock, or are left out. **No text of a chat is written.** The engines' own logs are shown in the same words by `logs all` and the page; their files stay as they are.
 
 `GET http://127.0.0.1:8000/v1/cluster` gives what each server does right now, its card, its last speeds and its sums; `?log=0` gives the last 3,000 lines of the log. With [keys](#agents) it asks for one, and says "somebody else" for other people's
-requests. The addresses of the other PCs are not in it. The web page and `bin/bun-engine status` read this, so they also know a pool that was started somewhere else. A pool that has run since before this version has to be started again once.
+requests. The addresses of the other PCs are not in it.
+
+<a id="times"></a>**Where the time of each PC goes** is in the same answer, as `"times"` of each entry of `"devices"` (and in `status --json`; `null` before its first request), counted since the pool started:
+
+| Field | |
+|---|---|
+| `answers` | complete answers |
+| `wait_s`, `read_s`, `write_s` | their seconds added up: waiting for a place, until the first word, after it. Chats at once count each for itself. An answer in one piece has no first word: from the engine's speeds, else not counted |
+| `total_s` | their seconds at that server |
+| `busy_s`, `busy_share` | seconds with at least one request, and their part of the time since the pool started: what is left of 1 is the reserve |
+| `longest` | `wait`, `read` or `write`: where most of the time went. This is what the pool sees, not which part of the PC is the limit (card, CPU, RAM, SSD, network: [`bench --load`](#bench-load), `idletest`) |
+
+The web page and `bin/bun-engine status` read this, so they also know a pool that was started somewhere else. A pool that has run since before this version has to be started again once.
 
 Checked with made-up engines in one process (`python3 tests/checks/cluster_log_check.py`) and the page in Chrome with made-up figures; **not with real PCs.**
 

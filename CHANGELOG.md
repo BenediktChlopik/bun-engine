@@ -4,6 +4,7 @@ One line per change; every single commit is in the [history](https://github.com/
 
 ## 2027-01-01
 
+- **[The pool's status says where each PC's time goes](docs/pools.md#times)** (#136): `"times"` per server in `/v1/cluster` and `status --json` (waiting, reading, writing, share of the time busy). Data only, the web page does not show it yet. Tried with stand-ins.
 - **[A name for several PCs asks them all](docs/pools.md#why-one-pc)** (#136): a PC without a measured speed gets new chats until it is measured (before, a fast measured one got every chat that came alone), a PC that answers 503 "degraded" is still asked, and the pool's log says for each PC it could not ask why. Read from the code; tried with stand-ins, not on the PCs that showed it.
 - **[`/v1/models` of the pool says what each name is](docs/pools.md#v1-models)** (`kind`: model, copy, remote, group or agent; `state`), and with `cluster auto on` no longer offers a model whose start failed (#136). Tried with stand-ins.
 - **New, off unless given: [`door --keep-effort`](docs/long-chats.md#keep-effort)** keeps a chat's first reasoning effort, so that a changed one does not have the chat read again (#136; answers can differ). Stand-ins only.

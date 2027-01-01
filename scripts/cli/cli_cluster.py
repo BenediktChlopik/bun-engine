@@ -100,7 +100,7 @@ def cluster_info(services, cards):
                             for n, p in in_file().items() if ours or not p.get("off") or "url" in p]}
     pc = (got or {}).get("pc")
     near = "this PC" if ours or pc in (None, socket.gethostname()) else pc
-    shown = [{"name": d["name"], "where": near if d["here"] else "other PC", "state": d["state"], "live": d.get("live"), "chats": d.get("chats"), "sums": d.get("sums"), "running": d.get("running"),
+    shown = [{"name": d["name"], "where": near if d["here"] else "other PC", "state": d["state"], "live": d.get("live"), "chats": d.get("chats"), "sums": d.get("sums"), "times": d.get("times"), "running": d.get("running"),
               "card": short((d.get("live") or {}).get("card") or (cards_of(d["name"], cards) if d["here"] and near == "this PC" else ""))} for d in devices]
     states = {d["state"] for d in shown}
     return {"state": next((s for s in ("ready", "loading") if s in states), "empty"), "kind": kind, "ours": ours, "older": old, "url": url + "/v1", "devices": shown}
