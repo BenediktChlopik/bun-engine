@@ -95,6 +95,24 @@ def gone(words, wait=10):
     return True
 
 
+def settled(log, wait=30):
+    """waits until no process carries the mark of a cluster that this check started: what ends with the launcher ("PR_SET_PDEATHSIG") ends a moment
+    later, and the next start would say "already running" on a busy PC"""
+    end = time.time() + wait
+    while time.time() < end:
+        left = False
+        for e in os.listdir("/proc"):
+            try:
+                with open("/proc/%s/environ" % e, "rb") as f:
+                    words = f.read().split(b"\0")
+            except OSError:
+                continue
+            left = left or ("LOG=" + log).encode() in words and any(x.startswith(b"BUN_ENGINE_SERVER=") for x in words)
+        if not left:
+            return
+        time.sleep(0.1)
+
+
 def script(path, text):
     with open(path, "w") as f:
         f.write(text)
@@ -122,7 +140,8 @@ with tempfile.TemporaryDirectory() as d:
     script(d + "/bin/sshfs", '#!/bin/sh\necho "sshfs $*" >> "$LOG"\ncase "$1" in *missing*) exit 1;; esac\n[ -n "$NO_READING" ] && [ "$THERE" = gaming ] && exit 1\ncd "$HOME" && cp "${1#*:}"/* "$2"\n# "passive": it stays until the connection ends\ncase "$*" in *passive*) trap "rm -f \\"$2\\"/*; exit 0" TERM; exec 3<&0; cat <&3 > /dev/null & wait; rm -f "$2"/*;; esac\n')
     script(d + "/bin/fusermount3", '#!/bin/sh\necho "fusermount3 $*" >> "$LOG"\nrm -f "$2"/*\n')
     env = dict(os.environ, PATH=d + "/bin:" + os.environ["PATH"], HOME=home, RUSTING_DIR=state, RUSTING_BIN=d + "/engine", LOG=log, IN_NIX_SHELL="1", BUN_ENGINE_FREE_GIB="60", POOL_PCS=d + "/pcs.json",
-               RUSTING_MODEL=home + "/q4/" + QWEN, RUSTING_RAM_GIB="16")
+               RUSTING_MODEL=home + "/q4/" + QWEN, RUSTING_RAM_GIB="16",
+               BUN_ENGINE_STATE=d + "/cli")  # its own: a "cluster" of another check, or a real one here, is none of this
     env.pop("DEEPSEEK_DIR", None)
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
@@ -145,6 +164,7 @@ with tempfile.TemporaryDirectory() as d:
         did = open(log).read()
         os.killpg(p.pid, signal.SIGINT)
         out += p.communicate(timeout=60)[0]
+        settled(log)
         return out, did + "\nafter Ctrl-C:\n" + open(log).read()[len(did):], subprocess.run(["pgrep", "-f", d + "/engine"], stdout=subprocess.PIPE, text=True).stdout, p.returncode
 
     # DeepSeek
