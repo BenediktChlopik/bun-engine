@@ -60,6 +60,7 @@ bin/bun-engine sources add libraries --url http://127.0.0.1:9000/search      # [
 It gets `POST {"query":"...","k":8}` and answers `[{"text":"...","source":"react.md","score":0.7}, ...]`, the best first, `[]` if nothing fits, within 2 s.
 
 - **What the model gets:** up to `--source-tokens` (1,000, at most a quarter of `--budget`) in front of your newest message, each piece with the name of its source, marked as material to look things up in and not as instructions. That mark asks the model; it does not force it: push only text you would paste yourself.
+- **A window of its own:** `--source-window PCT` reserves a part of the budget and fills it anew with every question, instead of adding to what is there ([how](vectors.md#window)).
 - **What is found:** pushed pieces by meaning and shared words, from a nearness of `--source-least` (0.55, a guess). The sources take turns, the best of each first.
 - **Follow-up requests** carry the same text at the same place, so the engine reads only what is new (kept in memory: after a restart of the diet a chat goes on without the earlier ones). A source that is `off` or removed takes its text out; a deleted document stays in the chats that already had it.
 - `/v1/chat/completions`, `/v1/messages` and `/v1/responses`. `bin/bun-engine sources list | on | off | key | remove`; `start diet --no-sources` switches all of it off.

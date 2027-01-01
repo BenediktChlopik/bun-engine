@@ -21,5 +21,6 @@ DIET_FIELDS = [
     flag("--jepa", "JEPA orders what your databases find", "A ridge heuristic, not a trained JEPA. Needs numpy and the embedding model; silent until it has learned from your chats."),
     flag("--no-sources", "Without your embedding databases", "Nothing of them goes to the model, and no tool reaches them over HTTP."),
     number("--source-tokens", "Database text per question, at most (tokens)", "1000", "From 200 to a quarter of the budget (4096 as usual)."),
+    number("--source-window", "Part of the budget kept for databases (per cent)", "0", "5 to 60: one window, filled anew with every question from what was asked and answered. The field above then has no say."),
     number("--source-least", "Database text from score", "0.55", "How near a piece has to be. A database's own setting goes first."),
 ]

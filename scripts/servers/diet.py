@@ -30,6 +30,8 @@ the latest messages word for word. The program keeps its whole chat and notices 
                 also in short chats, and /v1/messages and /v1/responses get it too
   --source-tokens N  at most so much of it in front of one question (1000)
   --source-least X   how near a pushed piece has to be (0.55)
+  --source-window PCT  this part of the budget (5 to 60) is reserved for your databases: one window in front of the newest question, filled anew with
+                each question from what was asked and answered; --source-tokens then has no say. The engine reads the last exchange again each time
   --jepa        a small predictor guesses from the earlier questions what the next one is about and moves the found pieces by it (diet_jepa.py).
                 Silent until it has learned from your chats and beats simple guesses; needs numpy
   Q4_HOST=ADDRESS opens it to the network, then with a key (bin/bun-engine users add NAME)
@@ -612,13 +614,19 @@ class Handler(BaseHTTPRequestHandler):
             chat.body = diet_extras.prepared(self, path, original, chat.recall)
             chat.messages = messages = chat.body["messages"]
             less, what, layout = self.model.diet.shorten(messages, chat.recall)
-            onward = chat.body if less is messages else dict(chat.body, messages=less)
-            if chat.recall and (less is not messages or self.model.extras.trim):  # with --trim at once and every time: the engine keeps what it read
+            cut, shown = less is not messages, less
+            if self.for_sources() and self.model.sources.renew:
+                try:
+                    shown = self.model.sources.window_into(messages, less)
+                except diet_extras.ERRORS as e:  # a chat goes on without
+                    print("sources : not used this time (%s)" % type(e).__name__, flush=True)
+            onward = chat.body if shown is messages else dict(chat.body, messages=shown)
+            if chat.recall and (cut or self.model.extras.trim):  # with --trim at once and every time: the engine keeps what it read
                 onward = diet_recall.with_tool(onward, self.model.diet.parameters)
                 again = onward, diet_extras.answers(self.model.diet, self.model.extras.trim, original, messages, layout)
-            if less is not given or again:
+            if shown is not given or again:
                 data = json.dumps(onward).encode()
-            sent = sum(len(text_of(m)) for m in less) + len(json.dumps(onward.get("tools") or ""))
+            sent = sum(len(text_of(m)) for m in shown) + len(json.dumps(onward.get("tools") or ""))
             print("diet    : %d messages, %s (%.1f s)" % (len(messages), what, time.monotonic() - t0), flush=True)
             return data, onward, again, sent
         except (ValueError, KeyError, TypeError, AttributeError):  # not a chat: the model's server says what is wrong
@@ -721,7 +729,7 @@ def elsewhere(a):
         + (["--recall"] if a.recall else []) + (["--no-sources"] if a.no_sources else []) + (["--jepa"] if a.jepa else []) \
         + (["--trim", str(a.trim)] if a.trim else []) + (["--memory"] if a.memory else []) + (["--tool-repair"] if a.tool_repair else []) \
         + (["--rerank", "--rerank-port", str(a.rerank_port)] if a.rerank else []) \
-        + ([] if a.source_tokens is None else ["--source-tokens", str(a.source_tokens)]) + ([] if a.source_least is None else ["--source-least", str(a.source_least)])
+        + (["--source-window", str(a.source_window)] if a.source_window else []) + ([] if a.source_tokens is None else ["--source-tokens", str(a.source_tokens)]) + ([] if a.source_least is None else ["--source-least", str(a.source_least)])
     line = " ".join(map(shlex.quote, words))
     script = "cd %s && if [ -e /etc/NIXOS ] && [ -z \"$IN_NIX_SHELL\" ]; then exec nix-shell --run %s; else exec %s; fi" % (shlex.quote(folder or "bun-engine"), shlex.quote("exec " + line), line)
     listen = os.environ.get("Q4_HOST") or "127.0.0.1"
@@ -735,9 +743,10 @@ def own_sources(a, memory, this_pc_only):
     """what "bun-engine sources" has, or None"""
     if a.no_sources or not this_pc_only:
         return None
-    tokens = a.source_tokens or min(diet_sources.TOKENS, a.budget // 4)
+    tokens = a.budget * a.source_window // 100 or a.source_tokens or min(diet_sources.TOKENS, a.budget // 4)
     least = diet_sources.LEAST if a.source_least is None else a.source_least
     got = diet_sources.Sources(memory.embed if memory.url else None, tokens, least, makes=True, chain=chain, window=int(a.budget / 4 * 3.5))
+    got.renew = bool(a.source_window)
     if got.embed:
         threading.Thread(target=got.work, daemon=True).start()
     if on := got.on():
@@ -758,6 +767,7 @@ def main(argv):
     ap.add_argument("--port", type=int, default=ports.DIET)
     ap.add_argument("--db")
     ap.add_argument("--no-embed", action="store_true")
+    ap.add_argument("--source-window", type=int, default=0)
     ap.add_argument("--no-ahead", action="store_true")
     ap.add_argument("--recall", action="store_true")
     ap.add_argument("--trim", type=int, nargs="?", const=diet_trim.LIMIT, default=0)
@@ -778,6 +788,8 @@ def main(argv):
         die("--budget from 2048 on, --share 0 to 75")
     if a.source_tokens is not None and not 200 <= a.source_tokens <= a.budget // 4:
         die("--source-tokens from 200 to a quarter of --budget")
+    if a.source_window and (not 5 <= a.source_window <= 60 or a.no_sources):
+        die("--source-window is 5 to 60 per cent of the budget, and needs the sources")
     if a.jepa and (a.no_sources or a.no_embed):
         die("--jepa needs the sources and the embedding model")
     if a.on:
@@ -814,7 +826,11 @@ def serve(a, address, db, open_door):
     reranker = None
     try:
         memory = Memory(db, None if a.no_embed else "http://127.0.0.1:%d/v1/embeddings" % a.embed_port)
-        diet, sources = Diet(memory, a.budget, a.share, a.recall), own_sources(a, memory, open_door)
+        sources = own_sources(a, memory, open_door)
+        window = a.budget * a.source_window // 100 if sources else 0  # reserved: the chat gets the rest
+        diet = Diet(memory, a.budget - window, a.share, a.recall)
+        if window:
+            print("window  : %d tokens of the budget for your databases, filled anew with every question" % window, flush=True)
         diet.parameters = diet_trim.PARAMETER if a.trim else None
         if a.rerank:
             diet.reranker, reranker = rerank.setup(a.rerank_port)

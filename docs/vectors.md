@@ -123,10 +123,19 @@ A program such as SolveSpace can use the same database and the same connector as
 
 The model gets at most `start diet --source-tokens` (1,000) from all databases together. For a tool that is asked (`--url`), `--least` is on the tool's own score.
 
+<a id="window"></a>
+### A window that renews itself
+
+```bash
+bin/bun-engine start diet --url http://127.0.0.1:8000/v1 --source-window 25
+```
+
+A quarter of `--budget` is then reserved for the databases (5 to 60; `--source-tokens` then has no say). With every question the window is searched anew, with the question and with the answer before it, and stands only in front of the newest question: old pieces drop out, the chat gets the rest of the budget. The engine reads the last question and answer again each time. While the model works with tools, the window stays as it is until your next question. Only the diet has this, not agent profiles. **Never run with a real model.**
+
 ## The diet's switches and the memory across chats on the page
 
 - Page **Tools**, "Context diet", "Switches": the address of the model, then `--trim`, `--recall`, `--tool-repair`, `--memory` (asks first: kept unencrypted), `--rerank`, `--jepa`,
-  `--no-sources`, `--source-tokens`, `--source-least`, and "Start". What each does: [long chats](long-chats.md#shorter-tool-results-memory-repaired-calls-reranking). The switch on the page "Agents" starts the diet without any.
+  `--no-sources`, `--source-tokens`, `--source-window` ([window](#window)), `--source-least`, and "Start". What each does: [long chats](long-chats.md#shorter-tool-results-memory-repaired-calls-reranking). The switch on the page "Agents" starts the diet without any.
 - Page **Embeddings**, "Memory across chats": the chats that are kept, view, delete one, forget all (`bin/bun-engine sources chats list | show ID | delete ID | forget`).
 
 ## Who gets in

@@ -63,7 +63,7 @@ def page_checks(env):
     words = ["--url", "http://127.0.0.1:8000/v1"]
     for f in fields:
         if f["flag"] != "--no-sources" and not f.get("of"):
-            words += [f["flag"]] if f["type"] == "flag" else [f["flag"], "600" if f["flag"] == "--source-tokens" else "0.4"]
+            words += [f["flag"]] if f["type"] == "flag" else [f["flag"], {"--source-tokens": "600", "--source-window": "25"}.get(f["flag"], "0.4")]
     words = ["--trim=4000" if w == "--trim" else w for w in words]
     got = argv("start", ["diet"], extra=" ".join(words))
     check("web: \"start diet\" takes the switches", got[0] and got[0][-len(words):] == words, got)

@@ -362,6 +362,7 @@ class Sources:
         self.chain, self.window, self.lock, self.more, self.jepa = chain, window, threading.Lock(), threading.Event(), None
         self.added, self.checked = collections.OrderedDict(), None  # {mark of a question: Had}; is the model that of the stored vectors
         self.reranker = None  # rerank.Reranker, or None: the order as found
+        self.renew = False  # diet --source-window: one window on the newest question, filled anew; else every question keeps its own
 
     def on(self):
         return switched_on(self.only)
@@ -428,6 +429,8 @@ class Sources:
         on = self.on()
         if not messages or not on:
             return messages
+        if self.renew:
+            return self.window_into(messages, messages, part)
         marks = self.chain([{"role": m.get("role"), "content": plain(m), "tool_calls": m.get("tool_calls")} for m in messages])
         with self.lock:
             had = [self.added.get(h) for h in marks]
@@ -447,10 +450,39 @@ class Sources:
             print("sources : %d pieces of %s, about %d tokens" % (len(got.keys), ", ".join(sorted(got.names)), len(got.block) / 3.5), flush=True)
         return out if changed else messages
 
-    def found(self, messages, recent):
+    def window_into(self, messages, shown, part="text"):
+        """diet --source-window: SHOWN, the chat of MESSAGES as the model gets it, with what fits that chat now in front of its newest question.
+        Earlier questions keep nothing: the window is replaced and never grows. A tool loop has the same question, so it keeps the same window"""
+        on = self.on()
+        at, to = (next((i for i in reversed(range(len(m))) if a_question(m[i])), None) for m in (messages, shown))
+        if not on or at is None or to is None:
+            return shown
+        mark = self.chain([{"role": m.get("role"), "content": plain(m), "tool_calls": m.get("tool_calls")} for m in messages[:at + 1]])[-1]
+        with self.lock:
+            had = self.added.get(mark)
+        if had is None or not had.names <= on:
+            said = next((plain(m) for m in reversed(messages[:at]) if m.get("role") == "assistant" and plain(m).strip()), "")
+            had = self.found(messages[:at + 1], set(), said) or Had("", set(), set())
+            with self.lock:
+                self.added[mark] = had
+                while len(self.added) > 2000:
+                    self.added.popitem(last=False)
+            if had.block:
+                print("sources : window renewed, %d pieces of %s, about %d tokens" % (len(had.keys), ", ".join(sorted(had.names)), len(had.block) / 3.5), flush=True)
+        if not had.block:
+            return shown
+        out = list(shown)
+        out[to] = in_front(shown[to], had.block, part)
+        return out
+
+    def found(self, messages, recent, said=""):
         """what the newest question gets, or None"""
         guess = self.jepa.guess(messages) if self.jepa else None
-        hits = self.lookup(searched(messages), guess, skip=recent)
+        # with an answer before it the question is searched alone: what it refers to is in the answer, which is searched below
+        hits = self.lookup(plain(messages[-1]) if said else searched(messages), guess, skip=recent)
+        if said:  # the window follows what was answered, too: a hit for the question, one for the answer, and so on
+            both = [hits, self.lookup(said[-1500:], guess, skip=recent | {h.key for h in hits})]
+            hits = fit([hs[i] for i in range(max(map(len, both))) for hs in both if i < len(hs)], self.tokens)
         return Had(block(hits), {h.key for h in hits}, {h.source for h in hits}) if hits else None
 
     def into(self, path, body):

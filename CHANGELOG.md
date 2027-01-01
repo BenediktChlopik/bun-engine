@@ -4,6 +4,7 @@ One line per change; every single commit is in the [history](https://github.com/
 
 ## 2027-01-01
 
+- **[A context window for your databases that renews itself](docs/vectors.md#window)**: `start diet --source-window 25` reserves a quarter of the budget; with every question it is filled anew from what was asked and answered, and old pieces drop out. Off unless named. Never run with a real model.
 - **[Your vector databases and the model from another network](docs/vectors.md#from-home)**: `bin/bun-engine tunnel USER@SERVER` (run at home) carries the model, embeddings, databases and web page over SSH; `--tool PORT` lets the model ask a search tool at home. No server changes what it listens on. Never run between two networks.
 - **[J-Space and JEPA in agent profiles](docs/rustingstrata.md#rusting-jlens)** (#143): `jlens` per agent (off; the log gets numbers, no words), a group "JEPA & J-Space" on **Settings**, and [`jepa bench`](docs/extras.md#jepa-bench) on made-up sources, also in the night shift. Stand-ins only, not run with a real model or lens.
 - **[The web page "Vectors" is now "Embeddings"](docs/vectors.md#web-page-and-commands)** (#143): the embedding model and the reranker moved there from Models and Tools, with the connections and who uses the embeddings. Only checked without a server or a browser.
