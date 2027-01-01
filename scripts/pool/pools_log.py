@@ -77,6 +77,7 @@ class Record:
     def fresh(self):
         self.start, self.first, self.head, self.tail, self.written, self.status, self.over = time.monotonic(), None, b"", b"", 0, None, False
         self.pieces, self.times = 0, collections.deque()  # pieces of a streamed answer (about one token each), and when they came
+        self.engine = collections.deque()  # (when, tokens written): what the engine said of an answer in one piece
 
     def goes(self, server):
         """it is handed to this server"""
@@ -108,13 +109,32 @@ class Record:
 
     def now(self):
         """this chat while it is answered, for the web page: {"id", "model": as asked for, "state": "reading", "writing" or "working" (the pool cannot tell:
-        the answer comes in one piece, or from the other PC), "written": tokens so far, "rate": tokens per second over the last seconds or None, "since": seconds}"""
+        the answer comes in one piece; see by_engine), "written": tokens so far, "rate": tokens per second over the last seconds or None, "since": seconds}"""
         now, rate = time.monotonic(), None
-        state = "working" if not self.stream or self.server.endswith(" (other PC)") else "reading" if self.first is None else "writing"
+        state = "working" if not self.stream else "reading" if self.first is None else "writing"
         if state == "writing" and self.times:
             began, had = self.times[0]
             rate = round((self.pieces - had) / (now - began), 1) if now - began >= 1 else None
         return {"id": self.number, "model": str(self.asked or self.name)[:80], "state": state, "written": self.pieces, "rate": rate, "since": round(now - self.start)}
+
+    def by_engine(self, live):
+        """an answer in one piece, which shows the pool nothing until it is done: what the engine says it does, for the one chat that it has (Book.chats)"""
+        got = {"state": live["state"]}
+        if live["state"] == "reading":
+            got.update({k: live[k] for k in ("read", "to_read", "guess", "read_rate") if live.get(k) is not None})
+            return got
+        rate = live.get("write_rate")
+        if (written := live.get("written")) is not None:
+            if self.engine and written < self.engine[-1][1]:  # it counts from the start again
+                self.engine.clear()
+            if not self.engine or live["at"] > self.engine[-1][0]:
+                self.engine.append((live["at"], written))
+            while len(self.engine) > 2 and live["at"] - self.engine[0][0] > WINDOW:
+                self.engine.popleft()
+            (began, had), (at, last) = self.engine[0], self.engine[-1]
+            got["written"] = written
+            rate = rate or (round((last - had) / (at - began), 1) if at - began >= 1 else None)
+        return dict(got, rate=rate)
 
     def refused(self, text):
         """no server answers it"""
@@ -194,9 +214,15 @@ class Book:
             return [t if who is None else t + " | for " + (who if person in (None, who) else "somebody else") for t, who in lines], self.next
 
     def chats(self, name, live):
-        """the chats that are at this server now (Record.now). live: what its engine says; how far it has read is one chat's, if one chat is reading"""
+        """the chats that are at this server now (Record.now). live: what its engine says; how far it has read is one chat's, if one chat is reading.
+        If the server has one chat, and that one is answered in one piece, all that the engine says is about it"""
         with self.lock:
-            out = [r.now() for r in self.open.get(name, ())]
+            there = list(self.open.get(name, ()))
+            out = [r.now() for r in there]
+            # "ctx": the engine said it itself, it is not guessed()
+            if len(there) == 1 and not there[0].stream and live and "ctx" in live and live.get("state") in ("reading", "writing") and live.get("chats", 0) <= 1:
+                out[0].update(there[0].by_engine(live))
+                return out
         reading = [c for c in out if c["state"] == "reading"]
         if len(reading) == 1 and live and live.get("state") == "reading":
             reading[0].update({k: live[k] for k in ("read", "to_read", "guess", "read_rate") if live.get(k) is not None})

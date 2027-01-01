@@ -43,6 +43,7 @@ One line per change; every single commit is in the [history](https://github.com/
 - **Checking a model's checksum no longer fills the page cache** ([#108](https://github.com/BenediktChlopik/bun-engine/issues/108)): what was read is given back at once. The effect on a 16 GB PC is not measured
 - **Tuned settings no longer stand against what you type** ([#108](https://github.com/BenediktChlopik/bun-engine/issues/108)): `start ... --plain` leaves them out, and with `--dflash` or `--mtp 0` the tuned draft options that do not go with it are left out, the others stay. Tried with stand-ins only
 - **`start` takes tuned settings only on the card they were tuned on** (`rusting tune`, `strata tune`; [#108](https://github.com/BenediktChlopik/bun-engine/issues/108)): on another card it starts without them and says so. A Strata file written before this does not name its card and counts for every one. Tried with a stand-in `nvidia-smi` only
+- **Chats right now has a speed for more chats** ([#108](https://github.com/BenediktChlopik/bun-engine/issues/108)): streamed answers that the other PC writes, and an answer in one piece while it is its model's only chat (the engine's figures). Stand-ins only, not seen with a real engine
 - **The README's picture is a new diagram**: from what you use through the engines and models to the hardware, with ports, sizes and the optional parts dashed.
 - **[Diagrams for programmers](README.md#diagrams)**: who talks to whom, one request, where the code is, the build, several PCs, checks and releases.
 

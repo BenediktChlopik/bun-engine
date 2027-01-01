@@ -154,6 +154,23 @@ check("each chat that is answered has its own count and speed", [(c["id"], c["st
 check("... how far the engine has read is the one chat's that is reading", rows[1]["read"] == 380 and rows[1]["to_read"] == 3000 and "read" not in rows[0], rows)
 check("... without the person or a word of the chat", not any(x in json.dumps(rows) for x in ("anna", "secret", "Hello")), rows)
 L.time.monotonic = clock
+desk.book.open.clear()
+desk.book.begin(three)
+engine = {"state": "writing", "ctx": 4096, "chats": 1, "at": 100.0, "written": 20}
+desk.book.chats("near", engine)
+got = desk.book.chats("near", dict(engine, at=102.0, written=30))[0]
+check("an answer in one piece that is the server's only chat has the engine's count and speed", (got["state"], got["written"], got["rate"]) == ("writing", 30, 5.0), got)
+got = desk.book.chats("near", {"state": "reading", "ctx": 4096, "chats": 1, "at": 103.0, "read": 5, "to_read": 40})[0]
+check("... and how far it has read", (got["state"], got["read"], got["to_read"]) == ("reading", 5, 40), got)
+check("... not if the engine answers more chats than the pool gave it", desk.book.chats("near", dict(engine, chats=2))[0]["state"] == "working")
+check("... not from what the pool only guesses", desk.book.chats("near", {"state": "writing", "chats": 1, "at": 104.0})[0]["state"] == "working")
+far = L.Record(desk.book, 14, "near", CHAT, {"model": "qwen4", "stream": True, "messages": hi}, 100, "anna")
+far.goes("near (other PC)")
+far.add(stream[0])
+check("a streamed answer of the other PC is counted as it comes", (far.now()["state"], far.now()["written"]) == ("writing", 1), far.now())
+desk.book.open.clear()
+for record in (one, two, three):
+    desk.book.begin(record)
 check("... and it is in /v1/cluster", [c["id"] for c in json.loads(ask("/v1/cluster"))["devices"][0]["running"]] == [11, 12, 13])
 seen, usual = json.loads(ask("/v1/cluster")), cli_cluster.ask
 cli_cluster.ask = lambda url, path: seen if path == "/v1/cluster" else None
