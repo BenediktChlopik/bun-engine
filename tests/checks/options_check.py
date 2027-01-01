@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """The one table of "rusting run"'s options (scripts/launchers/rusting_table.py) and what comes from it: the parser, "-h", the list of all flags in
-README.md (--write: brought up to date) and the web page, where an option without an entry of its own shows up by itself.
+docs/commands.md (--write: brought up to date) and the web page, where an option without an entry of its own shows up by itself.
 
 usage: python3 tests/checks/options_check.py [--write]"""
 
@@ -17,7 +17,7 @@ import cli_qwen4_rules as rules  # noqa: E402
 import rusting  # noqa: E402
 import rusting_table as T  # noqa: E402
 
-README = ROOT + "/README.md"
+FLAGS = ROOT + "/docs/commands.md"  # the list of all flags (until 1 January 2027 in README.md)
 ENTRY = re.compile(r"^rusting run .*\n(?: {10,}.*\n)*", re.M)  # "rusting run" and the lines that go on from it
 failed = []
 
@@ -29,15 +29,15 @@ def check(what, ok, shown=""):
 
 
 def main():
-    with open(README) as f:
+    with open(FLAGS) as f:
         readme = f.read()
     want = T.readme_lines() + "\n"
     if sys.argv[1:] == ["--write"] and ENTRY.search(readme):
         readme = ENTRY.sub(lambda _: want, readme, count=1)
-        with open(README, "w") as f:
+        with open(FLAGS, "w") as f:
             f.write(readme)
     found = ENTRY.search(readme)
-    check('README.md lists the flags of "rusting run" as the table has them (--write mends it)', found and found[0] == want)
+    check('docs/commands.md lists the flags of "rusting run" as the table has them (--write mends it)', found and found[0] == want)
     check("every flag stands in the table once", len({o["flag"] for o in T.OPTIONS}) == len(T.OPTIONS))
     takes = {a.option_strings[0] for a in T.run_parser("run")._actions} - {"-h"}
     check('"rusting run" takes what the table has', takes == {o["flag"] for o in T.OPTIONS}, takes ^ {o["flag"] for o in T.OPTIONS})

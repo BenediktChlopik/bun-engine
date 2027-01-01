@@ -120,7 +120,7 @@
   to `web.py` or `web.html` (`web=False` keeps a command off the page; `own=True`: the page has a place of its own for it).
   The page (`web.html`, `page/`) puts Qwen4 first, in plain words and for the phone (the owner's wish of 29 December 2026): its settings are the table in `cli_qwen4.py`, its section on JEPA is `cli_jepa.py`, which reads the
   numbers from the documents. A new option of `rusting run` is one row in `scripts/launchers/rusting_table.py`, and what does not go together is refused in `start_refusals()` of
-  `rusting.py`: the parser, `-h`, the page and (with `tests/checks/options_check.py --write`) the README follow. A row in `cli_qwen4.py` is only for better words or another place. What takes longer than a
+  `rusting.py`: the parser, `-h`, the page and (with `tests/checks/options_check.py --write`) the list of flags in `docs/commands.md` follow. A row in `cli_qwen4.py` is only for better words or another place. What takes longer than a
   few seconds is a job (`JOBS` in `cli_jobs.py`), never a command that the page waits for. The web page only runs the tool's commands and listens on 127.0.0.1 with a
   key; keep it that way. The home network gets in only if the owner asks for it with `web install --lan`, never by default, and the key stays needed.
   `web install` makes it a systemd service of the user (`scripts/servers/web_service.py`).

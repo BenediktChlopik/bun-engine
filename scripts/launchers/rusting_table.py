@@ -1,7 +1,7 @@
-"""RustingStrata, the options of "rusting run": ONE table. From it come the parser, "rusting -h", the list of flags in README.md and the web page.
+"""RustingStrata, the options of "rusting run": ONE table. From it come the parser, "rusting -h", the list of flags in docs/commands.md and the web page.
 
 A new option is one row here:  row("what -h says about it", opt("--name N", type=int))
-It is then taken on the command line, stands in -h and in the README (python3 tests/checks/options_check.py --write) and shows on the web page by
+It is then taken on the command line, stands in -h and in docs/commands.md (python3 tests/checks/options_check.py --write) and shows on the web page by
 itself, in the tab "More options". Better words and another place for it there: an entry in scripts/cli/cli_qwen4.py. What must not go together is
 refused in start_refusals() of rusting.py, and the web page asks that function: nothing is listed twice.
 
@@ -281,7 +281,7 @@ def help_text():
 
 
 def readme_lines(width=100, indent=19):
-    """the entry "rusting run" of README.md's list of all flags"""
+    """the entry "rusting run" of the list of all flags in docs/commands.md"""
     lines, line = [], "rusting run".ljust(indent)
     for o in OPTIONS:
         if o["hidden"]:
