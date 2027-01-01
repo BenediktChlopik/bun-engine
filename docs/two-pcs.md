@@ -179,6 +179,7 @@ bin/bun-engine start rusting --model abliterated
   - **All engines of the cluster need [patches 70 and 110](../RUSTING_PATCHES.md)** (`rusting build`). Without it, with `--hand-over`, with port 50070 taken on the laptop, or with no such PC, the cluster starts as before and one line `store   : none:` says why. In a pool: `"args": ["--kv-store", "off"]`.
   - **A game there** takes the card: the chats stay as far as they fit in RAM, and after the game they go back to the card. **The loss of that PC stops nothing:** its chats are read again, and once it has answered for two minutes the store is started anew.
     The start says `store   : there, N GiB more for chats put aside`, later `store   : gone:` with the reason if it ends.
+  - **Did it help:** `bin/bun-engine logs --day` says how much long chats still read anew (`anew`) and how many chats went to the store and came back (`store`).
   - Only Qwen4. **Never run on real PCs; no speed is measured.**
 - **What it expects on the laptop:** an SSH server (NixOS: `services.openssh.enable = true;`), this repository in `~/bun-engine` (else `--repo DIR`), the model where its `rusting run` finds it (else `--dir DIR`).
   It must not go to sleep, and it should be plugged in.

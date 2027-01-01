@@ -2,7 +2,7 @@
 """benchmarks/server_day.py LOG [LOG ...]      bin/bun-engine logs [SERVER] --day
 
 Where the time of a server went, from what it wrote for every request: reading prompts or writing answers, what the cache saved, which reads were
-long and why, and when nobody asked. For Strata's server ("[strata] request prompt ...") and RustingStrata ("done: key=... prompt=... tok (... cached)"). It reads the
+long and why, how much of long chats was read anew, and when nobody asked. For Strata's server ("[strata] request prompt ...") and RustingStrata ("done: key=... prompt=... tok (... cached)"). It reads the
 log only: nothing is started or changed. Made for issue #48, where a GTX 1660 spent four fifths of an agent's time reading.
 
 --json   the figures as JSON
@@ -23,6 +23,8 @@ CLOCK = re.compile(r"^(?:\x1b\[[\d;]*m)*\[(\d\d):(\d\d):(\d\d)\]")  # RustingStr
 RUSTING_ASKED = re.compile(r"request \d+: POST \S+ .*prompt=(\d+) tok")
 PAUSES = ((0, 30), (30, 300), (300, 1800), (1800, None))  # seconds
 LONG = 20.0  # seconds of reading from which a request counts as a long read
+BIG = 40000  # tokens of a prompt from which a request belongs to a long chat (#148)
+STORED = re.compile(r"kv-store: (put|got) (\d+) tokens")  # RustingStrata with our patches 70 and 110
 SIZES = ((0, 256), (256, 1024), (1024, 4096), (4096, 16384), (16384, 65536), (65536, None))
 
 
@@ -164,6 +166,32 @@ def dropped(rows):
     return [len(found), sum(found)]
 
 
+def anew(rows):
+    """{"requests": with a prompt of BIG tokens and more, "anew": those that read more than half of it, "read": what these read}: the tokens that a
+    longer memory of chats (--cache-ram, --shelf, --kv-store) is meant to spare"""
+    big = [r for r in rows if r["prompt"] >= BIG and not r.get("blind")]
+    again = [r for r in big if 2 * r["read"] > r["prompt"]]
+    return {"requests": len(big), "anew": len(again), "read": sum(r["read"] for r in again)}
+
+
+def stored(text):
+    """chats put aside on one more PC and got back: {"put", "got", "got_tokens"}"""
+    found = STORED.findall(text)
+    got = [int(n) for what, n in found if what == "got"]
+    return {"put": len(found) - len(got), "got": len(got), "got_tokens": sum(got)}
+
+
+def kept_words(f):
+    """the lines on long chats read anew and on the store, of figures()"""
+    a, s, out = f["anew"], f.get("store"), []
+    if a["requests"]:
+        out.append("anew     : %d requests brought %s tokens and more, %d of them read most of it anew: %s tokens, %.0f %% of all tokens read" % (
+            a["requests"], format(BIG, ","), a["anew"], format(a["read"], ","), 100 * a["read"] / max(f["read"], 1)))
+    if s and (s["put"] or s["got"]):
+        out.append("store    : %d chats put on the other PC, %d got back (%s tokens of them)" % (s["put"], s["got"], format(s["got_tokens"], ",")))
+    return out
+
+
 def figures(rows):
     """the day in numbers"""
     reading, writing = sum(r["read_s"] for r in rows), sum(r["write_s"] for r in rows)
@@ -182,7 +210,7 @@ def figures(rows):
                      "nothing_known": [len([r for r in long if r["cached"] == 0]), sum(r["read_s"] for r in long if r["cached"] == 0)],
                      "part_known": [len([r for r in long if r["cached"] > 0]), sum(r["read_s"] for r in long if r["cached"] > 0)]},
             "cut": {"requests": len(cut), "seconds": sum(r["read_s"] for r in cut), "read": sum(r["read"] for r in cut), "untimed": sum(bool(r.get("untimed")) for r in cut)},
-            "same_point": same_point(rows),
+            "same_point": same_point(rows), "anew": anew(rows),
             "writes_tok_s": statistics.median(r["out"] / r["write_s"] for r in wrote) if wrote else None}
 
 
@@ -214,6 +242,7 @@ def report(f):
         if s["requests"]:
             name = "%s tokens and more" % format(s["from"], ",") if s["to"] is None else "under %s tokens" % format(s["to"], ",") if not s["from"] else "%s to %s" % (format(s["from"], ","), format(s["to"], ","))
             out.append("           %-24s %4d requests  %5.1f %% of the reading  %s" % (name, s["requests"], share(s["seconds"]), "%4.0f tok/s" % s["tok_s"] if s["tok_s"] else "   -"))
+    out += kept_words(f)
     lg = f["long"]
     if lg["requests"]:
         out.append("long     : %d reads of %d s and more took %.0f %% of the reading, %.0f %% of all the time" % (lg["requests"], LONG, share(lg["seconds"]), 100 * lg["seconds"] / f["seconds"]))
@@ -268,7 +297,7 @@ def main(argv):
         text += part
         kept = re.search(r"\.log\.(\d+)$", p)  # an earlier start (scripts/tools/kept_logs.py)
         starts[kept[1] if kept else ""] = starts.get(kept[1] if kept else "", "") + part
-    found = dict(figures(requests(text)), loops=loops(text), pauses=joined([pauses(t) for t in starts.values()]))
+    found = dict(figures(requests(text)), store=stored(text), loops=loops(text), pauses=joined([pauses(t) for t in starts.values()]))
     print(json.dumps(found, indent=1) if "--json" in argv else "\n".join(report(found)))
     return 0
 
