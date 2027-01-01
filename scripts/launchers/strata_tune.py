@@ -87,8 +87,8 @@ def left_out(words, marks):
     return words
 
 
-def write_start(config, note, lossy=False):
-    """lossy: the file names the settings with which answers can differ, and every start of it says so"""
+def write_start(config, note, lossy=False, card=""):
+    """lossy: the file names the settings with which answers can differ, and every start of it says so. card: the one tuned on, "start" looks at it"""
     path = tune_dir() + "/start-tuned.sh"
     env = ["%s=%s" % (k, shlex.quote(os.environ[k])) for k in KEEP if k in os.environ]
     marks = differing(config) if lossy else []
@@ -98,6 +98,7 @@ def write_start(config, note, lossy=False):
         say("answers : can differ from the usual ones with: %s. Every start says so; a tuning without --lossy leaves them out" % "; ".join(marks))
     elif lossy:
         say("answers : as without --lossy: nothing that changes them was faster")
+    note += "   (card: %s)" % card if card else ""
     with open(path, "w") as f:
         f.write("#!/usr/bin/env bash\n# written by bin/bun-engine strata tune: %s\n%s exec %s \"$@\"\n"
                 % (note, " ".join(env), " ".join(map(shlex.quote, LAUNCH + command(config)))))
@@ -252,7 +253,7 @@ def tune_prompt(argv):
         s.where(s.best["config"])
     done = s.best["read"] >= a.goal
     s.saved.write(done=True)
-    path = write_start(s.best["config"], "reads %.0f tok/s, writes %.1f" % (s.best["read"], s.best["gen"]), a.lossy)
+    path = write_start(s.best["config"], "reads %.0f tok/s, writes %.1f" % (s.best["read"], s.best["gen"]), a.lossy, s.name)
     say("best    : reads %.0f tok/s (as set up: %.0f), writes %.1f (%.1f)\n%s\nstart it: %s\nall     : %s/tune-prompt.json"
         % (s.best["read"], start["read"], s.best["gen"], start["gen"], "goal    : reached" if done else
            "goal    : NOT reached, %.0f tok/s are missing. The slowest parts above say what to work on next" % (a.goal - s.best["read"]), path, S.STATE))
@@ -490,7 +491,7 @@ def tries(argv, total=None):
     if s.counting:
         return s.count + 1  # and the first start
     s.saved.write(done=True)
-    path = write_start(s.best["config"], "%.1f tok/s" % s.best["gen"], a.lossy)
+    path = write_start(s.best["config"], "%.1f tok/s" % s.best["gen"], a.lossy, next(g[1] for g in s.gpus if g[0] == s.main))
     start = next(r for r in s.results if "gen" in r)
     if s.best.get("long_read"):
         s.best["read"] = s.best["long_read"][1]

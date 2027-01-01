@@ -828,6 +828,36 @@ def six_checks(d, env, cli):
     engine_checks(d, env, cli)
 
 
+def card_checks(d, env, cli, started, tuned, port):
+    """"start" takes tuned settings only on the card they were found on"""
+    os.makedirs(d + "/one-card")
+    with open(d + "/one-card/nvidia-smi", "w") as f:
+        f.write("#!/bin/sh\necho '0, GeForce RTX 2060, 6144'\n")
+    os.chmod(d + "/one-card/nvidia-smi", 0o755)
+    path = d + "/one-card" + os.pathsep + env.get("PATH", os.environ["PATH"])
+
+    def write(file, card, options):
+        with open(file, "w") as f:
+            f.write("#!/usr/bin/env bash\n# writes 30   (card: %s)\n STRATA_X=1 exec %s rusting run %s \"$@\"\n" % (card, env["BUN_ENGINE_LAUNCH"], options))
+
+    def start(*options):
+        r = cli("start", "qwen", "--port", port, *options, PATH=path)
+        got = started()
+        cli("stop")
+        return r, got
+
+    plain = ["rusting", "run", "--port", port]
+    write(tuned, "GeForce GTX 1660", "--kv q4")
+    r, got = start()
+    check("qwen: settings of another card are not used", r.returncode == 0 and got == plain and "another card (GeForce GTX 1660)" in r.stdout, r.stdout + r.stderr)
+    own = d + "/rusting/start-tuned-rtx-2060.sh"
+    write(own, "GeForce RTX 2060", "--kv q8")
+    r, got = start()
+    check("... but the file of this card is", got == ["rusting", "run", "--kv", "q8", "--port", port], r.stdout + r.stderr + str(got))
+    os.remove(own)
+    os.remove(tuned)
+
+
 def engine_checks(d, env, cli):
     """which engine "start" takes, and its --users, --lora and --keys"""
     env["BUN_ENGINE_ENGINES"] = d + "/engines.json"
@@ -1019,6 +1049,8 @@ def main():
             check("qwen: a tuned start with engine options is left out, so that --port arrives", r.returncode == 0 and "not used here" in r.stdout
                   and started() == ["rusting", "run", "--port", port], r.stdout + r.stderr)
             cli("stop")
+
+            card_checks(d, env, cli, started, tuned, port)
 
             r = cli("start", "muse", "--dry-run", STANDIN="fail")
             check("--dry-run stays in the foreground", r.returncode == 1 and "not even attention" in r.stderr and not os.path.exists(d + "/state/muse.json"), r.stdout + r.stderr)

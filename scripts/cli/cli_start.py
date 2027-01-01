@@ -35,34 +35,97 @@ def door_engine(options):
     return ["--engine", url]
 
 
+# ---- what "rusting tune" and "strata tune" found
+
+def rusting_names(words):
+    """the card or cards that "rusting run" takes with these options, as a start file notes them ("A + B"); None: nobody can tell"""
+    import rusting_files
+    import rusting_options
+    found = rusting_files.cards()
+    if not found:
+        return None
+    try:
+        a = rusting_options.run_parser("run").parse_known_args(words[:words.index("--")] if "--" in words else words)[0]
+        rusting_options.join_free(a, found)
+        return " + ".join(c[1] for c in rusting_options.picked(a, found))
+    except SystemExit:  # options that the start itself refuses, or a card that is not there
+        return None
+
+
+def noted_card(file):
+    """the card that a start file says it was tuned on, None: it does not say"""
+    try:
+        with open(file) as f:
+            found = re.search(r"\(card: ([^)]*)\)", f.read().splitlines()[1])
+    except (OSError, IndexError):
+        return None
+    return found[1] if found else None
+
+
+def tuned_file(words, options, path):
+    """(the start file for the card that this start takes, None), or (None, the card that PATH was tuned on). Without nvidia-smi: PATH"""
+    if words[:1] == ["strata"]:
+        import strata
+        gpus = strata.cards()
+        asked = next((y for x, y in zip(options, options[1:]) if x == "--main"), None)
+        name = next((g[1] for g in gpus if asked is None or str(g[0]) == asked), None)
+        card = noted_card(path)
+        return (path, None) if not name or not card or card == name else (None, card)
+    import rusting_tune_tries
+    names = rusting_names(options)
+    if names is None:
+        return path, None
+    if path.endswith("-users.sh"):
+        file = path if noted_card(path) in (None, names, rusting_names(rusting_tune_tries.tuned_options(path) + options)) else None
+    else:  # the file for this card, or the last one if it names these cards with its own --cards or --main
+        file = rusting_tune_tries.tuned_for([names], path) or rusting_tune_tries.tuned_for([rusting_names(rusting_tune_tries.tuned_options(path) + options)], path)
+    return (file, None) if file else (None, noted_card(path))
+
+
+def tuned_command(file, words):
+    """the command that starts with the settings of FILE, None: it cannot be used. Says what it does"""
+    with open(file) as f:
+        text = f.read()
+    line = next((x for x in text.splitlines() if " exec " in x or x.startswith("exec ")), "")
+    if "--" in shlex.split(line):  # behind "--" our --port would go to the engine instead
+        say("note    : %s has engine options behind \"--\", so it is not used here" % rel(file))
+        return None
+    say("%-8s: with the settings of %s" % (words[0] if words[0] == "strata" else "rusting", rel(file)))
+    if marks_of(file):
+        say("note    : answers can differ from the usual ones (tuned with --lossy): %s" % "; ".join(marks_of(file)))
+    if words[:1] == ["rusting"]:
+        seen = re.search(r"\(patches up to (\d+)\)", text)
+        newer = sum(int(f[:2]) > int(seen[1] if seen else 0) for f in os.listdir(ROOT + "/patches/rustingstrata") if re.match(r"\d\d-.*\.patch$", f))
+        if not seen or newer:
+            say("note    : they were found %s, and an old size of the prompt's pieces or an old number of drafts stays in force. New ones, about an hour with --quick: "
+                "bin/bun-engine rusting tune --quick.   Without them: remove %s" % ("before %d newer patch%s" % (newer, "" if newer == 1 else "es") if seen else
+                "by an older version", rel(file)))
+    return ["bash", file] + words[2:]
+
+
+def tuned_base(words, options):
+    """the command of "start" with tuned settings, None: without them"""
+    folder = STRATA if words[:1] == ["strata"] else RUSTING
+    path = folder + "/start-tuned.sh"
+    users = next((options[i + 1] if x == "--parallel" else x[11:] for i, x in enumerate(options) if x == "--parallel" and i + 1 < len(options) or x.startswith("--parallel=")), "1")
+    if words[:1] == ["rusting"] and users not in ("0", "1"):  # the settings for one user have drafts, which several do not get
+        path = folder + "/start-tuned-users.sh"
+    if not os.path.isfile(path):
+        return None
+    file, other = tuned_file(words, words[2:] + options, path)
+    if not file:
+        say("note    : %s was tuned on another card (%s), so it is not used here. For this one: bin/bun-engine %s tune" % (rel(path), other, words[0]))
+        return None
+    return tuned_command(file, words)
+
+
 def launch_command(name, options, port):
     if name == "door":
         options = options + door_engine(options)
     words = PICKED.get(name, (SERVERS[name]["run"],))[0]
     base = LAUNCH + words
-    folder = STRATA if words[:1] == ["strata"] else RUSTING
-    tuned = folder + "/start-tuned.sh"
-    users = next((options[i + 1] if x == "--parallel" else x[11:] for i, x in enumerate(options) if x == "--parallel" and i + 1 < len(options) or x.startswith("--parallel=")), "1")
-    if words[:1] == ["rusting"] and users not in ("0", "1"):  # the settings for one user have drafts, which several do not get
-        tuned = folder + "/start-tuned-users.sh"
-    if name in ("qwen", "rusting") and words[:2] in (["strata", "run"], ["rusting", "run"]) and os.path.isfile(tuned):
-        with open(tuned) as f:
-            text = f.read()
-        line = next((x for x in text.splitlines() if " exec " in x or x.startswith("exec ")), "")
-        if "--" not in shlex.split(line):  # behind "--" our --port would go to the engine instead
-            base = ["bash", tuned] + words[2:]
-            say("%-8s: with the settings of %s" % (name, rel(tuned)))
-            if marks_of(tuned):
-                say("note    : answers can differ from the usual ones (tuned with --lossy): %s" % "; ".join(marks_of(tuned)))
-            if folder == RUSTING:
-                seen = re.search(r"\(patches up to (\d+)\)", text)
-                newer = sum(int(f[:2]) > int(seen[1] if seen else 0) for f in os.listdir(ROOT + "/patches/rustingstrata") if re.match(r"\d\d-.*\.patch$", f))
-                if not seen or newer:
-                    say("note    : they were found %s, and an old size of the prompt's pieces or an old number of drafts stays in force. New ones, about an hour with --quick: "
-                        "bin/bun-engine rusting tune --quick.   Without them: remove %s" % ("before %d newer patch%s" % (newer, "" if newer == 1 else "es") if seen else
-                        "by an older version", rel(tuned)))
-        else:
-            say("note    : %s has engine options behind \"--\", so it is not used here" % rel(tuned))
+    if name in ("qwen", "rusting") and words[:2] in (["strata", "run"], ["rusting", "run"]):
+        base = tuned_base(words, options) or base
     if name == "pool":
         for model, marks in pool_differs():
             say("note    : %s: answers can differ from the usual ones (tuned with --lossy): %s" % (model, marks))

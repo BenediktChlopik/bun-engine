@@ -65,22 +65,22 @@ def differing(config):
     return sorted(DIFFER & set(as_written(config["args"], config["set"])))
 
 
-def file_for(name):
+def file_for(name, start=START):
     """the settings found for one card, beside start-tuned.sh, which holds those of the last tuning"""
-    return START[:-len(".sh")] + "-" + re.sub(r"[^a-z0-9]+", "-", name.lower().replace("nvidia", "").replace("geforce", "")).strip("-") + ".sh"
+    return start[:-len(".sh")] + "-" + re.sub(r"[^a-z0-9]+", "-", name.lower().replace("nvidia", "").replace("geforce", "")).strip("-") + ".sh"
 
 
-def tuned_for(names):
+def tuned_for(names, start=START):
     """the start file that was tuned on these cards, or None: another card needs other settings. An older file does not say its card and counts for every one"""
     name = " + ".join(names)
-    if os.path.isfile(file_for(name)):
-        return file_for(name)
+    if os.path.isfile(file_for(name, start)):
+        return file_for(name, start)
     try:
-        with open(START) as f:
+        with open(start) as f:
             card = re.search(r"\(card: ([^)]*)\)", f.read().splitlines()[1])
     except (OSError, IndexError):
         return None
-    return START if not card or card[1] == name else None
+    return start if not card or card[1] == name else None
 
 
 def tuned_options(path=START):
