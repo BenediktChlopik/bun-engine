@@ -19,6 +19,7 @@ import diet_sources
 import diet_trim
 import math_tool
 import ports
+import embed_models
 import rerank
 
 BUDGET = 16384  # tokens of a chat, as "diet" has it
@@ -46,7 +47,7 @@ class Context:
             except OSError:
                 url = None
                 print("context : no embedding model (bin/bun-engine start embed, then the pool again): found by words only", flush=True)
-            self.memory = diet.Memory(os.path.dirname(diet_sources.FOLDER) + "/memory.sqlite", url and url + "/v1/embeddings")
+            self.memory = diet.Memory(os.path.dirname(diet_sources.FOLDER) + "/" + embed_models.memory_db(), url and url + "/v1/embeddings")
         return self.memory
 
     def reranker_now(self):

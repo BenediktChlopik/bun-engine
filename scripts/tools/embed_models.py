@@ -180,6 +180,12 @@ def instruct(text):
     return text if chosen().startswith("qwen3-") else ""
 
 
+def memory_db():
+    """the file of the diet's vectors: one for each dense model, as vectors of two models cannot be compared"""
+    name = chosen()
+    return "memory.sqlite" if name == STANDARD["dense"] else "memory-%s.sqlite" % name
+
+
 def path_of(entry):
     return {"rerank": "/v1/rerank", "multi": "/embedding"}.get(entry["category"], "/v1/embeddings")
 

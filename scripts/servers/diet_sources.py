@@ -44,6 +44,8 @@ sys.dont_write_bytecode = True
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, ROOT + "/scripts")
 import script_folders  # noqa: E402,F401  every folder of scripts/ is on the import path from here on (scripts/script_folders.py)
+import embed_models  # noqa: E402  the chosen embedding model
+import embed_work  # noqa: E402  BM25
 import front  # noqa: E402  keys, what is a program of this PC
 import ports  # noqa: E402  every standard port, in one place
 
@@ -452,11 +454,15 @@ class Sources:
         often = collections.Counter(w for f in found for w in f)
         weight = {w: math.log(1 + len(rows) / (1 + often[w])) for w in words}
         full, by = sum(weight.values()) or 1.0, collections.defaultdict(list)
-        for r, f in zip(rows, found):
+        sparse = {n for n in names if specs.get(n, {}).get("sparse") == "bm25"}  # "sources set NAME --sparse bm25": hybrid order
+        ranks = embed_work.bm25(words, [WORD.findall((r.doc + " " + r.text).lower()) for r in rows]) if sparse else []
+        for i, (r, f) in enumerate(zip(rows, found)):
             near = max((dot(v, r.vector) for v in asked if r.vector and len(v) == len(r.vector)), default=None)
             share = sum(weight[w] for w in f) / full
             score, least = (share, WORDS_LEAST) if near is None else (near + 0.4 * share, self.least)
             if score >= specs.get(r.source, {}).get("least", least):
+                if r.source in sparse:  # what is found stays the same; BM25 in place of the share of words puts it in order
+                    score = ranks[i] if near is None else near + 0.4 * ranks[i]
                 if guess and near is not None and len(guess) == len(r.vector):
                     score += GUESSED * dot(guess, r.vector)
                 by[r.source].append(Hit(r.source, r.doc, r.text, r.key, score))
@@ -467,7 +473,7 @@ class Sources:
         on, known = self.on(), registry()
         sources = {n: s for n, s in known.items() if n in on}
         pushed = [n for n, s in sources.items() if not s.get("url")]
-        asked = self.vectors([INSTRUCT + query[-2000:]]) if pushed else []
+        asked = self.vectors([embed_models.instruct(INSTRUCT) + query[-2000:]]) if pushed else []
         lists = list(self.stored(pushed, query, asked, guess, sources).values()) if pushed else []
         tools = [(n, s) for n, s in sources.items() if local_url(s.get("url") or "")]
         if tools:

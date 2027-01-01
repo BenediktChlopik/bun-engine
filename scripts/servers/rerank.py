@@ -13,7 +13,12 @@ import math
 import os
 import signal
 import subprocess
+import sys
 import time
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import script_folders  # noqa: E402,F401
+import embed_models  # noqa: E402  the chosen reranker
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 MODEL = ROOT + "/models/rerank/qwen3-reranker-0.6b-q8_0.gguf"
@@ -97,12 +102,18 @@ def answers(port):
         c.close()
 
 
+def chosen():
+    """the reranker that "embeddings use" chose, else the usual one"""
+    name = embed_models.chosen("rerank")
+    return MODEL if name == embed_models.STANDARD["rerank"] else embed_models.file_of(name)
+
+
 def setup(port, wait=WAIT, model=None, binary=None):
     """(Reranker, the server's process if we started it). A server that answers on PORT is used; without one and without model or llama-server:
     (None, None). It does not wait for the model to load: until then the order stays as found"""
     if answers(port):
         return Reranker(port, wait), None
-    model = model or os.environ.get("RERANK_MODEL") or MODEL
+    model = model or os.environ.get("RERANK_MODEL") or chosen()
     binary = binary or (os.environ.get("Q4_BIN") or ROOT + "/runs/llama.cpp/build/bin") + "/llama-server"
     if not os.path.isfile(model) or not os.access(binary, os.X_OK):
         note("off: no %s" % ("model " + model if not os.path.isfile(model) else "llama-server (bin/bun-engine llama build)"))

@@ -1,0 +1,14 @@
+[
+ {"question": "Which port does the embedding server listen on?", "text": "The small embedding model runs as its own server on port 8081 and answers requests for vectors there."},
+ {"question": "How do I fetch the model before the first start?", "text": "Run download embed once. It puts the file into the models folder and checks its checksum."},
+ {"question": "What happens to long chats that do not fit the window?", "text": "The context diet shortens a long chat to the system prompt, the passages that fit the question and the last message."},
+ {"question": "Where are the keys of the databases kept?", "text": "Texts and keys of your sources are in runs/diet/sources, readable by you only."},
+ {"question": "Can several models answer behind one address?", "text": "The pool serves several models on one port and picks one by the model field of a request."},
+ {"question": "Is anything sent to the internet?", "text": "All servers listen on 127.0.0.1. Nothing leaves this PC unless you switch a provider of free models on."},
+ {"question": "Why does the model run on the processor by default?", "text": "Embeddings are computed on the CPU so that the graphics card stays with the chat model."},
+ {"question": "What orders the passages that were found?", "text": "A reranker reads the question together with each passage and puts the best fitting ones first."},
+ {"question": "Wie beende ich einen laufenden Server?", "text": "Mit stop und dem Namen des Servers wird er beendet; status zeigt, was noch läuft."},
+ {"question": "Wann werden die Nachtmessungen gemacht?", "text": "Die Nachtschicht misst und stimmt ab, während niemand etwas fragt."},
+ {"question": "How are two PCs used together?", "text": "One model can be split over the cards of two computers, which talk to each other through SSH."},
+ {"question": "What does the front door do?", "text": "It keeps one address open and lets requests wait while the engine behind it loads or restarts."}
+]

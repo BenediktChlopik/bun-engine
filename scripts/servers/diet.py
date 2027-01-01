@@ -76,6 +76,7 @@ import diet_extras  # noqa: E402  --trim, --memory, --tool-repair
 import diet_recall  # noqa: E402  --recall
 import diet_sources  # noqa: E402  "bun-engine sources"
 import diet_trim  # noqa: E402  --trim
+import embed_models  # noqa: E402  the chosen embedding model
 import rerank  # noqa: E402  --rerank
 from diet_sources import PIECE, own_words  # noqa: E402
 
@@ -221,7 +222,7 @@ def rank(pieces, questions, memory, patience=PATIENCE):
     vectors, asked = memory.known([p.key for p in pieces]), []
     if vectors and questions:
         try:
-            asked = memory.embed([INSTRUCT + q for q in questions], timeout=patience)
+            asked = memory.embed([embed_models.instruct(INSTRUCT) + q for q in questions], timeout=patience)
         except (OSError, ValueError, KeyError, http.client.HTTPException):
             pass
     words = [set(WORD.findall(p.text.lower())) for p in pieces]
@@ -796,7 +797,7 @@ def main(argv):
         cmd = elsewhere(a)
         print("there   : " + shlex.join(cmd), flush=True)
         return 0 if a.dry_run else subprocess.call(cmd)
-    address, db = os.environ.get("Q4_HOST") or "127.0.0.1", os.path.expanduser(a.db or ROOT + "/runs/diet/memory.sqlite")
+    address, db = os.environ.get("Q4_HOST") or "127.0.0.1", os.path.expanduser(a.db or ROOT + "/runs/diet/" + embed_models.memory_db())
     open_door = address in ("127.0.0.1", "localhost", "::1")
     if not open_door and not users.load_keys():
         die("open to the network only with keys: bin/bun-engine users add NAME")

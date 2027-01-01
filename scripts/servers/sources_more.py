@@ -155,9 +155,9 @@ def drop(words, store):
 
 
 def change(words, store):
-    rest, got = split_words(words, tuple(SETTINGS) + ("--kind",), ())
+    rest, got = split_words(words, tuple(SETTINGS) + ("--kind", "--sparse"), ())
     if len(rest) != 1 or not got:
-        die("set NAME [--hits N] [--least X] [--tokens N]; \"default\" takes one back")
+        die("set NAME [--hits N] [--least X] [--tokens N] [--sparse bm25|none]; \"default\" takes one back")
     name = rest[0]
     source(name)
     sources = diet_sources.registry()
@@ -169,6 +169,14 @@ def change(words, store):
             sources[name]["kind"] = role
         else:
             sources[name].pop("kind", None)
+    sparse = got.pop("--sparse", None)
+    if sparse is not None:
+        if sparse not in ("bm25", "none", "default"):
+            die("--sparse is bm25 or none")
+        if sparse == "bm25":
+            sources[name]["sparse"] = sparse
+        else:
+            sources[name].pop("sparse", None)
     for option, value in got.items():
         key, kind, low, high = SETTINGS[option]
         if value == "default":
@@ -182,7 +190,7 @@ def change(words, store):
             die("%s is a number from %g to %g, or \"default\"" % (option, low, high))
         sources[name][key] = number
     diet_sources.save_registry(sources)
-    print("%s: kind %s, %s" % (name, sources[name].get("kind", "main"), ", ".join("%s %s" % (o[2:], sources[name].get(SETTINGS[o][0], "default")) for o in SETTINGS)))
+    print("%s: kind %s, %s%s" % (name, sources[name].get("kind", "main"), ", ".join("%s %s" % (o[2:], sources[name].get(SETTINGS[o][0], "default")) for o in SETTINGS), ", sparse bm25" if "sparse" in sources[name] else ""))
 
 
 def renew(words, store):

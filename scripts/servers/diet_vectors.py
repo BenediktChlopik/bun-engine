@@ -36,7 +36,7 @@ def find(sources, name, spec, query, k=None, guess=None):
     spec = dict(spec, k=k) if k else spec
     if spec.get("url"):
         return "tool", diet_sources.asked_tool(name, spec, query) if diet_sources.local_url(spec["url"]) else []  # as lookup(): this PC only
-    asked = sources.vectors([diet_sources.INSTRUCT + query[-2000:]])
+    asked = sources.vectors([diet_sources.embed_models.instruct(diet_sources.INSTRUCT) + query[-2000:]])
     hits = sources.stored([name], query, asked, guess, {name: spec}).get(name, [])
     if sources.reranker:  # "diet --rerank": the order is the one the model gets
         hits = sources.reranker.order(query[-2000:], hits, lambda h: h.text)

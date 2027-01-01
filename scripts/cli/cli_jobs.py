@@ -37,6 +37,8 @@ JOBS = {
     "llamatune": {"lane": "work", "title": "Tuning llama.cpp", "words": ["llama", "tune"], "needs": "card", "options": True},
     "unlock": {"lane": "work", "title": "GPU unlock: measuring what it could bring", "words": ["unlock", "measure"], "needs": "card"},
     "load": {"lane": "work", "title": "Measuring how busy this PC is", "words": ["rusting", "load", "--port", "{port}"], "needs": "server"},
+    "embedbench": {"lane": "work", "title": "Measuring embeddings", "words": ["embeddings", "bench"], "options": True},
+    "embedtune": {"lane": "work", "title": "Tuning the embedding model {0}", "words": ["embeddings", "tune", "{name}"], "name": True, "options": True},
     "math": {"lane": "work", "title": "Setting up the mathematics tool", "words": ["math", "setup"]},
     "mathbench": {"lane": "work", "title": "Asking Qwen4 twelve questions in mathematics, with and without the tool", "words": ["math", "bench", "--url", "http://127.0.0.1:{port}"], "needs": "server"},
     "formula": {"lane": "work", "title": "Integrating {0}", "words": ["math", "integrate", "{name}"], "name": True},
