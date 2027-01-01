@@ -137,7 +137,8 @@ def start_several(names, args):
 
 def choose_engine(name, args, gpu):
     """--engine, --llama, --users and --lora of "start"; puts another engine than the usual one into PICKED. Returns the engine's options"""
-    engine, users, lora = option(args, "--engine"), option(args, "--users"), option(args, "--lora")
+    own = name in ("door", "thoughts", "ahead")  # their --engine is the address of the server behind them, and stays with them
+    engine, users, lora = None if own else option(args, "--engine"), option(args, "--users"), option(args, "--lora")
     what = {"qwen": "qwen", "muse": "muse --fast" if "--fast" in before_dashes(args) else "muse"}.get(name)
     c = engine_choice()
     engine = {"llama": "llama.cpp"}.get(engine, engine)
