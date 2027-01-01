@@ -1,6 +1,8 @@
 """bin/bun-engine: the table of engines (ENGINES), what each of them can do, and the commands made from it: ENGINE build | run | tune | check."""
 
 import os
+import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -21,12 +23,43 @@ def other_pcs():
     return ["%s:%s" % (x, pcs.get("repo") or "bun-engine") for x in [pcs.get("files"), *pcs.get("helpers", [])] if x]
 
 
-def update_others(pcs, new_engine):
-    """each of the other PCs runs its own "update" through SSH; then their commit is compared with this PC's. Ends with an error if one is not there"""
+# asked of another PC before an update that nobody watches: where it is, and why not now
+PROBE = ("import sys; sys.path[:0] = ['scripts']; import script_folders, cli_idle, cli_update as u; "
+         "print('to=' + str(int('--to=' in open('scripts/cli/cli_engines.py').read()))); print('head=' + u.here()[0]); "
+         "print('why=' + (cli_idle.busy() or u.own_changes() or ('' if u.here()[1] == 'refs/heads/main' else 'not on main')))")
+
+
+def bring(b, pc, commit):
+    """one other PC to COMMIT, the checked release that this PC took, only while nothing runs there: (why it is not there, try again later?)"""
+    r = subprocess.run(b.ssh(pc, "rusting", "python3 -c " + shlex.quote(PROBE)), stdin=subprocess.DEVNULL, capture_output=True, text=True)
+    got = dict(x.split("=", 1) for x in r.stdout.splitlines() if x.startswith(("to=", "head=", "why=")))
+    if r.returncode or "why" not in got:
+        return "does not answer, or its bun-engine is too old for this: bin/bun-engine update there once", True
+    if got.get("head") == commit:
+        return "", False
+    if got.get("to") != "1":
+        return "its bun-engine is too old for this: bin/bun-engine update there once", False
+    if got["why"]:
+        return "waits: " + got["why"], True
+    code = subprocess.call(b.ssh(pc, "rusting", "bin/bun-engine update --to=" + commit), stdin=subprocess.DEVNULL)
+    if code:
+        return "another engine version waits there" if code == NEW_ENGINE_WAITS else "the update did not work", False
+    return "", False
+
+
+def update_others(pcs, new_engine, commit=None):
+    """each of the other PCs runs its own "update" through SSH; then their commit is compared with this PC's. Ends with an error if one is not there.
+    commit: unattended ("autoupdate"), to that commit only; ends without an error and returns whether a PC is worth another try"""
     b, mine, said, bad = binaries_module(), cli_update.here()[0], [], []
+    again = False
     for pc in pcs:
         name = b.split(pc)[0]
         say("update  : on %s" % name)
+        if commit:
+            why, later = bring(b, pc, commit)
+            again = again or later
+            said.append("%s: %s" % (name, why or "the same as here, " + commit[:10]))
+            continue
         code = subprocess.call(b.ssh(pc, "rusting", "bin/bun-engine update" + " --new-engine" * new_engine), stdin=subprocess.DEVNULL)
         r = subprocess.run(b.ssh(pc, "rusting", "git rev-parse HEAD"), stdin=subprocess.DEVNULL, capture_output=True, text=True)
         there = next((x for x in reversed(r.stdout.split()) if len(x) == 40), "") if r.returncode == 0 else ""
@@ -41,6 +74,8 @@ def update_others(pcs, new_engine):
     cli_update.record(pcs="%s (%s)" % ("; ".join(said), time.strftime("%Y-%m-%d %H:%M")))
     for line in said:
         say("update  : " + line)
+    if commit:
+        return again
     if bad:
         die("update: not the same state everywhere: %s" % ", ".join(bad))
 
@@ -53,7 +88,8 @@ def update(args):
     It asks nothing. Ends with 0 when done, with NEW_ENGINE_WAITS when another engine version would come and --new-engine is not given (then nothing
     is changed), else with another number"""
     names = [engine_word(a) for a in args if not a.startswith("-")]
-    options = [a for a in args if a.startswith("-") and a not in ("--new-engine", "--pcs")]
+    options = [a for a in args if a.startswith("-") and a not in ("--new-engine", "--pcs") and not a.startswith("--to=")]
+    to = next((a[5:] for a in args if a.startswith("--to=")), "")
     if None in names or names and options:
         die("update [ENGINE...]: %s" % ", ".join(ENGINES))
     pcs = other_pcs() if "--pcs" in args else []
@@ -63,6 +99,10 @@ def update(args):
         names = ["llama"] if options else [n for n, e in ENGINES.items() if e["built"]()] or ["rusting"]
     call(["git", "-C", ROOT, "fetch", "-q"])
     coming = cli_update.coming()
+    if to:  # another PC's "autoupdate": that commit, if it is one of the upstream branch, and never a newer one
+        if not re.fullmatch("[0-9a-f]{40}", to) or cli_update.git("merge-base", "--is-ancestor", to, coming or "HEAD")[0]:
+            die("update --to: not a commit of the upstream branch")
+        coming = to
     others = cli_update.other_engines(coming)
     if others and "--new-engine" not in args:
         say("update  : nothing changed: this brings another version of %s. If you want it: bin/bun-engine update --new-engine" % ", ".join(others))

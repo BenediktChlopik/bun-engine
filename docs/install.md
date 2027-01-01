@@ -128,6 +128,10 @@ recorded commit of llama.cpp, Strata, RustingStrata or TritFabric), it changes n
 commit as this PC (`--new-engine` goes along). It restarts no server, here or there. `status` and the web page show the last update, the last failure and
 what the other PCs said then; they do not ask them again. Tried with stand-ins only, not on a second PC.
 
+**`autoupdate` takes the PCs of `cluster pcs` along**: after it updated this PC it brings each of them to the same commit (never a newer one), only while
+nothing runs there and the checkout there is unchanged; a busy PC is tried again an hour later. Each needs this version once by hand. Why one is behind
+stays in `status` and on the page. Tried with stand-ins only.
+
 **Ready-made programs**, off unless you say `bin/bun-engine releases on` (or on the web page): RustingStrata then comes from a GitHub release of this
 repository instead of being compiled. One PC needs `gh` with your login (`gh auth login`); bun-engine keeps no token. That PC hands the program to
 your other PCs through SSH, once their code is as new. Taken is only a release of the workflow, after all checks, of a commit on main with the same

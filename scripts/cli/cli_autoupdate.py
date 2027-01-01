@@ -21,7 +21,7 @@ import cli_idle
 import cli_update
 from cli_base import alive, binaries_module, one_at_a_time, read_json, RUSTING, say, service_module, STATE, TOOL
 from cli_build import LLAMA, PLUGIN
-from cli_engines import ENGINES
+from cli_engines import ENGINES, other_pcs, update_others
 from cli_jobs import job_name, JOBS, start_again, start_job
 from cli_start import keep_updating
 
@@ -316,14 +316,14 @@ def auto():
         keep_updating()  # servers that were started by an older version, or whose watcher ended
     if alive(job_name("update")):
         return
-    if now - n.get("checked", 0) < EVERY or now - n.get("updated", 0) < APART:
+    if now - n.get("checked", 0) < EVERY or now - n.get("updated", 0) < APART and not n.get("others"):
         return
     why = cli_idle.busy()
     if why:
         return keep(note="waits: " + why)
-    commit, why = due()
+    commit, why = (None, n.get("note", "")) if now - n.get("updated", 0) < APART else due()
     keep(checked=now, note=why)
-    if commit:
+    if commit or n.get("others"):
         with one_at_a_time():
             start_job("autoupdate", JOBS["autoupdate"]["title"], [{"words": ["autoupdate", "run"]}])
 
@@ -357,6 +357,16 @@ def watch():
                 os.execv(sys.executable, [sys.executable, TOOL, "autoupdate", "watch"])
 
 
+def bring_others(commit):
+    """the PCs of "cluster pcs" to COMMIT, the checked release that this PC took, through the way of "update --pcs"; what did not work is kept per PC and shown"""
+    pcs = other_pcs()
+    try:
+        keep(others=bool(pcs) and update_others(pcs, False, commit) and commit, checked=time.time())
+    except (SystemExit, OSError, subprocess.SubprocessError) as error:
+        keep(others=False)
+        cli_update.record(pcs=str(error)[:300])
+
+
 def run():
     """the job: one update to the newest checked release, if one is due and the PC is still free"""
     if not on():
@@ -366,6 +376,8 @@ def run():
     commit, said = (None, "waits: " + why) if why else due()
     if not commit:
         keep(note=said)
+        if not why and notes().get("others"):  # a PC was busy or away the last time
+            bring_others(notes()["others"])
         return say("autoupdate: " + said)
     built = [n for n, e in ENGINES.items() if e["built"]()]
     names = [n for n in built if cli_update.stageable(n)]
@@ -383,3 +395,4 @@ def run():
     keep(updated=time.time(), failed=None, note="updated to %s%s" % (
         cli_update.reached(commit), "; not built by itself: %s (bun-engine NAME build)" % ", ".join(rest) if rest else ""))
     say("autoupdate: " + notes()["note"])
+    bring_others(commit)

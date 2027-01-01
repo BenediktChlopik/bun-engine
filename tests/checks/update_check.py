@@ -200,7 +200,7 @@ def updates(c):
 # a stand-in for ssh: the other PC "good" is at this PC's commit after its update, "old" stays behind, "waits" wants --new-engine
 SSH = """#!/bin/sh
 for last; do :; done
-case "$*" in *good*) pc=good;; *old*) pc=old;; *waits*) pc=waits;; *) exit 255;; esac
+case "$*" in *busy*) printf 'to=1\\nhead=0\\nwhy=a game runs\\n'; exit 0;; *good*) pc=good;; *old*) pc=old;; *waits*) pc=waits;; *) exit 255;; esac
 echo "$pc $last" >> "$SSH_LOG"
 case "$last" in
   *rev-parse*) if [ $pc = good ]; then cat "$SSH_HEAD"; else printf '%040d\\n' 0; fi;;
@@ -229,6 +229,10 @@ def others(c):
     r = c.tool("status", "--json")
     note = json.loads(r.stdout or "{}").get("autoupdate", {}).get("note", "")
     check("... and status keeps the last update and what the other PCs said", "last update: " + next_one[:10] in note and "other PCs: me@good: the same" in note, r.stdout[-2000:] + r.stderr)
+    write(pools, json.dumps({"pcs": {"files": "me@busy", "helpers": []}, "pools": {}}))
+    code = "import sys; sys.path.insert(0, %r); import script_folders, cli_autoupdate as a; a.bring_others('1' * 40); print(a.notes()['others'], a.info()['note'])" % (c.pc + "/scripts")
+    r = subprocess.run([sys.executable, "-c", code], env=dict(c.env, **env), capture_output=True, text=True, timeout=120)
+    check("autoupdate: a busy PC is left alone, said, and tried again", "1111111111111111111111111111111111111111 " in r.stdout and "me@busy: waits: a game runs" in r.stdout, r.stdout + r.stderr)
     os.remove(pools)
     r = c.tool("update", "rusting", "--pcs", **env)
     check("update --pcs without other PCs: said, nothing done", r.returncode != 0 and "no other PCs" in r.stdout + r.stderr, r.stdout + r.stderr)
