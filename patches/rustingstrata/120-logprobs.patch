@@ -1,0 +1,209 @@
+bun-engine: STRATA_LOGPROBS=1: the log probabilities of a reply. Then a request on /v1/chat/completions with "logprobs": true gets
+choices[0].logprobs.content as OpenAI has it: per token of the reply its text, its log probability and, with "top_logprobs": 0 to 20, the likeliest
+tokens at that place. The figures are the softmax of the model's own logits (temperature, penalties, cuts and grammar do not change them). "bytes"
+is null, and a token that is only a part of a character shows as U+FFFD. Streaming: all of them come with the last chunk, not token by token. Such
+a reply is written without drafts, so it is slower, and with a temperature above 0 the same seed can draw other text than with drafts; each token
+also costs a pass over the vocabulary on the CPU. Tokens forced without a pick (--thinking-budget) have no entry. Not for the Messages API.
+Off unless set: without the switch the two fields are ignored as before. Why: #114 (J-Space: "try logprobs and entropy first") has nothing to
+compare a hallucination signal with, as the engine gave no probabilities.
+Checked: cargo check (src/logprobs.rs, main.rs, ops.rs, serve.rs); never run, not with a model.
+Ours, for RustingStrata 1.9.3 by Vasyl Trefilov (RustingStrata License 1.0: LICENSE-RustingStrata, next to this patch; the patch is under the
+same licence). Goes on top of patches 01 to 98. Issue #114.
+
+diff --git a/src/lib.rs b/src/lib.rs
+index 598930d..e03c1b8 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -24,6 +24,7 @@ pub mod tokenizer;
+ pub mod trim_loops;
+ pub mod model;
+ pub mod jlens;  // bun-engine: --jlens
++pub mod logprobs;  // bun-engine: STRATA_LOGPROBS
+ pub mod backend;
+ pub mod gpu_arena;
+ pub mod cuda;
+diff --git a/src/logprobs.rs b/src/logprobs.rs
+new file mode 100644
+index 0000000..f0350f2
+--- /dev/null
++++ b/src/logprobs.rs
+@@ -0,0 +1,65 @@
++//! bun-engine, `STRATA_LOGPROBS=1`: a request with `"logprobs": true` on /v1/chat/completions gets, with its reply,
++//! the log probability of every token the model wrote and, with `"top_logprobs": n`, the n likeliest at that place
++//! (OpenAI's `choices[0].logprobs`). The figures are the softmax of the model's own logits: temperature, penalties,
++//! cuts and grammar do not change them.
++
++use anyhow::ensure;
++use serde_json::{json, Value};
++
++const MAX_TOP: u64 = 20;
++
++static ON: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| std::env::var("STRATA_LOGPROBS").is_ok_and(|v| v.trim() == "1"));
++
++/// How many likeliest tokens the request wants beside each one, `None` when it wants no log probabilities. Without
++/// the switch the fields are not read at all.
++pub fn ask(v: &Value) -> anyhow::Result<Option<usize>> {
++    if !*ON { return Ok(None); }
++    let wanted = match &v["logprobs"] {
++        Value::Null => false,
++        x => x.as_bool().ok_or_else(|| anyhow::anyhow!("logprobs must be true or false"))?,
++    };
++    let top = match &v["top_logprobs"] {
++        Value::Null => None,
++        x => Some(x.as_u64().filter(|&t| t <= MAX_TOP).ok_or_else(|| anyhow::anyhow!("top_logprobs must be 0 to {MAX_TOP}"))?),
++    };
++    ensure!(wanted || top.is_none(), "top_logprobs needs logprobs: true");
++    Ok(wanted.then(|| top.unwrap_or(0) as usize))
++}
++
++/// One picked token: its id, its log probability and the likeliest `(token, log probability)` at its place.
++type Step = (u32, f32, Vec<(u32, f32)>);
++
++#[derive(Clone, Debug)]
++pub struct Trace {
++    top: usize,
++    steps: Vec<Step>,
++}
++
++impl Trace {
++    pub fn new(top: usize) -> Trace { Trace { top, steps: Vec::new() } }
++
++    pub fn clear(&mut self) { self.steps.clear(); }
++
++    /// `token` was picked from `logits`.
++    pub fn take(&mut self, token: u32, logits: &[f32]) {
++        let max = logits.iter().copied().filter(|x| x.is_finite()).fold(f32::NEG_INFINITY, f32::max);
++        // ln(sum of e^logit), taken relative to the largest one so that nothing overflows
++        let sum: f64 = logits.iter().filter(|x| x.is_finite()).map(|&x| f64::from(x - max).exp()).sum();
++        let all = max + sum.ln() as f32;
++        let top = if self.top == 0 { Vec::new() } else { crate::jlens::top_k(logits, self.top) };
++        self.steps.push((token, logits[token as usize] - all, top.into_iter().map(|(t, x)| (t, x - all)).collect()));
++    }
++
++    /// The entries for the reply's tokens `out`, in their order. A picked token that is not in the reply (the end of
++    /// turn) is left out, and so is a token of the reply that was forced and never picked (`--thinking-budget`).
++    pub fn json(&self, out: &[u32], text: &dyn Fn(u32) -> String) -> Value {
++        let entry = |t: u32, p: f32| json!({"token": text(t), "logprob": p, "bytes": null});
++        let mut steps = self.steps.iter().peekable();
++        let content: Vec<Value> = out.iter().filter_map(|&t| steps.next_if(|s| s.0 == t)).map(|(t, p, top)| {
++            let mut e = entry(*t, *p);
++            e["top_logprobs"] = top.iter().map(|&(t, p)| entry(t, p)).collect();
++            e
++        }).collect();
++        json!({"content": content})
++    }
++}
+diff --git a/src/main.rs b/src/main.rs
+index 38cdf74..80a3483 100644
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -6317,7 +6317,9 @@ fn decode(r: &mut Runner, tok: &Tokenizer, mtp: bool, smp: &mut Sampler, mut log
+     // With a logit_bias or grammar every token is picked from the logits here: no speculation, no argmax on the GPU.
+     // bun-engine: the same when the reply goes out as vectors, which are made from the logits.
+     // bun-engine: but the tool check alone drafts: its drafts are compared with picks from the logits, and end at `<tool_call>` (`in_call`).
+-    let free = smp.limit.as_ref().is_none_or(|c| c.drafting()) && smp.latent.is_none() && smp.jlens.is_none();
++    // bun-engine: and when the reply's log probabilities are wanted, which need the logits of every token.
++    let free = smp.limit.as_ref().is_none_or(|c| c.drafting()) && smp.latent.is_none() && smp.jlens.is_none() && smp.logprobs.is_none();
++    if let Some(l) = smp.logprobs.as_mut() { l.clear(); }  // bun-engine: a reply started again starts empty
+     // bun-engine, `--jlens`: armed here, after the prompt, so the first token has no readout (the prompt's chunks
+     // are not read) and no readout of an earlier position can be taken for it. A reply started again starts empty.
+     if let Some(t) = smp.jlens.as_mut() {
+@@ -6353,6 +6355,7 @@ fn decode(r: &mut Runner, tok: &Tokenizer, mtp: bool, smp: &mut Sampler, mut log
+             None => {
+                 let t = smp.pick(&logits)? as u32;
+                 if let Some(l) = smp.latent.as_mut() { l.take(t, &logits); }
++                if let Some(l) = smp.logprobs.as_mut() { l.take(t, &logits); }
+                 if let Some(j) = smp.jlens.as_mut() { r.jlens_step(t, j)?; }
+                 t
+             }
+@@ -8825,6 +8828,8 @@ fn handle(mut w: TcpStream, q: anyhow::Result<serve::Request>, l: Option<&mut Lo
+                 smp.latent = Some(rusting_strata::latent::Trace::new(mix));
+             }
+             if let Some(ask) = req.jlens.clone() { smp.jlens = Some(rusting_strata::jlens::Trace::new(ask)); }
++            // bun-engine, `STRATA_LOGPROBS`: the Messages API has no field for them.
++            if !anth { smp.logprobs = req.logprobs.map(rusting_strata::logprobs::Trace::new); }
+             if think_open && let (Some(c), Some(close)) = (smp.limit.as_mut(), tok.token_id("</think>")) { c.after_think(close); }
+             // bun-engine: this chat with the reply `m` at its end, as the next prompt has it.
+             let with_reply = |m: Msg| tpl.prompt(jinja, &[&req.messages[..], &[m]].concat(), &req.tools, think, preserve, false).ok();
+@@ -9016,6 +9021,7 @@ fn handle(mut w: TcpStream, q: anyhow::Result<serve::Request>, l: Option<&mut Lo
+             });
+             // bun-engine, `--jlens`: the readouts of this reply.
+             let jlens = smp.jlens.take().map(|t| t.json(&|id| tok.decode(&[id]).unwrap_or_default()));
++            let logprobs = smp.logprobs.take().map(|t| t.json(&out, &|id| tok.decode(&[id]).unwrap_or_default()));
+             // Fall back to completed tool calls when the reply was cut off in a later call. A malformed first call
+             // goes out as plain text. An incomplete reply can still finish with "length".
+             let (whole, calls) = if tools && let Some(at) = call_start(&hold.text) {
+@@ -9142,6 +9148,8 @@ fn handle(mut w: TcpStream, q: anyhow::Result<serve::Request>, l: Option<&mut Lo
+                 last["timings"] = timings;
+                 if let Some(l) = latent { last["choices"][0]["delta"]["latent"] = l; }
+                 if let Some(j) = jlens { last["choices"][0]["delta"]["jlens"] = j; }
++                // bun-engine: all of them with the last chunk, not token by token.
++                if let Some(l) = logprobs { last["choices"][0]["logprobs"] = l; }
+                 Ok(write!(w, "data: {last}\n\ndata: [DONE]\n\n")?)
+             } else {
+                 let mut message = match &calls { Some(c) => calls_json(c, false), None => {
+@@ -9150,8 +9158,10 @@ fn handle(mut w: TcpStream, q: anyhow::Result<serve::Request>, l: Option<&mut Lo
+                 } };
+                 if let Some(l) = latent { message["latent"] = l; }
+                 if let Some(j) = jlens { message["jlens"] = j; }
+-                send(&mut w, "200 OK", json!({"id": id, "object": "chat.completion", "created": created, "model": name,
+-                    "choices": [{"index": 0, "message": message, "finish_reason": finish}], "usage": usage, "timings": timings}))
++                let mut reply = json!({"id": id, "object": "chat.completion", "created": created, "model": name,
++                    "choices": [{"index": 0, "message": message, "finish_reason": finish}], "usage": usage, "timings": timings});
++                if let Some(l) = logprobs { reply["choices"][0]["logprobs"] = l; }
++                send(&mut w, "200 OK", reply)
+             }
+         }
+         _ => send(&mut w, "404 Not Found", json!({"error": {"message": format!("no route {method} {path}"), "type": "not_found"}})),
+diff --git a/src/ops.rs b/src/ops.rs
+index 87a7d74..d5882b0 100644
+--- a/src/ops.rs
++++ b/src/ops.rs
+@@ -355,6 +355,8 @@ pub struct Sampler {
+     pub latent: Option<crate::latent::Trace>,
+     /// bun-engine: the J-Lens readouts of the reply (`jlens`), made at each picked token.
+     pub jlens: Option<crate::jlens::Trace>,
++    /// bun-engine: the log probabilities of the reply (`STRATA_LOGPROBS`), taken at each picked token.
++    pub logprobs: Option<crate::logprobs::Trace>,
+     /// Temperature while inside `<think>` and after `</think>`; `None` keeps `temp` for that phase.
+     #[doc(hidden)]
+     pub think_temp: Option<f32>,
+@@ -397,7 +399,7 @@ impl Sampler {
+     pub fn greedy() -> Self {
+         Sampler { temp: 0.0, top_k: 0, top_p: 1.0, min_p: 0.0, rng: 1, presence: 0.0, frequency: 0.0, repeat: 1.0, last_n: 64,
+             dry_mult: 0.0, dry_base: 1.75, dry_allowed: 2, dry_breakers: Default::default(), tool_tags: None,
+-            hist: Vec::new(), in_tool: false, limit: None, latent: None, jlens: None, think_temp: None, answer_temp: None, count_mult: 0.0, entropy: None }
++            hist: Vec::new(), in_tool: false, limit: None, latent: None, jlens: None, logprobs: None, think_temp: None, answer_temp: None, count_mult: 0.0, entropy: None }
+     }
+ 
+     /// True when any sampling penalty is active, so raw unpenalized GPU argmax is NOT equivalent to `pick`.
+diff --git a/src/serve.rs b/src/serve.rs
+index 40ae0f6..fb5e787 100644
+--- a/src/serve.rs
++++ b/src/serve.rs
+@@ -954,6 +954,8 @@ pub struct ChatRequest {
+     pub latent: Option<f32>,
+     /// bun-engine: the layers to read the reply at (`jlens`).
+     pub jlens: Option<crate::jlens::Ask>,
++    /// bun-engine: the reply's log probabilities, with this many likeliest tokens each (`logprobs::ask`).
++    pub logprobs: Option<usize>,
+     /// Per-request control vector toggle (`cvec` or `chat_template_kwargs.cvec`).
+     #[cfg(feature = "cvec")]
+     pub cvec: Option<bool>,
+@@ -1047,6 +1049,7 @@ pub fn chat_request(body: &[u8]) -> anyhow::Result<ChatRequest> {
+         },
+     };
+     let jlens = crate::jlens::Ask::parse(&v["jlens"])?;
++    let logprobs = crate::logprobs::ask(&v)?;
+     let latent = match &v["latent"] {
+         Value::Null | Value::Bool(false) => None,
+         Value::Bool(true) => Some(crate::latent::MIX),
+@@ -1082,7 +1085,7 @@ pub fn chat_request(body: &[u8]) -> anyhow::Result<ChatRequest> {
+         dry_multiplier: num("dry_multiplier", |f| (0.0..=5.0).contains(&f), "a number in [0, 5]")?,
+         dry_base: num("dry_base", |f| f > 1.0 && f <= 4.0, "a number in (1, 4]")?,
+         dry_allowed_length: int("dry_allowed_length", 1)?.map(|n| n as usize), seed: int("seed", 0)?, stop,
+-        logit_bias: crate::grammar::parse_bias(&v["logit_bias"])?, grammar, latent, jlens, #[cfg(feature = "cvec")] cvec, head_sent: false, head_out: Default::default() })
++        logit_bias: crate::grammar::parse_bias(&v["logit_bias"])?, grammar, latent, jlens, logprobs, #[cfg(feature = "cvec")] cvec, head_sent: false, head_out: Default::default() })
+ }
+ 
+ impl ChatRequest {
