@@ -31,8 +31,8 @@ Two chat models together (`start qwen muse`) answer on port 8080, as one alone d
 Two things are not yet as short as planned ([#108](https://github.com/BenediktChlopik/bun-engine/issues/108)):
 
 - The web page is on port 8090 (`start` without a model), the models answer on 8080.
-- `--fast` is not the same for both: `start muse --fast` takes a smaller 3-bit file with a draft model (`get muse-fast`), `start qwen --fast` only switches on
-  more drafting in RustingStrata (`rusting run --fast`, not measured).
+- `--fast` is not the same for both: `start muse --fast` takes a smaller 3-bit file with a draft model (`get muse-fast`), `start qwen --fast` keeps the file and
+  has RustingStrata take a smaller KV cache (`--kv q4`) and more drafts; answers can differ slightly (`rusting run --fast`, not measured).
 
 ## Command line guide
 

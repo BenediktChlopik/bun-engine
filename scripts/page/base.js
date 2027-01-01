@@ -85,8 +85,9 @@ async function look() {
   }
 }
 
-async function run(c, args, { options = {}, extra = "", sure = false, cluster, input } = {}) {
-  if (busy || (c.confirm && !sure && !confirm(c.confirm.replace("{0}", args.join(" "))))) return false;
+async function run(c, args, { options = {}, extra = "", sure, cluster, input } = {}) {
+  // sure: true = asked already; false = asked and declined, so nothing runs; left out = the command's own question, if it has one
+  if (busy || sure === false || (c.confirm && !sure && !confirm(c.confirm.replace("{0}", args.join(" "))))) return false;
   busy = true;
   paint();
   tell([c.label, ...args].join(" ") + " …");

@@ -206,7 +206,8 @@ SHORT = """  bun-engine status               what runs, what is installed, what 
   bun-engine freellm              free models on the internet, off until you switch a provider on; WHAT IS ASKED THERE LEAVES THIS PC (docs/freellm.md)
 
 MODEL: qwen, muse, deepseek, minicpm-o, embed, speak, voice, aitherzeal or a GGUF file.
-start: --ctx N, --port N, --fast (muse: a smaller 3-bit file with drafting), --gpu N, --users N, --keys FILE, --lora FILE (qwen), --engine NAME, --foreground, --dry-run,
+start: --ctx N, --port N, --fast (muse: a smaller 3-bit file with drafting; qwen: smaller KV cache and more drafts, answers can differ), --gpu N,
+--users N, --keys FILE, --lora FILE (qwen), --engine NAME, --foreground, --dry-run,
 the engine's own behind "--". Without --engine it is the one that was faster in "bench MODEL --report".
 "bun-engine help --all": the older commands, which still work."""
 

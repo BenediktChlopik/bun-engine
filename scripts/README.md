@@ -48,6 +48,7 @@ The code of [`../bin/bun-engine`](../bin/bun-engine), in the order in which the 
 | [`cli_table.py`](cli/cli_table.py) | the table of commands (`@command`), the parser, `help --json` for the web page |
 | [`cli_start.py`](cli/cli_start.py) | a server in the background, waiting until it answers; the web page's own start |
 | [`cli_pool.py`](cli/cli_pool.py) | the pool file, the pool server, what `status` shows of servers, models and cards |
+| [`cli_times.py`](cli/cli_times.py) | where the time of a token went on each PC, read from the logs, for the web page |
 | [`cli_cards.py`](cli/cli_cards.py) | the graphics cards of the other PCs, asked over SSH in the background, for the web page's header |
 | [`cli_cluster.py`](cli/cli_cluster.py) | the pool as a whole for `status` and the page: which PC works, how fast, also if it was started elsewhere |
 | [`cli_logs.py`](cli/cli_logs.py) | the output of all models in one: `logs all`, and the terminal on the web page |

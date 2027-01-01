@@ -82,6 +82,7 @@ function paintEverything() {
   $("clustersum").replaceChildren(...(several ? [rateCell("Input", sum("input"), 0), rateCell("Output", sum("output"), 0), el("span", { className: "dim", textContent: "together now" })] : []));
   const list = rows();
   $("loaded").replaceChildren(...(list.length ? list : [dim("No model is loaded.")]));
+  paintPcTimes();
 }
 $("clusteraddress").lastElementChild.onclick = () => copy($("clusteraddress").firstElementChild.textContent);
 

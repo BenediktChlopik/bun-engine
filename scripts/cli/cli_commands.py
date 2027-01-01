@@ -1,5 +1,6 @@
 """bin/bun-engine: the commands start, stop, status, autostart, hardware, logs and web, in the order of the help text and of the buttons."""
 
+import glob
 import json
 import os
 import shlex
@@ -22,6 +23,7 @@ from cli_engines import ENGINES
 from cli_table import arg, command, NO_WAIT, opt, version
 from cli_start import free_to_start, launch_command, PICKED, pool_differs, settle, spawn, start_web, TYPED, url_of_server, wait, web_link, web_ready
 import cli_cards
+import cli_times
 from cli_pool import engine_lines, gpu_cards, note_missing, pool_info, service_info, since, start_pool
 from cli_chats import chats_now, with_games
 from cli_cluster import cluster_info, cluster_words, other_pcs
@@ -162,6 +164,20 @@ def opt_ins():
             "tuneupdate": tune_values.info()}
 
 
+def pc_times(services):
+    """for the web page: where the time of a token went on each PC, from the logs of what runs now and of the night's cluster tuning"""
+    pcs = (read_json(POOLS) or {}).get("pcs") or {}
+    logs = []
+    split = services.get("cluster")
+    if split and split["state"] != "stopped":
+        logs.append(("the cluster, running now", STATE + "/cluster.log", split.get("typed") or [], pcs.get("files", "")))
+    if "pool" in services and services["pool"]["state"] != "stopped":
+        for f in sorted(glob.glob(glob.escape(STATE) + "/pool-*.log")):
+            logs.append(("model %s, running now" % os.path.basename(f)[len("pool-"):-len(".log")], f, [], pcs.get("files", "")))
+    logs.append(("cluster tuning", (os.environ.get("POOL_TUNE_DIR") or ROOT + "/runs/pool-tune") + "/rpc-times.log", [], ""))
+    return cli_times.info(logs)
+
+
 @command("status", "what runs, where, since when", options=[opt("json", label="as JSON")], web=False)
 def status(names, got, extra):
     services = {name: info for name in SERVERS if (info := service_info(name))}
@@ -173,7 +189,7 @@ def status(names, got, extra):
     if "json" in got:
         chats = chats_now(services, cluster)
         far = cli_cards.shown(STATE + "/cards.json", other_pcs(services), every=cli_cards.BUSY_EVERY if chats else cli_cards.EVERY)
-        return say(json.dumps({"version": version(), "services": services, "pool": pool_info(), "cards": with_games(cards), "pc_cards": far, "cluster": cluster, "chats": chats, "loaded": loaded_info(services, cards, cluster), "foreign": foreign, "autostart": autostart_info(),
+        return say(json.dumps({"version": version(), "services": services, "pool": pool_info(), "cards": with_games(cards), "pc_cards": far, "cluster": cluster, "pc_times": pc_times(services), "chats": chats, "loaded": loaded_info(services, cards, cluster), "foreign": foreign, "autostart": autostart_info(),
                                "jobs": job_info(), "nightshift": nightshift_on(), "nightshift_lossy": nightshift_lossy(), "autoupdate": cli_autoupdate.info(), "releases": releases_info(), **opt_ins(), "qwen4": qwen4_info(),
                                "voice": cli_voice.info(load("voice")["time"] if alive("voice") else None)}))
     for name, i in services.items():
