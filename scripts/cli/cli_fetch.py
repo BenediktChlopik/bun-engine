@@ -128,6 +128,21 @@ def fetch_glimmer15_tokenizer(get):
             die("wrong checksum: delete %s/%s and download it again" % (folder, file))
 
 
+def fetch_small(name, get, verify_only):
+    """"embed": Qwen3-Embedding-0.6B (many languages), "rerank": Qwen3-Reranker-0.6B for "diet --rerank" and agents; each Apache 2.0, about 640 MB"""
+    if name == "embed":
+        get("Qwen/Qwen3-Embedding-0.6B-GGUF", "Qwen3-Embedding-0.6B-Q8_0.gguf", ROOT + "/models/embed")
+        return check_sha256(ROOT + "/models/embed/Qwen3-Embedding-0.6B-Q8_0.gguf", "06507c7b42688469c4e7298b0a1e16deff06caf291cf0a5b278c308249c3e439")
+    folder, file = ROOT + "/models/rerank", "qwen3-reranker-0.6b-q8_0.gguf"
+    if not verify_only and not os.path.isfile(folder + "/" + file):
+        fetch("ggml-org/Qwen3-Reranker-0.6B-Q8_0-GGUF", file, folder, "a02f48bb4f057028298c21fa033da2b30d7742d5")
+    wanted = "22c9979ce4fbcdc5acdc310c6641c32797eff1aa980b8f7a2db8a8ea23429a48"
+    if os.path.isfile(folder + "/" + file) and file_hash.sha256(folder + "/" + file) != wanted:  # "diet --rerank" loads what is at this name
+        os.replace(folder + "/" + file, folder + "/" + file + ".wrong")
+        die("wrong checksum: set aside as %s/%s.wrong; download it again" % (folder, file))
+    check_sha256(folder + "/" + file, wanted)
+
+
 def download(args):
     cards()
     name = args[0] if args else ""
@@ -173,9 +188,8 @@ def download(args):
         fetch_flash_next(name, verify_only)
     elif name == "minicpm-o":  # for "start minicpm-o"
         fetch_minicpm_o(verify_only)
-    elif name == "embed":  # Qwen3-Embedding-0.6B (Apache 2.0), many languages, 640 MB
-        get("Qwen/Qwen3-Embedding-0.6B-GGUF", "Qwen3-Embedding-0.6B-Q8_0.gguf", ROOT + "/models/embed")
-        check_sha256(ROOT + "/models/embed/Qwen3-Embedding-0.6B-Q8_0.gguf", "06507c7b42688469c4e7298b0a1e16deff06caf291cf0a5b278c308249c3e439")
+    elif name in ("embed", "rerank"):  # the small models of "diet"
+        fetch_small(name, get, verify_only)
     elif name == "aitherzeal":  # the checksum is the one of configs/models/qwen4-35b-a3b-mote.yaml
         folder = ROOT + "/models/qwen4-ternary"
         get("Aitherium/AitherZeal-35B-v2-PTQ1_0-MoTE", "AitherZeal-35B-v2-PTQ1_0-MoTE.gguf", folder)

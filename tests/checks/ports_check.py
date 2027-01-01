@@ -21,7 +21,7 @@ def check(name, ok, note=""):
         failed.append(name)
 
 
-check("no two servers have the same standard port", len(set(ports.ALL.values())) == len(ports.ALL) == 15, ports.ALL)
+check("no two servers have the same standard port", len(set(ports.ALL.values())) == len(ports.ALL) == 16, ports.ALL)
 numbers = "|".join(str(p) for p in ports.ALL.values())
 # a default written out: default=8080, "port": 8080, "--port": 8080 or "8080", PORT = 50052, .get("port", 8000)
 again = re.compile(r"""(default=|"(?:--)?(?:[a-z]+-)?port":\s*"?|PORT\s*=\s*|get\("port",\s*|else\s+")(%s)\b""" % numbers)

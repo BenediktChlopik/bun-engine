@@ -36,6 +36,7 @@ dflash2          a small draft model for "rusting run --dflash" and "cluster --d
 vision           pictures for "start rusting": Qwen4's image reader (614 MB, checksum checked)
 loops            two small adapters (47 MB, MIT) for "start rusting --loops 2" and "--loops 3"
 embed            the embedding model of "embed"
+rerank           a small reranker for "diet --rerank" and agents with "rerank" (about 640 MB, on the CPU)
 deepseek         DeepSeek V4.1 Flash for "rusting run --deepseek": 214 GB, checksums checked
 flash-next-iq2xs, flash-next-iq3xxs      Qwen3.8-Flash-Next GSQ-RCO (68 / 76 GB, FLASH_NEXT_DIR=/folder for another disk), checksums checked;
                  then "start other NAME". Never run here

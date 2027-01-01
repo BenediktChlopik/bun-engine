@@ -9,6 +9,7 @@ WEB = 8090     # the web page
 AHEAD = 8091   # rusting ahead, the server that reads ahead in front of an engine
 DOOR = 8092    # the front door: holds requests while the engine behind it starts
 THOUGHTS = 8093  # notices thinking that goes in circles, in front of an engine
+RERANK = 8094  # the small model that orders found passages (rerank.py), on this PC only
 VOICE_LAN = 8443  # the same for the phone, over https (start voice --lan)
 SHARE = 8100   # this PC's card for the pool of another PC
 POOL = 8000    # the pool: several models behind one address
@@ -18,5 +19,5 @@ WORKER = 50052  # one model on two PCs (and WORKER+1, +2 for "cluster --rusting 
 
 ALL = {"engine": ENGINE, "embed": EMBED, "speak": SPEAK, "voice": VOICE, "voice_lan": VOICE_LAN,
        "diet": DIET, "web": WEB, "ahead": AHEAD, "door": DOOR, "thoughts": THOUGHTS, "share": SHARE, "pool": POOL, "worker": WORKER, "kvstore": KVSTORE,
-       "harness": HARNESS}
+       "harness": HARNESS, "rerank": RERANK}
 assert len(set(ALL.values())) == len(ALL), "two servers with the same standard port"
