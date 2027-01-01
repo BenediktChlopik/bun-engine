@@ -12,6 +12,7 @@ import pools_judge_call as ask
 import users
 
 PATHS = ("/v1/chat/completions", "/v1/messages", "/v1/responses")
+PROXY = ("Forwarded", "X-Real-IP", "X-Forwarded-Host", "CF-Connecting-IP")
 MOST = 4 * 2**20  # bytes of an answer that are looked at; a longer one is left alone
 
 
@@ -36,7 +37,8 @@ def origin(handler):
     """who asked, as far as the pool can tell (pools_judge.may_send)"""
     forwarded = [a.strip() for v in handler.headers.get_all("X-Forwarded-For") or [] for a in v.split(",") if a.strip()]
     came = [handler.connection.getsockname()[0], handler.client_address[0], *forwarded]
-    return {"local": all(map(judge.loopback, came)) and front.this_pc(handler.headers), "person": handler.person,
+    proxied = any(handler.headers.get(h) is not None for h in PROXY)  # a proxy in front that does not say for whom it forwards as we read it
+    return {"local": not proxied and all(map(judge.loopback, came)) and front.this_pc(handler.headers), "person": handler.person,
             "later": handler.headers.get("X-Bun-Engine-Later") is not None}
 
 

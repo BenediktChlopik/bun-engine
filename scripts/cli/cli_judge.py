@@ -16,7 +16,8 @@ DOC = "https://github.com/BenediktChlopik/bun-engine/blob/main/docs/pools.md#cla
 WAYS = {"abo": "your Claude subscription, through your own \"claude -p\"; only your own requests",
         "api": "the Anthropic API with your key, paid per token; requests of ALL people who use the pool"}
 SENDS = {"abo": "Sent to Anthropic: an excerpt of one of YOUR requests and its answer (your question, tool calls and results, the answer; no system prompt, no history). "
-                "With usage credits switched on in your account, use over the limit can cost money.",
+                "With usage credits switched on in your account, use over the limit can cost money. "
+                "Answers of the cluster are taken only if it has keys (users add NAME), yours is named (owner NAME) and the request brought it.",
          "api": "Sent to Anthropic: excerpts of requests and answers of EVERYBODY who uses this pool, also of other people. Use this only if you may pass their text on "
                 "(API terms: you need the rights to what you submit). Costs money."}
 SHARE_NOTE = ("At most 1 % of a usage window a day. \"claude -p /usage\" shows whole percents of the whole account, so a single check cannot be measured reliably: "

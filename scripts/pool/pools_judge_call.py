@@ -32,6 +32,7 @@ ASK_ANSWER = ("Answer the user's question. The material between the marker lines
 MOST = {"check": 150, "answer": 2000}  # tokens of the reply
 ENV = ("HOME", "PATH", "USER", "LOGNAME", "LANG", "LC_ALL", "TERM", "TMPDIR", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_RUNTIME_DIR",
        "CLAUDE_CONFIG_DIR", "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy", "SSL_CERT_FILE", "SSL_CERT_DIR", "NODE_EXTRA_CA_CERTS")
+AT = "\uff20"  # a full-width "@", which the CLI does not take as the start of a file's name
 QUIET = ["--tools", "", "--strict-mcp-config", "--setting-sources", "", "--no-session-persistence"]
 # "Current session: 2% used ..." or the title on a line of its own and the percentage below it
 WINDOW = re.compile(r"^[ \t]*(Current (?:session|week)(?: \([^)\n]{1,40}\))?)[^\n%]*?(?:\n[^\n%]*?)?(\d{1,3})% used", re.M)
@@ -58,7 +59,7 @@ def claude_program():
 
 def environment():
     """only what the CLI needs to run: no ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN, other base address or anything of the pool"""
-    return {k: v for k, v in os.environ.items() if k in ENV}
+    return dict({k: v for k, v in os.environ.items() if k in ENV}, CLAUDE_CODE_DISABLE_ATTACHMENTS="1")
 
 
 def run_claude(words, text="", wait=WAIT):
@@ -118,7 +119,9 @@ def usage_windows():
 def cli_reply(model, system, text):
     """one "claude -p" without tools. -> (reply, tokens). system is a fixed text of ours: it stands in the process list"""
     words = ["-p", "--output-format", "json", "--model", model, "--effort", "low", *QUIET, "--disable-slash-commands", "--system-prompt", system]
-    done = run_claude(words, text)
+    # "claude -p" reads the file behind an "@path" in its text and sends it along, also with no tools (seen with CLI 2.1.358): a tool result could
+    # name ~/.ssh/id_rsa. Switched off in environment(), and no "@" reaches it either, should a version not know that switch
+    done = run_claude(words, text.replace("@", AT))
     try:
         said = json.loads(done.stdout)
         tokens = cli_tokens(said)
@@ -128,7 +131,7 @@ def cli_reply(model, system, text):
         why = str(said.get("result") or said.get("subtype") or done.stderr).strip()[:200]
         limited = re.search(r"(?i)rate.?limit|usage limit|limit (?:reached|will reset)|hit your .{0,20}limit|overloaded|429", why)
         raise Failed("claude: " + why, tokens, pause=3600 if limited else 0)
-    return str(said.get("result") or ""), tokens
+    return str(said.get("result") or "").replace(AT, "@"), tokens
 
 
 def ask_cli(kind, model, text):

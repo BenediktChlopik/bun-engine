@@ -704,9 +704,12 @@ Check: `claude-haiku-5-5`, at most 150 tokens of reply. "Claude's answer" (a but
 Tokens per day and month can be limited too (`set day_tokens N`, `set month_tokens N`; no limit unless set). Dollars are computed from the list prices of 2027-01-01
 (Haiku 5.5: $0.10 in, $0.50 out per million), not read from a bill.
 
-**Who "you" are, for the subscription.** A request counts as yours only if a program on this PC sent it (connection, forwarding addresses and Host all local) and, if the pool has keys,
-it brought the key that you named (`cluster judge owner NAME`). Without keys, every program on this PC counts. Anything unclear is not sent. Not told apart: another user of this PC, or a tunnel that
-looks like this PC.
+**Who "you" are, for the subscription.** At the pool's address, a request counts as yours only if it brought the pool key that you named (`cluster judge owner NAME`) and a program on this PC sent it
+(connection, forwarding addresses, no proxy header, Host all local). **Without pool keys nothing there goes to the subscription**: a tunnel (`ssh -L`) or a reverse proxy looks like a program on this PC.
+So first `bin/bun-engine users add NAME`, `cluster judge owner NAME`, restart the cluster and give your programs that key. Anything unclear is not sent. The web page's chat and `cluster claude-chat`
+need no pool key: they are guarded by the web page's key and your login.
+
+`claude -p` reads the file behind an `@path` in its text, also without tools. This is switched off and every `@` is replaced before the text goes to the CLI, so a tool result cannot make it send a file.
 
 **The 1 %.** `claude -p /usage` shows whole percents of the whole account, so what one check takes cannot be measured reliably. Hence no automatic checks on the subscription. The usage is read before and
 after each call; once a window was seen to move by 1 % during the day's calls, no further call is made, and if it cannot be read, nothing is sent. Other use of your account in those seconds counts too.
@@ -722,7 +725,7 @@ Two more model names, each **off unless switched on** (`cluster judge chat abo o
 Choose one by name at the pool's `/v1/chat/completions`, as `"model"`, or chat on the page. Only such a request goes to Claude: nothing ever falls back to it, and not from one way to the other. No tools
 (a request with `"tools"` is refused), text only, and a streamed reply comes in one piece once Claude is done. The chat needs a running cluster at its address; the page's chat does not.
 
-- `claude-abo` answers you alone, by the same rule as the checks (a program on this PC; with pool keys only yours). `/v1/models` names it only to you.
+- `claude-abo` answers you alone, by the same rule as the checks (your pool key, from a program on this PC; not there without pool keys). `/v1/models` names it only to you.
 - `claude-api` can be chosen by everybody who may use your pool, at your cost: `cluster judge set chat_usd_month 1` (1 $ usual).
 - Both: 50 calls a day (`set chat_per_day N`), model `claude-sonnet-5-6` (`set chat_model claude-haiku-5-5`). Tokens are shown apart; chats count neither for the checks' limits nor for their 1 %.
   They use your subscription as usual, and a chat at the same time as a check makes that 1 % guard stop sooner. No text of a chat is kept.

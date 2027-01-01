@@ -124,13 +124,12 @@ def may_send(item, cfg, keys):
         return "subscription: the request did not come from a program on this PC"
     if item.get("later"):
         return "subscription: a task for later can be anybody's"
-    if keys:
-        if not cfg["owner"]:
-            return "subscription: the pool has keys and no owner is named (cluster judge owner NAME)"
-        if item.get("person") != cfg["owner"]:
-            return "subscription: the request is not the owner's"
-    elif item.get("person") is not None:
-        return "subscription: the request is not surely the owner's"
+    if not keys:  # a tunnel or a reverse proxy looks like a program on this PC: without keys nobody can be told apart
+        return "subscription: the pool has no keys, so nobody is surely the owner (bun-engine users add NAME, cluster judge owner NAME)"
+    if not cfg["owner"]:
+        return "subscription: no owner is named (cluster judge owner NAME)"
+    if item.get("person") != cfg["owner"]:
+        return "subscription: the request is not the owner's"
     return None
 
 
@@ -258,7 +257,9 @@ def share_taken(calls, now=None):
     """{usage window: percent it was seen to move during today's calls by the subscription}. The account's other use in those seconds counts too"""
     taken = {}
     for c in today(calls, now):
-        before, after = c.get("before") or {}, c.get("after") or {}
+        before, after = c.get("before") or {}, c.get("after")
+        if after is None:  # no reading after it (it still runs, or we were ended): as if it had taken the whole share
+            after = {window: percent + SHARE for window, percent in before.items()}
         for window in before.keys() & after.keys():
             taken[window] = taken.get(window, 0) + max(after[window] - before[window], 0)
     return taken
