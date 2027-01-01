@@ -12,7 +12,7 @@ import subprocess
 import threading
 import time
 
-from pools_plan import is_muse, plan, ram_gib, SMALL, split, this_pc
+from pools_plan import embed_bytes, is_muse, plan, ram_gib, small, split, this_pc
 
 IDLE, WAIT = 60, 600  # seconds without a question after which a model makes room; that a request waits at most
 SHORT = 3  # seconds: so long a model is left alone after its last answer in any case
@@ -184,9 +184,11 @@ def vram_of(cfg, name):
 def needs_ram(cfg, name, gpus):
     """GiB of RAM that a model keeps in use, an estimate: what of its file does not fit its cards, and 1 GiB for its window and the rest"""
     p = cfg["pools"][name]
-    if p.get("engine") in SMALL:
+    if small(p):
         return 1
     weights = WEIGHTS["muse"] if is_muse(p) else WEIGHTS.get(p.get("engine"), QWEN4)
+    if p.get("engine") == "embed":  # a large embedding model: as large as its files
+        weights = embed_bytes(p) / 2**30
     if p.get("model") and os.path.isfile(p["model"]):
         weights = os.path.getsize(p["model"]) / 2**30
     if split(cfg, p):  # this PC holds only its layers
@@ -198,7 +200,7 @@ def needs_ram(cfg, name, gpus):
 def too_much(cfg, gpus):
     """what is short of RAM if all loaded models of this file run, or "". One big model alone may always run: then the SSD helps out"""
     on = [n for n, p in cfg["pools"].items() if not p.get("off") and not {"url", "among", "like"} & set(p)]
-    if sum(cfg["pools"][n].get("engine") not in SMALL for n in on) < 2 or not ram_gib():
+    if sum(not small(cfg["pools"][n]) for n in on) < 2 or not ram_gib():
         return ""
     need, have = sum(needs_ram(cfg, n, gpus) for n in on), ram_gib() - SYSTEM
     return "" if need <= have else "together they need about %.0f GB of RAM, and there are %.0f" % (need, have)
@@ -209,7 +211,7 @@ def in_the_way(run, cfg, base, leave, ram):
     others = [n for n in run.models if n != base and n not in leave and not cfg["pools"].get(n, {"off": True}).get("off")]
     others += [n for n, p in cfg["pools"].items() if n not in run.models and n not in (base, *leave) and not p.get("off") and not {"url", "among", "like"} & set(p)]  # loaded in the file, but it ended
     if ram:
-        others = [n for n in others if cfg["pools"][n].get("engine") not in SMALL]
+        others = [n for n in others if not small(cfg["pools"][n])]
     mine = cards_of(cfg, base)
     one = split(cfg, cfg["pools"][base])  # one model at a time runs over all PCs
     return min(others, key=lambda n: (not (one and split(cfg, cfg["pools"][n])), not mine & cards_of(cfg, n), -run.demand.quiet(n)), default=None)

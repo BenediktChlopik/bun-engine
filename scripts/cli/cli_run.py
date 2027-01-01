@@ -303,7 +303,7 @@ def embed(args):
             break
         else:
             die("embed: unknown option %s (llama-server's options go behind \"--\")" % word)
-    known = embed_models.every()
+    known, named = embed_models.every(), name
     name = name or embed_models.chosen()
     entry = known.get(name)
     if not entry or not embed_models.startable(entry):
@@ -324,7 +324,9 @@ def embed(args):
         os.environ["CUDA_VISIBLE_DEVICES"] = ""  # a CUDA program takes a few hundred MiB of a card just by looking at it
         place = ["--device", "none", "-ngl", "0"]
     tuned = embed_models.read("tune.json").get(name, {})  # "embeddings tune": only what leaves the vectors as they are
-    port = port or str(entry.get("port") or embed_models.MODELS.get(entry.get("like"), {}).get("port") or ports.EMBED)
+    # without --model it is the server "embed", whatever was chosen: the pool, the diet and "status" look for it on that port
+    own_port = named and (entry.get("port") or embed_models.MODELS.get(entry.get("like"), {}).get("port"))
+    port = port or str(own_port or ports.EMBED)
     host = env("Q4_HOST", "127.0.0.1")
     say("%s on http://%s:%s%s (%s, %s)" % ("reranker" if entry["category"] == "rerank" else "embeddings", host, port, embed_models.path_of(entry), name,
                                           "card " + gpu if gpu is not None else "CPU"))

@@ -9,6 +9,7 @@ import subprocess
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+import embed_models
 import ports as standard
 import dual
 import engine_choice
@@ -25,7 +26,8 @@ BOARD = shlex.split(os.environ.get("POOLS_BOARD_LAUNCH", "")) or [ROOT + "/scrip
 STANDARD = "rusting"  # the engine of a Qwen4 in the pool, if nobody names another one
 ENGINES = (STANDARD, "strata", "cluster", "muse", "ternary", "board", "fpga", "embed", "speak")
 GPU_ENGINES, BOARD_ENGINES = ("strata", "rusting", "cluster", "muse", "ternary", "embed"), ("cluster", "muse", "board", "fpga", "rusting")
-SMALL = ("embed", "speak")  # under 1 GB of RAM or so: they do not count as a further model
+SMALL = ("embed", "speak")  # these engines write no text; with a small model they do not count as a further model (small())
+SMALL_FILE = 2e9  # bytes; an embedding model with larger files (Qwen3-Embedding 4B and 8B) counts like any other model
 GENERATE = ("/v1/chat/completions", "/v1/completions", "/v1/messages", "/v1/responses", "/v1/embeddings", "/v1/rerank", "/embedding", "/v1/audio/speech")
 EXAMPLE = {"port": standard.POOL, "gpu_pools": {"big": {"gpus": [0]}, "small": {"gpus": [1]}}, "pools": {
     "qwen": {"engine": STANDARD, "gpus": "big"},
@@ -253,6 +255,20 @@ def over_pcs(pcs, p, part, chats, modes=None):
 def keeps_copy(args):
     """does "strata run" with these options hold its own copy of all experts?"""
     return "all" in [v for k, v in zip(args, args[1:]) if k == "--ram"][-1:] or "--ram=all" in args
+
+
+def embed_bytes(p):
+    """the size of the files of the model that an entry of the embed engine loads, 0 if unknown"""
+    args, known = p.get("args", []), embed_models.every()
+    name = next((v for k, v in zip(args, args[1:]) if k == "--model"), None) or embed_models.chosen()
+    entry = known.get(name, {})
+    return entry.get("bytes", 0) + entry.get("mmproj", (None, 0))[1]
+
+
+def small(p):
+    """does this model need so little RAM that it does not count as a further one?"""
+    engine = p.get("engine")
+    return engine in SMALL and (engine != "embed" or embed_bytes(p) < SMALL_FILE)
 
 
 def ram_gib():
@@ -502,7 +518,7 @@ def check_cards(pools, gpus):
 def check_pc(pools, gpus, boards):
     """is there enough RAM and are there enough boards? Warnings, or die"""
     ram, warnings = ram_gib(), []
-    big = [n for n, p in pools.items() if p["engine"] not in SMALL]
+    big = [n for n, p in pools.items() if not small(p)]
     if len(big) > 1 and 0 < ram < 24:
         warnings.append("%.0f GB of RAM is too little for %d models at once: expect swapping or a failed start" % (ram, len(big)))
     own = [n for n, p in pools.items() if p["engine"] == "fpga"]
@@ -641,7 +657,7 @@ def plan(cfg, gpus, boards, phys):
         die('one model at a time runs over all PCs, not %s: load one ("cluster switch NAME"), or give the others "rpc": false to run on this PC alone' % " and ".join(together))
     for name, p in pools.items():
         part, cards, many = parts[name], p.get("boards", 0), len(copies.get(name, []))
-        alone = sum(q["engine"] not in SMALL for q in pools.values()) < 2
+        alone = sum(not small(q) for q in pools.values()) < 2
         modes = pools_agents.modes(cfg, name)
         if name in together:
             env, cmd, chats = over_pcs(cfg["pcs"], p, part, p.get("chats") or cfg.get("chats") or found_for(cfg["pcs"], p).get("users"), modes)
