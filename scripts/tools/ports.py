@@ -11,6 +11,7 @@ DOOR = 8092    # the front door: holds requests while the engine behind it start
 THOUGHTS = 8093  # notices thinking that goes in circles, in front of an engine
 RERANK = 8094  # the small model that orders found passages (rerank.py), on this PC only
 VOICE_LAN = 8443  # the same for the phone, over https (start voice --lan)
+FREELLM = 8095  # freellm: the proxy to free models of providers on the internet; on 127.0.0.1 only
 SHARE = 8100   # this PC's card for the pool of another PC
 POOL = 8000    # the pool: several models behind one address
 KVSTORE = 50070  # "cluster --rusting --kv-store": chats put aside, kept on the card of one more PC; on 127.0.0.1 of the PCs on the way, through SSH
@@ -19,5 +20,5 @@ WORKER = 50052  # one model on two PCs (and WORKER+1, +2 for "cluster --rusting 
 
 ALL = {"engine": ENGINE, "embed": EMBED, "speak": SPEAK, "voice": VOICE, "voice_lan": VOICE_LAN,
        "diet": DIET, "web": WEB, "ahead": AHEAD, "door": DOOR, "thoughts": THOUGHTS, "share": SHARE, "pool": POOL, "worker": WORKER, "kvstore": KVSTORE,
-       "harness": HARNESS, "rerank": RERANK}
+       "harness": HARNESS, "rerank": RERANK, "freellm": FREELLM}
 assert len(set(ALL.values())) == len(ALL), "two servers with the same standard port"

@@ -329,7 +329,7 @@ def logs_written():
     """when a log here was last written; cheap enough to look every few seconds. Not the logs that never go"""
     times = [0]
     for file in glob.glob(glob.escape(telemetry.STATE) + "/*.log"):
-        if os.path.basename(file) not in ("web.log", "harness.log"):
+        if os.path.basename(file) not in ("web.log", "harness.log", "freellm.log"):
             with contextlib.suppress(OSError):
                 times.append(os.path.getmtime(file))
     return max(times)

@@ -203,6 +203,7 @@ SHORT = """  bun-engine status               what runs, what is installed, what 
   bun-engine jepa                 everything about JEPA here
   bun-engine jepa bench           do the sources that JEPA orders give better hits? Made-up sources, against a running server
   bun-engine jspace               J-Space (the J-Lens): what is there; also jspace convert LENS.pt, jspace read TEXT
+  bun-engine freellm              free models on the internet, off until you switch a provider on; WHAT IS ASKED THERE LEAVES THIS PC (docs/freellm.md)
 
 MODEL: qwen, muse, deepseek, minicpm-o, embed, speak, voice, aitherzeal or a GGUF file.
 start: --ctx N, --port N, --fast (muse: a smaller 3-bit file with drafting), --gpu N, --users N, --keys FILE, --lora FILE (qwen), --engine NAME, --foreground, --dry-run,

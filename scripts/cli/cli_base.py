@@ -109,6 +109,8 @@ SERVERS = {
                  "help": "notices thinking that goes in circles in other words, in front of a model that runs; needs \"start embed\" (\"bun-engine help thoughts\")"},
     "ahead": {"run": ["rusting", "ahead"], "port": ports.AHEAD, "path": "/v1", "options": "--files ~/code/my-project",
               "help": "reads tool results early, in front of a RustingStrata that runs already (\"bun-engine rusting ahead -h\"); never run against the engine"},
+    "freellm": {"run": ["freellm", "run"], "port": ports.FREELLM, "path": "/v1", "local": True,
+                "help": "free models of providers on the internet behind one address; what is asked there leaves this PC (off until you switch one on: \"bun-engine freellm\")"},
     "web": {"port": ports.WEB, "path": "/", "web": False, "help": "the web page"},
 }
 ON_GPU = tuple(n for n, s in SERVERS.items() if s.get("gpu"))

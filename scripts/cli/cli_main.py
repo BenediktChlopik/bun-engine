@@ -4,12 +4,13 @@ import os
 import re
 import sys
 
-# The order of these eight is the order of the help text and of the web page's buttons: each adds its commands to the table when it is read.
+# The order of these nine is the order of the help text and of the web page's buttons: each adds its commands to the table when it is read.
 import cli_commands  # noqa: F401
 import cli_pool_commands  # noqa: F401
 import cli_agents  # noqa: F401
 import cli_job_commands  # noqa: F401
 import cli_sources  # noqa: F401
+import cli_freellm  # noqa: F401
 import cli_checks  # noqa: F401
 import cli_tunnel  # noqa: F401
 import cli_terminal  # noqa: F401
@@ -47,7 +48,7 @@ def main(argv):
     argv = list(argv) or ["status"]
     argv[0] = {"pools": "pool", "-h": "help", "--help": "help"}.get(argv[0], argv[0])
     argv = cluster_alias(argv)
-    if argv[0] in ("start", "stop", "logs") and argv[1:2] == ["cluster"] and all(w in ("--llama", "--no-wait") for w in argv[2:]) and (read_json(POOLS) or {}).get("pools") and not server_runs("cluster"):
+    if argv[0] in ("start", "stop", "logs") and argv[1:2] == ["cluster"] and all(w in ("--llama", "--no-wait") for w in argv[2:]) and any(not m.get("external") for m in ((read_json(POOLS) or {}).get("pools") or {}).values()) and not server_runs("cluster"):
         argv = [argv[0], "pool"] + argv[2:]  # the cluster is set up: that is what these words mean
     if tuple(argv[:2]) in SHORTHANDS:
         argv[:2] = SHORTHANDS[tuple(argv[:2])]

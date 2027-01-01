@@ -149,6 +149,8 @@ def tests(name):
         return [[python, ROOT + "/tests/checks/rusting_check.py"]] + ([[python, tool, "rusting", "build"]] if shutil.which("cargo") else [])
     if name == "tritfabric":
         return [[python, tool, "fpga", "build"], [python, tool, "fpga", "check"]]
+    if name == "freellm-proxy":
+        return [[python, tool, "freellm", "build"], [python, ROOT + "/tests/checks/freellm_check.py"]]
     return [[python, ROOT + "/tests/checks/cli_check.py"]]
 
 

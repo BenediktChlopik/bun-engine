@@ -14,6 +14,7 @@
 | [`swarm.md`](swarm.md) | Several small models of the pool instead of one: router, workers, judge. Off by default, not measured. |
 | [`extras.md`](extras.md) | Embeddings, mathematics that is checked, speech. |
 | [`vectors.md`](vectors.md) | Vektoranschlüsse: embedding databases on the web page and over HTTP, the JEPA connector. |
+| [`freellm.md`](freellm.md) | Free models of providers on the internet behind one address; off until switched on, what is asked leaves the PC. |
 | [`harness.md`](harness.md) | A second web interface, CPM-o Desktop of OpenBMB: an agent that talks and does tasks with our model. |
 | [`speed.md`](speed.md), [`results.md`](results.md) | Figures, estimates and bottlenecks; every measured result. Testers' hardware and logs: issue #142. |
 | [`jepa.md`](jepa.md) | What JEPA can bring here, what is built, papers. |

@@ -101,6 +101,9 @@
   (`rusting.NAME`). A name that a check replaces in a file (`T.running = ...`) stays in that file with everything that calls it. A long function
   becomes named steps; where they share many values, one small object carries them (`Run` in `rusting.py`, `Search` in `strata_tune.py`).
 - `scripts/pool/pools_chats.py` — several chats at once ([guide](docs/pools.md#several-chats-at-once)). What holds: a user's own options win, `chats_fit()` in `rusting_options.py` repeats the engine's rule for slots and has to change with it.
+- `scripts/tools/freellm.py`, `third_party/freellm-proxy` — FreeLLM, free models of providers on the internet ([guide](docs/freellm.md), #144). What holds: **off until the user switches a provider on**, one by one, and told that prompts and code go
+  there; one key per provider is the normal case, several (with labels, as upstream takes them: `NAME`, `NAME_2`, ...) on the user's word, said plainly that limits hold per account and that only keys they are entitled to belong there; nothing that hides that keys belong together (no proxy, address or mark per key) and nothing that makes accounts; nothing about FreeLLM over `--lan`; 127.0.0.1 only; keys outside the repository, never in a command line, log or answer; never the model by itself, never in an "among" or an agent's `usual`, and no
+  program of ours takes an `external` name unasked. A newer proxy or another provider is other people's code or another company that gets your prompts: only on the user's word (`follow = off`). Checks use stand-ins, never a real key.
 - `scripts/pool/pools_demand.py` — models on request ([guide](docs/pools.md#models-on-request)), off unless the pool file says `auto`. What holds: a running answer is never cut off for another model, what the user loads or unloads goes
   before what requests started, and a wish without a request (`wanted`) takes no room from anybody. `tests/checks/demand_check.py`.
 - `patches/` — changes to the engines, one folder per engine. Code ported from others keeps their licence next to it
@@ -134,7 +137,7 @@
 
 ## Engines: submodules plus patches (`scripts/engines.py`)
 
-- One llama.cpp, one Strata, one RustingStrata and TritFabric. `third_party/<engine>` records the upstream commit, the only place a version is written; everything of ours is a
+- One llama.cpp, one Strata, one RustingStrata and TritFabric (and, not an engine, the FreeLLM proxy in `third_party/freellm-proxy`, held still). `third_party/<engine>` records the upstream commit, the only place a version is written; everything of ours is a
   patch in `patches/<engine>/`, applied in name order. Forks go in as patches on these, not as further engines.
 - Just edit the files in `third_party/<engine>`. A build or a commit saves the edits to `patches/<engine>/zz-local.patch` by itself (git hook),
   and patches anew after `git pull`. Nobody runs a save command. Before committing, give the change its own numbered patch with a preamble

@@ -496,7 +496,7 @@ def pool_tune(names, got, extra):
 def talk_sides(names):
     """two models that answer: [(name, address, model)], the address of "embed" or None, and what "talk" has to say about it"""
     cfg, small = config(), pools_module().SMALL
-    chats = lambda: [n for n, m in cfg["pools"].items() if not m.get("off") and cfg["pools"][base_of(cfg, n)].get("engine") not in small]
+    chats = lambda: [n for n, m in cfg["pools"].items() if not m.get("off") and cfg["pools"][base_of(cfg, n)].get("engine") not in small and "external" not in m]
     alone = next((n for n in ("rusting", "qwen", "cluster", "bantam", "muse") if server_runs(n)), None)
     if not chats() and not names and alone and not server_runs("pool"):  # no pool, but a server: it speaks for both
         url = load(alone)["url"] + "/v1"

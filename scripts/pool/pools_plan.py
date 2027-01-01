@@ -294,11 +294,40 @@ def plain_http(name, host, port, key):
             "https, or an SSH tunnel: ssh -N -L %d:127.0.0.1:%d %s, and \"url\": \"http://127.0.0.1:%d\"" % (name, "its key and the chats" if key else "the chats", port, port, host, port))
 
 
+class External(tuple):
+    """an entry of servers_of() that stands for providers on the internet (FreeLLM, #144): asked only by programs of this PC, only by name. people: who
+    may, where the pool asks for keys"""
+
+    def __new__(cls, where, people):
+        self = tuple.__new__(cls, where)
+        self.people = tuple(people)
+        return self
+
+
+def external_of(name, p):
+    """the entry "external": "freellm" of a pool file, or die"""
+    if set(p) - {"url", "external", "model", "chats", "for", "off"} or p["external"] != "freellm":
+        die('%s: "external" is "freellm", with "url", "model", "chats", "for" and "off" beside it (bun-engine freellm cluster writes it)' % name)
+    found = re.fullmatch(r"http://127\.0\.0\.1:(\d+)/?", str(p.get("url", "")))
+    if not found:
+        die('%s: the proxy listens on this PC only, its "url" is http://127.0.0.1:PORT' % name)
+    people = p.get("for", [])
+    if not isinstance(p.get("model", ""), str) or not isinstance(people, list) or not all(isinstance(x, str) for x in people):
+        die('%s: "model" is a text, "for" a list of the names of keys' % name)
+    if type(p.get("chats", 1)) is not int or not 1 <= p.get("chats", 1) <= 8:
+        die('%s: "chats" is a whole number from 1 to 8' % name)
+    import freellm
+    return External((False, "127.0.0.1", int(found[1]), freellm.token(), p.get("model") or "auto"), people)
+
+
 def servers_of(cfg):
     """{name of a loaded entry with a "url": (https?, host, port, key, model there)}, or die"""
     out = {}
     for name, p in cfg["pools"].items():
         if "url" not in p or p.get("off"):
+            continue
+        if "external" in p:
+            out[name] = external_of(name, p)
             continue
         if set(p) - {"url", "key", "model", "off"}:
             die('%s: a server on another PC has only "url", "key", "model" and "off"' % name)
@@ -322,6 +351,8 @@ def groups_of(cfg):
         for n in p["among"]:
             if n not in pools or "among" in pools[n]:
                 die('%s stands for "%s": that has to be in the file, and no "among" itself' % (name, n))
+            if "external" in pools[n]:
+                die('%s stands for "%s", which is on the internet: no name may send a request there that does not say so' % (name, n))
         out[name] = [n for n in p["among"] if not pools[n].get("off")]
     return out
 

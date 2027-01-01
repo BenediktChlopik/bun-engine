@@ -1,0 +1,17 @@
+bun-engine (#144): GET /health needs no token. The tool and the cluster ask there whether a server is up, as with every
+engine. The answer is {"status":"ok"} and nothing else; every other path still needs the token.
+
+diff --git a/pkg/proxy/middleware.go b/pkg/proxy/middleware.go
+index 4b24d48..cf4c494 100644
+--- a/pkg/proxy/middleware.go
++++ b/pkg/proxy/middleware.go
+@@ -17,7 +17,8 @@ func authMiddleware(token string, next http.Handler) http.Handler {
+ 		return next
+ 	}
+ 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+-		if tokenMatches(r.Header.Get("Authorization"), token) {
++		// bun-engine asks /health without a key whether the proxy is up; it says {"status":"ok"} and nothing else.
++		if r.URL.Path == "/health" && r.Method == http.MethodGet || tokenMatches(r.Header.Get("Authorization"), token) {
+ 			next.ServeHTTP(w, r)
+ 			return
+ 		}

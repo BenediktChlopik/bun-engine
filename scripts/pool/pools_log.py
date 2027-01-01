@@ -103,6 +103,7 @@ class Record:
     lens = None  # the agent whose answer is read with a J-Lens: its readout goes into the log
     why = None  # for a name that stands for several servers: what each was expected to take
     left = ()  # [(PC or model of that name, why the request could not go there)]
+    extern = tally = None  # for an answer from the internet: what the log says about it, and who counts it (pools_server.py)
 
     def __init__(self, book, number, name, path, body, size, person):
         self.book, self.number, self.name, self.path, self.person = book, number, name, path, person
@@ -213,7 +214,9 @@ class Record:
         head = "stopped, %s" % why if why else "done" if self.status in (None, 200) else "refused with HTTP %d" % self.status
         if head == "done":
             self.book.timed(self.server, self.phases(got, new, now))
-        text = summary(first=self.first - self.start if self.first is not None else None, total=now - self.start, **got)
+        if self.tally:
+            self.tally(got["prompt"], got["out"])
+        text = summary(first=self.first - self.start if self.first is not None else None, total=now - self.start, more=(self.extern,), **got)
         self.book.note("#%d %s: %s: %s" % (self.number, self.server, head, text), self.person)
         if self.lens and head == "done":
             said = readout(bytes(self.whole), self.stream) if len(self.whole) <= READOUT else "the readout is too large to sum up"

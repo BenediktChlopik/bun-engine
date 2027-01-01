@@ -171,6 +171,8 @@ def check(cfg):
         check_one(name, a)
         if name in cfg["pools"]:
             raise Wrong("%s is a model of the pool: an agent needs a name of its own" % name)
+        if a.get("usual") and not a.get("off") and "external" in cfg["pools"].get(a["model"], {}):
+            raise Wrong("%s: its model %s is on the internet, so it cannot be \"usual\": what is asked without naming it must stay here" % (name, a["model"]))
         if a.get("usual") and not a.get("off"):
             if a["user"] in usual:
                 raise Wrong("%s and %s are both for everything that %s asks: only one can be" % (usual[a["user"]], name, a["user"]))

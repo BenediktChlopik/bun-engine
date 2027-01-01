@@ -115,7 +115,7 @@ class Engine:
         try:
             c.request("GET", self.base + "/models", headers=self.headers)
             r = c.getresponse()
-            names = [m["id"] for m in json.loads(r.read())["data"]] if r.status == 200 else []
+            names = [m["id"] for m in json.loads(r.read())["data"] if not m.get("external")] if r.status == 200 else []
             return self.wanted or (names[0] if names else None)
         except (OSError, http.client.HTTPException, ValueError, KeyError, TypeError):
             return None

@@ -1,0 +1,39 @@
+bun-engine (#144): an answer names the provider that gave it (X-Used-Provider), beside X-Used-Model, so that the cluster can
+count requests per provider, model and agent.
+
+diff --git a/pkg/proxy/fallback.go b/pkg/proxy/fallback.go
+index 92c8d00..d144715 100644
+--- a/pkg/proxy/fallback.go
++++ b/pkg/proxy/fallback.go
+@@ -80,6 +80,8 @@ type Response struct {
+ 	Body       []byte
+ 	// UsedModel is the model that actually served the request (from response body).
+ 	UsedModel string
++	// ProviderID is the provider that answered (bun-engine).
++	ProviderID string
+ 	// Attempts is the number of upstream calls the chain made for this
+ 	// request, the answering one included (see X-Fallback-Attempts).
+ 	Attempts int
+@@ -596,6 +598,7 @@ func (fc *FallbackChain) callOnce(ctx context.Context, callCfg config.ProviderCo
+ 			return attemptResult{resp: resp, outcome: outEmpty, calls: calls}
+ 		}
+ 		fc.ReliabilityTracker.Record(providerID, true)
++		resp.ProviderID = providerID
+ 		return attemptResult{resp: resp, outcome: outSuccess, calls: calls}
+ 	}
+ 
+diff --git a/pkg/proxy/upstream_stream.go b/pkg/proxy/upstream_stream.go
+index b385bb2..77ee42d 100644
+--- a/pkg/proxy/upstream_stream.go
++++ b/pkg/proxy/upstream_stream.go
+@@ -336,6 +336,10 @@ func writeStreamError(w io.Writer, msg string) {
+ // calls it took, set only when the first call did not answer so the common
+ // path adds nothing.
+ func setRouteHeaders(h http.Header, resp *Response) {
++	h.Del("X-Used-Provider") // bun-engine: ours, not what a provider sent
++	if resp.ProviderID != "" {
++		h.Set("X-Used-Provider", resp.ProviderID)
++	}
+ 	if resp.UsedModel != "" {
+ 		h.Set("X-Used-Model", resp.UsedModel)
+ 	}

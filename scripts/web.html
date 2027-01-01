@@ -22,6 +22,7 @@
   <a href="#/pool" data-to="pool"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 4h14v4H3zM3 12h14v4H3zM6 6h1M6 14h1"/></svg><span>Cluster</span></a>
   <a href="#/agents" data-to="agents"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7 9a3 3 0 100-6 3 3 0 000 6zM1.500 17c0-3 2.500-5 5.500-5s5.500 2 5.500 5M13 3.300a3 3 0 010 5.400M15 12.300c2 .600 3.500 2.300 3.500 4.700"/></svg><span>Agents</span></a>
   <a href="#/embeddings" data-to="embeddings"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 5c0-1.700 2.700-3 6-3s6 1.300 6 3-2.700 3-6 3-6-1.300-6-3zM4 5v10c0 1.700 2.700 3 6 3s6-1.300 6-3V5M4 10c0 1.700 2.700 3 6 3s6-1.300 6-3"/></svg><span>Embeddings</span></a>
+  <a href="#/freellm" data-to="freellm"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2a8 8 0 100 16 8 8 0 000-16zM2 10h16M10 2c-5 5-5 11 0 16M10 2c5 5 5 11 0 16"/></svg><span>FreeLLM</span></a>
   <label class="toggle theme"><input type="checkbox" role="switch" id="light"><span>Light colors</span></label>
   <a id="sidestate" href="#/start"></a>
 </nav>
@@ -236,6 +237,32 @@
     <div id="rerankfile" class="item"></div>
   </section>
 
+  <section id="freellm" class="tools" data-page="freellm">
+    <section class="card" aria-labelledby="freellmname">
+      <h3 id="freellmname">Free models on the internet</h3>
+      <p class="bad"><strong>What you ask here leaves this PC.</strong> Prompts, code, file contents and tool results go to the provider that answers. Some free plans keep them or train on them. Read each provider's terms first: bun-engine has not checked them.</p>
+      <p class="dim">Off until you switch a provider on and save a key of your own. Answers come from strangers' models, tool calls in them too. Only on this PC.</p>
+      <p class="dim">One key per provider is the normal case. A provider can have several, each with a label: when one is refused or over its limit, the next one is tried. <strong>Limits hold per account:</strong> more agents do not get more. Save only keys that are yours to use, such as several keys of one account, own keys of several people, or paid keys. Several free accounts of one person to multiply a limit break the terms of many providers and can get them all closed.</p>
+      <p id="freellmstate" class="dim" aria-live="polite"></p>
+      <div id="freellmdo" class="line"></div>
+      <form id="freellmcluster" class="line" hidden>
+        <label>Chats at once <select name="chats"><option value="">4</option><option>1</option><option>2</option><option>6</option><option>8</option></select></label>
+        <input name="people" class="grow" aria-label="With keys: who may use it" placeholder="with keys (users add): who may use it; empty: as before" autocomplete="off">
+        <button type="submit">Add to the cluster</button>
+      </form>
+      <p id="freellmsaid" class="dim" aria-live="polite"></p>
+    </section>
+    <section class="card" aria-labelledby="freellmprovidersname">
+      <h3 id="freellmprovidersname">Providers</h3>
+      <div id="freellmproviders"></div>
+    </section>
+    <section class="card" aria-labelledby="freellmusename">
+      <h3 id="freellmusename">Use</h3>
+      <p class="dim">Counted by the cluster: requests that went through it, per provider, key (its label), model and who asked.</p>
+      <div id="freellmuse"></div>
+    </section>
+  </section>
+
   <section id="vectors" class="tools" data-page="embeddings">
     <section class="card" aria-labelledby="vectorsname">
       <h3 id="vectorsname">Embedding databases</h3>
@@ -299,6 +326,7 @@
 /* file: embeddings.js */
 /* file: extras.js */
 /* file: hflogin.js */
+/* file: freellm.js */
 /* file: agents.js */
 /* file: agentset.js */
 /* file: more.js */

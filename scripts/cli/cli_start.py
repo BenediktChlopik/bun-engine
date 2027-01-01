@@ -223,7 +223,7 @@ def spawn(name, cmd, port, url=None, **env):
     env.pop(MARK, None)
     if mark:
         env[MARK] = mark
-    if name not in ("web", "harness"):  # the log of "harness" holds what an agent wrote
+    if name not in ("web", "harness", "freellm"):  # the log of "harness" holds what an agent wrote, that of "freellm" what providers said
         import telemetry
         telemetry.keep_before_overwrite(name, path(name, "log"))  # only if "telemetry metrics" is on
     kept_logs.keep(path(name, "log"))
@@ -280,7 +280,7 @@ def terminal_server(argv):
         return next((n for n in ("muse", "deepseek", "other") if "--" + n in words), "qwen") if rest[:1] == ["run"] else None
     # the word that runs it is there: what follows is its own ("ternary run MODEL", "pool up FILE")
     for run, name in ((["llama", "run"], "cluster"), (["cluster", "run"], "cluster"), (["glimmer15", "run"], "muse"), (["ternary", "run"], "ternary"),
-                      (["harness", "run"], "harness"), (["pool", "up"], "pool"), (["fpga", "run"], "fpga"), (["share", "run"], "share")):
+                      (["harness", "run"], "harness"), (["freellm", "run"], "freellm"), (["pool", "up"], "pool"), (["fpga", "run"], "fpga"), (["share", "run"], "share")):
         if words[:len(run)] == run:
             return name
     # the name alone runs it, with options only; "speak" and "voice" also take "serve" for that

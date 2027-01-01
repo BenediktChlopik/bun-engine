@@ -1,0 +1,41 @@
+bun-engine (#144): an answer names the number of the key that was sent for it (X-Used-Key-Slot: 1 for the first key of
+the provider, 2 for NAME_2, ...), never the key, so that the cluster can count requests per key as well.
+
+diff --git a/pkg/proxy/fallback.go b/pkg/proxy/fallback.go
+index d144715..2ef03c1 100644
+--- a/pkg/proxy/fallback.go
++++ b/pkg/proxy/fallback.go
+@@ -82,6 +82,8 @@ type Response struct {
+ 	UsedModel string
+ 	// ProviderID is the provider that answered (bun-engine).
+ 	ProviderID string
++	// KeySlot is the number of the provider's key that was sent, from 1; 0 without a key (bun-engine).
++	KeySlot int
+ 	// Attempts is the number of upstream calls the chain made for this
+ 	// request, the answering one included (see X-Fallback-Attempts).
+ 	Attempts int
+@@ -460,6 +462,9 @@ func (fc *FallbackChain) attempt(ctx context.Context, providerID, modelID string
+ 		res := fc.callOnce(ctx, callCfg, providerID, modelID, body, estTokens)
+ 		calls += res.calls
+ 		res.calls = calls
++		if res.resp != nil && len(keys) > 0 {
++			res.resp.KeySlot = slot + 1 // bun-engine: which key, never the key
++		}
+ 		if isKeyRejection(res.resp) {
+ 			// A rejected key says nothing about the provider's other keys:
+ 			// cool down this key for every model and try the next one.
+diff --git a/pkg/proxy/upstream_stream.go b/pkg/proxy/upstream_stream.go
+index 77ee42d..c4530ad 100644
+--- a/pkg/proxy/upstream_stream.go
++++ b/pkg/proxy/upstream_stream.go
+@@ -337,6 +337,10 @@ func writeStreamError(w io.Writer, msg string) {
+ // path adds nothing.
+ func setRouteHeaders(h http.Header, resp *Response) {
+ 	h.Del("X-Used-Provider") // bun-engine: ours, not what a provider sent
++	h.Del("X-Used-Key-Slot")
++	if resp.KeySlot > 0 {
++		h.Set("X-Used-Key-Slot", strconv.Itoa(resp.KeySlot))
++	}
+ 	if resp.ProviderID != "" {
+ 		h.Set("X-Used-Provider", resp.ProviderID)
+ 	}

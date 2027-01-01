@@ -23,3 +23,21 @@ the repository reads them, and whoever has the key of the web page can switch it
 What stays as it is, by design: an engine opened with `Q4_HOST=0.0.0.0` has **no key and no encryption** (trusted LAN only; the gates with keys are `serve`, the pool and `share`). `start voice --lan` is https with a key; its certificate is made on this PC and the browser cannot check it. The web page with `--lan` asks for its key, but the key
 crosses the home network unencrypted, and with it servers can be started and stopped. In order were: the web page on this PC (key, `Host` check, no foreign scripts), the downloads (all with a checksum), the files of the keys
 (readable by you only), two PCs as one model (everything through SSH) and the rights of the GitHub job; a search for keys in the files and the history found none.
+
+## FreeLLM: the one way out to the internet for chats (1 January 2027)
+
+<a id="freellm"></a>[FreeLLM](freellm.md) sends chats to providers on the internet, with code of others (kaiser-data/free-llm-proxy-router v0.1.24, Go) that holds
+your keys while it runs. Its code was read for configuration, keys, access, logs and fallback, not line by line; tried with a stand-in only, nothing was attacked.
+
+| Risk | What is done |
+|---|---|
+| Prompts, code and files reach third parties | off until switched on, provider by provider, with that said; never the model by itself; the log and the page say "extern". **Whatever an agent on it reads (your files, your sources, tool results) goes there too** |
+| Somebody else uses your keys | the proxy listens on 127.0.0.1 and wants a random token; through the cluster only programs of this PC, with `users` only those named; the web tab only on the PC |
+| Keys show up somewhere | files of mode 0600 outside the repository; never in a command line, an answer of the web page or a log (blanked); the page learns labels, how many, and what the last check said. They are in the environment of the proxy, which your own user can read |
+| The proxy picks up other keys or settings | own home and working folder, clean environment, a configuration made by us; `.env` and `.secrets` files where upstream would read further keys are removed before each start |
+| Several keys of a provider get around its limits | your decision, and said where you save them: limits hold per account, and only keys that are yours to use belong there. Nothing hides that they belong together: one proxy, one address, no mark per key. Nothing makes an account |
+| Another device on the network uses it through the web page (`web install --lan`) | refused there: the tab, and every command of the page that names FreeLLM (start, build, a model or agent of that name) |
+| A changed version | held at the recorded commit (`follow = off`); Go checks every module against `go.sum`; no release binaries, no install scripts |
+| Answers are a stranger's text | not dealt with: a tool call in an answer is run by your program as from any model |
+| A provider's error text in the log | can hold 200 characters, maybe a part of your prompt; `telemetry` does not send this log |
+

@@ -30,7 +30,7 @@ function agentField(f, now) {
   const value = now[f.name], id = "agent-" + f.name;
   const input = f.kind === "long" ? el("textarea", { rows: 5, maxLength: 20000 }) : f.kind === "lines" ? el("textarea", { rows: 3 }) : f.kind === "flag" ? el("input", { type: "checkbox" })
     : f.kind === "choice" ? el("select", {}, ...f.choices.map(([v, text]) => el("option", { value: v, textContent: text })))
-    : f.kind === "model" ? el("select", {}, ...state.pool.models.map(m => el("option", { value: m.name, textContent: m.name })))
+    : f.kind === "model" ? el("select", {}, ...state.pool.models.map(m => el("option", { value: m.name, textContent: m.engine === "external" ? m.name + " (extern, internet)" : m.name })))
     : f.kind === "sources" ? el("input", { type: "hidden" })
     : el("input", { type: "text", autocomplete: "off", spellcheck: false, inputMode: f.kind === "number" ? "decimal" : "text" });
   Object.assign(input, { id, name: f.name });

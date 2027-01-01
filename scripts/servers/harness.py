@@ -107,7 +107,7 @@ def models(url):
     """the names of the models behind this OpenAI address, None if nothing answers"""
     try:
         with LOCAL.open(url + "/models", timeout=3) as r:
-            return [str(m["id"]) for m in json.load(r)["data"]]
+            return [str(m["id"]) for m in json.load(r)["data"] if not m.get("external")]
     except (OSError, ValueError, KeyError, TypeError):
         return None
 

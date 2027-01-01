@@ -58,6 +58,7 @@ The code of [`../bin/bun-engine`](../bin/bun-engine), in the order in which the 
 | [`cli_agents.py`](cli/cli_agents.py) | `pool agent`, `pool agents` |
 | [`cli_pool_commands.py`](cli/cli_pool_commands.py) | `pool` and `pool add | load | use | unload | switch | swap | remote | remove | mode | group | talk`; `swarm` |
 | [`cli_sources.py`](cli/cli_sources.py) | the words of `sources` that the web page runs (page "Embeddings") |
+| [`cli_freellm.py`](cli/cli_freellm.py) | `freellm`: free models on the internet ([guide](../docs/freellm.md)) |
 | [`cli_checks.py`](cli/cli_checks.py) | `unlock cards | report | measure` |
 | [`cli_diet_fields.py`](cli/cli_diet_fields.py) | the switches of `start diet` on the web page's "Tools" |
 | [`cli_job_commands.py`](cli/cli_job_commands.py) | `job start | stop | log`, `hf LINK`, `jepa` |
@@ -173,6 +174,7 @@ What the others share, and what does a job of its own.
 | Script | Purpose |
 |---|---|
 | [`code_commit.py`](tools/code_commit.py) | which commit the night shift and its tests count as new: documents alone do not |
+| [`freellm.py`](tools/freellm.py) | FreeLLM: providers, what is switched on, keys, the build and the run of the proxy, the counts |
 | [`file_hash.py`](tools/file_hash.py) | SHA-256 of a large file without keeping it in the page cache |
 | [`heads.py`](tools/heads.py) | `heads`: two attention heads of Qwen4's last layer off and on in the model file ([guide](../docs/long-chats.md#layer-39-two-heads-off-for-very-long-chats)) |
 | [`telemetry.py`](tools/telemetry.py) | `telemetry`: the two opt-in switches, the preview and the package that you send yourself |
@@ -180,7 +182,7 @@ What the others share, and what does a job of its own.
 | [`tune_values.py`](tools/tune_values.py) | the file of recommended tuning values: what it may hold, which entry fits, how one is made from packages |
 | [`jlens_convert.py`](tools/jlens_convert.py) | a J-Lens saved by torch as one flat file, read without torch ([#120](https://github.com/BenediktChlopik/bun-engine/issues/120)) |
 | [`kept_logs.py`](tools/kept_logs.py) | keeps the logs of earlier starts for `logs --day` |
-| [`ports.py`](tools/ports.py) | every standard port (engine 8080, embed 8081, speak 8082, voice 8083, diet 8088, web 8090, ahead 8091, door 8092, thoughts 8093, share 8100, pool 8000, worker 50052) |
+| [`ports.py`](tools/ports.py) | every standard port (engine 8080, embed 8081, speak 8082, voice 8083, diet 8088, web 8090, ahead 8091, door 8092, thoughts 8093, freellm 8095, share 8100, pool 8000, worker 50052) |
 | [`shelf_entropy.py`](tools/shelf_entropy.py) | how much smaller the chats on the SSD (`--shelf`) could get without losing a bit, and whether that is worth building; reads only, prints no text ([guide](../docs/long-chats.md#chats-on-the-ssd)) |
 | [`releases.py`](tools/releases.py) | `releases`: RustingStrata from this repository's GitHub release, through `gh` ([updates](../docs/install.md#updates)) |
 | [`ram.py`](tools/ram.py) | the RAM of this PC; in a container its limit counts |

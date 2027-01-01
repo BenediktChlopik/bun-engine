@@ -23,7 +23,8 @@ from pools_limits import BUDGET, Clock, TOO_LONG
 import preserve
 import pools_log
 from pools_chats import Places
-from pools_plan import GENERATE
+from pools_plan import External, GENERATE
+import freellm
 
 
 def copies_of(cfg):
@@ -320,8 +321,25 @@ def for_server(where, body, data):
         if where[3]:
             headers["Authorization"] = "Bearer " + where[3]
         if where[4]:
-            data = json.dumps(dict(body, model=":".join([where[4]] + str(body.get("model") or "").split(":")[1:]))).encode()
+            words = [where[4]] + str(body.get("model") or "").split(":")[1:]
+            if isinstance(where, External) and words[1:]:  # "freellm:coding" or "freellm:PROVIDER/MODEL": the proxy's own word in place of "auto"
+                words = words[1:]
+            data = json.dumps(dict(body, model=":".join(words))).encode()
     return headers, data
+
+
+def may_ask(handler, where):
+    """providers on the internet are asked only by programs of this PC, and where the pool has keys only by those that its entry names ("for")"""
+    return not isinstance(where, External) or front.from_this_pc(handler) and (handler.open_door or handler.person in where.people)
+
+
+def came_from_outside(record, answer, who):
+    """an answer of a provider on the internet: the log says so and which model it was, and it is counted for the provider, the model, who asked and
+    which of the provider's keys was sent (the proxy names its number, never the key)"""
+    provider, model = (freellm.clean(answer.getheader(h) if answer else None) for h in ("X-Used-Provider", "X-Used-Model"))
+    slot = answer.getheader("X-Used-Key-Slot") if answer else None
+    record.extern = "from the internet: %s %s" % (provider, model)
+    record.tally = lambda read, written: freellm.count(provider, model, who, read, written, slot)
 
 
 class Desk:
@@ -451,7 +469,9 @@ class Desk:
             more, behind = {"kind": "agent", "model": self.agents[name]["model"]}, self.agents[name]["model"]
         else:
             behind = name
-            if name in self.among:
+            if isinstance(self.ports.get(name), External):
+                more = {"kind": "external"}
+            elif name in self.among:
                 more = {"kind": "group", "among": list(self.among[name])}
             elif name in self.like:
                 more = {"kind": "copy", "of": self.like[name]}
@@ -459,6 +479,8 @@ class Desk:
                 more = {"kind": "model" if isinstance(self.ports.get(name, 0), int) else "remote"}
         if behind in self.mute:
             more["text"] = False
+        if isinstance(self.ports.get(behind), External):
+            more["external"] = True  # its answers come from the internet: no program takes it unless it is asked to
         state = "ready" if loaded.get(behind) or self.there(behind) else "loading" if runs.get(behind) else "on request"
         return {"id": name, "object": "model", "owned_by": "pool", **more, "state": state}
 
@@ -486,8 +508,9 @@ class Desk:
         """(name, [(server, where it is)] in the order they are asked, marks of the chat if they share the name), or (code, why not)"""
         known, copies, groups, now = dict(self.ports), dict(self.like), dict(self.among), self.answering()
         known.update({copy: known[base] for copy, base in copies.items() if base in known})
-        if not name and len(known) == 1:
-            name = next(iter(known))
+        own = [n for n in known if not isinstance(known[n], External)]  # the internet is never the model by itself
+        if not name and len(own) == 1:
+            name = own[0]
         if name in self.off:
             return 503, "the pool %s is not loaded" % name
         if name not in known and name not in groups:
@@ -606,7 +629,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.answer(200, self.desk.book.shown(self.desk, int(at) if at.isdigit() and len(at) < 16 else None, self.person, self.open_door))
         if path != "/v1/models":
             return self.refuse(404, "not available here")
-        on = self.desk.offered()
+        on = sorted((n for n in self.desk.offered() if may_ask(self, self.desk.ports.get(n))), key=lambda n: isinstance(self.desk.ports.get(n), External))
         mine = [] if self.only else [n for n, a in self.desk.agents.items() if a["model"] in on and pools_agents.may(a, self.person)]
         if self.own is not None and self.own not in mine:
             return self.refuse(404, "there is no agent %s here, or its model is not loaded" % self.own)
@@ -653,6 +676,9 @@ class Handler(BaseHTTPRequestHandler):
         if len(way) == 2:
             return self.fail(True, way[1]) if started else self.refuse(*way)
         (name, servers, marks), spread = way, self.desk.spread
+        if not all(may_ask(self, where) for _, where in servers):
+            return self.refuse(403, "%s is on the internet: only programs of this PC may ask it, and where the cluster has keys only those named with "
+                               "\"bun-engine freellm cluster --for NAME\"" % name)
         self.desk.crowded(name)
         self.record.of, self.record.left = len(servers), self.desk.left_out(name, servers)
         if marks and len(servers) > 1:  # before the first begin(), which counts this request
@@ -753,6 +779,8 @@ class Handler(BaseHTTPRequestHandler):
             desk.spread.note(server, self.marks)
         try:
             if pools_loop.wanted(self, body):
+                if isinstance(where, External):  # the pool answers tool calls in between: which provider it was is not seen then
+                    came_from_outside(self.record, None, self.agent[0] if self.agent else self.person or "-")
                 headers, out = for_server(where, body, data)
                 return pools_loop.reply(self, server, lambda: connect(where), headers, out, started, body, more)
             if server not in desk.split:
@@ -786,9 +814,11 @@ class Handler(BaseHTTPRequestHandler):
         except (OSError, remote.ClientGone):
             return None
 
-    def head(self, kind, code=200):
+    def head(self, kind, code=200, wait=None):
         self.send_response(code)
         self.send_header("Content-Type", kind)
+        if wait and wait.isdigit():
+            self.send_header("Retry-After", wait)
         self.end_headers()
 
     def fail(self, started, text):
@@ -846,6 +876,8 @@ class Handler(BaseHTTPRequestHandler):
                 why = "the client left"
                 return None
             record.status = r.status
+            if isinstance(where, External) and r.status == 200:
+                came_from_outside(record, r, self.agent[0] if self.agent else self.person or "-")
             if more and (r.status in (429, 502, 503) or started and r.status != 200):  # its model is not there (a game, still loading) or it is full
                 return body, started
             if started and r.status != 200:
@@ -854,7 +886,7 @@ class Handler(BaseHTTPRequestHandler):
                 heard = watch = None
             if not started:
                 try:
-                    self.head(r.getheader("Content-Type", "application/json"), r.status)
+                    self.head(r.getheader("Content-Type", "application/json"), r.status, r.getheader("Retry-After") if isinstance(where, External) else None)
                 except OSError:
                     raise remote.ClientGone
                 started = True

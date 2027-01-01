@@ -28,6 +28,7 @@ JOBS = {
     "download": {"lane": "download", "title": "Fetching {0}"},
     "get": {"lane": "download", "title": "Setting up {0}", "name": True},
     "build": {"lane": "work", "title": "Building the engine", "words": ["rusting", "build"], "options": True},
+    "freellm": {"lane": "work", "title": "Building the FreeLLM proxy", "words": ["freellm", "build"]},
     "tune": {"lane": "work", "title": "Tuning Qwen4", "words": ["rusting", "tune"], "needs": "card", "options": True},
     "check": {"lane": "work", "title": "Checking that the tuned settings leave the answers unchanged", "words": ["rusting", "check"], "needs": "card", "options": True},
     "pooltune": {"lane": "work", "title": "Tuning all PCs of the cluster together", "words": ["pool", "tune"], "needs": "card", "options": True},

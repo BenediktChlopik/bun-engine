@@ -31,7 +31,7 @@ def main(argv):
     load.HOST, port = url.hostname, url.port or 80
     try:
         with urllib.request.build_opener(urllib.request.ProxyHandler({})).open("http://%s/v1/models" % url.netloc, timeout=30) as r:
-            names = [x["id"] for x in json.load(r)["data"]]
+            names = [x["id"] for x in json.load(r)["data"] if not x.get("external")]
     except (OSError, ValueError, KeyError, TypeError) as e:
         P.die("%s does not say its models: %s" % (a.url, e))
     load.MODEL = a.model or ("all" if "all" in names else names[0] if len(names) == 1 else None)

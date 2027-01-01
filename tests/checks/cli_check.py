@@ -148,7 +148,7 @@ def web_checks(d, env, cli):
         spec = json.loads(text)
         listed = json.loads(cli("help", "--json").stdout)
         check("web: the page gets the tool's own table of commands", code == 200 and spec == listed and ["pool", "switch"] in [c["words"] for c in spec["commands"]]
-              and set(spec["servers"]) == {"muse", "qwen", "rusting", "bantam", "cluster", "ternary", "fpga", "embed", "speak", "voice", "thoughts", "pool", "share", "diet", "door", "web", "harness", "deepseek", "other", "minicpm-o", "ahead"}, text[:300])
+              and set(spec["servers"]) == {"muse", "qwen", "rusting", "bantam", "cluster", "ternary", "fpga", "embed", "speak", "voice", "thoughts", "pool", "share", "diet", "door", "web", "harness", "deepseek", "other", "minicpm-o", "ahead", "freellm"}, text[:300])
         sources = page + json.dumps(spec["qwen4"]["beside"])
         own = [" ".join(c["words"]) for c in spec["commands"] if c["web"] and c["own"]]
         own = [n for n in own if n not in ("unlock cards", "unlock report")]  # their job left the page (3140a04): the night shift runs it

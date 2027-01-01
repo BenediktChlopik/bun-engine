@@ -236,6 +236,41 @@ def cluster_command(body, known):
     return (None, None, why) if why else (argv + words, env, None)
 
 
+def names_freellm(body):
+    """does a command of the page name FreeLLM: the word, the name that its entry has in the cluster, or an agent whose model that entry is? Anywhere: as a
+    server, a task, a model, in an agent's settings. Such a command is for the PC itself alone, because what it starts or changes sends chats out of this PC"""
+    names = {"freellm"}
+    try:
+        with open(os.environ.get("BUN_ENGINE_POOLS") or ROOT + "/runs/pools.json") as f:
+            cfg = json.load(f)
+        names |= {n for n, p in cfg["pools"].items() if isinstance(p, dict) and "external" in p}
+        names |= {n for n, a in (cfg.get("agents") or {}).items() if isinstance(a, dict) and a.get("model") in names}  # asked by its own name, it answers from there
+    except (OSError, ValueError, KeyError, AttributeError, TypeError):
+        pass
+    said = json.dumps([body.get(k) for k in ("command", "args", "options", "extra", "cluster", "input")], ensure_ascii=False).lower()
+    # a name as the text above holds it, and as a word of its own: an agent called "a" does not close the page
+    return "freellm" in said or any(re.search(r"(?<![\w-])%s(?![\w-])" % re.escape(json.dumps(n, ensure_ascii=False)[1:-1].lower()), said) for n in names if n)
+
+
+def freellm_words(data):
+    """(the words behind "freellm", the key for its standard input or None) of a request of the tab, or (None, None)"""
+    try:
+        body = json.loads(data)
+        what, name, key, chats, people, label = (body.get(k, "") for k in ("do", "provider", "key", "chats", "for", "label"))
+        if not all(isinstance(x, str) for x in (what, name, key, chats, people, label)):
+            return None, None
+    except (ValueError, AttributeError):
+        return None, None
+    if what in ("on", "off", "check", "key", "remove") and re.fullmatch(r"[a-z][a-z0-9-]{0,30}", name) and re.fullmatch(r"(?:[\w.@+][\w .@+-]{0,23})?", label):
+        words = {"remove": ["key", name, "--remove"]}.get(what, [what, name])  # the label names one of several keys; it is never the key (at most 24 signs)
+        return words + (["--label=" + label] if label and what in ("check", "key", "remove") else []), key if what == "key" else None
+    if what == "cluster" and chats in ("", *"12345678") and re.fullmatch(r"[\w.@ ,-]{0,200}", people) and not people.startswith("-"):
+        return ["cluster", "--no-wait"] + (["--chats=" + chats] if chats else []) + (["--for=" + people] if people.strip(" ,") else []), None  # empty: who may, as before
+    if what == "uncluster":
+        return ["cluster", "--remove", "--no-wait"], None
+    return None, None
+
+
 class Handler(BaseHTTPRequestHandler):
     """the page, /health, /api/spec, /api/state, /api/run, /api/voice (the page "Voice") and /api/hf (the token of Hugging Face, which must not become a
     command's word: the process list shows those). key and lan are those of the server: handler() sets them"""
@@ -308,6 +343,22 @@ class Handler(BaseHTTPRequestHandler):
                 ok, message = hf_login.remove() if what == "remove" else hf_login.status(repo)[:2]
         self.answer(200, {"set": bool(hf_login.token()), "ok": ok, "message": message})
 
+    def freellm(self, data=None):
+        """the tab "FreeLLM" (#144): what is on and what was used; switch a provider, save, check or remove a key of it, put it into the cluster. Only at the
+        PC itself: a key must not cross a network in plain text, and nobody else gets to send anything out of this PC. A key goes to the command's
+        standard input"""
+        if not self.at_pc():
+            return self.refuse(403, "only on the PC itself: open the page there, or in its terminal: bin/bun-engine freellm")
+        if data is None:
+            code, out = cli(["freellm", "--json"])
+            return self.refuse(500, out) if code else self.send(200, "application/json", out.encode())
+        args, key = freellm_words(data)
+        if args is None:
+            return self.refuse(400, "not a command")
+        with ONE_AT_A_TIME:
+            code, out = cli(["freellm"] + args, None, key)
+        self.answer(200, {"ok": code == 0, "message": out.strip()[-1500:]})
+
     def voice(self, data=None):
         """the page "Voice": what it sends goes on to "start voice" on this PC, and the answer comes back as it is made"""
         c = http.client.HTTPConnection("127.0.0.1", voice_port(), timeout=600)
@@ -356,19 +407,23 @@ class Handler(BaseHTTPRequestHandler):
             return self.voice()
         if url.path == "/api/hf":
             return self.hf_login()
+        if url.path == "/api/freellm":
+            return self.freellm()
         self.refuse(404, "not here")
 
     def do_POST(self):
         if not self.local() or not self.allowed():
             return self.refuse(401, "the key is missing: use the link that \"bun-engine web\" prints")
         n = self.headers.get("Content-Length", "")
-        most = {"/api/run": 8 * 2**20, "/api/voice": 24 * 2**20, "/api/hf": 4096}.get(self.path, 0)  # a recording is larger than a command
+        most = {"/api/run": 8 * 2**20, "/api/voice": 24 * 2**20, "/api/hf": 4096, "/api/freellm": 4096}.get(self.path, 0)  # a recording is larger than a command
         if not most or self.headers.get("Content-Type", "").split(";")[0] != "application/json" or not n.isdigit() or int(n) > most:
             return self.refuse(400, "not a command")
         if self.path == "/api/voice":
             return self.voice(self.rfile.read(int(n)))
         if self.path == "/api/hf":
             return self.hf_login(self.rfile.read(int(n)))
+        if self.path == "/api/freellm":
+            return self.freellm(self.rfile.read(int(n)))
         try:
             body = json.loads(self.rfile.read(int(n)))
             if not isinstance(body, dict):
@@ -378,6 +433,8 @@ class Handler(BaseHTTPRequestHandler):
         if int(n) > 65536 and "input" not in body:  # only a text for a command's standard input may be long
             return self.refuse(400, "not a command")
         words = body.get("command")
+        if not self.at_pc() and names_freellm(body):
+            return self.refuse(403, "FreeLLM sends what is asked out of this PC: it is set up, started and named only on the PC itself")
         if isinstance(words, list) and words[:1] == ["sources"] and not self.at_pc():
             return self.refuse(403, "your sources are only shown on the PC itself: open the page there")
         env = None

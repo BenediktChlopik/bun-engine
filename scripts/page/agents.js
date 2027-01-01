@@ -9,7 +9,7 @@ const option = name => name.replaceAll("_", "-");
 function newAgentForm() {
   const name = el("input", { name: "title", required: true, maxLength: 64, pattern: "[^\\s\\/:?#%,\\-][^\\s\\/:?#%,]*", autocomplete: "off", spellcheck: false, title: "No spaces and none of / : ? # % ," });
   const kind = el("select", { name: "kind" }, el("option", { value: "", textContent: "Nothing: the model as it is" }), ...Object.entries(spec.agents.kinds).map(([k, set]) => el("option", { value: k, textContent: k + ": " + set.about })));
-  const model = el("select", { name: "model", required: true }, ...state.pool.models.map(m => el("option", { value: m.name, textContent: m.name })));
+  const model = el("select", { name: "model", required: true }, ...state.pool.models.map(m => el("option", { value: m.name, textContent: m.engine === "external" ? m.name + " (extern, internet)" : m.name })));
   const user = el("input", { name: "user", autocomplete: "off", spellcheck: false, placeholder: "everybody" });
   user.setAttribute("list", "people");
   const labelled = (text, input, help) => el("div", { className: "wide" }, el("label", {}, text, input), help ? dim(help) : null);
@@ -38,7 +38,8 @@ function agentLine(set) {
 function agentRow(a) {
   const set = a.set, off = Boolean(set.off);
   return el("div", { className: "item" },
-    el("div", { className: "line" }, el("span", { className: "name", textContent: a.name }), badge(a.state), set.priority ? el("span", { className: "badge priority", textContent: "priority" }) : null, el("span", { className: "dim", textContent: set.model })),
+    el("div", { className: "line" }, el("span", { className: "name", textContent: a.name }), badge(a.state), set.priority ? el("span", { className: "badge priority", textContent: "priority" }) : null, el("span", { className: "dim", textContent: set.model }),
+      state.pool.models.some(m => m.name === set.model && m.engine === "external") ? el("span", { className: "badge", textContent: "extern" }) : null),
     set.about ? el("p", { textContent: set.about }) : null, agentLine(set) ? dim(agentLine(set)) : null,
     el("div", { className: "line" }, button("Connect", () => connectTo(a.name), "small"), button("Edit", () => editAgent(a.name), "small", false, "Its settings, on the page Settings"),
       menu("agent " + a.name, button(off ? "Switch on" : "Switch off", () => run(cmd("pool agent"), [a.name], { options: off ? { without: "off" } : { off: true } })),

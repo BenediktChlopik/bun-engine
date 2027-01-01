@@ -254,7 +254,8 @@ def pool_info():
         if live.get(of, {}).get("engine", base.get("engine")) != base.get("engine"):  # start pool --llama
             base = dict(base, engine=live[of]["engine"])
             m = base if of == name else m
-        models.append({"name": name, "engine": base.get("engine") or ("among" if "among" in m else "server"), "variant": "copy of " + of if of != name else m.get("url") or variant(m),
+        models.append({"name": name, "engine": base.get("engine") or ("among" if "among" in m else "external" if "external" in m else "server"),
+                       "variant": "copy of " + of if of != name else "the internet, through " + m["url"] if "external" in m else m.get("url") or variant(m),
                        "remote": m.get("remote"), "far": live.get(name, {}).get("remote") or "asked when the pool runs",
                        "pool": base.get("gpus") if isinstance(base.get("gpus"), str) else None,
                        "gpus": sorted(cards_of(cfg, m)), "state": state, "why": waits["why"] if off and waits else "", "asked": waits["asked"] if waits else 0, "keep": bool(m.get("keep")),
@@ -351,7 +352,7 @@ def service_info(name):
         return dict(got, state="failed")
     if health(s["url"], SERVERS[name].get("page", "")) != "ready":  # its last line shows that something happens
         return dict(got, state="loading", last=next((x for x in reversed(tail(name, 5)) if x.strip()), "")[:150])
-    return dict(got, state="ready", live=live_module().of(s["url"]) if SERVERS[name]["path"] == "/v1" and name != "pool" else None)
+    return dict(got, state="ready", live=live_module().of(s["url"]) if SERVERS[name]["path"] == "/v1" and name not in ("pool", "freellm") else None)
 
 
 def gpu_cards():

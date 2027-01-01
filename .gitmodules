@@ -29,3 +29,10 @@
 	follow = releases
 	shallow = true
 	ignore = dirty
+[submodule "third_party/freellm-proxy"]
+	path = third_party/freellm-proxy
+	url = https://github.com/kaiser-data/free-llm-proxy-router
+	# held at v0.1.24, which was agreed to (#144): code that gets your prompts and keys is not taken by itself
+	follow = off
+	shallow = true
+	ignore = dirty

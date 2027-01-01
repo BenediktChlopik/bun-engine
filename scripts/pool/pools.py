@@ -216,8 +216,8 @@ class Running:
                 slots, why = probe(where)
                 now = bool(slots)
                 if self.elsewhere.get(name) == where:
-                    if now:
-                        self.desk.places.there(name, slots)
+                    if now:  # a proxy to the internet names no number of places: the file does
+                        self.desk.places.there(name, self.cfg["pools"].get(name, {}).get("chats", slots))
                     if now != self.alive.get(name) or why and why != self.desk.away.get(name):  # also one that never answered
                         print("%s: %s on %s:%d%s" % ("ready   " if now else "away    ", name, where[1], where[2], ", it " + why if why else ""), flush=True)
                     self.alive[name], self.desk.away[name] = now, why

@@ -96,7 +96,7 @@ def cluster_info(services, cards):
                              "live": split.get("live"), "chats": None, "sums": None}]}
     if devices is None:
         return {"state": "loading" if ours else "off", "kind": kind, "ours": ours, "older": False, "url": url + "/v1",
-                "devices": [{"name": n, "where": "other PC" if "url" in p else "this PC", "card": "" if "url" in p else short(cards_of(n, cards)), "state": "off", "live": None, "chats": None, "sums": None}
+                "devices": [{"name": n, "where": "internet" if "external" in p else "other PC" if "url" in p else "this PC", "card": "" if "url" in p else short(cards_of(n, cards)), "state": "off", "live": None, "chats": None, "sums": None}
                             for n, p in in_file().items() if ours or not p.get("off") or "url" in p]}
     pc = (got or {}).get("pc")
     near = "this PC" if ours or pc in (None, socket.gethostname()) else pc

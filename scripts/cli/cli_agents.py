@@ -18,7 +18,7 @@ CODE = {"system-place": "system_place", "thinking-budget": "thinking_budget", "m
 def first_model(cfg):
     """the model an agent gets if none is named: the first one that writes text, loaded ones first"""
     pools = cfg["pools"]
-    writes = [n for n in pools if pools[base_of(cfg, n)].get("engine") not in pools_module().SMALL]
+    writes = [n for n in pools if pools[base_of(cfg, n)].get("engine") not in pools_module().SMALL and "external" not in pools[base_of(cfg, n)]]  # never the internet unasked
     return next((n for n in writes if not pools[n].get("off")), writes[0] if writes else None) or die("no model in the pool yet: bun-engine cluster add qwen")
 
 

@@ -281,7 +281,7 @@ def target(quiet, address, wanted):
         die("the cluster has no %s. It has: %s" % (name, ", ".join(lines)))
     if not name:
         groups = [m for m in lines.values() if m.get("kind") == "group"]
-        models = [m for m in lines.values() if m.get("kind", "model") in ("model", "remote") and m.get("text", True)]
+        models = [m for m in lines.values() if m.get("kind", "model") in ("model", "remote") and m.get("text", True) and not m.get("external")]
         if not groups and len(models) != 1:
             die("the cluster has several models (%s) and no name for all of them: later run --model NAME, or first bin/bun-engine cluster add all --among A,B"
                 % ", ".join(m["id"] for m in models))

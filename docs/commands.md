@@ -78,6 +78,7 @@ bun-engine bench                  # tok/s of the running server
 | `ahead` | 8091 | `rusting ahead`: reads tool results early, in front of a running RustingStrata | a model that runs |
 | `thoughts` | 8093 | notices [the same thought in new words](long-chats.md#the-same-thought-in-new-words), in front of a running model | `start embed`, a model that runs |
 | `door` | 8092 | requests wait while the engine behind it loads or restarts ([how](quiet-hours.md)); [preserved thinking per chat](long-chats.md#preserve-per-chat) | nothing; the engine may come later |
+| `freellm` | 8095 | free models of providers on the internet ([what leaves the PC](freellm.md)) | `freellm build`, `freellm on PROVIDER`, `freellm key PROVIDER` |
 | `pool` | 8000 | several models behind one address | `pool add NAME` |
 
 Servers on port 8080 run one at a time, or give the next one `--port N`.
@@ -186,6 +187,8 @@ dark unless **Light colors** at the foot of the list is switched on (each browse
 - **Tools:** beside Qwen4 the front door, the switch **Tune and test while nobody asks** ([on by default](quiet-hours.md)), the context diet, embeddings, the mathematics tool and measuring; further down Muse and the other servers, and the hardware report, each with a line that says what it is.
 - **Cluster:** several models behind one address. Each has **Load** or **Unload**; **More** has switch to it, keep it loaded and remove. **Start models on request** ([how](pools.md#models-on-request)): what waits for room, and why, then stands there.
 - **Agents:** names with settings of their own at the cluster's address, for one or several people: add, switch off, remove; **Edit** opens the page **Settings** with the agent as the profile, where it has the sub-tabs Behaviour, Sampling, Limits and Rights beside Qwen4's settings. **Connect** gives one text to copy for a program, **API keys** saves, makes and removes keys ([how](pools.md#agents)).
+- **FreeLLM:** the [free models of providers on the internet](freellm.md): switch each provider on, save, check or remove its key, start the proxy. Only
+  when the page is opened on this PC.
 - **JEPA:** everything about it here: what uses it, how far each part was tried, what is there on this PC, buttons to run it, and the chapters of these documents with the numbers, the open points and the papers.
   In the terminal: `bun-engine jepa`.
 

@@ -58,6 +58,7 @@ ABOUT = {
     "diet": "Shortens long chats to the parts that fit the question before the model reads them, so answers start sooner.",
     "door": "One address that is always there: requests wait while the model behind it loads or restarts.",
     "ahead": "Reads what a tool will probably answer while the tool still runs. Needs a running RustingStrata.",
+    "freellm": "Free models of providers on the internet; what you ask there leaves this PC. Set it up in the tab FreeLLM.",
     "thoughts": "Notices when the model's thinking goes in circles in other words. Needs \"embed\" and a running model.",
 }
 
