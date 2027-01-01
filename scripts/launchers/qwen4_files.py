@@ -27,6 +27,8 @@ NAME = "Qwen4-35B-A3B-%s-0000%d-of-00002.gguf"
 # Unsloth replaced most of its quants on 28 December 2026 under the same names (issue #114). "download UD-..." and the page's setup take this
 # revision from before, not "main": whether our engines load the newer files is not checked. Size and SHA-256 of each first part at that revision,
 # as third_party/strata records them (terminal/data/qwen4-builds.json). The second part is TABLE, the same bytes before and after
+# On 1 January 2027 the sizes and SHA-256 here (QUANTS, TABLE at REVISION, FILES and REPO) were all as Hugging Face names them; on "main" only the
+# first parts of UD-IQ2_S, UD-IQ2_M and UD-IQ4_XS were still these
 REVISION = "252c8a4e6592fd0e6e9a603f0230eb55eddcbe5c"
 QUANTS = {"UD-IQ2_XXS": (11_876_524_128, "a3279790ac5ed52479275f9d7877f473f98261620541184d51a46d4414e2cc3b"),
           "UD-IQ2_S": (14_020_075_616, "b3564a9210e118b22a3062d741ab28a8e1038f6a94ae9b8e0ae3217cb368f8c4"),
