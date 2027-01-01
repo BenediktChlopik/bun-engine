@@ -115,10 +115,9 @@ def usage_windows():
     return windows
 
 
-def ask_cli(kind, model, text):
-    """-> (reply, tokens)"""
-    words = ["-p", "--output-format", "json", "--model", model, "--effort", "low", *QUIET, "--disable-slash-commands",
-             "--system-prompt", ASK_CHECK if kind == "check" else ASK_ANSWER]
+def cli_reply(model, system, text):
+    """one "claude -p" without tools. -> (reply, tokens). system is a fixed text of ours: it stands in the process list"""
+    words = ["-p", "--output-format", "json", "--model", model, "--effort", "low", *QUIET, "--disable-slash-commands", "--system-prompt", system]
     done = run_claude(words, text)
     try:
         said = json.loads(done.stdout)
@@ -130,6 +129,10 @@ def ask_cli(kind, model, text):
         limited = re.search(r"(?i)rate.?limit|usage limit|limit (?:reached|will reset)|hit your .{0,20}limit|overloaded|429", why)
         raise Failed("claude: " + why, tokens, pause=3600 if limited else 0)
     return str(said.get("result") or ""), tokens
+
+
+def ask_cli(kind, model, text):
+    return cli_reply(model, ASK_CHECK if kind == "check" else ASK_ANSWER, text)
 
 
 def api_key():
@@ -161,11 +164,12 @@ def api_body(kind, model, text):
     return body
 
 
-def ask_api(kind, model, text):
+def api_reply(body):
+    """one POST to the Messages API. -> (reply, tokens)"""
     key = api_key()
     if not key:
         raise Failed("there is no API key: ANTHROPIC_API_KEY, or the file %s/api-key with mode 600" % judge.home(), tokens={})
-    request = urllib.request.Request(API_URL, json.dumps(api_body(kind, model, text)).encode(),
+    request = urllib.request.Request(API_URL, json.dumps(body).encode(),
                                      {"x-api-key": key, "anthropic-version": API_VERSION, "content-type": "application/json"})
     try:
         with urllib.request.build_opener(NoRedirect).open(request, timeout=WAIT) as answer:
@@ -178,6 +182,10 @@ def ask_api(kind, model, text):
         raise Failed("the API refused (HTTP %d): %s" % (e.code, e.read().decode(errors="replace").replace(key, "(key)")[:200]), tokens={}, pause=pause)
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
         raise Failed("no usable answer from the API (%s)" % type(e).__name__)
+
+
+def ask_api(kind, model, text):
+    return api_reply(api_body(kind, model, text))
 
 
 def verdict(reply):

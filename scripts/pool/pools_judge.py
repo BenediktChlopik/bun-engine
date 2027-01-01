@@ -25,7 +25,9 @@ KEEP_DAYS = 7
 CANDIDATES = 10
 ROUTES = ("abo", "api")
 DEFAULTS = {"on": False, "auto": False, "route": "abo", "owner": "", "every": 50, "per_day": 20, "usd_month": 1.0, "day_tokens": 0, "month_tokens": 0,
-            "answer_model": "claude-sonnet-5-6"}
+            "answer_model": "claude-sonnet-5-6",
+            # Claude as a chat model (pools_claude_chat.py): off, and with limits of its own
+            "chat_abo": False, "chat_api": False, "chat_usd_month": 1.0, "chat_per_day": 50, "chat_model": "claude-sonnet-5-6"}
 CHECK_MODEL = "claude-haiku-5-5"
 SHARE = 1  # percent of a usage window of the subscription that a day's calls may be seen to take
 NO_AUTO = ("with the subscription there are no automatic checks: the share of its limit that a check takes cannot be measured reliably "
@@ -83,8 +85,8 @@ def config():
         value = said.get(key, usual) if isinstance(said, dict) else usual
         fits = isinstance(value, (int, float)) and not isinstance(value, bool) and value >= 0 if type(usual) in (int, float) else type(value) is type(usual)
         got[key] = value if fits else usual
-    if got["route"] not in ROUTES or got["answer_model"] not in PRICES:
-        got.update(on=False, auto=False, route="abo", answer_model=DEFAULTS["answer_model"])
+    if got["route"] not in ROUTES or got["answer_model"] not in PRICES or got["chat_model"] not in PRICES:
+        got.update(on=False, auto=False, route="abo", answer_model=DEFAULTS["answer_model"], chat_abo=False, chat_api=False, chat_model=DEFAULTS["chat_model"])
     got["auto"] = got["auto"] and got["route"] == "api"
     return got
 
@@ -242,6 +244,11 @@ def summed(calls):
     return got
 
 
+def checks(calls):
+    """the calls of Claude Confidence; those of a chat have limits and sums of their own"""
+    return [c for c in calls if c.get("kind") != "chat"]
+
+
 def today(calls, now=None):
     day = time.strftime("%Y-%m-%d", time.localtime(now))
     return [c for c in calls if time.strftime("%Y-%m-%d", time.localtime(c.get("at", 0))) == day]
@@ -258,7 +265,7 @@ def share_taken(calls, now=None):
 
 
 def sums(calls=None, now=None):
-    calls, now = ledger() if calls is None else calls, time.localtime(now)
+    calls, now = checks(ledger() if calls is None else calls), time.localtime(now)
     of = lambda fmt: [c for c in calls if time.strftime(fmt, time.localtime(c.get("at", 0))) == time.strftime(fmt, now)]
     day, month = of("%Y-%m-%d"), of("%Y-%m")
     by = lambda key: {name: summed([c for c in month if (c.get(key) or "-") == name]) for name in sorted({c.get(key) or "-" for c in month})}
@@ -268,6 +275,7 @@ def sums(calls=None, now=None):
 
 def over(cfg, calls, reserve, now=None):
     """None, or why no further call is made. reserve: the most that this call can cost in USD"""
+    calls = checks(calls)
     paused = state()
     if paused.get("paused_until", 0) > (now or time.time()):
         return "paused until %s: %s" % (time.strftime("%Y-%m-%d %H:%M", time.localtime(paused["paused_until"])), paused.get("paused_why", "a limit"))

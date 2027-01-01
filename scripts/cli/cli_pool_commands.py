@@ -542,6 +542,12 @@ def pool_judge_status(names, got, extra):
     cli_judge.overview("json" in got)
 
 
+@command("pool claude-chat", "one turn of a chat with Claude, by your subscription (abo) or your API key (api); off unless \"cluster judge chat abo|api on\"",
+         args=[arg("WAY", hint="abo | api")], options=[opt("stdin", label="the conversation as JSON from standard input")], reads=True, own=True)
+def pool_claude_chat(names, got, extra):
+    cli_judge.chat(names[0], sys.stdin.read() if "stdin" in got else "")
+
+
 @command("pool talk", "two models of the pool talk with each other in vectors (RustingStrata), JEPA listens in between; an empty pool gets two Qwen4 names",
          args=[arg("TOPIC", many=True, required=False, hint="Should this PC get a second card?")],
          options=[opt("task", label="a task: one works, the other reviews, a result in the end"), opt("continue", label="the last talk goes on"),

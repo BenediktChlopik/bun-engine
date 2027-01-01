@@ -98,6 +98,49 @@ function claudeRemote(r) {
         r.said.length ? el("pre", { textContent: r.said.join("\n") }) : null));
 }
 
+// a chat with Claude, if switched on: the conversation stays in this tab of the browser only
+const claudeTalk = [];
+let claudeWay = "abo";
+
+async function claudeSay(text, note) {
+  claudeTalk.push({ role: "user", content: text });
+  note.textContent = "Claude is answering …";
+  try {
+    const got = await api("/api/run", { command: ["pool", "claude-chat"], args: [claudeWay], options: { stdin: true }, input: JSON.stringify(claudeTalk) });
+    if (got.code) throw new Error(got.output.trim().split("\n").pop().replace(/^bun-engine: /, ""));
+    const said = JSON.parse(got.output), t = said.tokens;
+    claudeTalk.push({ role: "assistant", content: said.reply,
+      used: (t ? "Tokens: in " + t.input + ", cache write " + t.cache_write + ", cache read " + t.cache_read + ", out " + t.output : "Tokens unknown") + (said.usd == null ? "" : ", " + said.usd.toFixed(6) + " $ by list price") });
+  } catch (e) {
+    claudeTalk.pop();
+    tell(e.message, true);
+  }
+  claudeSeen = ""; claudeChatPaint(claudeData);
+}
+
+function claudeChatPaint(d) {
+  const c = d.config, ways = ["abo", "api"].filter(w => c["chat_" + w]);
+  if (!ways.includes(claudeWay)) claudeWay = ways[0] || "abo";
+  redraw($("claudechat"), [c.chat_abo, c.chat_api, c.chat_model, c.chat_per_day, c.chat_usd_month, d.chat, claudeTalk.length], () => {
+    const pick = el("select", { aria: { label: "Way of the chat" } }, ...ways.map(w => el("option", { value: w, textContent: "claude-" + w })));
+    pick.value = claudeWay;
+    pick.onchange = () => { claudeWay = pick.value; };
+    const input = el("textarea", { rows: 3, required: true, aria: { label: "Your message" }, placeholder: "Ask Claude" }), note = dim("");
+    const form = el("form", {}, input, el("div", { className: "line" }, pick, el("button", { type: "submit", textContent: "Send", className: "main" }),
+      button("New chat", () => { claudeTalk.length = 0; claudeChatPaint(d); })), note);
+    form.onsubmit = event => { event.preventDefault(); form.querySelector("[type=submit]").disabled = true; claudeSay(input.value.trim(), note); };
+    return el("div", { className: "text" }, el("h3", { textContent: "Chat with Claude" }),
+      el("p", { textContent: "Also a model of the cluster's OpenAI address: \"claude-abo\" and \"claude-api\". Only when chosen by name; never in place of a local model. No tools." }),
+      ...["abo", "api"].map(w => el("div", { className: "line" }, el("span", { className: "grow", textContent: "claude-" + w + ": " + (c["chat_" + w] ? "on" : "off") }),
+        button(c["chat_" + w] ? "Switch off" : "Switch on", () => (c["chat_" + w] || confirm(d.chat_sends[w])) && judgeRun("chat", w, c["chat_" + w] ? "off" : "on")))),
+      el("p", {}, el("b", { textContent: "Chats this month (not part of the checks' limits): " }), spent(d.chat)),
+      claudeFold("chatlimits", "Chat limits", claudeField("Chat calls a day", c.chat_per_day, v => judgeRun("set", "chat_per_day", v)),
+        claudeField("Chat dollars a month (API)", c.chat_usd_month, v => judgeRun("set", "chat_usd_month", v))),
+      ...claudeTalk.map(m => el("div", {}, el("b", { textContent: m.role === "user" ? "You" : "Claude" }), el("pre", { textContent: m.content }), m.used ? dim(m.used) : null)),
+      ways.length ? form : null);
+  });
+}
+
 async function loadClaude() {
   try {
     const remote = JSON.parse(await read("claude-remote status", [], { json: true }));
@@ -108,6 +151,7 @@ async function loadClaude() {
     return;
   }
   const d = claudeData;
+  claudeChatPaint(d);
   redraw($("claudesettings"), [d.config, d.way, d.key, d.claude, d.people, d.share_note], () => claudeSettings(d));
   redraw($("claudeusage"), [d.usage, d.taken, d.sums, d.paused, d.config.route], () => claudeUsage(d));
   redraw($("claudeanswers"), d.candidates, () => el("div", { className: "text" }, el("h3", { textContent: "Latest answers" }),
@@ -120,7 +164,7 @@ async function loadClaude() {
 function paintClaude() {
   if (document.body.dataset.at !== "claude") return;
   const now = JSON.stringify([Object.values(state.jobs).map(j => [j.kind, j.state]), Math.floor(Date.now() / 10000), claudeSeen === ""]);
-  if (now === claudeSeen || ["INPUT", "SELECT"].includes(document.activeElement.tagName) && $("claude").contains(document.activeElement)) return;
+  if (now === claudeSeen || ["INPUT", "SELECT", "TEXTAREA"].includes(document.activeElement.tagName) && $("claude").contains(document.activeElement)) return;
   claudeSeen = now;
   loadClaude();
 }

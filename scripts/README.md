@@ -160,6 +160,7 @@ Several models behind one address.
 | [`pools_log.py`](pool/pools_log.py) | its part: the log of the requests (tokens, speeds, times) and `/v1/cluster`, what each server does now |
 | [`pools_judge.py`](pool/pools_judge.py) | Claude Confidence (`cluster judge`): settings, who may be sent where, excerpt, limits, ledger |
 | [`pools_judge_call.py`](pool/pools_judge_call.py) | its part: asks Claude, by your own `claude -p` or by the API |
+| [`pools_claude_chat.py`](pool/pools_claude_chat.py) | Claude as a chat model (`claude-abo`, `claude-api`), off unless switched on |
 | [`pools_judge_capture.py`](pool/pools_judge_capture.py) | its part: takes the pool's finished answers, automatic samples |
 | [`remote.py`](pool/remote.py) | the pool's side of it: requests go to the other PC while its card is free, else to the model here |
 | [`pool_tune.py`](pool/pool_tune.py) | `pool tune`: tries settings for several PCs together and keeps what is faster in total (copies: each PC its own model) |

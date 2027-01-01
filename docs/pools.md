@@ -716,6 +716,17 @@ This is a coarse guard, not a guarantee. With usage credits switched on in your 
 addresses are masked, which does not protect surely. The pool keeps the last 10 answers for the button, and each sent text with what came back, in `runs/judge/` (0600); older than 7 days is deleted when the pool or
 the command next runs. The book of tokens (`ledger.jsonl`) holds no text of a chat. The verdict judges the excerpt only, and is no training data for the local models.
 
+## Claude as a chat model
+
+Two more model names, each **off unless switched on** (`cluster judge chat abo on`, `cluster judge chat api on`, or the page **Claude**): `claude-abo` (your own `claude -p`) and `claude-api` (your API key).
+Choose one by name at the pool's `/v1/chat/completions`, as `"model"`, or chat on the page. Only such a request goes to Claude: nothing ever falls back to it, and not from one way to the other. No tools
+(a request with `"tools"` is refused), text only, and a streamed reply comes in one piece once Claude is done. The chat needs a running cluster at its address; the page's chat does not.
+
+- `claude-abo` answers you alone, by the same rule as the checks (a program on this PC; with pool keys only yours). `/v1/models` names it only to you.
+- `claude-api` can be chosen by everybody who may use your pool, at your cost: `cluster judge set chat_usd_month 1` (1 $ usual).
+- Both: 50 calls a day (`set chat_per_day N`), model `claude-sonnet-5-6` (`set chat_model claude-haiku-5-5`). Tokens are shown apart; chats count neither for the checks' limits nor for their 1 %.
+  They use your subscription as usual, and a chat at the same time as a check makes that 1 % guard stop sooner. No text of a chat is kept.
+
 ## Claude Code's Remote Control
 
 To reach a Claude Code session on this PC from claude.ai/code or the Claude app: the official [Remote Control](https://code.claude.com/docs/en/remote-control), nothing of our own (no tunnel, no open port).

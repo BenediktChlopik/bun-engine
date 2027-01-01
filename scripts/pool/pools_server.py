@@ -17,6 +17,7 @@ import remote
 import users
 import front
 import pools_agents
+import pools_claude_chat as claude
 import pools_context
 import pools_loop
 from pools_limits import BUDGET, Clock, TOO_LONG
@@ -635,7 +636,7 @@ class Handler(BaseHTTPRequestHandler):
         mine = [] if self.only else [n for n, a in self.desk.agents.items() if a["model"] in on and pools_agents.may(a, self.person)]
         if self.own is not None and self.own not in mine:
             return self.refuse(404, "there is no agent %s here, or its model is not loaded" % self.own)
-        on = [self.own] if self.own is not None else on + mine
+        on = [self.own] if self.own is not None else on + mine + (claude.listed(self) if self.desk.judge and not self.only else [])
         self.answer(200, {"object": "list", "data": [self.desk.entry(n) for n in on]})
 
     def read_body(self):
@@ -658,6 +659,8 @@ class Handler(BaseHTTPRequestHandler):
             name = self.only or model.split(":")[0]  # "name:high" keeps its suffix for the engine
         except (ValueError, AttributeError):
             return self.refuse(400, "not a JSON object")
+        if claude.chosen(self, name):  # Claude by its name, and only so (pools_claude_chat.py): no agent, no local server
+            return name, body, None
         self.sent = data
         return self.with_agent(name, body, data)
 
@@ -665,6 +668,8 @@ class Handler(BaseHTTPRequestHandler):
         got = self.read_body()
         if not got:
             return
+        if got[2] is None:
+            return claude.serve(self, got[0], got[1])
         judge = None if self.only else self.desk.judge
         seen = judge.watch(self, self.sent) if judge else None
         try:

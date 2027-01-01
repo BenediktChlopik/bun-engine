@@ -10,6 +10,7 @@ import sys
 import tempfile
 import threading
 import time
+import urllib.error
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -232,6 +233,56 @@ def api(port, said):
     check(ask.call("check", held, "button")[0] is None, "kept on the API way, not sent by the subscription after a switch")
 
 
+def chat(port):
+    """claude-abo and claude-api: only by name, off until switched on, the subscription the owner's alone, limits and sums of their own"""
+    def ask_pool(model, headers=None, key=None, stream=False, **more):
+        body = dict({"model": model, "stream": stream, "messages": [{"role": "system", "content": "be brief"}, {"role": "user", "content": "hello claude"}]}, **more)
+        request = urllib.request.Request("http://127.0.0.1:%d/v1/chat/completions" % port, json.dumps(body).encode(),
+                                         dict({"Content-Type": "application/json"}, **(headers or {}), **({"Authorization": "Bearer " + key} if key else {})))
+        try:
+            with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(request, timeout=20) as r:
+                return r.status, r.read().decode()
+        except urllib.error.HTTPError as e:
+            return e.code, e.read().decode()
+
+    def names(headers=None):
+        request = urllib.request.Request("http://127.0.0.1:%d/v1/models" % port, headers=headers or {})
+        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(request, timeout=20) as r:
+            return [m["id"] for m in json.load(r)["data"]]
+
+    judge.save_config(chat_abo=False, chat_api=False)
+    os.path.exists(HOME + "/rise") and os.remove(HOME + "/rise")
+    n, sent = len(model_calls()), len(API)
+    check(ask_pool("claude-abo")[0] == 404 and "claude-abo" not in names() and len(model_calls()) == n, "chat: off unless switched on")
+    judge.save_config(chat_abo=True)
+    before = judge.sums()["today"]["calls"]
+    code, text = ask_pool("claude-abo")
+    check(code == 200 and json.loads(text)["choices"][0]["message"]["content"] and json.loads(text)["usage"]["completion_tokens"] == 20, "chat: claude-abo answers the owner (%s)" % code)
+    args = model_calls()[-1]["args"]
+    check(args[args.index("--tools") + 1] == "" and "be brief" in model_calls()[-1]["stdin"] and "be brief" not in " ".join(args), "chat: no tools, all text by stdin")
+    code, text = ask_pool("claude-abo", stream=True)
+    check(code == 200 and text.endswith("data: [DONE]\n\n"), "chat: streamed")
+    n = len(model_calls())
+    check(ask_pool("claude-abo", {"X-Forwarded-For": "192.168.1.9"})[0] == 403 and len(model_calls()) == n and "claude-abo" not in names({"X-Forwarded-For": "192.168.1.9"}),
+          "chat: the subscription is nobody else's")
+    check(ask_pool("claude-abo", tools=[{"type": "function"}])[0] == 400, "chat: no tools")
+    check("local answer" in ask_pool("m")[1] and len(model_calls()) == n and len(API) == sent, "chat: a local model never goes to Claude")
+    check(judge.sums()["today"]["calls"] == before, "chat: not counted with the checks")
+    judge.save_config(chat_api=True, chat_usd_month=0.000001)
+    check(ask_pool("claude-api")[0] == 429 and len(API) == sent, "chat: its own cost limit, before the call")
+    judge.save_config(chat_usd_month=1.0)
+    code, text = ask_pool("claude-api", {"X-Forwarded-For": "192.168.1.9"}, max_tokens=50)
+    check(code == 200 and API[-1][1]["max_tokens"] == 50 and API[-1][1]["model"] == "claude-sonnet-5-6", "chat: claude-api, also for others (%s)" % code)
+    check("hello claude" not in open(judge.home() + "/ledger.jsonl").read(), "chat: no text in the ledger")
+    judge.save_config(chat_per_day=1)
+    check(ask_pool("claude-api")[0] == 429, "chat: its calls a day")
+    judge.save_config(chat_per_day=50)
+    got = subprocess.run([sys.executable, ROOT + "/bin/bun-engine", "cluster", "claude-chat", "abo", "--stdin"], input='[{"role":"user","content":"hi"}]',
+                         capture_output=True, text=True, timeout=60)
+    check(got.returncode == 0 and json.loads(got.stdout)["reply"], "chat: the page's command (%s)" % got.stderr.strip()[-200:])
+    judge.save_config(chat_abo=False, chat_api=False)
+
+
 def old_ones():
     old = "%d-0000abcd" % (int((time.time() - 8 * 86400) * 1000))
     judge.store("checks", {"id": old, "sent": "old"})
@@ -305,6 +356,7 @@ def main():
         owners(port)
         subscription()
         api(port, said)
+        chat(port)
         old_ones()
         shapes()
         remote()

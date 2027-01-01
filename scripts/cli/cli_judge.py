@@ -1,10 +1,11 @@
-"""bin/bun-engine: "cluster judge", Claude Confidence (scripts/pool/pools_judge.py, issue #138): what the command line and the web page's page "Claude" show and set.
+"""bin/bun-engine: "cluster judge", Claude Confidence (scripts/pool/pools_judge.py, issue #138) and Claude as a chat model: what the command line and the web page's page "Claude" show and set.
 The pool itself takes the answers; a check or an answer asked for here is made by this process."""
 
 import json
 import os
 import time
 
+import pools_claude_chat as claude_chat
 import pools_judge as judge
 import pools_judge_call as ask
 import pools_judge_capture as capture
@@ -20,7 +21,10 @@ SENDS = {"abo": "Sent to Anthropic: an excerpt of one of YOUR requests and its a
                 "(API terms: you need the rights to what you submit). Costs money."}
 SHARE_NOTE = ("At most 1 % of a usage window a day. \"claude -p /usage\" shows whole percents of the whole account, so a single check cannot be measured reliably: "
               "no automatic checks, and the button stops once a window was seen to move during our calls. A coarse guard, not a guarantee.")
-NUMBERS = ("every", "per_day", "usd_month", "day_tokens", "month_tokens")
+NUMBERS = ("every", "per_day", "usd_month", "day_tokens", "month_tokens", "chat_per_day", "chat_usd_month")
+MODEL_KEYS = ("answer_model", "chat_model")
+CHAT_SENDS = {"abo": "claude-abo: what you type there (the whole conversation) goes to Anthropic through your own \"claude -p\"; it answers you alone and uses your subscription.",
+              "api": "claude-api: the whole conversation goes to Anthropic with your API key and costs money. Everybody who may use your pool can choose it, until the chat's cost limit."}
 
 
 def info():
@@ -38,7 +42,7 @@ def info():
             "paused": judge.over(cfg, calls, 0), "sums": judge.sums(calls), "prices_of": judge.PRICES_OF, "candidates": [mine(c) for c in judge.kept("candidates")],
             "checks": [dict({k: c.get(k) for k in ("id", "at", "kind", "why", "route", "model", "cli", "request", "state", "tokens", "usd", "verdict", "reply", "sent", "error")},
                             refused=judge.may_send(c, cfg, keys)) for c in judge.kept("checks")[:20]],
-            "url": DOC}
+            "url": DOC, "chat_sends": CHAT_SENDS, "chat": judge.summed([c for c in calls if c.get("kind") == "chat" and time.strftime("%Y-%m", time.localtime(c["at"])) == time.strftime("%Y-%m")])}
 
 
 def words():
@@ -75,6 +79,7 @@ def overview(as_json=False):
     for group in ("by_model", "by_route", "by_why", "by_agent"):
         for name, s in got["sums"][group].items():
             say("  %s %s: %s" % (group[3:], name, tokens_words(s)))
+    say("chat    : claude-abo %s, claude-api %s; this month %s" % ("on" if cfg["chat_abo"] else "off", "on" if cfg["chat_api"] else "off", tokens_words(got["chat"])))
     for c in got["candidates"]:
         say("answer  : %s  #%s %s: %s" % (c["id"], c["request"], c["model_local"], " ".join(shown(c["question"]).split())))
     for c in judge.kept("checks")[:10]:
@@ -108,18 +113,22 @@ def set_value(action, values):
         say("way     : %s: %s\n%s" % (value, WAYS[value], SENDS[value]))
     elif action == "owner" and (not value or value in users.load_keys().values()):
         judge.save_config(owner=value)
+    elif action == "chat" and len(values) == 2 and value in judge.ROUTES and values[1] in ("on", "off"):
+        judge.save_config(**{"chat_" + value: values[1] == "on"})
+        if values[1] == "on":
+            say(CHAT_SENDS[value])
     elif action == "set" and len(values) == 2 and values[0] in NUMBERS:
         try:
-            number = float(values[1]) if values[0] == "usd_month" else int(values[1])
+            number = float(values[1]) if values[0].endswith("usd_month") else int(values[1])
         except ValueError:
             die("%s needs a number" % values[0])
         if not 0 <= number < 10**12:
             die("%s needs a number from 0 on" % values[0])
         judge.save_config(**{values[0]: number})
-    elif action == "set" and len(values) == 2 and values[0] == "answer_model" and values[1] in judge.PRICES:
-        judge.save_config(answer_model=values[1])
+    elif action == "set" and len(values) == 2 and values[0] in MODEL_KEYS and values[1] in judge.PRICES:
+        judge.save_config(**{values[0]: values[1]})
     else:
-        die("cluster judge auto on|off | route abo|api | owner [NAME of a key] | set %s NUMBER | set answer_model %s" % ("|".join(NUMBERS), "|".join(judge.PRICES)))
+        die("cluster judge auto on|off | route abo|api | owner [NAME of a key] | chat abo|api on|off | set %s NUMBER | set %s %s" % ("|".join(NUMBERS), "|".join(MODEL_KEYS), "|".join(judge.PRICES)))
     say("saved")
 
 
@@ -146,6 +155,20 @@ def preview(ident):
     say(shown(ask.prompt("check", judge.excerpt(item["parts"], users.load_keys()))))
 
 
+def chat(way, text):
+    """one turn of a chat for the web page (or a script): the conversation comes as JSON on the standard input. The one who runs this is the owner"""
+    if way not in judge.ROUTES:
+        die("claude-chat abo|api")
+    try:
+        body = {"messages": json.loads(text)}
+        reply, entry = claude_chat.reply_to(way, body)
+    except ValueError:
+        die("the conversation: JSON, a list of {\"role\", \"content\"}")
+    except claude_chat.Refused as e:
+        die(shown(e))
+    say(json.dumps({"reply": reply, "tokens": entry["tokens"], "usd": entry["usd"]}))
+
+
 def act(words_given):
     action, values = (words_given[0], words_given[1:]) if words_given else ("status", [])
     ident = values[0] if values else "latest"
@@ -154,7 +177,7 @@ def act(words_given):
         overview()
     elif action in ("on", "off"):
         switch(action == "on")
-    elif action in ("auto", "route", "owner", "set"):
+    elif action in ("auto", "route", "owner", "set", "chat"):
         set_value(action, values)
     elif action in ("check", "answer"):
         run_call(action, ident)
