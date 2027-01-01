@@ -1,13 +1,8 @@
-bun-engine: STRATA_KV_STORE=127.0.0.1:PORT: a parked chat that --cache-ram drops goes to a store on another PC and comes back when its prompt arrives.
+bun-engine: STRATA_KV_STORE=127.0.0.1:PORT: src/kv_store.rs, how the engine talks to the store of parked chats on another PC.
 
 The store is scripts/servers/kv_store.py of bun-engine, on a PC whose card computes nothing, reached through SSH ("cluster --rusting --kv-store PC").
-When insert_parked drops a state, the workers hand over their share of it (new messages GIVE, GIVEN and TAKE; a worker needs this patch too), it
-is put into the store under 16 random bytes, and only its tokens stay here. A prompt that goes on from such a state further than from anything in
-RAM gets it back first; then it is a parked state like any other. Any failure, or a share over the 1 GiB of a message: the state is gone, as
-without a store, and the chat is read again. A store that does not answer is left alone for 30 s. Transfers run in the thread of the model: the
-other chats wait meanwhile. Off without the switch. Checked: `run.py store` of tests/standin_cuda (one worker: the same answers and tokens read
-as with all the RAM; chats went to the store and came back). Not run: a card, two PCs, a store that goes away in between, more than one
-worker, chats of long windows. That run was before patches 68 and 69; ported onto them, only compiled (cargo check). Ours.
+This patch adds the file alone: one request per connection, a state under 16 random bytes, a store that does not answer is left alone for 30 s.
+Patch 110 includes it and uses it. Ours.
 
 diff --git a/src/kv_store.rs b/src/kv_store.rs
 new file mode 100644

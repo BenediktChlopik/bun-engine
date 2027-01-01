@@ -176,7 +176,7 @@ bin/bun-engine start rusting --model abliterated
   - **By itself:** the start takes a PC with an RTX 3060 that an earlier `cluster --rusting` named and that does not compute in this one (not a helper, not the laptop, not one whose card `share` or the pool uses).
     No other address is asked. A helper keeps computing: to make it the store instead, take it out of the helpers (`cluster pcs me@laptop`).
   - **By hand:** `cluster --rusting me@laptop --kv-store me@gaming` names one and it is remembered; `--kv-store off` starts without.
-  - **All engines of the cluster need [patch 70](../RUSTING_PATCHES.md)** (`rusting build`). Without it, with `--hand-over`, with port 50070 taken on the laptop, or with no such PC, the cluster starts as before and one line `store   : none:` says why. In a pool: `"args": ["--kv-store", "off"]`.
+  - **All engines of the cluster need [patches 70 and 110](../RUSTING_PATCHES.md)** (`rusting build`). Without it, with `--hand-over`, with port 50070 taken on the laptop, or with no such PC, the cluster starts as before and one line `store   : none:` says why. In a pool: `"args": ["--kv-store", "off"]`.
   - **A game there** takes the card: the chats stay as far as they fit in RAM, and after the game they go back to the card. **The loss of that PC stops nothing:** its chats are read again, and once it has answered for two minutes the store is started anew.
     The start says `store   : there, N GiB more for chats put aside`, later `store   : gone:` with the reason if it ends.
   - Only Qwen4. **Never run on real PCs; no speed is measured.**

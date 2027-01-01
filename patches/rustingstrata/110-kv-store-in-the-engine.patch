@@ -1,0 +1,309 @@
+bun-engine: STRATA_KV_STORE: the engine uses src/kv_store.rs of patch 70, which nothing included before (#148).
+
+insert_parked hands a state that --cache-ram drops to the store (src/gpu_model/stored.rs), and cache_begin gets back one that the prompt goes on
+from further than from anything in RAM. With --rpc the workers send their shares with it and get them back (new messages GIVE, GIVEN and TAKE;
+every worker needs this patch). Any failure, or a share over the 1 GiB of a message: the state is gone, as without a store, and the chat is read
+again. Transfers run in the thread of the model: the other chats wait meanwhile. Off without STRATA_KV_STORE. Applies after every other patch
+(numbers sorted as numbers). Compiles (cargo check); never run, neither on a card nor on the simulated one. Ours.
+
+diff --git a/src/gpu_model.rs b/src/gpu_model.rs
+index 48fe639..0e55816 100644
+--- a/src/gpu_model.rs
++++ b/src/gpu_model.rs
+@@ -197,6 +197,7 @@ pub mod handover;
+ pub mod guess;
+ pub mod endless;
+ pub mod idle;
++mod stored;
+ mod rpc_times;
+ 
+ pub use dense_stream::{
+@@ -452,7 +453,7 @@ static RPC_PARK: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| std::en
+ /// bun-engine: K/V rows in host memory. The history before a reply (`stash_parked`) is the first rows of the state after it, so the
+ /// two share them: of `all`, the first `len` bytes belong to this state.
+ #[derive(Clone)]
+-struct Rows { all: std::sync::Arc<Vec<u8>>, len: usize }
++pub(crate) struct Rows { all: std::sync::Arc<Vec<u8>>, len: usize }
+ 
+ impl From<Vec<u8>> for Rows { fn from(v: Vec<u8>) -> Rows { Rows { len: v.len(), all: v.into() } } }
+ 
+@@ -487,10 +488,10 @@ impl RowsAsked {
+ }
+ /// One part's share of a parked state: its history ring position, saved slot buffers and KV rows.
+ #[derive(Clone)]
+-struct PartCopy {
+-    ple_prev: [i64; 2], slot: Vec<Vec<u8>>, kv: Vec<Rows>,
++pub(crate) struct PartCopy {
++    pub(crate) ple_prev: [i64; 2], pub(crate) slot: Vec<Vec<u8>>, pub(crate) kv: Vec<Rows>,
+     /// A windowed draft head's rows (`MtpHead::win`): the positions before them, K and V. None: the head starts empty.
+-    head: Option<(usize, Rows, Rows)>,
++    pub(crate) head: Option<(usize, Rows, Rows)>,
+ }
+ 
+ /// bun-engine: `STRATA_KEEP_TURNS=1`: what has been read of a chat stays usable. With `--parallel` a slot keeps the reply too, as one
+@@ -1625,6 +1626,8 @@ pub struct GpuModel<'a> {
+     rpc_park_next: u64,
+     rpc_park_gone: std::sync::Arc<std::sync::Mutex<Vec<u64>>>,
+     rpc_held: HashMap<u64, Parked>,
++    /// bun-engine, `STRATA_KV_STORE`: the parked states that are on the other PC, the newest first.
++    stored: Vec<stored::Stored>,
+     /// bun-engine: `STRATA_RPC_TIMES` (`rpc_times.rs`).
+     times: rpc_times::Times,
+     /// bun-engine: whether one chat guesses its next token for the worker (`STRATA_RPC_GUESS`).
+@@ -3415,7 +3418,7 @@ impl<'a> GpuModel<'a> {
+             }
+         }
+         let short = if dense_stream.is_some() && chunk > 0 { 2 } else { 32 };
+-        Ok(GpuModel { m, endless: None, x_of: None, query: false, away: vec![], pf_cpu_time: Duration::ZERO, rpc_early: Default::default(), round_kept: vec![], round_open: false, rpc_rope_at: Default::default(), rpc_park_next: 1, rpc_park_gone: Default::default(), rpc_held: Default::default(), handover: None, skip: 0, guess: guess::Pace::from_env(), times: rpc_times::Times::from_env(), shelf: None, rpc_ahead: Default::default(), look_ahead: *RPC_AHEAD, stages: *RPC_STAGES, deep: *RPC_DEEP, jlens_cap: None, jlens_seen: Default::default(), keep_history: *RPC_HISTORY, own: Default::default(), blocks, card_cap, _expert_reg: expert_reg, _held: held, gpu, layers, output_norm, output_hc, output, ple_ring, qsa, ple_prev: [-1, -1], saved_ple_prev: [-1, -1], ple_undo: ([-1, -1], vec![]), bufs, x, worker, logits, amax, ids, slots, step_buf, ple_step, rope_buf, rope_offset: 0, hada, mrope: false, mrope_buf: gpu_mrope, pf_mrope: None, pf_mrope_buf: None, ctx, pos: 0, last_head: None, saved, saved_pos: 0, saved_ids: vec![], reply_base: vec![], reply_mark: 0, reply_kept: false, checkpoints: vec![], parked: vec![], owner: 0, saved_owner: 0, saved_cvec: false, asked: Default::default(), chat: Default::default(), #[cfg(feature = "cvec")] slot_cvec: false, #[cfg(feature = "cvec")] cvec: None, cache_ram: 0, ck_max: CK_DEFAULT, ck_step: CK_STEP, ck_next: 0, slot_used: vec![0; ns], use_tick: 1, cache, adapt_every, adapt_swaps, keep_decode_set, hits: 0, misses: 0, tokens: 0, mailbox_writes: Default::default(), mailbox_reads: Default::default(), pids, loops, dense_pf, host_exp, hc_defer: Default::default(), hc_pend: Default::default(), hc_cnt, cpu_time: Duration::ZERO, handoff_route_scratch: Default::default(), handoff_cpu_y: Default::default(), resumed: Default::default(), lora_applied: Default::default(), lora_down, lora_tmp, output_lora, output_lora_zero, output_lora_tmp, lora_host, lora_host_deltas: lora_host || std::env::var_os("STRATA_LORA_HOST").is_some(), drafts: (0, 0), split_time: Default::default(), k, nsnap, short, pf, pf_auto, pf_arena, prompt_cache_path: None, bt, mtp, dflash, ext_draft, ext_draft_pend: Vec::new(), drafts_off: None, mhc_ones, graph_tag: 0, ngram: None, first: range.start, next: None, rpc: Vec::new(), vram_margin,
++        Ok(GpuModel { m, endless: None, x_of: None, query: false, away: vec![], pf_cpu_time: Duration::ZERO, rpc_early: Default::default(), round_kept: vec![], round_open: false, rpc_rope_at: Default::default(), rpc_park_next: 1, rpc_park_gone: Default::default(), rpc_held: Default::default(), stored: vec![], handover: None, skip: 0, guess: guess::Pace::from_env(), times: rpc_times::Times::from_env(), shelf: None, rpc_ahead: Default::default(), look_ahead: *RPC_AHEAD, stages: *RPC_STAGES, deep: *RPC_DEEP, jlens_cap: None, jlens_seen: Default::default(), keep_history: *RPC_HISTORY, own: Default::default(), blocks, card_cap, _expert_reg: expert_reg, _held: held, gpu, layers, output_norm, output_hc, output, ple_ring, qsa, ple_prev: [-1, -1], saved_ple_prev: [-1, -1], ple_undo: ([-1, -1], vec![]), bufs, x, worker, logits, amax, ids, slots, step_buf, ple_step, rope_buf, rope_offset: 0, hada, mrope: false, mrope_buf: gpu_mrope, pf_mrope: None, pf_mrope_buf: None, ctx, pos: 0, last_head: None, saved, saved_pos: 0, saved_ids: vec![], reply_base: vec![], reply_mark: 0, reply_kept: false, checkpoints: vec![], parked: vec![], owner: 0, saved_owner: 0, saved_cvec: false, asked: Default::default(), chat: Default::default(), #[cfg(feature = "cvec")] slot_cvec: false, #[cfg(feature = "cvec")] cvec: None, cache_ram: 0, ck_max: CK_DEFAULT, ck_step: CK_STEP, ck_next: 0, slot_used: vec![0; ns], use_tick: 1, cache, adapt_every, adapt_swaps, keep_decode_set, hits: 0, misses: 0, tokens: 0, mailbox_writes: Default::default(), mailbox_reads: Default::default(), pids, loops, dense_pf, host_exp, hc_defer: Default::default(), hc_pend: Default::default(), hc_cnt, cpu_time: Duration::ZERO, handoff_route_scratch: Default::default(), handoff_cpu_y: Default::default(), resumed: Default::default(), lora_applied: Default::default(), lora_down, lora_tmp, output_lora, output_lora_zero, output_lora_tmp, lora_host, lora_host_deltas: lora_host || std::env::var_os("STRATA_LORA_HOST").is_some(), drafts: (0, 0), split_time: Default::default(), k, nsnap, short, pf, pf_auto, pf_arena, prompt_cache_path: None, bt, mtp, dflash, ext_draft, ext_draft_pend: Vec::new(), drafts_off: None, mhc_ones, graph_tag: 0, ngram: None, first: range.start, next: None, rpc: Vec::new(), vram_margin,
+                       cur: 0, seqs, kv_cap: if grow { vec![kv0; ns] } else { vec![] }, kv0, kv_ready: steps.map_or(vec![], |n| vec![n; ns]), kv_first: steps.unwrap_or(0),
+                       kv_win: if grow { vec![0; ns] } else { vec![] }, kv_drop: vec![0; ns.max(1)],
+                       kv_window_on: std::env::var_os("STRATA_KV_WINDOW").is_some_and(|v| v != "0"), rows: vec![], row_keys: HashMap::new(), row_tokens: 0, cpu_frac: 0.5, cpu_unsampled: 0, kv_stage, stage_rows: 0, pf_total: 0, pf_nested: false, mid_wave: false, ahead: None, ahead_at: Default::default(), ahead_log: None, pf_new: 0, pf_all_cpu: false, pinned_host, hand: Vec::new(), stream: dense_stream, ledger, host_kv_bytes: kv_mapped_host, paged_kv_pinned_bytes, kvrt, ptables, kv_pl,
+@@ -6229,6 +6232,7 @@ impl<'a> GpuModel<'a> {
+         // same shape is replaced or shadowed: a state parked with the draft head aside must not drop the one parked
+         // with it, which a later text prompt can still use.
+         pk.sys |= self.parked.iter().any(|old| old.sys && old.same_shape(&pk) && old.owner == pk.owner && old.cvec == pk.cvec && old.ids == pk.ids);
++        self.forget_stored(&mut pk);
+         self.parked.retain(|old| !(old.same_shape(&pk) && old.owner == pk.owner && old.cvec == pk.cvec
+             && (old.ids == pk.ids || (!old.sys && pk.ids.starts_with(&old.ids)))));
+         self.parked.insert(0, pk);
+@@ -6247,6 +6251,7 @@ impl<'a> GpuModel<'a> {
+             let sizes: Vec<_> = self.parked.iter().map(|p| (if p.sys { usize::MAX } else { p.ids.len() }, p.bytes())).collect();
+             let p = self.parked.remove(next_out(&sizes, total - self.cache_ram, *KEEP_LONG));
+             self.shelf_parked(&p);
++            self.store_parked(&p);
+             drop(p);
+             total = self.host_states_bytes();
+             dropped += 1;
+diff --git a/src/gpu_model/dense_stream_runtime.rs b/src/gpu_model/dense_stream_runtime.rs
+index e1335ea..7f66d56 100644
+--- a/src/gpu_model/dense_stream_runtime.rs
++++ b/src/gpu_model/dense_stream_runtime.rs
+@@ -190,6 +190,7 @@ impl GpuModel<'_> {
+         self.saved_ids.clear();
+         self.checkpoints.clear();
+         self.parked.clear();
++        self.stored.clear();
+         self.reply_base.clear();
+         self.reply_mark = 0;
+         self.reply_kept = false;
+diff --git a/src/gpu_model/prefill.rs b/src/gpu_model/prefill.rs
+index 5e1ceb2..5d350d3 100644
+--- a/src/gpu_model/prefill.rs
++++ b/src/gpu_model/prefill.rs
+@@ -1096,6 +1096,8 @@ impl GpuModel<'_> {
+         // The longest parked state this prompt continues and whose buffers this prompt's shape still fits (an image
+         // prompt leaves the head aside, so a state parked with it is skipped, not dropped: the text prompt that
+         // follows takes it back). One parked by another conversation is left for that conversation's own prompt.
++        // bun-engine, `STRATA_KV_STORE`: a state that went to the other PC and that this prompt goes on from further comes back first.
++        self.fetch_stored(&tokens[..keep], own, cv, local);
+         let best = self.parked.iter().enumerate().filter(|(_, p)| p.owner == own && p.cvec == cv && tokens[..keep].starts_with(&p.ids) && self.parked_fits(p))
+             .max_by_key(|(_, p)| p.ids.len()).map(|(i, p)| (i, p.ids.len()))
+             .filter(|&(_, n)| n > local);
+diff --git a/src/gpu_model/rpc.rs b/src/gpu_model/rpc.rs
+index 38add18..4b60e2b 100644
+--- a/src/gpu_model/rpc.rs
++++ b/src/gpu_model/rpc.rs
+@@ -93,6 +93,11 @@ pub const TIMES_OK: u8 = 37;
+ /// ROWS; the states and rollback snapshots before it are kept, and UNDO_ROUND (no answer) puts them back.
+ pub const GUESS_ROUND: u8 = 38;
+ pub const UNDO_ROUND: u8 = 39;
++/// bun-engine, `STRATA_KV_STORE` (`stored.rs`): send what a worker keeps under a number (GIVEN; empty: too large for a message), and keep such
++/// bytes under a new number (TAKE, no answer). Sent only with the switch on.
++pub const GIVE: u8 = 40;
++pub const GIVEN: u8 = 41;
++pub const TAKE: u8 = 42;
+ 
+ pub fn write_frame(w: &mut impl Write, op: u8, body: &[u8]) -> io::Result<()> {
+     if body.len() > MAX_FRAME { return Err(io::Error::new(io::ErrorKind::InvalidInput, format!("message of {} bytes", body.len()))); }
+@@ -821,6 +826,13 @@ fn handle<'a>(m: &'a Model<'a>, open: &dyn Fn() -> anyhow::Result<Box<dyn Backen
+             None
+         }
+         DROP => { loaded(g)?.rpc_held.remove(&r.u64()?); None }
++        GIVE => Some((GIVEN, loaded(g)?.give(r.u64()?)?)),
++        TAKE => {
++            let gm = loaded(g)?;
++            let id = r.u64()?;
++            gm.take_back(id, r.0)?;
++            None
++        }
+         RESTORE_STATE => { slot(g, &mut r)?.restore_state()?; None }
+         ROLLBACK => {
+             let gm = slot(g, &mut r)?;
+@@ -1034,6 +1046,58 @@ impl GpuModel<'_> {
+         Ok(())
+     }
+ 
++    /// bun-engine: every worker's share of state `id`, for the store. The workers keep it until it is dropped.
++    pub(super) fn rpc_give(&mut self, id: u64) -> anyhow::Result<Vec<Vec<u8>>> {
++        self.rpc_unguess()?;
++        self.rpc_drop_gone()?;
++        let body = Body::new().u64(id).0;
++        let mut shares = vec![];
++        for r in &mut self.rpc {
++            let t = r.ask(GIVE, body.clone())?;
++            let share = r.take(t, GIVEN)?;
++            ensure!(!share.is_empty(), "a worker's share is over 1 GiB");
++            shares.push(share);
++        }
++        Ok(shares)
++    }
++
++    /// bun-engine: every worker keeps its share again, under a new number. `bytes`: what they held before.
++    pub(super) fn rpc_take(&mut self, shares: &[Vec<u8>], bytes: usize) -> anyhow::Result<Held> {
++        ensure!(shares.len() == self.rpc.len(), "{} shares for {} workers", shares.len(), self.rpc.len());
++        self.rpc_unguess()?;
++        self.rpc_drop_gone()?;
++        let id = self.rpc_park_next;
++        self.rpc_park_next += 1;
++        let held = Held { id, bytes, gone: self.rpc_park_gone.clone() };
++        for (r, share) in self.rpc.iter_mut().zip(shares) {
++            let mut body = Body::new().u64(id).0;
++            body.extend_from_slice(share);
++            r.send(TAKE, &body)?;
++        }
++        Ok(held)
++    }
++
++    /// bun-engine: a worker's part of `rpc_give`: the position the state was saved at, then its parts.
++    fn give(&self, id: u64) -> anyhow::Result<Vec<u8>> {
++        let p = self.rpc_held.get(&id).with_context(|| format!("no parked state {id} here"))?;
++        let len = 8 + crate::kv_store::encoded_len(&p.parts);
++        // TAKE carries a number of 8 bytes in front of these bytes.
++        if len + 8 > MAX_FRAME as u64 { return Ok(vec![]); }
++        let mut b = Vec::with_capacity(len as usize);
++        b.extend_from_slice(&(p.sq.0 as u64).to_le_bytes());
++        crate::kv_store::encode(&p.parts, &mut b)?;
++        Ok(b)
++    }
++
++    /// bun-engine: a worker's part of `rpc_take`.
++    fn take_back(&mut self, id: u64, bytes: &[u8]) -> anyhow::Result<()> {
++        let mut r = std::io::Read::take(bytes, bytes.len() as u64);
++        let n = crate::kv_store::u64_of(&mut r)? as usize;
++        let parts = crate::kv_store::decode(&mut r)?;
++        self.rpc_held.insert(id, Parked { ids: vec![], owner: 0, parts, sys: false, cvec: false, sq: (n, 0), held: None, disk: true });
++        Ok(())
++    }
++
+     /// bun-engine: a worker's part of `park`. The bytes it keeps, 0: nothing to keep.
+     fn hold(&mut self, id: u64, rows: usize) -> anyhow::Result<usize> {
+         self.settle()?;
+diff --git a/src/gpu_model/stored.rs b/src/gpu_model/stored.rs
+new file mode 100644
+index 0000000..d9d1676
+--- /dev/null
++++ b/src/gpu_model/stored.rs
+@@ -0,0 +1,100 @@
++//! bun-engine, `STRATA_KV_STORE` (`kv_store.rs`): a parked state that `--cache-ram` would drop goes to the store on another PC, and only
++//! its tokens stay here. A prompt that goes on from there gets it back, and it is a parked state like any other again.
++
++use super::{GpuModel, Parked};
++use crate::kv_store;
++use anyhow::{Context, ensure};
++use std::io::{BufWriter, Read, Write};
++use std::sync::Arc;
++
++/// So many states are remembered here; the store gives up what was used longest ago by itself.
++const MOST: usize = 256;
++
++/// What stays here of a state in the store. Forgetting it also removes it there.
++pub(super) struct Stored {
++    ids: Vec<u32>, owner: u64, sys: bool, cvec: bool, sq: (usize, usize), disk: bool,
++    key: kv_store::Key, len: u64,
++    /// What the workers hold of it in RAM, and count into `--cache-ram` (`Held`).
++    held: usize,
++}
++
++impl Drop for Stored { fn drop(&mut self) { kv_store::del(&self.key); } }
++
++impl GpuModel<'_> {
++    /// `pk` is parked: a state in the store that it replaces is removed, as `insert_parked` does with those in RAM.
++    pub(super) fn forget_stored(&mut self, pk: &mut Parked) {
++        let (owner, cvec) = (pk.owner, pk.cvec);
++        pk.sys |= self.stored.iter().any(|s| s.sys && s.owner == owner && s.cvec == cvec && s.ids == pk.ids);
++        self.stored.retain(|s| !(s.owner == owner && s.cvec == cvec && (s.ids == pk.ids || (!s.sys && pk.ids.starts_with(&s.ids)))));
++    }
++
++    /// `p` is about to be dropped from RAM. Any failure: it is gone, as without a store, and the chat is read again.
++    pub(super) fn store_parked(&mut self, p: &Parked) {
++        if !kv_store::up() || p.ids.is_empty() { return; }
++        match self.put_state(p) {
++            Ok(s) => {
++                let (total, used) = kv_store::stat().unwrap_or_default();
++                crate::say!("kv-store: put {} tokens, {} MB ({} of {} MB taken)", p.ids.len(), s.len >> 20, used >> 20, total >> 20);
++                self.stored.insert(0, s);
++                self.stored.truncate(MOST);
++            }
++            Err(e) => crate::say!("kv-store: a {}-token state is gone: {e:#}", p.ids.len()),
++        }
++    }
++
++    fn put_state(&mut self, p: &Parked) -> anyhow::Result<Stored> {
++        ensure!(self.rpc.is_empty() || p.held.is_some(), "it has no share of the workers");
++        let shares = match &p.held { Some(h) => self.rpc_give(h.id)?, None => vec![] };
++        let len = 4 + shares.iter().map(|s| 8 + s.len() as u64).sum::<u64>() + kv_store::encoded_len(&p.parts);
++        let s = Stored { ids: p.ids.clone(), owner: p.owner, sys: p.sys, cvec: p.cvec, sq: p.sq, disk: p.disk, key: kv_store::new_key()?, len,
++                         held: p.held_bytes() };
++        let kept = kv_store::put(&s.key, len, |w| {
++            let mut w = BufWriter::new(w);
++            w.write_all(&(shares.len() as u32).to_le_bytes())?;
++            for share in &shares {
++                w.write_all(&(share.len() as u64).to_le_bytes())?;
++                w.write_all(share)?;
++            }
++            kv_store::encode(&p.parts, &mut w)?;
++            w.flush()
++        })?;
++        ensure!(kept, "the store has no room for its {} MB", len >> 20);
++        Ok(s)
++    }
++
++    /// The longest state in the store that `tokens` goes on from comes back among the parked ones, if it is longer than `floor` and than
++    /// every parked one that this prompt goes on from.
++    pub(super) fn fetch_stored(&mut self, tokens: &[u32], owner: u64, cvec: bool, floor: usize) {
++        if self.stored.is_empty() || !kv_store::up() { return; }
++        let floor = self.parked.iter().filter(|p| p.owner == owner && p.cvec == cvec && tokens.starts_with(&p.ids) && self.parked_fits(p))
++            .map(|p| p.ids.len()).fold(floor, usize::max);
++        let Some((i, _)) = self.stored.iter().enumerate()
++            .filter(|(_, s)| s.owner == owner && s.cvec == cvec && s.ids.len() > floor && tokens.starts_with(&s.ids))
++            .max_by_key(|(_, s)| s.ids.len()) else { return };
++        let s = self.stored.remove(i);
++        match self.get_state(&s) {
++            Ok(pk) => {
++                crate::say!("kv-store: got {} tokens back, {} MB", s.ids.len(), s.len >> 20);
++                // Not by `insert_parked`: the prompt takes it at once (`unpark`), and it must not go out again before that.
++                self.parked.insert(0, pk);
++            }
++            Err(e) => crate::say!("kv-store: a {}-token state is gone: {e:#}", s.ids.len()),
++        }
++    }
++
++    fn get_state(&mut self, s: &Stored) -> anyhow::Result<Parked> {
++        let (shares, parts) = kv_store::get(&s.key, s.len, |r| {
++            let mut shares = vec![];
++            for _ in 0..kv_store::u32_of(r)? {
++                let n = kv_store::u64_of(r)?;
++                ensure!(n <= r.limit(), "a share of {n} bytes in {} bytes", r.limit());
++                let mut share = vec![0u8; n as usize];
++                r.read_exact(&mut share)?;
++                shares.push(share);
++            }
++            Ok((shares, kv_store::decode(r)?))
++        })?.context("the store does not have it any more")?;
++        let held = if self.rpc.is_empty() { None } else { Some(Arc::new(self.rpc_take(&shares, s.held)?)) };
++        Ok(Parked { ids: s.ids.clone(), owner: s.owner, parts, sys: s.sys, cvec: s.cvec, sq: s.sq, held, disk: s.disk })
++    }
++}
+diff --git a/src/lib.rs b/src/lib.rs
+index 598930d..30c5cfb 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -44,6 +44,7 @@ pub mod serve_rules;
+ pub mod run_ahead;
+ pub mod replies;
+ pub mod shelf;
++pub(crate) mod kv_store;  // bun-engine: STRATA_KV_STORE
+ pub mod gone;
+ pub mod ahead;
+ pub mod cycles;
