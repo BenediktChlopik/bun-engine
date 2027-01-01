@@ -4,6 +4,7 @@
   about                        what this PC has, as one line of JSON
   serve --port N --users N     Qwen4 on RustingStrata with the settings that "rusting tune" found here, for so many chats at once
   serve ... --lossy            also with those of them with which answers can differ ("cluster tune --lossy"); without: they are left out
+  ... --model X --ctx N --kv X (behind the others) the model, window and window format of the cluster ("cluster tune --compare")
 """
 import json
 import os
@@ -107,23 +108,28 @@ def started(pid):
         return None
 
 
-def serve(port, users, lossy=False):
+def serve(port, users, lossy=False, options=()):
     before_me()
     os.makedirs(R.STATE, exist_ok=True)
     with open(PID, "w") as f:
         f.write("%d %s" % (os.getpid(), started(os.getpid())))  # the engine keeps this number: every step from here on is an exec
     more, config = settings(users, usual_card(), lossy)
-    cmd = T.LAUNCH + T.command(config, port)
+    cmd = T.LAUNCH + T.command(config, port) + list(options)
     print("start   : %s" % shlex.join(cmd), flush=True)
     os.execvpe(cmd[0], cmd, dict(own_lists(), RUSTING_INSTANCE="tune", **more))
 
 
 def main(argv):
     lossy, argv = "--lossy" in argv, [x for x in argv if x != "--lossy"]
+    options = []
+    while len(argv) > 2 and argv[-2] in ("--model", "--ctx", "--kv"):
+        options, argv = argv[-2:] + options, argv[:-2]
+    if "--model" in options:
+        R.use_model(options[options.index("--model") + 1])  # "about" then says whether this file is here
     if argv == ["about"]:
         about()
     elif len(argv) == 5 and argv[0] == "serve" and argv[1::2] == ["--port", "--users"] and argv[2].isdigit() and argv[4].isdigit():
-        serve(int(argv[2]), int(argv[4]), lossy)
+        serve(int(argv[2]), int(argv[4]), lossy, options)
     else:
         raise SystemExit(__doc__)
 

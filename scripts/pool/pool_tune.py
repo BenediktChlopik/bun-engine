@@ -2,7 +2,8 @@
 """Finds the fastest settings for a cluster.
 
 With "pcs" in the pool file ("cluster pcs": one model that all PCs compute together) "cluster tune" without a PC tunes that model:
-       bin/bun-engine cluster tune [--minutes N] [--people N] [--fill N] [--fresh] [--dry-run]
+       bin/bun-engine cluster tune [--compare] [--minutes N] [--people N] [--fill N] [--fresh] [--dry-run]
+With --compare also every PC that has the model runs it alone for the same work, and it says which way is the fastest, also if that leaves PCs out.
 Every try starts the model on all PCs, gives it the same work and stops it. Tried, without changing answers or a chat's window: chats at once, without a
 helper, the pieces of a prompt, the division of the layers. The best goes into the model's entry of runs/pools.json ("over_pcs"; before: .bak). Stop the
 cluster first; the other PCs need no model server.
@@ -88,6 +89,7 @@ class Pc:
     """a PC of the pool; to: where SSH finds it, None for this one. In a Docker container (box): every step is "docker exec" there"""
 
     lossy = False  # "cluster tune --lossy", set for all
+    words = ""  # more options for pool_tune_pc.py, as shell words ("cluster tune --compare": the model of the cluster)
 
     def __init__(self, name, to, repo):
         self.name, self.to, self.repo, self.has = name, to, repo, {}
@@ -120,7 +122,7 @@ class Pc:
         try:
             if self.box:
                 self.where()  # once, here, so that a container that does not answer leaves the PC out with the reason
-            r = subprocess.run(self.command("python3 scripts/pool/pool_tune_pc.py about"), cwd=ROOT, stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace", timeout=600)
+            r = subprocess.run(self.command("python3 scripts/pool/pool_tune_pc.py about" + self.words), cwd=ROOT, stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace", timeout=600)
         except subprocess.TimeoutExpired:
             return {"error": "no answer within 10 minutes"}
         except RuntimeError as e:  # the container
@@ -541,7 +543,7 @@ def options(argv):
     ap.add_argument("--repo", default="bun-engine")
     ap.add_argument("--docker", action="append", default=[], metavar="USER@PC=CONTAINER:/REPO")
     ap.add_argument("--free-mib", action="append", default=[], metavar="PC=MIB")
-    for flag in ("--copies", "--no-alone", "--cluster", "--not-here", "--fresh", "--dry-run", "--lossy"):
+    for flag in ("--copies", "--no-alone", "--cluster", "--compare", "--not-here", "--fresh", "--dry-run", "--lossy"):
         ap.add_argument(flag, action="store_true")
     ap.add_argument("--file", default=ROOT + "/runs/pools.json", help=argparse.SUPPRESS)
     ap.add_argument("--speeds", help=argparse.SUPPRESS)
@@ -630,6 +632,8 @@ def main(argv):
         name = pool_tune_rpc.split_model(cfg)
         if name:
             return pool_tune_rpc.run(a, cfg, name)
+    if a.compare:
+        die("--compare is for one model over all PCs (\"cluster pcs\"); copies are compared with the fastest PC alone without it")
     Pc.lossy = a.lossy
     pcs = looked_at(the_pcs(a))
     a.people = a.people or len(pcs) + 1

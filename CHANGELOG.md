@@ -4,6 +4,7 @@ One line per change; every single commit is in the [history](https://github.com/
 
 ## 2027-01-01
 
+- **[`cluster tune --compare`](docs/pools.md#tune-compare)** (#127 A6, off by default): also each PC alone, and it says which way is the fastest, also if that leaves PCs out. Tested by calling its functions, not run.
 - **Pool: what a model had read counts as lost when its engine starts anew** (#127 A4), so no chat waits for a model that would read it all again. Sending a chat to the model that has its start was there already. Tested without servers.
 - **Cluster start: one kernel compile per worker instead of two** (#127 A5): a worker now compiles for the window it is asked for (`STRATA_KV`), and a Docker worker keeps its kernels in `runs/rusting/cubins`. Read from the code and the logs of 30./31.12.; not run.
 - **"ready" only once the model is loaded** (#127 A5): `cluster --rusting` waits for the engine's `/health`, and the pool's `/health` says `true` only for a loaded model (the others stand in `"loading"`). Not run on real PCs.

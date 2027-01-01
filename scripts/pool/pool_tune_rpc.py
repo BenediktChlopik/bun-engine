@@ -8,6 +8,7 @@ time, a step or a piece of a prompt going on from PC to PC while the others work
 names the same PCs. What was typed by hand ("chats", --split, --first, --chunk in "args") is not tried. A try in which a helper was left out is no measurement.
 A --hand-over try on which that PC has too little RAM free is no measurement either, and the same command tries it again.
 What was best without it is kept beside it, for a start on which the RAM is short.
+With --compare also every PC alone is measured, and it says which way is the fastest (pool_tune_alone.py).
 With --lossy also the settings with which answers can differ, one after the other on all PCs (SPLIT_LOSSY in rusting_tune_tables.py); those kept stand
 in "over_pcs" as "lossy", and the result and every start say which they are. Without it none is tried, taken from a PC's own tuning, or kept from before.
 Each try also says how fast one chat writes alone and what each PC used under the load: the card's watts (nvidia-smi says 100 % busy also while it waits), the processor, RAM, disks and network."""
@@ -25,6 +26,7 @@ import threading
 import time
 
 import pool_tune as P
+import pool_tune_alone
 import pool_tune_load as load
 import pool_tune_use
 import pools
@@ -174,6 +176,8 @@ class Tuner(P.Tuner):
 
     def once(self, config):
         """the work once with these settings: the cluster is started for it and ends after it"""
+        if config.get("alone"):  # --compare: one PC by itself
+            return pool_tune_alone.once(self, config, end)
         job = self.job(config)
         if not self.a.lossy:  # also not what a PC's own "rusting tune --lossy" found
             job["env"] = dict(job["env"], **{SAME: "1"})
@@ -337,6 +341,8 @@ def tries(t, may, chats):
         for pc in t.helpers:
             if pc not in t.best["without"]:
                 t.go("without %s: it may hold up more than it helps" % pc, without=sorted(t.best["without"] + [pc]), split=None)
+        if t.a.compare and len(t.helpers) > 1:  # also when leaving out one of them alone was no gain
+            t.go("only this PC and %s, without any helper" % t.pcs["files"], without=sorted(t.helpers), split=None)
         t.go("layers by the speed and memory of the cards: the first PC computes while all others do", split="lanes")
         t.go("layers by the speed of the cards, none more than it holds with their experts", split="memory")
     if "first" in may:
@@ -505,6 +511,8 @@ def finish(a, t, chats, away):
     at_start = P.mean(t.saved.data["tries"][json.dumps(START, sort_keys=True)][:2])
     P.say("\n%s: %s\n          %s\n          at the start: %s" % ("best    " if done else "so far  ", P.told(t.result), words(t, t.best, chats), P.told(at_start)))
     write(a, t.name, t.pcs, t.best, done)
+    if a.compare:
+        pool_tune_alone.advice(t)
     if differing(t.best):
         P.say("warning : answers can differ from the usual ones with: %s. Every start says so; \"cluster tune\" without --lossy leaves them out" % differing(t.best))
     elif a.lossy:
@@ -541,6 +549,7 @@ def run(a, cfg, name):
                                ("margin", "the room for experts on each card"),
                                ("stages", "three stages, every PC its own chats")) if k in may and x]
         what += ["%d settings with which answers can differ (--lossy)" % len(SPLIT_LOSSY)] if a.lossy else []
+        what = ["each PC that has the model files alone (--compare)"] + what if a.compare else what
         P.say("would   : start the cluster as below, twice, then try one after the other, a start each, with %d long chats and %d short questions: %s" % (
             a.people, len(load.SHORT_AT), ", ".join(what) or "nothing is left to try"))
         return pools_plan.show([job], [])
@@ -552,15 +561,17 @@ def run(a, cfg, name):
     away = None
     try:
         P.keep_best(t)  # "finished" of an earlier run is over
-        if may or a.lossy:
+        if may or a.lossy or a.compare:
             t.start(dict(START))
+            if a.compare:
+                pool_tune_alone.compare(t, job)  # first: with --minutes it is measured before the many settings
             tries(t, may, job["chats"])
     except Away as e:
         away = str(e)
     except KeyboardInterrupt:
         P.say("\nstopped. The same command goes on from here; the best so far is in %s/best.json" % P.STATE)
         sys.exit(130)
-    if not may and not a.lossy:
+    if not may and not a.lossy and not a.compare:
         P.keep_best(t, True)
         return P.say("nothing : everything is set by hand in the pool file")
     finish(a, t, job["chats"], away)
