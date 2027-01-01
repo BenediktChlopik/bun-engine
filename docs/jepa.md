@@ -92,6 +92,22 @@ of at photorealistic generation, and needs less compute than world models that w
 3. Fuse with `z_vis` and train an ACT or diffusion head on teleoperation data of our own (for instance 50 to 100 demonstrations per task).
 4. Only when that runs steadily: a predictor for latent conditioning on actions, or LoRA fine-tuning.
 
+## Papers behind JEPA (from a video, part 1 of 3)
+
+The list is from the description of [„The AI That Can Learn Anything.“](https://www.youtube.com/watch?v=adL6_uu-MMY) (mesanu, 24 December 2026), taken over from [#107](https://github.com/BenediktChlopik/bun-engine/issues/107); the video itself was not watched for this page.
+Of the five arXiv papers the abstracts were read on 1 January 2027; the first one was not read. Results are the authors' own, nothing was run.
+
+| Paper | Core | For this repository |
+|---|---|---|
+| [A Path Towards Autonomous Machine Intelligence](https://openreview.net/forum?id=BZ5a1r-kVsf), LeCun 2022 | The proposal behind JEPA: learn from the world, plan with a world model (position paper, **not read here**) | background for the robot part |
+| [I-JEPA](https://arxiv.org/abs/2301.08243), Assran et al. 2023 | predicts the representations of target blocks from one context block, without hand-made picture changes; large targets matter | model for our small JEPA ([prototype](../research_notes/jepa_vla/README.md)) |
+| [Masked Autoencoders](https://arxiv.org/abs/2111.06377), He et al. 2021 | hides 75 % of a picture and rebuilds the pixels | the counter-example: pixels instead of meaning |
+| [VICReg](https://arxiv.org/abs/2105.04906), Bardes, Ponce, LeCun 2021 | prevents collapse with variance and covariance terms in the loss, without tricks in the architecture | a candidate against collapse, beside a teacher network and SIGReg |
+| [Intuitive physics from natural videos](https://arxiv.org/abs/2502.11831), Garrido et al. 2025 | video models that predict in representation space notice impossible events; pixel models and multimodal LLMs were closer to chance | supports the idea of an alarm for camera pictures |
+| [V-JEPA 2](https://arxiv.org/abs/2506.09985), Assran et al. 2025 | over 1 million hours of video; with under 62 hours of robot video a world model that picks and places | the weights that the robot test wants |
+
+Parts 2 (predicting the future for a robot) and 3 of the video are to be added once they are out; part 3 announces a newer result without naming the paper.
+
 <a id="papers-gemeinsame-repräsentationen-platonic-representation-hypothesis"></a>
 ## References (YouTube, English)
 

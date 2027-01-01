@@ -334,6 +334,8 @@ bin/bun-engine rusting run --deepseek         # every card of the PC; --main N: 
   a Ryzen 5 7600X and 32 GB of RAM, with a larger file (IQ2_XXS, 249 GB). Nothing was measured by us. With less RAM more is read from the SSD.
 - **The SSD** needs the 214 GB free, and it sets much of the speed.
 - **On a GTX 1660 or RTX 2060 (6 GB) with 16 GB of RAM it was not tried.** The figures above are from 12 GB and 32 GB: expect less.
+- **Long chats need much RAM:** about 95 KB a token by the engine's code, 6 GB at 64K and 25 GB at 256K. With 16 GB of RAM take a short window (`--ctx 32768`: about 3 GB). Calculated, not measured:
+  [memory for 256K](../research_notes/large_models_256k/README.md).
 - **Use it from another PC:** `Q4_HOST=0.0.0.0 bin/bun-engine rusting run --deepseek` on this one, then `http://<its address>:8080/v1` on the other. No key, no encryption: trusted LAN only.
 - **Decoding is greedy,** one chat at a time, without drafts, and only `/v1/chat/completions` (no `/v1/messages`). Tool calls are built in; its authors did not run them with the real model.
 - **On two or three PCs** together: [next section](two-pcs.md#deepseek-v41-flash-on-two-pcs).
