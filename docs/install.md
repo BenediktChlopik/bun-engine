@@ -177,7 +177,8 @@ also switch sending on (below)**.
 `telemetry show` prints what it would hold, `telemetry export` writes it to `runs/cli/telemetry/`, and you send it yourself if you want. It holds numbers and fixed
 words: hardware, OS, commit, tuned options from the fixed list, per request tokens and speeds, counts of errors, panic places in the engine's source, build
 times. Log lines are not copied: each known one is written anew from its numbers, all others are left out. The logs of `harness`, `talk` and `later` are not read: they hold what you or a model wrote. Not collected yet: draft acceptance, RAM limit and
-slots, tool checks, ratings of answers, cluster speeds, voice, exit codes. Refusals are counted by their HTTP code (429, 503, ...), from the pool's log.
+slots, tool checks, ratings of answers, cluster speeds, voice, exit codes. Refusals of an engine or provider behind
+the pool are counted by their HTTP code (429, 503, ...), from the pool's log; the pool's own refusals (no such model, an agent's tokens used up) are not.
 
 **Sending by itself** (`bin/bun-engine telemetry send on`, or the switch on the web page; off) is a `git push` with the access that the checkout has already, only
 to `origin`: no server, account or token of its own. It needs write access to that repository; without it nothing is sent and `telemetry` says so. What

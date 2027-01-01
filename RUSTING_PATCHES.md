@@ -7,7 +7,7 @@ the port was tested only with a simulated card (64 and 65, ported later, were on
 
 - **Set by themselves** on a card below 24 GB: 02, 12, 15 (its first switch), 16, 30 (its first switch), 31 and 49 (its first two switches); with the window in RAM, as on both 6 GB cards, also 14; with `--parallel` between 8 and 24 GB also 33. On every card: 34 and 39; with Qwen4 also 41, which only tells more in the server's statistics, 44, which only works where earlier thinking leaves a chat, and the first switch of 51, which only works where the model does not fit in RAM. On every card also 43, which by itself only reports.
   Always on: 13, 18, 26, 50, 72 (only tells more in `GET /slots`) and the first half of 31.
-- **Off until you ask:** 01, 03 to 11, 19 to 24, 32, 40, 53, 54, 56 to 59, 63, 64, 74, 80 to 87, 90, 92 to 94, 96 to 98 and 120 (40 to 79 made for the RTX 3060 first). `rusting tune` tries every one that fits the card and keeps what is faster (80 and 82 only count; what 81 would give it only tells).
+- **Off until you ask:** 01, 03 to 11, 19 to 24, 32, 40, 53, 54, 56 to 59, 63, 64, 74, 80 to 87, 90, 92 to 94, 96 to 98, 100, 101 and 120 (40 to 79 made for the RTX 3060 first). `rusting tune` tries every one that fits the card and keeps what is faster (80 and 82 only count; what 81 would give it only tells).
 - **Only with the draft model DFlash2:** 46, with `rusting run --dflash` ([how](docs/rusting-research.md#rusting-dflash)). `rusting tune` tries it if the file is there.
 - **Only for [`pool talk`](docs/pools.md#two-qwen4-talk-with-each-other):** 17. It changes nothing else.
 - **Only with FPGA boards:** 25, with `rusting run --boards N` ([how](docs/rustingstrata.md#rusting-boards)).

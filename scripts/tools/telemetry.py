@@ -34,7 +34,7 @@ LEFT = re.compile(r"the client left: (\d+) of (\d+) prompt tokens read")
 PANIC = re.compile(r"panicked at (?:\S*?/)?(src/[A-Za-z0-9_/]+\.rs:\d+:\d+)")
 COMPILE = re.compile(r"^\s*Compiling ([A-Za-z0-9_-]+) v(\d+\.\d+\.\d+)")
 CODE, BUILT = re.compile(r"^(error|warning)\[(E\d{4})\]"), re.compile(r"^\s*Finished .* in ((?:\d+m )?\d+(?:\.\d+)?s)\s*$")
-REFUSED = re.compile(r"\brefused with HTTP ([45]\d\d)\b")  # a line of the pool's log: 429 it is full or the agent's tokens are used up, 503 no model
+REFUSED = re.compile(r"\brefused with HTTP ([45]\d\d)\b")  # a line of the pool's log: what an engine or provider refused with, not the pool itself
 FAULTS = [(re.compile(r"out of (?:video )?memory", re.I), "out of memory"), (re.compile(r"CUDA_ERROR_[A-Z_]{1,40}"), None),
           (re.compile(r"fallen off the bus|device (?:is )?lost", re.I), "graphics card lost"), (re.compile(r"No space left on device"), "disk full"),
           (re.compile(r"^warning : without \S+: "), "a helper was left out"), (re.compile(r"^back    : \S+ is free again"), "a helper is back")]
