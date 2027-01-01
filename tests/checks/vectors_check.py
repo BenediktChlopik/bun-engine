@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Check of the sources as embedding databases: the words of "bun-engine sources" (scripts/servers/sources_more.py), search and the JEPA connector over
-HTTP (diet_vectors.py), their settings, and what the web page may do with them (page "Vectors"). The chat model and the embedding model are stand-ins.
+HTTP (diet_vectors.py), their settings, and what the web page may do with them (page "Embeddings"). The chat model and the embedding model are stand-ins.
 Without numpy (as on GitHub) the connector can only say so: what it does after it has learned is not checked then.
 python3 tests/checks/vectors_check.py"""
 import importlib.util

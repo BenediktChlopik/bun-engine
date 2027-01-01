@@ -15,7 +15,7 @@ DIET_FIELDS = [
     number("--trim", "Tool results go whole up to (characters)", "8000", "Only with \"Shorten long tool results\". From 1000.", of="--trim"),
     flag("--recall", "The model can ask for left-out text", "The shortened request gets one more tool, recall, answered by the diet."),
     flag("--tool-repair", "Check and mend tool calls", "What can be mended without guessing is mended, else the model is asked once more."),
-    flag("--memory", "Memory across chats (kept unencrypted)", "What fits a question from earlier chats goes in front of it. The text of questions and answers is kept on this PC, NOT ENCRYPTED. See and delete it on the page Vectors.",
+    flag("--memory", "Memory across chats (kept unencrypted)", "What fits a question from earlier chats goes in front of it. The text of questions and answers is kept on this PC, NOT ENCRYPTED. See and delete it on the page Embeddings.",
          warn="The memory keeps the text of your questions and the model's answers on this PC, not encrypted. Switch it on?"),
     flag("--rerank", "Rerank what was found", "A small model on the processor puts the best passages and database pieces first.", needs="rerank"),
     flag("--jepa", "JEPA orders what your databases find", "A ridge heuristic, not a trained JEPA. Needs numpy and the embedding model; silent until it has learned from your chats."),

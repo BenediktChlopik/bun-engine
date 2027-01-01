@@ -94,7 +94,7 @@ ENCRYPTED) and puts what fits in front of a question, --tool-repair mends tool c
     "sources": """bun-engine sources add NAME [--url http://127.0.0.1:PORT/search [--least X]] | list | on NAME | off NAME | key NAME | remove NAME | forget
 bun-engine sources chats list | show ID | delete ID | forget: the chats that "--memory" keeps on this PC, not encrypted
 bun-engine sources show NAME [--doc D] | put NAME FILE... | drop NAME --doc D | search NAME WORDS | set NAME --hits N --least X --tokens N | renew NAME
-A database of embeddings for your tools: also the web page "Vectors", and search and JEPA over HTTP (docs/vectors.md).
+A database of embeddings for your tools: also the web page "Embeddings", and search and JEPA over HTTP (docs/vectors.md).
 Your own tools' text. A tool pushes it to the running diet (POST /v1/sources/NAME with the key that "add" prints), or it is asked at its URL.
 What fits a question goes in front of it: "bun-engine start diet --url http://127.0.0.1:8080/v1", and your program talks to port 8088. Also
 "cluster talk" (docs/extras.md#your-own-sources)""",

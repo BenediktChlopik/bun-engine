@@ -1,4 +1,4 @@
-// ---- "Tools": the switches of the context diet (spec.qwen4.beside, fields from scripts/cli/cli_diet_fields.py), and "Vectors": the memory across chats
+// ---- "Tools": the switches of the context diet (spec.qwen4.beside, fields from scripts/cli/cli_diet_fields.py), and "Embeddings": the memory across chats
 // ("bun-engine sources chats"). Everything that comes from a chat is put in as text.
 
 // -> { node, words(): what goes behind "start diet", or null if a warning was refused }
@@ -62,7 +62,7 @@ async function loadChats() {
 }
 
 function paintChats() {
-  if (document.body.dataset.at !== "vectors") { chatsRead = 0; return; }
+  if (document.body.dataset.at !== "embeddings") { chatsRead = 0; return; }
   $("chatsforget").disabled = busy;
   if (!busy && Date.now() - chatsRead > 10000) loadChats();
 }

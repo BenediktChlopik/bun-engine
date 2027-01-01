@@ -1,4 +1,4 @@
-// ---- Vectors: your sources as databases of embeddings (scripts/cli/cli_sources.py). This page only runs "bun-engine sources ...". Texts and questions
+// ---- "Embeddings": your sources as databases of embeddings (scripts/cli/cli_sources.py). This page only runs "bun-engine sources ...". Texts and questions
 // go to the command's standard input; names and texts of a database are put in as text, never as markup.
 const vectorBoxes = new Map();  // "name kind": { node, update } of one database; built once, so that what is typed stays
 let vectorsRead = 0;  // when the list was last read; 0: read it at the next paint
@@ -163,7 +163,7 @@ async function loadVectors(changed) {
 
 // read when the page is opened, after a command, and every ten seconds while it is shown
 function paintVectors() {
-  if (document.body.dataset.at !== "vectors") { vectorsRead = 0; return; }
+  if (document.body.dataset.at !== "embeddings") { vectorsRead = 0; return; }
   const diet = state.services.diet, on = runs(diet);
   $("vectorsnow").textContent = on ? "The context diet runs" + (diet.url ? " at " + diet.url : "") + ": tools reach the databases there, and its model gets what fits."
     : "The context diet does not run: no tool reaches a database over HTTP and no new vectors are made. Start it on the page Tools, or: bin/bun-engine start diet --url http://127.0.0.1:8080/v1";

@@ -275,7 +275,7 @@ trunk4       --in X --out X --bin X --dry-run
 
 ## Vektoranschlüsse
 
-Embedding databases for your tools and the model: fill and search them on the web page **Vectors** or over HTTP, with a JEPA connector (a ridge heuristic, not a trained JEPA).
+Embedding databases for your tools and the model: fill and search them on the web page **Embeddings** or over HTTP, with a JEPA connector (a ridge heuristic, not a trained JEPA).
 Only tried with stand-ins. [Guide with examples](docs/vectors.md)
 
 ```bash

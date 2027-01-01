@@ -1,5 +1,5 @@
 """bin/bun-engine sources ...: your own sources as databases of embeddings. The work is in scripts/servers/diet_sources.py and sources_more.py; this is
-their place in the table of commands, and so what the page "Vectors" may run. Texts and questions come on standard input, not as words of a command."""
+their place in the table of commands, and so what the page "Embeddings" may run. Texts and questions come on standard input, not as words of a command."""
 
 from cli_table import arg, command, opt
 

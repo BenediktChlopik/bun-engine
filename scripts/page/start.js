@@ -11,6 +11,7 @@ function paint() {
   paintPcs();
   paintQwen();
   paintVectors();
+  paintEmbeddings();
   paintChats();
   paintMore();
   paintClusterStart();

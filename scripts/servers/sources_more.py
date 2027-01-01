@@ -1,4 +1,4 @@
-"""The words of "bun-engine sources" that treat a source as a database of embeddings (the page "Vectors" runs them): diet_sources.main() hands them on.
+"""The words of "bun-engine sources" that treat a source as a database of embeddings (the page "Embeddings" runs them): diet_sources.main() hands them on.
 
   sources list --json
   sources show NAME [--doc DOC] [--json]          its documents; with --doc the text of one, as it is stored in pieces

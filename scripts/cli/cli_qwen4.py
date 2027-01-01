@@ -157,7 +157,6 @@ BESIDE = [
     {"job": "stratatune", "label": "Tune Strata", "help": "Finds the fastest settings of the engine Strata for these cards (first: strata build). Takes hours. A running Qwen4 stops for it and starts again.", "once": True, "restart": True, "lossy": True},
     {"job": "llamatune", "label": "Tune llama.cpp", "help": "Finds the fastest settings of llama.cpp for this card (first: llama build). A running Qwen4 stops for it and starts again.", "once": True, "restart": True, "lossy": True},
     {"server": "diet", "label": "Context diet", "help": "Shortens long chats to the parts that fit the question, in front of a model that runs. Works better with the embedding model. Its switches are set before the start.", "fields": DIET_FIELDS},
-    {"server": "embed", "label": "Embeddings", "help": "Finds text by its meaning, for the context diet and your own programs.", "needs": "embed"},
     {"job": "math", "label": "Mathematics tool", "help": "Calculates and checks; Qwen4 can call it. 483 MB. How a program reaches it: bun-engine math connect", "needs": "math", "once": True},
 ]
 

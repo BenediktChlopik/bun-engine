@@ -21,7 +21,7 @@
   <a href="#/tools" data-to="tools"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M12.5 3.5a4 4 0 00-4.6 5.2L3 13.600V17h3.4l4.900-4.900a4 4 0 005.200-4.6L14 10l-2.400-.600L11 7z"/></svg><span>Tools</span></a>
   <a href="#/pool" data-to="pool"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 4h14v4H3zM3 12h14v4H3zM6 6h1M6 14h1"/></svg><span>Cluster</span></a>
   <a href="#/agents" data-to="agents"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7 9a3 3 0 100-6 3 3 0 000 6zM1.500 17c0-3 2.500-5 5.500-5s5.500 2 5.500 5M13 3.300a3 3 0 010 5.400M15 12.300c2 .600 3.500 2.300 3.500 4.700"/></svg><span>Agents</span></a>
-  <a href="#/vectors" data-to="vectors"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 5c0-1.700 2.700-3 6-3s6 1.300 6 3-2.700 3-6 3-6-1.300-6-3zM4 5v10c0 1.700 2.700 3 6 3s6-1.300 6-3V5M4 10c0 1.700 2.700 3 6 3s6-1.300 6-3"/></svg><span>Vectors</span></a>
+  <a href="#/embeddings" data-to="embeddings"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 5c0-1.700 2.700-3 6-3s6 1.300 6 3-2.700 3-6 3-6-1.300-6-3zM4 5v10c0 1.700 2.700 3 6 3s6-1.300 6-3V5M4 10c0 1.700 2.700 3 6 3s6-1.300 6-3"/></svg><span>Embeddings</span></a>
   <label class="toggle theme"><input type="checkbox" role="switch" id="light"><span>Light colors</span></label>
   <a id="sidestate" href="#/start"></a>
 </nav>
@@ -230,7 +230,13 @@
     </section>
   </section>
 
-  <section id="vectors" class="tools" data-page="vectors">
+  <section class="tools card" data-page="embeddings" aria-labelledby="embedmodelsname">
+    <h3 id="embedmodelsname">Embedding model and reranker</h3>
+    <div class="item"><div id="embedfile"></div><div id="embedserver"></div></div>
+    <div id="rerankfile" class="item"></div>
+  </section>
+
+  <section id="vectors" class="tools" data-page="embeddings">
     <section class="card" aria-labelledby="vectorsname">
       <h3 id="vectorsname">Embedding databases</h3>
       <p class="dim">Each holds text that you or your tools put in. It is found by meaning, goes to the model in front of the question it fits, and tools can write, search and use the JEPA connector over HTTP. Only on this PC.</p>
@@ -250,6 +256,17 @@
       <p id="chatsnone" class="dim"></p>
       <div class="line"><button type="button" id="chatsforget" class="danger" hidden>Forget all chats</button></div>
     </section>
+  </section>
+
+  <section class="tools card" data-page="embeddings" aria-labelledby="connectionsname">
+    <h3 id="connectionsname">Connections</h3>
+    <p class="dim">For programs of this PC. Put a database's name and key in place of NAME and KEY. More: docs/vectors.md.</p>
+    <div id="connections"></div>
+  </section>
+
+  <section class="tools card" data-page="embeddings" aria-labelledby="embedusersname">
+    <h3 id="embedusersname">Who uses the embeddings</h3>
+    <div id="embedusers"></div>
   </section>
 
 </main>
@@ -278,6 +295,7 @@
 /* file: terminal.js */
 /* file: nav.js */
 /* file: vectors.js */
+/* file: embeddings.js */
 /* file: extras.js */
 /* file: hflogin.js */
 /* file: agents.js */

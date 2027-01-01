@@ -20,7 +20,7 @@ These keep their place.
 | [`update_engine.py`](update_engine.py) | moves an engine to a newer version of its repository and keeps our patches; run by the GitHub job |
 | [`binaries.py`](binaries.py) | an engine compiled on one PC, used by all PCs of the pool: what `rusting build`, `build` and the starts do through SSH |
 | [`web.py`](web.py) | the web page of `bun-engine`, built from its command table |
-| [`web.html`](web.html), [`page/`](page/) | the page itself: its frame, and in `page/` its look (`style.css`) and its code: `base.js`, `live.js` (speed), `qwen4.js`, `cluster.js` (every PC of the pool and its speed), `terminal.js` (the logs of all models), `nav.js` (which page shows), `others.js` (the models beside Qwen4), `voice.js` (the voice assistant: parts, settings, install, start, try it), `more.js` (all other servers and commands), `vectors.js` (the embedding databases), `extras.js` (the diet's switches, the memory across chats), `start.js`. `web.py` puts them into one file |
+| [`web.html`](web.html), [`page/`](page/) | the page itself: its frame, and in `page/` its look (`style.css`) and its code: `base.js`, `live.js` (speed), `qwen4.js`, `cluster.js` (every PC of the pool and its speed), `terminal.js` (the logs of all models), `nav.js` (which page shows), `others.js` (the models beside Qwen4), `voice.js` (the voice assistant: parts, settings, install, start, try it), `more.js` (all other servers and commands), `vectors.js` (the embedding databases), `embeddings.js` (the rest of the page "Embeddings"), `extras.js` (the diet's switches, the memory across chats), `start.js`. `web.py` puts them into one file |
 | [`script_folders.py`](script_folders.py) | puts every folder below on the import path, so that the scripts find each other by their plain names |
 | [`start_server.sh`](start_server.sh) | starts the original engine (boards + CPU) |
 | [`setup_linux_fpga.sh`](setup_linux_fpga.sh) | hands the boards to VFIO |
@@ -57,7 +57,7 @@ The code of [`../bin/bun-engine`](../bin/bun-engine), in the order in which the 
 | [`cli_commands.py`](cli/cli_commands.py) | `start`, `stop`, `status`, `autostart`, `hardware`, `logs`, `web` |
 | [`cli_agents.py`](cli/cli_agents.py) | `pool agent`, `pool agents` |
 | [`cli_pool_commands.py`](cli/cli_pool_commands.py) | `pool` and `pool add | load | use | unload | switch | swap | remote | remove | mode | group | talk`; `swarm` |
-| [`cli_sources.py`](cli/cli_sources.py) | the words of `sources` that the web page runs (page "Vectors") |
+| [`cli_sources.py`](cli/cli_sources.py) | the words of `sources` that the web page runs (page "Embeddings") |
 | [`cli_checks.py`](cli/cli_checks.py) | `unlock cards | report | measure` |
 | [`cli_diet_fields.py`](cli/cli_diet_fields.py) | the switches of `start diet` on the web page's "Tools" |
 | [`cli_job_commands.py`](cli/cli_job_commands.py) | `job start | stop | log`, `hf LINK`, `jepa` |

@@ -1,0 +1,70 @@
+// ---- "Embeddings": the two small models, how a program connects, and what uses the embeddings. The databases are in vectors.js; the row of the embedding
+// model, with Start, Stop and its log, is a server's row like every other (more.js).
+
+// the embedding model's files, and an embedding server that "start" here did not start: the context diet starts one of its own if none answers
+function paintEmbedModel() {
+  const server = spec.servers.embed, here = (state.qwen4.others || {}).embed, other = !runs(state.services.embed) && state.foreign.includes(server.port);
+  redraw($("embedfile"), [here, other, fetching()], () => [
+    el("div", { className: "line" }, el("span", { className: "grow", textContent: "Qwen3-Embedding-0.6B (640 MB), on the processor: " + (here ? "on this PC" : "not ready on this PC") }),
+      here ? null : button("Get", () => job("get", "embed"), "", fetching())),
+    other ? dim("A server on port " + server.port + " answers that was not started here, such as the one the context diet starts for itself.") : null]);
+}
+
+// the reranker has no server of its own to start or stop: whoever uses it starts it
+function paintRerank() {
+  const here = state.qwen4.extras.rerank, diet = state.services.diet, on = runs(diet) && (diet.typed || []).includes("--rerank");
+  redraw($("rerankfile"), [here, on, fetching()], () => [
+    el("div", { className: "line" }, el("span", { className: "grow", textContent: "Qwen3-Reranker-0.6B (" + size(spec.qwen4.extras.rerank.bytes) + "), on the processor: " + (here ? "on this PC" : "not on this PC") + (on ? ", the context diet runs with it" : "") }),
+      here ? null : button("Get", () => job("download", "rerank"), "", fetching())),
+    el("p", { className: "dim" }, "No Start or Stop of its own: it starts and stops with the context diet (switch \"Rerank what was found\" under ", el("a", { href: "#/tools", textContent: "Tools" }),
+      "), or with the cluster for an agent that has it. Needs \"llama build\".")]);
+}
+
+// -> [what, how, whether it was tried with the real model, the example]; KEY and NAME stay words: a key is shown only by its database, on demand
+function connections() {
+  const embed = state.services.embed, diet = state.services.diet;
+  const vectors = runs(embed) ? embed.url : "http://127.0.0.1:" + spec.servers.embed.port + spec.servers.embed.path;
+  const base = (runs(diet) ? diet.url : "http://127.0.0.1:" + spec.servers.diet.port + spec.servers.diet.path) + "/sources/NAME";
+  const ask = (path, body) => "curl -s " + base + path + " -H 'Authorization: Bearer KEY' -d '" + body + "'";
+  return [
+    ["Vectors for texts", "The embedding model's own server. No key.", "No: tried on a CPU with a small stand-in model only.",
+      "curl -s " + vectors + " -H 'Content-Type: application/json' -d '{\"input\":[\"hello\"]}'"],
+    ["Write and delete", "Needs the running context diet and the key of the database (\"Key for tools\" above).", "No: stand-ins only.",
+      ask("", "{\"source\":\"app.py\",\"text\":\"def start(): ...\"}") + "\ncurl -s -X DELETE '" + base + "?source=app.py' -H 'Authorization: Bearer KEY'"],
+    ["…/search", "The pieces that fit a question, by meaning and shared words.", "No: stand-ins only. How well the right text is found is not measured.",
+      ask("/search", "{\"query\":\"how is it started?\",\"k\":3}")],
+    ["…/jepa", "Guesses what comes next: a ridge heuristic, not a trained JEPA. \"ready\": false until it has learned from enough chats.", "No: stand-ins only. Better answers are not measured.",
+      ask("/jepa", "{\"texts\":[\"older\",\"newest\"],\"query\":\"how is it started?\"}")],
+  ];
+}
+
+function paintConnections() {
+  const list = connections();
+  redraw($("connections"), list, () => list.map(([name, how, tried, example]) => el("div", { className: "item" },
+    el("div", { className: "line" }, el("span", { className: "name", textContent: name }), button("Copy", () => copy(example), "small push")),
+    dim(how), el("pre", { textContent: example }), dim("Tried with the real model: " + tried))));
+}
+
+// what uses the embeddings: [name, what it does, where its switch is: text and [page, its name], real model]. The facts are those of docs/
+const USERS = [
+  ["Context diet", "Finds the passages of an older chat that fit the question.", ["Start it and set its switches under ", ["tools", "Tools"], "; for one agent under ", ["settings", "Settings"], "."], "No: stand-ins for both models."],
+  ["Sources of agents and the diet", "What fits a question from your databases goes in front of it.", ["Each database above has its switch. Per agent: ", ["settings", "Settings"], ", pick it as the profile, Context, \"Sources\"."], "No: stand-ins only."],
+  ["Memory across chats", "Uses no embeddings: earlier chats are found by words only.", ["Switch: ", ["tools", "Tools"], " (context diet), or an agent under ", ["settings", "Settings"], "."], "No: stand-ins only."],
+  ["Reranker", "A second small model, not an embedding: puts the best found passages first.", ["Switch \"Rerank what was found\": ", ["tools", "Tools"], ", or an agent under ", ["settings", "Settings"], "."], "No. Its time on a processor is not measured."],
+  ["Thinking in circles (thoughts)", "Notices the same thought in new words. Only counts without \"--act\".", ["A server to start under ", ["tools", "Tools"], " or ", ["agents", "Agents"], "."], "No: stand-ins for both models. Its threshold is a guess."],
+  ["JEPA order", "Moves what the databases found by a guess of your next question. A heuristic, not a trained JEPA.", ["Switch: ", ["tools", "Tools"], " (context diet), or an agent under ", ["settings", "Settings"], "."], "No: stand-ins only. Better answers are not measured."],
+  ["JEPA listener", "Listens while two models of the cluster talk and notices repetition.", ["No switch on this web page. In a terminal: bin/bun-engine cluster talk TOPIC (--no-jepa: without it)."], "No: stand-ins only."],
+];
+
+function paintUsers() {
+  redraw($("embedusers"), 0, () => USERS.map(([name, what, where, tried]) => el("div", { className: "item" }, el("span", { className: "name", textContent: name }), dim(what),
+    el("p", { className: "dim" }, ...where.map(w => typeof w === "string" ? w : el("a", { href: "#/" + w[0], textContent: w[1] }))), dim("Tried with the real model: " + tried))));
+}
+
+function paintEmbeddings() {
+  if (document.body.dataset.at !== "embeddings") return;
+  paintEmbedModel();
+  paintRerank();
+  paintConnections();
+  paintUsers();
+}

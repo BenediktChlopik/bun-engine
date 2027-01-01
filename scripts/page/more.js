@@ -132,7 +132,7 @@ function buildMore() {
     const info = el("span", { className: "dim" }), mark = el("span", { className: "line" }), live = el("div", { style: "display:grid;gap:6px" }), row = serverRow(name, server);
     const item = el("div", { className: "item" }, el("div", { className: "line" }, el("span", { className: "name", textContent: shown(name), title: server.help }), mark, info),
       dim(spec.qwen4.others.about[name] || server.help), live, row.box);
-    const home = server.models ? "poolhead" : server.usual ? "servers" : "rare";  // the server of the pool's models heads the pool section
+    const home = name === "embed" ? "embedserver" : server.models ? "poolhead" : server.usual ? "servers" : "rare";  // the server of the pool's models heads the pool section
     $(home).append(item);
     serverRows[name] = { ...row, info, mark, live };
   }

@@ -19,8 +19,10 @@ Without `start diet` the commands and the web page still write, show and search,
 
 ## Web page and commands
 
-The page **Vectors** (`bin/bun-engine web`) does all of it: new database, add text or text files, search, view and delete documents, settings, show and renew the key, on and off, delete.
-It only runs these commands:
+The page **Embeddings** (`bin/bun-engine web`; until 1 January 2027: Vectors) does all of it: new database, add text or text files, search, view and delete documents, settings, show and renew the key, on and off, delete.
+It also has the embedding model (get, start, stop, log) and the reranker (get; it has no start of its own, the diet or the cluster runs it), the
+connections below with an example call each, and who uses the embeddings, with where each switch is and whether it was tried with the real model.
+For the databases it only runs these commands:
 
 ```bash
 bin/bun-engine sources add code               # --url http://127.0.0.1:9000/search: a tool of yours that is asked instead
@@ -97,11 +99,11 @@ The model gets at most `start diet --source-tokens` (1,000) from all databases t
 
 - Page **Tools**, "Context diet", "Switches": the address of the model, then `--trim`, `--recall`, `--tool-repair`, `--memory` (asks first: kept unencrypted), `--rerank`, `--jepa`,
   `--no-sources`, `--source-tokens`, `--source-least`, and "Start". What each does: [long chats](long-chats.md#shorter-tool-results-memory-repaired-calls-reranking). The switch on the page "Agents" starts the diet without any.
-- Page **Vectors**, "Memory across chats": the chats that are kept, view, delete one, forget all (`bin/bun-engine sources chats list | show ID | delete ID | forget`).
+- Page **Embeddings**, "Memory across chats": the chats that are kept, view, delete one, forget all (`bin/bun-engine sources chats list | show ID | delete ID | forget`).
 
 ## Who gets in
 
 - The diet answers only programs of this PC, checks `Host` and `Origin` (a web page of another site is refused), and asks for the key of the database. A diet that is open to the network (`Q4_HOST`) serves no database.
-- The page **Vectors** works only in a browser on this PC, also when the web page is open to the home network (`--lan`).
+- The databases on the page **Embeddings** work only in a browser on this PC, also when the web page is open to the home network (`--lan`).
 - Text, vectors and keys are in `runs/diet/sources/`, readable by you only; logs hold names and counts, no text. Other accounts of this PC can reach the port, but not a database without its key.
 - What the model gets goes where the model is: to another PC if it runs there.
