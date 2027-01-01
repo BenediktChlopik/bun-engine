@@ -1,0 +1,460 @@
+bun-engine: STRATA_RPC_TIMES=1 (N above 1: every N tokens): with --rpc the log says where the time of a written token goes.
+
+Several PCs as one model write more slowly than one of them alone (#101), and nothing says why. With this switch the machine that writes takes the
+time from one decode step to the next and how long it waited for each worker's rows; each PC counts what its CPU computed of the experts, how long
+programs there stood still for a drive (/proc/pressure/io, all programs of the PC), what the engine read from a drive and what came back from swap;
+each worker also times its own decode messages. Every 64 tokens and when a request ends (or no chat writes any more), the workers are asked (TIMES,
+TIMES_OK) and the log says per token: this PC without waiting, and for each worker its computing, the network, how long its card did nothing, and the
+counters. Where steps overlap (patch 38, or 36 with 35) a worker computes partly beside this machine and the network does not show; with stages
+(patch 66) the split is not exact; a hand-over (patch 60) writes without workers, so there is nothing to report. Prompts are not counted, and the
+card's clock is not in it. Protocol 11: every machine needs this build. Off unless set on the main machine; the tokens are the same.
+src/gpu_model/rpc_times.rs. Checked: compiles, its unit tests; the session checker (no --rpc) gives the same lines with and without the patch.
+Never run over a network, also not with a worker in a second process.
+Ours, for RustingStrata 1.9.3 by Vasyl Trefilov (RustingStrata License 1.0: LICENSE-RustingStrata, next to this patch; the patch is under the
+same licence).
+
+diff --git a/src/gpu_model.rs b/src/gpu_model.rs
+index 38153dd..e419b8a 100644
+--- a/src/gpu_model.rs
++++ b/src/gpu_model.rs
+@@ -191,6 +191,7 @@ pub mod handover;
+ pub mod guess;
+ pub mod endless;
+ pub mod idle;
++mod rpc_times;
+ 
+ pub use dense_stream::{
+     CoordinatedPlacement, DensePlacementPlan, DenseStreamBudget, DenseStreamStats,
+@@ -1599,6 +1600,8 @@ pub struct GpuModel<'a> {
+     rpc_park_next: u64,
+     rpc_park_gone: std::sync::Arc<std::sync::Mutex<Vec<u64>>>,
+     rpc_held: HashMap<u64, Parked>,
++    /// bun-engine: `STRATA_RPC_TIMES` (`rpc_times.rs`).
++    times: rpc_times::Times,
+     /// bun-engine: whether one chat guesses its next token for the worker (`STRATA_RPC_GUESS`).
+     pub guess: guess::Pace,
+     /// bun-engine: the first worker gets the next piece of a prompt while this machine computes the one before
+@@ -3385,7 +3388,7 @@ impl<'a> GpuModel<'a> {
+             }
+         }
+         let short = if dense_stream.is_some() && chunk > 0 { 2 } else { 32 };
+-        Ok(GpuModel { m, endless: None, x_of: None, query: false, away: vec![], pf_cpu_time: Duration::ZERO, rpc_early: Default::default(), rpc_rope_at: Default::default(), rpc_park_next: 1, rpc_park_gone: Default::default(), rpc_held: Default::default(), handover: None, skip: 0, guess: guess::Pace::from_env(), shelf: None, rpc_ahead: Default::default(), look_ahead: *RPC_AHEAD, stages: *RPC_STAGES, jlens_cap: None, jlens_seen: Default::default(), keep_history: *RPC_HISTORY, own: Default::default(), blocks, card_cap, _expert_reg: expert_reg, _held: held, gpu, layers, output_norm, output_hc, output, ple_ring, qsa, ple_prev: [-1, -1], saved_ple_prev: [-1, -1], ple_undo: ([-1, -1], vec![]), bufs, x, worker, logits, amax, ids, slots, step_buf, ple_step, rope_buf, rope_offset: 0, hada, mrope: false, mrope_buf: gpu_mrope, pf_mrope: None, pf_mrope_buf: None, ctx, pos: 0, last_head: None, saved, saved_pos: 0, saved_ids: vec![], reply_base: vec![], reply_mark: 0, reply_kept: false, checkpoints: vec![], parked: vec![], owner: 0, saved_owner: 0, saved_cvec: false, #[cfg(feature = "cvec")] slot_cvec: false, #[cfg(feature = "cvec")] cvec: None, cache_ram: 0, ck_max: CK_DEFAULT, ck_step: CK_STEP, ck_next: 0, slot_used: vec![0; ns], use_tick: 1, cache, adapt_every, adapt_swaps, keep_decode_set, hits: 0, misses: 0, tokens: 0, mailbox_writes: Default::default(), mailbox_reads: Default::default(), pids, loops, dense_pf, host_exp, hc_defer: Default::default(), hc_pend: Default::default(), hc_cnt, cpu_time: Duration::ZERO, handoff_route_scratch: Default::default(), handoff_cpu_y: Default::default(), resumed: Default::default(), lora_applied: Default::default(), lora_down, lora_tmp, output_lora, output_lora_zero, output_lora_tmp, lora_host, lora_host_deltas: lora_host || std::env::var_os("STRATA_LORA_HOST").is_some(), drafts: (0, 0), split_time: Default::default(), k, nsnap, short, pf, pf_auto, pf_arena, prompt_cache_path: None, bt, mtp, dflash, ext_draft, ext_draft_pend: Vec::new(), drafts_off: None, mhc_ones, graph_tag: 0, ngram: None, first: range.start, next: None, rpc: Vec::new(), vram_margin,
++        Ok(GpuModel { m, endless: None, x_of: None, query: false, away: vec![], pf_cpu_time: Duration::ZERO, rpc_early: Default::default(), rpc_rope_at: Default::default(), rpc_park_next: 1, rpc_park_gone: Default::default(), rpc_held: Default::default(), handover: None, skip: 0, guess: guess::Pace::from_env(), times: rpc_times::Times::from_env(), shelf: None, rpc_ahead: Default::default(), look_ahead: *RPC_AHEAD, stages: *RPC_STAGES, jlens_cap: None, jlens_seen: Default::default(), keep_history: *RPC_HISTORY, own: Default::default(), blocks, card_cap, _expert_reg: expert_reg, _held: held, gpu, layers, output_norm, output_hc, output, ple_ring, qsa, ple_prev: [-1, -1], saved_ple_prev: [-1, -1], ple_undo: ([-1, -1], vec![]), bufs, x, worker, logits, amax, ids, slots, step_buf, ple_step, rope_buf, rope_offset: 0, hada, mrope: false, mrope_buf: gpu_mrope, pf_mrope: None, pf_mrope_buf: None, ctx, pos: 0, last_head: None, saved, saved_pos: 0, saved_ids: vec![], reply_base: vec![], reply_mark: 0, reply_kept: false, checkpoints: vec![], parked: vec![], owner: 0, saved_owner: 0, saved_cvec: false, #[cfg(feature = "cvec")] slot_cvec: false, #[cfg(feature = "cvec")] cvec: None, cache_ram: 0, ck_max: CK_DEFAULT, ck_step: CK_STEP, ck_next: 0, slot_used: vec![0; ns], use_tick: 1, cache, adapt_every, adapt_swaps, keep_decode_set, hits: 0, misses: 0, tokens: 0, mailbox_writes: Default::default(), mailbox_reads: Default::default(), pids, loops, dense_pf, host_exp, hc_defer: Default::default(), hc_pend: Default::default(), hc_cnt, cpu_time: Duration::ZERO, handoff_route_scratch: Default::default(), handoff_cpu_y: Default::default(), resumed: Default::default(), lora_applied: Default::default(), lora_down, lora_tmp, output_lora, output_lora_zero, output_lora_tmp, lora_host, lora_host_deltas: lora_host || std::env::var_os("STRATA_LORA_HOST").is_some(), drafts: (0, 0), split_time: Default::default(), k, nsnap, short, pf, pf_auto, pf_arena, prompt_cache_path: None, bt, mtp, dflash, ext_draft, ext_draft_pend: Vec::new(), drafts_off: None, mhc_ones, graph_tag: 0, ngram: None, first: range.start, next: None, rpc: Vec::new(), vram_margin,
+                       cur: 0, seqs, kv_cap: if grow { vec![kv0; ns] } else { vec![] }, kv0, kv_ready: steps.map_or(vec![], |n| vec![n; ns]), kv_first: steps.unwrap_or(0),
+                       kv_win: if grow { vec![0; ns] } else { vec![] }, kv_drop: vec![0; ns.max(1)],
+                       kv_window_on: std::env::var_os("STRATA_KV_WINDOW").is_some_and(|v| v != "0"), rows: vec![], row_keys: HashMap::new(), row_tokens: 0, cpu_frac: 0.5, cpu_unsampled: 0, kv_stage, stage_rows: 0, pf_total: 0, pf_nested: false, mid_wave: false, ahead: None, ahead_at: Default::default(), ahead_log: None, pf_new: 0, pf_all_cpu: false, pinned_host, hand: Vec::new(), stream: dense_stream, ledger, host_kv_bytes: kv_mapped_host, paged_kv_pinned_bytes, kvrt, ptables, kv_pl,
+@@ -4470,15 +4473,21 @@ impl<'a> GpuModel<'a> {
+ 
+     fn rows_rest(&mut self, rows: &[(usize, u32, bool)], pos: &[usize], pe: &[f32], ticket: rpc::Ticket, at: usize) -> anyhow::Result<Vec<(u32, Vec<f32>)>> {
+         let len = rows.len() * self.m.cfg.hc_n.max(1) * self.m.cfg.n_embd;
++        let mut since = std::time::Instant::now();
+         if at == 0 { self.gap_until(ticket)?; }
+         let mut xs = self.rpc[at].take_rows(&[ticket], len)?;
+-        for r in &mut self.rpc[at + 1..] {
+-            let t = r.ask_step_rows(rows, pos, &xs, pe)?;
+-            xs = r.take_rows(&[t], len)?;
++        self.times_wait(at, since);
++        for i in at + 1..self.rpc.len() {
++            since = std::time::Instant::now();
++            let t = self.rpc[i].ask_step_rows(rows, pos, &xs, pe)?;
++            xs = self.rpc[i].take_rows(&[t], len)?;
++            self.times_wait(i, since);
+         }
+         self.gpu.put(&xs, &self.x, 0)?;
+         if self.ple_ring.is_some() { self.gpu.put(pe, &self.bufs["emb"], 0)?; }
+-        self.rows_end(rows, pos)
++        let out = self.rows_end(rows, pos)?;
++        self.times_step(Some(rows.len()))?;
++        Ok(out)
+     }
+ 
+     /// The forward of `step_rows` (input in `x`) through this part and the parts after it, as `pass`. Each forward
+@@ -5006,11 +5015,13 @@ impl<'a> GpuModel<'a> {
+         // bun-engine: a token that the worker had before (`guess.rs`).
+         if self.rpc_early_is(tokens) {
+             let e = self.rpc_early.pop_front().unwrap();
++            let since = std::time::Instant::now();
+             self.gap_until(e.ticket)?;
+             let rows = match self.rpc[0].take_rows(&[e.ticket], hc * self.m.cfg.n_embd) {
+                 Ok(r) => r,
+                 Err(err) => { let _ = self.rpc_unguess(); return Err(err); }
+             };
++            self.times_wait(0, since);
+             self.gpu.put(&rows, &self.x, 0)?;
+             if self.ple_ring.is_some() {
+                 self.ple_undo = (self.ple_prev, tokens.to_vec());
+@@ -5018,7 +5029,7 @@ impl<'a> GpuModel<'a> {
+                 self.gpu.put(&e.pe, &self.bufs["emb"], 0)?;
+             }
+             self.note_short_tokens(tokens);
+-            return Ok(());
++            return self.times_step(None);
+         }
+         self.rpc_unguess()?;
+         self.rpc_rope(self.cur, self.rope_offset)?;
+@@ -5030,14 +5041,16 @@ impl<'a> GpuModel<'a> {
+             self.ple_undo = (self.ple_prev, tokens.to_vec());
+             self.m.ple_batch(&mut self.ple_prev, tokens)
+         } else { vec![] };
+-        for r in &mut self.rpc {
++        for i in 0..self.rpc.len() {
++            let since = std::time::Instant::now();
+             // A step that a worker did not take leaves the n-gram context as it was, for the next try.
+-            if let Err(e) = r.step(self.cur, self.pos, tokens, &mut emb, &pe, len) { if self.ple_ring.is_some() { self.ple_prev = self.ple_undo.0; } return Err(e); }
++            if let Err(e) = self.rpc[i].step(self.cur, self.pos, tokens, &mut emb, &pe, len) { if self.ple_ring.is_some() { self.ple_prev = self.ple_undo.0; } return Err(e); }
++            self.times_wait(i, since);
+         }
+         self.gpu.put(&emb, &self.x, 0)?;
+         if self.ple_ring.is_some() { self.gpu.put(&pe, &self.bufs["emb"], 0)?; }
+         self.note_short_tokens(tokens);
+-        Ok(())
++        self.times_step(None)
+     }
+ 
+     /// The embeddings of `tokens`, each repeated per hyper-connection stream. `many`: on the rayon pool (one thread took
+@@ -5059,6 +5072,7 @@ impl<'a> GpuModel<'a> {
+     /// them while this machine does something else, and `rpc_rows` takes the result.
+     pub(super) fn rpc_feed(&mut self, pos: usize, toks: &[u32]) -> anyhow::Result<()> {
+         self.rpc_unguess()?;
++        self.times_break();
+         self.rpc_rope(self.cur, self.rope_offset)?;
+         let pe = if self.ple_ring.is_some() { self.m.ple_batch(&mut self.ple_prev, toks) } else { vec![] };
+         let tickets = self.rpc[0].ask_rows(false, self.cur, pos, toks, &[], &pe)?;
+@@ -5089,6 +5103,7 @@ impl<'a> GpuModel<'a> {
+     /// input rows.
+     pub(super) fn rpc_rows(&mut self, toks: &[u32]) -> anyhow::Result<(Vec<f32>, Vec<f32>)> {
+         let (cur, pos) = (self.cur, self.pos);
++        self.times_break();
+         let at = self.rpc_ahead.iter().position(|f| f.slot == cur);
+         if at.is_some_and(|i| self.rpc_ahead[i].pos != pos || self.rpc_ahead[i].n != toks.len()) { self.rpc_forget(); }
+         if !self.rpc_ahead.iter().any(|f| f.slot == cur) { self.rpc_feed(pos, toks)?; }
+diff --git a/src/gpu_model/rpc.rs b/src/gpu_model/rpc.rs
+index bc80c64..4c3f426 100644
+--- a/src/gpu_model/rpc.rs
++++ b/src/gpu_model/rpc.rs
+@@ -24,7 +24,7 @@ use std::ops::Range;
+ use std::time::Duration;
+ 
+ /// Bumped when a frame changes: both machines must run the same protocol.
+-pub const VERSION: u32 = 10;
++pub const VERSION: u32 = 11;
+ pub(crate) const MAGIC: &[u8] = b"STRATA-RPC";
+ 
+ /// The shared key from `STRATA_RPC_KEY`, empty when unset. A worker with a key takes only clients that send the same.
+@@ -83,6 +83,9 @@ pub const DROP: u8 = 32;
+ pub const STATE_PUT: u8 = 33;
+ pub const STATE_GET: u8 = 34;
+ pub const STATE: u8 = 35;
++/// bun-engine, `STRATA_RPC_TIMES` (`rpc_times.rs`): what the worker counted since it was asked last (answered with TIMES_OK).
++pub const TIMES: u8 = 36;
++pub const TIMES_OK: u8 = 37;
+ 
+ pub fn write_frame(w: &mut impl Write, op: u8, body: &[u8]) -> io::Result<()> {
+     if body.len() > MAX_FRAME { return Err(io::Error::new(io::ErrorKind::InvalidInput, format!("message of {} bytes", body.len()))); }
+@@ -643,7 +646,13 @@ fn serve_client<'a>(m: &'a Model<'a>, open: &dyn Fn() -> anyhow::Result<Box<dyn
+         let answered = matches!(op, HELLO | LOAD | STEP | GUESS | PREFILL | STEP_ROWS | IMAGE | SET_CVEC | ENDLESS);
+         let (r, old) = match pending.take() {
+             Some(e) if answered => (Err(anyhow::anyhow!(e)), true),
+-            p => { pending = p; (handle(m, open, opts, &mut gpu, &mut g, op, &b), false) }
++            p => {
++                pending = p;
++                let before = matches!(op, STEP | GUESS | STEP_ROWS).then(|| g.as_ref().and_then(GpuModel::times_before)).flatten();
++                let r = handle(m, open, opts, &mut gpu, &mut g, op, &b);
++                if let (Some(before), Some(g)) = (before, g.as_mut()) { g.times_after(before); }
++                (r, false)
++            }
+         };
+         let w = match r {
+             Ok(Some((op, body))) => link.send(op, body),
+@@ -743,6 +752,7 @@ fn handle<'a>(m: &'a Model<'a>, open: &dyn Fn() -> anyhow::Result<Box<dyn Backen
+             Some((ROWS, Body::new().f32s(&gm.rpc_image(pos, &ids, &rows, &pe, &at)?).0))
+         }
+         SETTLE => { slot(g, &mut r)?.adapt_experts()?; None }
++        TIMES => Some((TIMES_OK, loaded(g)?.times_taken())),
+         STATE_PUT => {
+             let gm = slot(g, &mut r)?;
+             let (from, to, fixed) = (r.u64()? as usize, r.u64()? as usize, r.u8()? != 0);
+diff --git a/src/gpu_model/rpc_times.rs b/src/gpu_model/rpc_times.rs
+new file mode 100644
+index 0000000..549f088
+--- /dev/null
++++ b/src/gpu_model/rpc_times.rs
+@@ -0,0 +1,257 @@
++//! bun-engine, `STRATA_RPC_TIMES`: where the time of a written token goes when one model runs on several PCs (`--rpc`).
++//!
++//! The main machine takes the time from one decode step to the next and how long it waited for each worker's rows. Every PC
++//! counts beside that what its CPU computed of the experts, how long programs there stood still for a drive, what this process
++//! read from one and what came back from swap. The workers count their own computing and tell it when asked (TIMES). So a step
++//! is: this PC's own part, and for each worker its computing, the network and the rest in which its card does nothing.
++//! Prompts are not counted: their reading ends the step before. Off unless set; the tokens are the same with and without.
++
++use super::rpc::{Body, Rd, TIMES, TIMES_OK};
++use super::GpuModel;
++use anyhow::Context;
++use std::time::{Duration, Instant};
++
++/// Tokens between two reports with `STRATA_RPC_TIMES=1`.
++const EVERY: usize = 64;
++/// A longer time between two steps is a pause between requests, not a step.
++const PAUSE: Duration = Duration::from_secs(10);
++/// A counter this system does not have.
++const NONE: u64 = u64::MAX;
++
++/// `STRATA_RPC_TIMES`: 0 or unset: off; 1: a report every `EVERY` written tokens; N above 1: every N.
++fn every(v: Option<&str>) -> usize {
++    match v.and_then(|v| v.trim().parse::<usize>().ok()) { Some(0) | None => 0, Some(1) => EVERY, Some(n) => n }
++}
++
++/// What one PC counts, as a total since some start or as a sum over steps. Times in microseconds.
++#[derive(Default, Clone, Copy, Debug, PartialEq)]
++pub(super) struct Counts {
++    /// Handling decode messages (a worker only).
++    compute: u64,
++    /// The CPU computing experts.
++    cpu: u64,
++    /// Some program of this PC stood still for a drive (`/proc/pressure/io`).
++    drive: u64,
++    /// Bytes this process read from a drive, page faults of mapped weights included (`/proc/self/io`).
++    read: u64,
++    /// Pages that came back from swap (`/proc/vmstat`).
++    swapped: u64,
++}
++
++impl Counts {
++    fn zip(self, b: Counts, f: impl Fn(u64, u64) -> u64) -> Counts {
++        let g = |a, b| if a == NONE || b == NONE { NONE } else { f(a, b) };
++        Counts { compute: g(self.compute, b.compute), cpu: g(self.cpu, b.cpu), drive: g(self.drive, b.drive), read: g(self.read, b.read), swapped: g(self.swapped, b.swapped) }
++    }
++
++    fn add(&mut self, b: Counts) { *self = self.zip(b, u64::saturating_add); }
++
++    fn since(self, then: Counts) -> Counts { self.zip(then, u64::saturating_sub) }
++
++    fn body(self) -> Vec<u8> { Body::new().u64(self.compute).u64(self.cpu).u64(self.drive).u64(self.read).u64(self.swapped).0 }
++
++    fn from_body(b: &[u8]) -> anyhow::Result<Counts> {
++        let mut r = Rd(b);
++        Ok(Counts { compute: r.u64()?, cpu: r.u64()?, drive: r.u64()?, read: r.u64()?, swapped: r.u64()? })
++    }
++}
++
++/// The number behind `key` in one of `/proc`'s files of lines "key value".
++fn field(text: &str, key: &str) -> Option<u64> {
++    text.lines().find_map(|l| { let mut w = l.split_whitespace(); (w.next()? == key).then(|| w.next()?.parse().ok()).flatten() })
++}
++
++/// The total of the "some" line of `/proc/pressure/io`, in microseconds.
++fn stalled(text: &str) -> Option<u64> {
++    text.lines().find(|l| l.starts_with("some "))?.split_whitespace().find_map(|w| w.strip_prefix("total=")?.parse().ok())
++}
++
++/// The counters of this PC since its start (`compute`: 0), `cpu`: the CPU's experts.
++fn now(cpu: Duration) -> Counts {
++    let read = |p| std::fs::read_to_string(p).unwrap_or_default();
++    Counts {
++        compute: 0,
++        cpu: cpu.as_micros() as u64,
++        drive: stalled(&read("/proc/pressure/io")).unwrap_or(NONE),
++        read: field(&read("/proc/self/io"), "read_bytes:").unwrap_or(NONE),
++        swapped: field(&read("/proc/vmstat"), "pswpin").unwrap_or(NONE),
++    }
++}
++
++/// The steps since the last report, on the main machine; on a worker only `worker`.
++#[derive(Default)]
++pub(super) struct Times {
++    /// Tokens between two reports; 0: off.
++    every: usize,
++    /// The end of the last step: when, its slot and position, the counters then.
++    last: Option<(Instant, usize, usize, Counts)>,
++    /// Waiting for each worker since the last step's end.
++    waiting: Vec<Duration>,
++    span: Duration,
++    tokens: usize,
++    waits: Vec<Duration>,
++    mine: Counts,
++    /// The workers count (they were asked once).
++    told: bool,
++    /// A worker: what it counted since it was asked last; None: nobody has asked.
++    worker: Option<Counts>,
++}
++
++impl Times {
++    pub(super) fn from_env() -> Times { Times { every: every(std::env::var("STRATA_RPC_TIMES").ok().as_deref()), ..Default::default() } }
++
++    fn clear(&mut self) {
++        (self.last, self.span, self.tokens, self.mine) = (None, Duration::ZERO, 0, Counts::default());
++        self.waiting.clear();
++        self.waits.clear();
++    }
++}
++
++/// The report's lines. `waits`: how long this PC waited for each worker in `span`; `workers`: their names and counters.
++fn report(span: Duration, tokens: usize, waits: &[Duration], mine: Counts, workers: &[(String, Counts)]) -> Vec<String> {
++    let n = tokens.max(1) as f64;
++    let ms = |us: u64| us as f64 / 1e3 / n;
++    let total = span.as_secs_f64() * 1e3 / n;
++    let shown = |v: u64, f: &dyn Fn(u64) -> String| if v == NONE { "?".into() } else { f(v) };
++    let rest = |c: Counts| format!("CPU experts {} ms; drive: {} ms stalled, {} MB read; {} pages swapped in",
++        shown(c.cpu, &|v| format!("{:.1}", ms(v))), shown(c.drive, &|v| format!("{:.1}", ms(v))),
++        shown(c.read, &|v| format!("{:.2}", v as f64 / 1048576.0 / n)), shown(c.swapped, &|v| format!("{:.0}", v as f64 / n)));
++    let waited: Vec<f64> = (0..workers.len()).map(|i| waits.get(i).map_or(0.0, |w| w.as_secs_f64() * 1e3 / n)).collect();
++    let own = (total - waited.iter().sum::<f64>()).max(0.0);
++    let mut out = vec![format!("rpc-times: {tokens} tokens written, {total:.1} ms each ({:.1} tok/s). Per token:", 1e3 / total.max(1e-9)),
++        format!("rpc-times:   this PC: {own:.1} ms without waiting for a worker; {}", rest(mine))];
++    for ((name, c), &wait) in workers.iter().zip(&waited) {
++        let compute = ms(c.compute);
++        let net = if compute <= wait { format!("computes {compute:.1} ms, network {:.1} ms", wait - compute) }
++            else { format!("computes {compute:.1} ms, partly beside this PC (it waited {wait:.1} ms; the network does not show)") };
++        out.push(format!("rpc-times:   worker {name}: {net}, does nothing for {:.1} ms; {}", (total - compute).max(0.0), rest(*c)));
++    }
++    out
++}
++
++impl GpuModel<'_> {
++    /// Whether this is the main machine of `--rpc` and the times are asked for.
++    pub(super) fn times_on(&self) -> bool { self.times.every > 0 && !self.rpc.is_empty() }
++
++    fn cpu_total(&self) -> Duration { self.parts().map(|p| p.cpu_time).sum() }
++
++    /// This PC waited for worker `i` since `since`.
++    pub(super) fn times_wait(&mut self, i: usize, since: Instant) {
++        if self.times.every == 0 { return; }
++        if self.times.waiting.len() <= i { self.times.waiting.resize(i + 1, Duration::ZERO); }
++        self.times.waiting[i] += since.elapsed();
++    }
++
++    /// A decode step ends. `rows`: the tokens it wrote; None: as far as the current slot moved since the last step.
++    pub(super) fn times_step(&mut self, rows: Option<usize>) -> anyhow::Result<()> {
++        if !self.times_on() { return Ok(()); }
++        if !self.times.told {
++            // The first time: the workers begin to count.
++            self.times_ask()?;
++            self.times.told = true;
++        }
++        let (at, slot, pos, count) = (Instant::now(), self.cur, self.pos, now(self.cpu_total()));
++        if let Some((then, s, p, before)) = self.times.last && at - then < PAUSE {
++            let t = &mut self.times;
++            t.span += at - then;
++            t.tokens += rows.unwrap_or(if s == slot && pos > p { pos - p } else { 1 });
++            t.mine.add(count.since(before));
++            if t.waits.len() < t.waiting.len() { t.waits.resize(t.waiting.len(), Duration::ZERO); }
++            for (a, b) in t.waits.iter_mut().zip(&t.waiting) { *a += *b; }
++        }
++        self.times.waiting.clear();
++        self.times.last = Some((at, slot, pos, count));
++        if self.times.tokens >= self.times.every { self.times_report()?; }
++        Ok(())
++    }
++
++    /// A prompt is read: the time until the next step is not one of writing.
++    pub(super) fn times_break(&mut self) {
++        self.times.last = None;
++        self.times.waiting.clear();
++    }
++
++    /// The counters of every worker since it was asked last.
++    fn times_ask(&mut self) -> anyhow::Result<Vec<(String, Counts)>> {
++        let mut out = vec![];
++        for r in &mut self.rpc {
++            let t = r.ask(TIMES, vec![])?;
++            let b = r.take(t, TIMES_OK)?;
++            out.push((r.addr.clone(), Counts::from_body(&b).with_context(|| format!("worker {}: times", r.addr))?));
++        }
++        Ok(out)
++    }
++
++    fn times_report(&mut self) -> anyhow::Result<()> {
++        let workers = self.times_ask()?;
++        let t = &self.times;
++        for line in report(t.span, t.tokens, &t.waits, t.mine, &workers) { crate::say!("{line}"); }
++        self.times.clear();
++        Ok(())
++    }
++
++    /// Nothing is written any more: report what has not been. A failure is only said.
++    pub fn rpc_times_flush(&mut self) {
++        if !self.times_on() || self.times.tokens == 0 { return; }
++        if let Err(e) = self.times_report() {
++            crate::say!("rpc-times: {e:#}");
++            self.times.clear();
++        }
++    }
++
++    /// A worker, before a decode message: its counters, and when. None: nobody asks.
++    pub(super) fn times_before(&self) -> Option<(Instant, Counts)> { self.times.worker.map(|_| (Instant::now(), now(self.cpu_total()))) }
++
++    /// A worker, after the decode message that `times_before` was for.
++    pub(super) fn times_after(&mut self, (then, before): (Instant, Counts)) {
++        let mut d = now(self.cpu_total()).since(before);
++        d.compute = then.elapsed().as_micros() as u64;
++        if let Some(sum) = &mut self.times.worker { sum.add(d); }
++    }
++
++    /// A worker, asked (TIMES): what it counted, and from now on anew.
++    pub(super) fn times_taken(&mut self) -> Vec<u8> { self.times.worker.replace(Counts::default()).unwrap_or_default().body() }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn the_switch() {
++        assert_eq!([None, Some("0"), Some("no"), Some("1"), Some("200")].map(every), [0, 0, 0, EVERY, 200]);
++    }
++
++    #[test]
++    fn the_counters_of_proc() {
++        assert_eq!(field("rchar: 7\nread_bytes: 4096\n", "read_bytes:"), Some(4096));
++        assert_eq!(field("pswpin 12\npswpout 3\n", "pswpin"), Some(12));
++        assert_eq!(field("pswpout 3\n", "pswpin"), None);
++        assert_eq!(stalled("some avg10=0.00 avg60=0.00 avg300=0.00 total=123456\nfull avg10=0.00 total=5\n"), Some(123456));
++        assert_eq!(stalled(""), None);
++    }
++
++    #[test]
++    fn counts_travel_and_a_missing_one_stays_missing() {
++        let a = Counts { compute: 5, cpu: 4, drive: NONE, read: 100, swapped: 2 };
++        assert_eq!(Counts::from_body(&a.body()).unwrap(), a);
++        let mut sum = a;
++        sum.add(a);
++        assert_eq!(sum, Counts { compute: 10, cpu: 8, drive: NONE, read: 200, swapped: 4 });
++        assert_eq!(sum.since(a), a);
++        assert!(Counts::from_body(&a.body()[..39]).is_err());
++    }
++
++    #[test]
++    fn a_report_splits_the_time_of_a_token() {
++        // 10 tokens in 1 s; 400 ms waiting for the first worker, which computed 300; the second computed more than was waited for.
++        let mine = Counts { cpu: 50_000, drive: NONE, read: 10 << 20, ..Default::default() };
++        let w = |compute| Counts { compute, ..Default::default() };
++        let lines = report(Duration::from_secs(1), 10, &[Duration::from_millis(400), Duration::from_millis(100)], mine,
++            &[("a:1".into(), w(300_000)), ("b:2".into(), w(200_000))]);
++        assert!(lines[0].contains("100.0 ms each (10.0 tok/s)"), "{lines:?}");
++        assert!(lines[1].contains("this PC: 50.0 ms") && lines[1].contains("CPU experts 5.0 ms") && lines[1].contains("? ms stalled, 1.00 MB"), "{lines:?}");
++        assert!(lines[2].contains("computes 30.0 ms, network 10.0 ms, does nothing for 70.0 ms"), "{lines:?}");
++        assert!(lines[3].contains("computes 20.0 ms, partly beside this PC (it waited 10.0 ms"), "{lines:?}");
++    }
++}
+diff --git a/src/main.rs b/src/main.rs
+index 928bd33..a8aa186 100644
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -7407,6 +7407,8 @@ impl Serving {
+                 if live.load(Relaxed) == 0 && self.idle.lock().unwrap().is_some_and(|d| last.lock().unwrap().elapsed() >= d) { idle = true; break; }
+                 s.take(&jobs, s.wait(), g, &self.stats);
+                 s.keep_replies(g);
++                // bun-engine, `STRATA_RPC_TIMES`: nobody writes, so the last steps are reported.
++                if live.load(Relaxed) == 0 && s.flying.is_empty() { g.rpc_times_flush(); }
+                 if !s.slot_jobs.is_empty() { s.land(g, usize::MAX); }
+                 for j in std::mem::take(&mut s.slot_jobs) {
+                     match j {
+@@ -9060,6 +9062,7 @@ fn handle(mut w: TcpStream, q: anyhow::Result<serve::Request>, l: Option<&mut Lo
+             if let Some(c) = &circle.now { timings["cycle"] = c.json(); }
+             log(&last, &experts, &drafts);
+             s.stats.lock().unwrap().record(last);
++            if let Runner::Gpu(g) = r { g.rpc_times_flush(); } // bun-engine, `STRATA_RPC_TIMES`
+             let calls_json = |(content, calls): &(String, Vec<(String, String)>), stream: bool| {
+                 let c: Vec<_> = calls.iter().enumerate().map(|(k, (f, a))| {
+                     let mut c = json!({"id": serve::call_id(), "type": "function", "function": {"name": f, "arguments": a}});

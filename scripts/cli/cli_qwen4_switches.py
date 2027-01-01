@@ -125,6 +125,8 @@ TWO_PCS = [
          choice("on", "Always", "", sets("STRATA_RPC_GUESS=1")), choice("off", "Off", "", sets("STRATA_RPC_GUESS=0")), sets=True, **PCS),
     pick("STRATA_RPC_STAGES", "Three PCs at once", "Each PC computes its own chats. From 3 chats on. STRATA_RPC_STAGES. " + NEVER, choice("", "Automatic"),
          choice("on", "On", "", sets("STRATA_RPC_STAGES=1")), sets=True, **PCS),
+    pick("STRATA_RPC_TIMES", "Measure where the time goes", "The log says per word: computing of each PC, network, drive, waiting. STRATA_RPC_TIMES. " + NEVER, choice("", "Off"),
+         choice("on", "On", "", sets("STRATA_RPC_TIMES=1")), sets=True, **PCS),
 ]
 ANSWERS = [
     own("STRATA_COPRUNE", "Leave out weak experts in guesses", "While guesses are checked. 48 instead of 36 tok/s in one try on an RTX 2060."),

@@ -1,8 +1,8 @@
 # The patches for RustingStrata
 
-State: 31 December 2026, RustingStrata 1.9.3 by Vasyl Trefilov, 68 patches in [`patches/rustingstrata`](patches/rustingstrata/README.md). They are made for a
+State: 31 December 2026, RustingStrata 1.9.3 by Vasyl Trefilov, 70 patches in [`patches/rustingstrata`](patches/rustingstrata/README.md). They are made for a
 GTX 1660 or an RTX 2060 with 6 GB, 16 GB of RAM and a window of 256K. **01 to 24 have run on a user's RTX 2060, with 1.9.1** ([numbers](docs/results.md#rtx-2060-measured)): 36 tok/s writing and 275 reading at 256K; 02, 12, 14 and 16 stayed on, the
-others were not kept by the tuner of that day, though 01 (SpecFit), 07 (LuckySpec) and 20 were clearly faster in single tries ([list](docs/results.md#rtx-2060-tries)). **25 to 69 have not run on a real card.** **With 1.9.3 no patch has run on one:**
+others were not kept by the tuner of that day, though 01 (SpecFit), 07 (LuckySpec) and 20 were clearly faster in single tries ([list](docs/results.md#rtx-2060-tries)). **25 to 71 have not run on a real card.** **With 1.9.3 no patch has run on one:**
 the port was tested only with a simulated card (64 and 65, ported later, were only compiled with `cargo check`, not tested), the speed is not measured, and every PC needs `rusting build` again. What was checked without a card is [below](#what-was-checked).
 
 - **Set by themselves** on a card below 24 GB: 02, 12, 15 (its first switch), 16, 30 (its first switch), 31 and 49 (its first two switches); with the window in RAM, as on both 6 GB cards, also 14; with `--parallel` between 8 and 24 GB also 33. On every card: 34 and 39; with Qwen4 also 41, which only tells more in the server's statistics, 44, which only works where earlier thinking leaves a chat, and the first switch of 51, which only works where the model does not fit in RAM. On every card also 43, which by itself only reports.
@@ -12,7 +12,7 @@ the port was tested only with a simulated card (64 and 65, ported later, were on
 - **Only for [`pool talk`](docs/pools.md#two-qwen4-talk-with-each-other):** 17. It changes nothing else.
 - **Only with FPGA boards:** 25, with `rusting run --boards N` ([how](docs/rustingstrata.md#rusting-boards)).
 - **Only when you ask for loops:** 27, with `rusting run --loops 2` or `3` ([how, and what to expect](docs/rustingstrata.md#rusting-loops)).
-- **Only with a second PC:** 28 and, for more than two PCs, 61 for DeepSeek ([`cluster --deepseek`](docs/two-pcs.md#deepseek-v41-flash-on-two-pcs)); 29, 35, 36, 38, 48 and 66 for Qwen4 ([`cluster --rusting`](docs/two-pcs.md#qwen4-as-one-model-on-two-pcs)).
+- **Only with a second PC:** 28 and, for more than two PCs, 61 for DeepSeek ([`cluster --deepseek`](docs/two-pcs.md#deepseek-v41-flash-on-two-pcs)); 29, 35, 36, 38, 48, 66, 70 and 71 for Qwen4 ([`cluster --rusting`](docs/two-pcs.md#qwen4-as-one-model-on-two-pcs)).
 - **No patch is there twice.** Some work on the same problem in two ways: [which ones](#do-any-overlap).
 - **Not a patch, but set by `rusting run` since 29 December,** so that nothing idles ([what was found](https://github.com/BenediktChlopik/bun-engine/issues/83)): below 24 GB the engine's own `--prefill-cpu` (the CPU computes a part of a prompt's
   experts; off: `--no-prefill-cpu`), and one chat takes every free small card of the PC (one card: `--main N`). Not measured on a card.
@@ -170,6 +170,7 @@ It is RustingStrata's pull request 268 (by rislanov), rebuilt after what the mai
 | 38 | `STRATA_RPC_GUESS=auto`, set by `cluster --rusting --users 1` and `rusting run --rpc` with one chat; `1`: always | one chat keeps both PCs busy: while one computes a token, the other computes its layers for the token that the draft head expects next, and takes it back if it was wrong. `auto` measures it against the usual drafts and stays with what is faster | those without drafts |
 | 66 | `STRATA_RPC_STAGES=1`, set by `cluster --rusting --stages` | three PCs or more: a step of the chats, or a piece of a prompt, goes on to the next PC while the others work on others, so writing gains from 3 chats on. Calculated in #101: 1.6 to 1.7 times | the same bits |
 | 70 | `STRATA_KV_STORE=127.0.0.1:PORT`, set by `cluster --rusting --kv-store PC` | a chat that the RAM for parked chats would drop goes to a store on a third PC and comes back when its prompt arrives, in place of being read again. Every PC that computes needs the patch | the same answers on the simulated card; never run on real PCs |
+| 71 | `STRATA_RPC_TIMES=1`, set by hand: `cluster --rusting PC -- --set STRATA_RPC_TIMES=1` | only a measurement, for the question why a model over several PCs writes slowly ([#127](https://github.com/BenediktChlopik/bun-engine/issues/127), A2). Every 64 tokens, and when a request ends, the log of the PC that writes says per token: its own time without waiting, and for each worker what it computed, the network, how long its card did nothing; on each PC the time the CPU computed experts, how long programs stood still for a drive (`/proc/pressure/io`, all programs), MB read and pages swapped in. Steps that overlap (38, 36 with 35) are said to be computed partly beside this PC, then the network does not show; with `--stages` (66) the split is not exact. Protocol 11: every PC needs this build. The card's clock is not in it: `nvidia-smi dmon` beside it. Never run over a network | the same; without the switch nothing is counted |
 
 **DeepSeek V4.1 Flash**
 
