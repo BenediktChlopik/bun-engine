@@ -1,0 +1,223 @@
+bun-engine: STRATA_DRAFT_CUT=R: check fewer drafts where they wake experts that are not on the card (#141 point 4).
+
+Draft i is checked only while (the chance that it is kept) x (what the decided token misses) is at least R x (what place i misses first), both
+measured as in patch 80 and of late; R is the share of a checking step that goes into missed experts (0.5 is a guess to start with). All drafts
+are checked while a place was seen fewer than 32 times, every 16th time, and while the decided token misses less than one expert. It applies to
+the drafts of the draft head, of DFlash2, from the chat's text (ngram) and of the model itself (STRATA_CACHE_DRAFT); not to --draft-model
+(an external model keeps its own state) and not to the full-block text match in front of DFlash2. DFlash2 keeps one draft at least, because its own
+length rule would read none drafted as all wrong. The head has already drafted what is cut.
+This is not HybridSpec's method: that looks at each draft's experts at the first MoE layer before it decides; here all layers of a check run in
+one pass, so only what places cost so far is known. Answers can differ at a near tie or with sampling, as with other draft lengths. Off unless
+set: rusting run --set STRATA_DRAFT_CUT=0.5.
+Checked on the simulated card (run.py experts, with R 100) and by unit tests. Never run on a real card, nothing measured. No code of others.
+Ours, for RustingStrata 1.9.3 by Vasyl Trefilov (RustingStrata License 1.0: LICENSE-RustingStrata, next to this patch; the patch is under the
+same licence).
+
+diff --git a/src/gpu_model.rs b/src/gpu_model.rs
+index 2f493ad6582c8fbaf52fc7673ad9368d43a8fbb6..e28e2a0ed15d8cdbb28400a2d9a81a2ba6aac2e9 100644
+--- a/src/gpu_model.rs
++++ b/src/gpu_model.rs
+@@ -7763,6 +7763,7 @@ impl<'a> GpuModel<'a> {
+                 }
+         }
+ 
++        self.cut_drafts(&mut toks, 1, 1);
+         let k_prop = toks.len() - 1;
+         // As the MTP head's trace, to compare two settings of the draft model.
+         if std::env::var_os("STRATA_MTP_TRACE").is_some() { eprintln!("dflash-trace pos {start} drafts {:?}", &toks[1..]); }
+@@ -8088,6 +8089,7 @@ impl<'a> GpuModel<'a> {
+             let keep = self.tail_mut().mtp.as_mut().unwrap().costs.choose(&p);
+             toks.truncate(keep + 1);
+         }
++        self.cut_drafts(&mut toks, 1, 0);  // bun-engine: `STRATA_DRAFT_CUT` (`draft_watch.rs`)
+         let m = toks.len() - 1;
+         // STRATA_MTP_TRACE=1: every draft, to compare two settings of the draft head.
+         if std::env::var_os("STRATA_MTP_TRACE").is_some() { eprintln!("mtp-trace pos {} drafts {:?}", self.pos, &toks[1..]); }
+@@ -8173,6 +8175,7 @@ impl<'a> GpuModel<'a> {
+             _ => Vec::new(),
+         };
+         draft.truncate(self.fit_own(draft.len()));
++        self.cut_drafts(&mut draft, 0, 0);
+         if draft.is_empty() {
+             let t0 = std::time::Instant::now();
+             let (toks, next, rw) = self.spec_step(t, row, smp)?;
+@@ -8253,6 +8256,7 @@ impl<'a> GpuModel<'a> {
+             _ => Vec::new(),
+         };
+         draft.truncate(self.fit_own(draft.len()));
++        self.cut_drafts(&mut draft, 0, 0);
+         if draft.is_empty() {
+             if let Some(ng) = self.ngram.as_mut() { ng.accept(&[t]); }
+             let t0 = std::time::Instant::now();
+@@ -8313,6 +8317,7 @@ impl<'a> GpuModel<'a> {
+         let room = if smp.in_call() { 0 } else { self.limit().saturating_sub(self.pos + 1).min(self.cache_drafts()).min(most) };
+         let p = self.own.rates.chain(room);
+         let m = if room == 0 { 0 } else { self.own.costs.choose(&p) };
++        let m = self.cut_len(m);  // bun-engine: `STRATA_DRAFT_CUT`
+         let (start, t0) = (self.pos, std::time::Instant::now());
+         let mut toks = vec![t];
+         if m > 0 {
+diff --git a/src/gpu_model/draft_watch.rs b/src/gpu_model/draft_watch.rs
+index dff6ef5d21a0267cc8a9dd6322a91e6969770c8c..52e8f59a8306e8db5a237e96b04b604c56a0ce0d 100644
+--- a/src/gpu_model/draft_watch.rs
++++ b/src/gpu_model/draft_watch.rs
+@@ -3,6 +3,10 @@
+ //! that were not on the card (HybridSpec, arXiv 2611.04055, counts the same at its first MoE layer). The numbers come from the routing
+ //! that `after_experts` reads anyway: nothing more is read from the card. Layers whose routing is not read (every expert on the card)
+ //! miss none; layers on a worker (`--rpc`) and the draft head's layer are not counted.
++//! `STRATA_DRAFT_CUT=R` checks fewer drafts where they wake experts (HybridSpec's question, not its method: that one looks at the first
++//! MoE layer of each draft before the rest, this engine checks all layers in one pass, so only what places cost so far is known). Draft
++//! `i` is checked only while its chance to be kept, times what the decided token misses, is at least R times what place `i` misses
++//! first. With R the share of a step that goes into missed experts, that is where a draft still brings tokens faster than none.
+ use super::GpuModel;
+ use crate::ops::Sampler;
+ 
+@@ -10,6 +14,9 @@ use crate::ops::Sampler;
+ const PLACES: usize = 32;
+ /// `STRATA_DRAFT_MISSES=1`: a report every so many checks with drafts.
+ const EVERY: u64 = 256;
++/// The cut rule: a place is judged after it was seen this often, and every so many drafts are all checked to keep it seen.
++const KNOWN: u32 = 32;
++const LOOK: u64 = 16;
+ 
+ #[derive(Default)]
+ pub(super) struct Watch {
+@@ -25,6 +32,13 @@ pub(super) struct Watch {
+     checked: [u64; PLACES],
+     kept: [u64; PLACES],
+     blocks: u64,
++    /// `STRATA_DRAFT_CUT`: R (0: off), each place's first misses of late and how often it was seen, how often its draft was kept.
++    cut: f64,
++    cost: [f64; PLACES],
++    seen: [u32; PLACES],
++    rates: crate::specfit::Rates,
++    asked: u64,
++    cut_off: u64,
+ }
+ 
+ /// `N` of a switch that reports: unset or 0 is off, 1 the usual `EVERY`, above 1 that many.
+@@ -36,10 +50,34 @@ fn every_asked(v: Option<&str>) -> u64 {
+     }
+ }
+ 
++/// `R` of `STRATA_DRAFT_CUT`: above 0, at most 100; anything else is off.
++fn cut_asked(v: Option<&str>) -> f64 { v.and_then(|v| v.trim().parse::<f64>().ok()).filter(|r| *r > 0.0 && *r <= 100.0).unwrap_or(0.0) }
++
+ impl Watch {
+     pub(super) fn from_env() -> Option<Box<Watch>> {
+-        let every = every_asked(std::env::var("STRATA_DRAFT_MISSES").ok().as_deref());
+-        (every > 0).then(|| Box::new(Watch { every, ..Default::default() }))
++        let var = |name| std::env::var(name).ok();
++        let every = every_asked(var("STRATA_DRAFT_MISSES").as_deref());
++        let cut = cut_asked(var("STRATA_DRAFT_CUT").as_deref());
++        (every > 0 || cut > 0.0).then(|| Box::new(Watch { every, cut, ..Default::default() }))
++    }
++
++    /// How many of `len` drafts to check. All of them while a place is little known, every `LOOK` time, and while the decided token
++    /// itself misses less than one expert (then experts hardly cost anything).
++    fn cut_len(&mut self, len: usize) -> usize {
++        if self.cut <= 0.0 || len == 0 { return len; }
++        self.asked += 1;
++        if self.asked % LOOK == 0 || self.seen[0] < KNOWN || self.cost[0] < 1.0 { return len; }
++        let mut sure = 1.0;
++        for (i, p) in self.rates.chain(len).into_iter().enumerate() {
++            let place = i + 1;
++            if place >= PLACES || self.seen[place] < KNOWN { break; }
++            sure *= p;
++            if sure * self.cost[0] < self.cut * self.cost[place] {
++                self.cut_off += (len - i) as u64;
++                return i;
++            }
++        }
++        len
+     }
+ 
+     /// One layer's routing of the check that runs: `k` picks (expert, weight, slot; slot below 0: not on the card) for each token.
+@@ -66,7 +104,11 @@ impl Watch {
+             self.rows[place] += 1;
+             self.missed[place] += u64::from(missed);
+             self.fresh[place] += u64::from(fresh);
++            // The mean of all at first, then of late: the experts on the card change.
++            self.seen[place] = self.seen[place].saturating_add(1);
++            self.cost[place] += (f64::from(fresh) - self.cost[place]) / f64::from(self.seen[place].min(20));
+         }
++        self.rates.add(drafts, kept.min(drafts));
+         // A draft was judged only if all before it were right.
+         for place in 1..=drafts.min(kept + 1) {
+             self.checked[place] += 1;
+@@ -86,11 +128,23 @@ impl Watch {
+                 _ => format!("draft {p} {cost}, right {:.0}% of {}", 100.0 * self.kept[p] as f64 / self.checked[p].max(1) as f64, self.checked[p]),
+             }
+         }).collect();
+-        format!("draft misses after {} checks with drafts, experts not on the card for each token (first missed in its check): {}", self.blocks, places.join("; "))
++        let cut = if self.cut > 0.0 { format!("; STRATA_DRAFT_CUT={}: {} drafts not checked", self.cut, self.cut_off) } else { String::new() };
++        format!("draft misses after {} checks with drafts, experts not on the card for each token (first missed in its check): {}{cut}", self.blocks, places.join("; "))
+     }
+ }
+ 
+ impl<'a> GpuModel<'a> {
++    /// `STRATA_DRAFT_CUT`: how many of `len` drafts to check (`len` without the switch).
++    pub(super) fn cut_len(&mut self, len: usize) -> usize { self.watch.as_mut().map_or(len, |w| w.cut_len(len)) }
++
++    /// The same for a chain with `lead` tokens before its drafts, of which `least` stay (DFlash2: its block length is set by how
++    /// many of a step's drafts were right, and none drafted would count as all wrong).
++    pub(super) fn cut_drafts(&mut self, chain: &mut Vec<u32>, lead: usize, least: usize) {
++        let n = chain.len().saturating_sub(lead);
++        let keep = lead + self.cut_len(n).max(least.min(n));
++        chain.truncate(keep);
++    }
++
+     /// Before a check of `tokens` (the decided one and its drafts): every part notes them for `after_experts`.
+     pub(super) fn watch_block(&mut self, tokens: &[u32]) {
+         // Drafting steps of the model itself (`STRATA_CACHE_DRAFT`) are not checks: they miss nothing by design.
+@@ -170,6 +224,50 @@ mod tests {
+         assert!(line.contains("decided token 1.00 (1.00) in 1 tokens; draft 1 3.00 (2.00) in 1 tokens, right 0% of 1; draft 2 2.00 (0.00) in 1 tokens, right 0% of 0"), "{line}");
+     }
+ 
++    #[test]
++    fn a_cut_wants_a_number() {
++        for off in [None, Some("0"), Some("-1"), Some("nan"), Some("200"), Some("x")] { assert_eq!(cut_asked(off), 0.0, "{off:?}"); }
++        assert_eq!(cut_asked(Some("0.5")), 0.5);
++    }
++
++    /// 40 checks of 3 drafts, all kept: the decided token misses 10 experts, the drafts miss `first` anew.
++    fn watched(cut: f64, first: [u32; 3]) -> Watch {
++        let mut w = Watch { cut, ..Default::default() };
++        let mut now = [(0, 0); PLACES];
++        now[0] = (10, 10);
++        for (i, &x) in first.iter().enumerate() { now[i + 1] = (x, x); }
++        for _ in 0..40 { w.checked(&now, 4, 3); }
++        w
++    }
++
++    #[test]
++    fn a_draft_that_wakes_many_experts_is_not_checked() {
++        // sure is near 0.95 a place: place 3 misses 30, far more than 0.5 of it pays for
++        assert_eq!(watched(0.5, [2, 2, 30]).cut_len(3), 2);
++        assert_eq!(watched(0.5, [2, 2, 2]).cut_len(3), 3);
++        assert_eq!(watched(0.5, [40, 2, 2]).cut_len(3), 0);
++        assert_eq!(watched(0.0, [40, 40, 40]).cut_len(3), 3, "off");
++        assert_eq!(watched(0.5, [2, 2, 30]).cut_len(0), 0);
++    }
++
++    #[test]
++    fn a_cut_looks_at_all_places_again() {
++        let mut w = watched(0.5, [40, 40, 40]);
++        let checked: Vec<usize> = (0..LOOK).map(|_| w.cut_len(3)).collect();
++        assert_eq!(checked.iter().filter(|&&n| n == 3).count(), 1);
++        assert_eq!(w.cut_off, 3 * (LOOK - 1));
++    }
++
++    #[test]
++    fn nothing_is_cut_while_little_is_known_or_experts_are_cheap() {
++        assert_eq!(Watch { cut: 0.5, ..Default::default() }.cut_len(3), 3);
++        let mut w = watched(0.5, [40, 40, 40]);
++        w.cost[0] = 0.5;
++        assert_eq!(w.cut_len(3), 3);
++        let mut w = watched(0.5, [40, 40, 40]);
++        assert_eq!(w.cut_len(5), 0, "the first place decides, unknown ones after it do not matter");
++    }
++
+     #[test]
+     fn a_layer_of_another_shape_is_left_out() {
+         let mut w = Watch { block: vec![1, 2], ..Default::default() };
