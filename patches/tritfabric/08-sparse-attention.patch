@@ -1,0 +1,453 @@
+bun-engine: two parts of the sparse attention of the new FPGA core (docs/new-fpga-core.md, issue #67), written here on 1 January 2027: the
+choice of the KV cells (nc_qsa_sel.sv) and the softmax over them (nc_qsa_softmax.sv), after qsa_sparse_fa.cpp. Nothing instantiates them, so
+nothing switches them on; simulated only (fpga/sim/nc/run.sh qsasel qsasm).
+
+diff --git a/fpga/rtl/nc/nc_qsa_sel.sv b/fpga/rtl/nc/nc_qsa_sel.sv
+new file mode 100644
+index 0000000000000000000000000000000000000000..7ffc0e5c37b0ce150f0d9810a092bc07d5ed2f24
+--- /dev/null
++++ b/fpga/rtl/nc/nc_qsa_sel.sv
+@@ -0,0 +1,158 @@
++// bun-engine new core (NC) - sparse attention, the choice of the KV cells of one token (the "index"). Reference: qsa_score_pools and qsa_select_rows
++// (host/src/kernels/qsa_sparse_fa.cpp). For every pool of 4 cells come the dot products of the 4 index query heads with its pooled key;
++//   score = sum_h max(q_h . k, 0) * weight      (one multiplier and one adder per term, in the order of the reference)
++// and the TOP pools with the largest scores are kept. Out come their cells, ascending, then the cells of the pool that is not full yet.
++// The TOP-th largest score is found by radix in 3 passes (11, 10, 10 bits) over the stored scores: one histogram in block RAM instead of a sorter.
++// Equal scores at the boundary: the lower pool wins. The reference leaves that to std::partial_sort, so there the two can differ.
++// Not part of this block: who computes q . k (meant: the matrix unit), the pooled keys, and what is done with the cells.
++`default_nettype none
++module nc_qsa_sel import nc_pkg::*; #(parameter int AW = 16, parameter int TOP = 512) (   // 2^AW pools of 4 cells; TOP: 2,048 cells
++  input  wire logic          clk, rst_n,
++  input  wire logic          start,              // while !busy
++  input  wire logic [AW:0]   n_pool,             // full pools that may be seen     )
++  input  wire logic [AW+1:0] pos,                // position of the token           ) taken with start
++  input  wire logic [31:0]   weight,             // 1 / sqrt(head dim), positive    )
++  output logic               busy,
++  input  wire logic          i_v,                // the pools in order
++  output logic               i_r,
++  input  wire logic [31:0]   i_dot [4],
++  output logic               o_v,                // cells to attend to
++  input  wire logic          o_r,
++  output logic [AW+1:0]      o_row,
++  output logic               o_last
++);
++  localparam int LAT = FP_MUL + 3 * FP_ADD;
++  typedef enum logic [2:0] {INIT, IDLE, LOAD, PASS, SCAN, EMIT_RD, EMIT_CHK, EMIT} st_e;
++  st_e st;
++  logic tail; logic [1:0] k; logic [2:0] n_tail, j;                       // cell of a pool, cells of the pool that is not full, and how many are out
++  logic [AW:0] np, n_in, n_sc, rp, p, left, quota;
++  logic [AW+1:0] ps; logic [31:0] wt;
++  logic [1:0] ph;                                                        // radix pass
++  logic all;                                                             // no more pools than TOP: nothing to choose
++  logic [30:0] thr;                                                      // the TOP-th largest score
++
++  // ---- score of a pool, LAT cycles -------------------------------------------------------------------------------------------------
++  function automatic logic [31:0] relu(input logic [31:0] x); return (x[31] || (x[30:23] == 8'hFF && x[22:0] != 0)) ? 32'd0 : x; endfunction
++  logic [31:0] m [4], m2d, m3d, a1, a2, a3;
++  for (genvar h = 0; h < 4; h++) begin : g_mul
++    nc_fp_mul u (.clk, .a(relu(i_dot[h])), .b(wt), .r(m[h]));
++  end
++  nc_fp_add u_a1 (.clk, .a(m[0]), .b(m[1]), .r(a1));
++  nc_dly #(.W(32), .N(FP_ADD)) u_d2 (.clk, .d(m[2]), .q(m2d));
++  nc_fp_add u_a2 (.clk, .a(a1), .b(m2d), .r(a2));
++  nc_dly #(.W(32), .N(2 * FP_ADD)) u_d3 (.clk, .d(m[3]), .q(m3d));
++  nc_fp_add u_a3 (.clk, .a(a2), .b(m3d), .r(a3));
++  wire logic take = i_v && i_r;
++  logic scv;
++  nc_dly #(.W(1), .N(LAT)) u_v (.clk, .d(take), .q(scv));               // INIT lasts longer than this: what was in it at reset is gone
++  assign i_r = st == LOAD && n_in < np;
++
++  // ---- the scores of one token ------------------------------------------------------------------------------------------------------
++  (* ramstyle = "M20K, no_rw_check" *) logic [30:0] mem [2**AW];
++  logic [30:0] sq; logic sqv;
++  wire logic rd_mem = (st == PASS && rp < np) || st == EMIT_RD;
++  always_ff @(posedge clk) begin
++    if (st == LOAD && scv) mem[n_sc[AW-1:0]] <= a3[30:0];
++    if (rd_mem) sq <= mem[st == PASS ? rp[AW-1:0] : p[AW-1:0]];
++    sqv <= st == PASS && rp < np;
++  end
++
++  // ---- histogram: counted with a bypass, read from the top down, cleared while it is read --------------------------------------------
++  logic a_v; logic [10:0] a_bin;
++  always_comb begin
++    a_v = 1'b0; a_bin = a3[30:20];
++    if (st == LOAD) a_v = scv && !all;
++    else if (st == PASS) begin
++      a_v = sqv && (ph == 2'd1 ? sq[30:20] == thr[30:20] : sq[30:10] == thr[30:10]);
++      a_bin = {1'b0, ph == 2'd1 ? sq[19:10] : sq[9:0]};
++    end
++  end
++  (* ramstyle = "M20K, no_rw_check" *) logic [AW:0] hist [2048];
++  logic [AW:0] hq, wv_q; logic b_v, w_q; logic [10:0] b_bin, w_bin_q;
++  logic [11:0] sc_n; logic r_v; logic [10:0] r_bin;                       // bins still to read; the one that arrives
++  logic [10:0] clr;
++  wire logic sc_rd = st == SCAN && sc_n != 0;
++  wire logic [10:0] sc_bin = 11'(sc_n - 12'd1);
++  wire logic [AW:0] plus = (w_q && w_bin_q == b_bin ? wv_q : hq) + 1'b1;
++  wire logic hw = st == INIT || b_v || r_v;
++  wire logic [10:0] hw_a = st == INIT ? clr : b_v ? b_bin : r_bin;
++  wire logic [AW:0] hw_d = b_v && st != INIT ? plus : '0;
++  always_ff @(posedge clk) begin
++    if (a_v || sc_rd) hq <= hist[sc_rd ? sc_bin : a_bin];
++    if (hw) hist[hw_a] <= hw_d;
++    b_v <= a_v && rst_n; b_bin <= a_bin;
++    w_q <= b_v; w_bin_q <= b_bin; wv_q <= plus;
++    r_v <= sc_rd && rst_n; r_bin <= sc_bin;
++  end
++
++  // ---- the course of one token ------------------------------------------------------------------------------------------------------
++  logic found; logic [AW+1:0] above;                                     // pools whose score is larger than every one that starts like thr
++  wire logic [AW+1:0] with_this = above + (AW+2)'(hq);
++  wire logic sel = all || sq > thr || (sq == thr && quota != 0);
++  assign busy = st != IDLE;
++  assign o_v = st == EMIT;
++  assign o_row = tail ? ps - (AW+2)'(3'(n_tail - j - 3'd1)) : {p[AW-1:0], k};
++  assign o_last = tail ? j == n_tail - 3'd1 : k == 2'd3 && left == (AW+1)'(1) && n_tail == 0;
++
++  always_ff @(posedge clk) begin
++    case (st)
++      INIT: begin clr <= clr + 11'd1; if (&clr) st <= IDLE; end
++      IDLE: if (start) begin
++        np <= n_pool; ps <= pos; wt <= weight; n_in <= '0; n_sc <= '0; ph <= '0; thr <= '0; above <= '0; all <= n_pool <= (AW+1)'(TOP);
++        n_tail <= 3'(2'(pos[1:0] + 2'd1)); st <= LOAD;
++      end
++      LOAD: begin
++        if (take) n_in <= n_in + 1'b1;
++        if (scv) n_sc <= n_sc + 1'b1;
++        if (n_sc == np && !a_v && !b_v) begin
++          if (all) begin p <= '0; left <= np; tail <= 1'b0; st <= EMIT_RD; end
++          else begin sc_n <= 12'd2048; found <= 1'b0; st <= SCAN; end
++        end
++      end
++      PASS: begin
++        if (rp < np) rp <= rp + 1'b1;
++        else if (!sqv && !b_v) begin sc_n <= 12'd1024; found <= 1'b0; st <= SCAN; end
++      end
++      SCAN: begin
++        if (sc_rd) sc_n <= sc_n - 12'd1;
++        if (r_v && !found) begin
++          if (with_this >= (AW+2)'(TOP)) begin
++            found <= 1'b1;
++            case (ph)
++              2'd0: thr[30:20] <= r_bin;
++              2'd1: thr[19:10] <= r_bin[9:0];
++              default: thr[9:0] <= r_bin[9:0];
++            endcase
++          end else above <= with_this;
++        end
++        if (!sc_rd && !r_v) begin
++          if (ph == 2'd2) begin quota <= (AW+1)'((AW+2)'(TOP) - above); p <= '0; left <= (AW+1)'(TOP); tail <= 1'b0; st <= EMIT_RD; end
++          else begin ph <= ph + 2'd1; rp <= '0; st <= PASS; end
++        end
++      end
++      EMIT_RD: begin
++        if (left != 0) st <= EMIT_CHK;
++        else if (n_tail != 0) begin tail <= 1'b1; j <= '0; st <= EMIT; end
++        else st <= IDLE;
++      end
++      EMIT_CHK: begin
++        if (sel) begin
++          if (!all && sq == thr) quota <= quota - 1'b1;
++          k <= '0; st <= EMIT;
++        end else begin p <= p + 1'b1; st <= EMIT_RD; end
++      end
++      EMIT: if (o_r) begin
++        if (tail) begin
++          j <= j + 3'd1;
++          if (o_last) st <= IDLE;
++        end else begin
++          k <= k + 2'd1;
++          if (k == 2'd3) begin p <= p + 1'b1; left <= left - 1'b1; st <= EMIT_RD; end
++        end
++      end
++      default: st <= IDLE;
++    endcase
++    if (!rst_n) begin st <= INIT; clr <= '0; tail <= 1'b0; end
++  end
++endmodule
++`default_nettype wire
+diff --git a/fpga/rtl/nc/nc_qsa_softmax.sv b/fpga/rtl/nc/nc_qsa_softmax.sv
+new file mode 100644
+index 0000000000000000000000000000000000000000..80cf12549595e207ceb95887ee9593328836877c
+--- /dev/null
++++ b/fpga/rtl/nc/nc_qsa_softmax.sv
+@@ -0,0 +1,94 @@
++// bun-engine new core (NC) - sparse attention, the softmax of one query head over the chosen cells. Reference: fa_q8_sparse_head
++// (host/src/kernels/qsa_sparse_fa.cpp). In: K . Q of every cell, in order. The scores are scaled and kept, the largest one noted; then out come
++// e = exp(score - largest) for every cell, in the same order, and 1 / sum(e) at the end. The caller forms sum(e V) and multiplies it by 1 / sum.
++// The reference does both passes in one and rescales when a new largest score appears: same value, other roundings.
++// ONE head, one cell per cycle: about 2 n cycles for n cells. That is too slow for 16 heads, 10 layers and 8 tokens; how many of these a board
++// needs, and whether its DSP blocks allow it, is open.
++`default_nettype none
++module nc_qsa_softmax import nc_pkg::*; #(parameter int AW = 12) (      // up to 2^AW cells; Qwen4: 2,051
++  input  wire logic        clk, rst_n,
++  input  wire logic        start,             // while !busy
++  input  wire logic [AW:0] n,                 // cells, at least 1     ) taken with start
++  input  wire logic [31:0] scale,             // score = K . Q * scale )
++  output logic             busy,
++  input  wire logic        i_v,
++  output logic             i_r,
++  input  wire logic [31:0] i_dot,
++  output logic             o_v,               // exp(score - largest), n times
++  output logic [31:0]      o_e,
++  output logic             done,              // one cycle, after the last o_v
++  output logic [31:0]      o_inv              // 1 / sum of all o_e, valid with done
++);
++  import nc_func_pkg::LAT;
++  localparam logic [31:0] ONE = 32'h3F800000;
++  typedef enum logic [2:0] {IDLE, LOAD, EXP, SUM, INV} st_e;
++  st_e st;
++  logic [AW:0] nc, n_in, n_s, rp, n_e;
++  logic [31:0] sc, max_s, part [3];
++  logic [5:0] t;                                                        // cycles of SUM and INV
++  function automatic logic [31:0] to_key(input logic [31:0] x); return x[30:0] == 0 ? 32'h8000_0000 : x[31] ? ~x : {1'b1, x[30:0]}; endfunction
++
++  assign busy = st != IDLE;
++  assign i_r = st == LOAD && n_in < nc;
++  wire logic take = i_v && i_r;
++
++  // ---- one multiplier: the scale while loading, the square of 1 / sqrt(sum) at the end
++  logic [31:0] mr, fr; logic sv;
++  nc_fp_mul u_mul (.clk, .a(st == INV ? fr : i_dot), .b(st == INV ? fr : sc), .r(mr));
++  nc_dly #(.W(1), .N(FP_MUL)) u_sv (.clk, .d(take), .q(sv));
++
++  (* ramstyle = "M20K, no_rw_check" *) logic [31:0] mem [2**AW];
++  logic [31:0] sq; logic sqv, dv, ev;
++  wire logic rd = st == EXP && rp < nc;
++  always_ff @(posedge clk) begin
++    if (st == LOAD && sv) mem[n_s[AW-1:0]] <= mr;
++    if (rd) sq <= mem[rp[AW-1:0]];
++    sqv <= rd;
++  end
++
++  // ---- score - largest -> exp; later 1 / sqrt(sum) in the same unit
++  logic [31:0] diff, total;
++  nc_fp_add u_sub (.clk, .a(sq), .b({~max_s[31], max_s[30:0]}), .r(diff));
++  nc_dly #(.W(1), .N(FP_ADD)) u_dv (.clk, .d(sqv), .q(dv));
++  nc_func #(.FULL(1'b1)) u_f (.clk, .f(st == SUM || st == INV ? 2'd3 : 2'd2), .a(st == SUM || st == INV ? total : diff), .b(ONE), .r(fr));
++  nc_dly #(.W(1), .N(LAT)) u_ev (.clk, .d(dv), .q(ev));
++  assign o_v = st == EXP && ev;
++  assign o_e = fr;
++
++  // ---- one adder: three running sums side by side (its latency), added up at the end
++  logic [31:0] aa, ab, ar;
++  nc_fp_add u_acc (.clk, .a(aa), .b(ab), .r(ar));
++  always_comb begin
++    aa = '0; ab = '0;                                                   // zeros go round while loading: the sums start at 0
++    if (st == EXP) begin aa = ev ? fr : 32'd0; ab = ar; end
++    else if (st == SUM && t == 6'd2) begin aa = part[0]; ab = part[1]; end
++    else if (st == SUM && t == 6'd5) begin aa = ar; ab = part[2]; end
++  end
++
++  always_ff @(posedge clk) begin
++    done <= 1'b0;
++    case (st)
++      IDLE: if (start) begin nc <= n; sc <= scale; n_in <= '0; n_s <= '0; rp <= '0; n_e <= '0; max_s <= 32'hFF800000; st <= LOAD; end
++      LOAD: begin
++        if (take) n_in <= n_in + 1'b1;
++        if (sv) begin n_s <= n_s + 1'b1; if (to_key(mr) > to_key(max_s)) max_s <= mr; end
++        if (n_s == nc) st <= EXP;
++      end
++      EXP: begin
++        if (rd) rp <= rp + 1'b1;
++        if (ev) begin n_e <= n_e + 1'b1; if (n_e == nc - 1'b1) begin t <= '0; st <= SUM; end end
++      end
++      SUM: begin                                                        // t 0..2: the three sums leave the adder; 2 and 5: added; 8: total
++        t <= t + 6'd1;
++        if (t < 6'd3) part[t[1:0]] <= ar;
++        if (t == 6'd8) begin total <= ar; t <= '0; st <= INV; end
++      end
++      default: begin                                                    // INV: 1 / sqrt, then squared
++        t <= t + 6'd1;
++        if (t == 6'(LAT + FP_MUL)) begin o_inv <= mr; done <= 1'b1; st <= IDLE; end
++      end
++    endcase
++    if (!rst_n) begin st <= IDLE; done <= 1'b0; end
++  end
++endmodule
++`default_nettype wire
+diff --git a/fpga/sim/nc/files.f b/fpga/sim/nc/files.f
+index 2e026cf62baddc79cded494f52ed143f7a5a0133..76588bc0168c2a10071b9aa856512112281dba5c 100644
+--- a/fpga/sim/nc/files.f
++++ b/fpga/sim/nc/files.f
+@@ -23,3 +23,5 @@ rtl/nc/nc_hc.sv
+ rtl/nc/nc_quant.sv
+ rtl/nc/nc_probe_core.sv
+ rtl/nc/nc_gdn_io.sv
++rtl/nc/nc_qsa_sel.sv
++rtl/nc/nc_qsa_softmax.sv
+diff --git a/fpga/sim/nc/run.sh b/fpga/sim/nc/run.sh
+index 99be2392908cfaf47916d9525a0fa59552be12c3..3a2216dc526857590cbbb5bf10f8012d2c20f8d8 100755
+--- a/fpga/sim/nc/run.sh
++++ b/fpga/sim/nc/run.sh
+@@ -10,7 +10,7 @@ build() {  # TOP TB [DIR]: one directory per test, so that a second run never ta
+     || { grep -E "%Error|error:" "$OUT/$D.log" | head -20; exit 1; }
+ }
+ mkdir -p "$OUT"
+-[[ $# -gt 0 ]] || set -- probe mvu moe gdn gdnpre gdnpost gdnmem chain func xchg hc quant topk
++[[ $# -gt 0 ]] || set -- probe mvu moe gdn gdnpre gdnpost gdnmem chain func xchg hc quant topk qsasel qsasm
+ for t in "$@"; do
+   case $t in
+     probe) build nc_probe_core tb_probe.cpp; "$OUT/nc_probe_core/sim" 175; "$OUT/nc_probe_core/sim" 200 ;;
+@@ -26,6 +26,8 @@ for t in "$@"; do
+     hc) build nc_hc tb_hc.cpp; "$OUT/nc_hc/sim" ;;
+     quant) build nc_quant tb_quant.cpp; "$OUT/nc_quant/sim" ;;
+     topk) build nc_topk_sim tb_topk.cpp; "$OUT/nc_topk_sim/sim" ;;
++    qsasel) build nc_qsa_sel tb_qsasel.cpp; "$OUT/nc_qsa_sel/sim" ;;
++    qsasm) build nc_qsa_softmax tb_qsasm.cpp; "$OUT/nc_qsa_softmax/sim" ;;
+     *) echo "unknown test $t"; exit 2 ;;
+   esac
+ done
+diff --git a/fpga/sim/nc/tb_qsasel.cpp b/fpga/sim/nc/tb_qsasel.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..ca7073627ff9a2b8145c6478ff372f9d8bd6ff38
+--- /dev/null
++++ b/fpga/sim/nc/tb_qsasel.cpp
+@@ -0,0 +1,81 @@
++// The choice of the KV cells (nc_qsa_sel.sv) against the reference of the host: qsa_score_pools and qsa_select_rows (qsa_sparse_fa.cpp; restated
++// here in plain C++, the file itself needs AVX2). Token after token without a reset, with gaps in the input and a slow receiver. Where equal
++// scores straddle the boundary, std::partial_sort may take others than the block, which takes the lower pools: counted, not compared.
++#include "Vnc_qsa_sel.h"
++#include "verilated.h"
++
++#include <algorithm>
++#include <cstdio>
++#include <cstring>
++#include <limits>
++#include <random>
++#include <vector>
++
++static uint32_t bits(float f) { uint32_t w; std::memcpy(&w, &f, 4); return w; }
++int main() {
++    constexpr int TOP = 512, KPOOL = 4, MAXP = 65536;
++    Vnc_qsa_sel u;
++    std::mt19937_64 rng(5); auto rnd = [&](uint64_t n) { return uint32_t(rng() % n); };
++    auto tick = [&] { u.clk = 1; u.eval(); u.clk = 0; u.eval(); };
++    u.clk = 0; u.rst_n = 0; u.start = u.i_v = u.o_r = 0;
++    for (int i = 0; i < 20; i++) tick();
++    u.rst_n = 1;
++    const float w = 1.0f / std::sqrt(128.0f);
++    long tokens = 0, cells = 0, straddled = 0; uint64_t worst[3] = {};
++    const int fixed[] = {0, 1, 511, 512, 513, 514, 700, 4096, 4096, 32768, MAXP, MAXP, 600};
++    for (int it = 0; it < 120; it++) {
++        const int np = it < 13 ? fixed[it] : int(rnd(3000));
++        const int kind = it < 13 ? (it == 8 ? 2 : it == 11 ? 1 : 0) : int(rnd(5));       // how the dot products look
++        const uint32_t pos = std::min(uint32_t(np) * KPOOL + (it == 0 ? 2u : rnd(4)) - (np ? 1u : 0u), uint32_t(MAXP * KPOOL - 1));   // inside the 256K window
++        std::vector<std::array<float, 4>> q(static_cast<size_t>(np));
++        for (auto& p : q) for (auto& x : p) {
++            if (kind == 0) x = float(int(rnd(2000001)) - 1000000) / 4096.f;                  // all different, almost
++            else if (kind == 1) x = float(int(rnd(5)) - 2);                                  // many equal scores
++            else if (kind == 2) x = -1.f - float(rnd(100));                                  // every score 0
++            else if (kind == 3) x = std::ldexp(1.f + float(rnd(1 << 23)) / float(1 << 23), int(rnd(60)) - 30) * (rnd(2) ? -1.f : 1.f);
++            else x = rnd(50) ? 3.f : float(rnd(1000));                                       // one value that fills the boundary
++            if (kind == 3 && rnd(500) == 0) x = rnd(2) ? std::numeric_limits<float>::infinity() : std::numeric_limits<float>::quiet_NaN();
++        }
++        std::vector<float> score(static_cast<size_t>(np));
++        for (int p = 0; p < np; p++) { float s = 0.0f; for (int h = 0; h < 4; h++) { const float d = q[size_t(p)][size_t(h)]; s += (d > 0.0f ? d : 0.0f) * w; } score[size_t(p)] = s + 0.0f; }
++        std::vector<int> ref(static_cast<size_t>(np)), low(static_cast<size_t>(np));
++        for (int p = 0; p < np; p++) ref[size_t(p)] = low[size_t(p)] = p;
++        const int k = std::min(np, TOP);
++        std::partial_sort(ref.begin(), ref.begin() + k, ref.end(), [&](int a, int b) { return score[size_t(a)] > score[size_t(b)]; });
++        std::stable_sort(low.begin(), low.end(), [&](int a, int b) { return score[size_t(a)] > score[size_t(b)]; });
++        const bool straddle = np > TOP && score[size_t(low[TOP - 1])] == score[size_t(low[TOP])];
++        ref.resize(size_t(k)); low.resize(size_t(k)); std::sort(ref.begin(), ref.end()); std::sort(low.begin(), low.end());
++        if (!straddle && ref != low) { std::printf("FAIL: the two references differ without a tie\n"); return 1; }
++        straddled += straddle;
++        std::vector<uint32_t> want;
++        for (int p : low) for (int c = 0; c < KPOOL; c++) want.push_back(uint32_t(p * KPOOL + c));
++        const int tail = int((pos + 1) % KPOOL);
++        for (int c = tail - 1; c >= 0; c--) want.push_back(pos - uint32_t(c));
++
++        const bool slow = it % 3 == 2;
++        for (int g = 0; u.busy && g < 5000; g++) tick();                                    // after the reset: the histogram is cleared first
++        u.start = 1; u.n_pool = uint32_t(np); u.pos = pos; u.weight = bits(w); tick(); u.start = 0;
++        size_t in = 0, out = 0; bool last = false; uint64_t cyc = 0;
++        while (u.busy) {
++            u.i_v = in < size_t(np) && !(slow && rnd(3) == 0);
++            if (u.i_v) for (int h = 0; h < 4; h++) u.i_dot[h] = bits(q[in][size_t(h)]);
++            u.o_r = !(slow && rnd(3) == 0);
++            u.eval();
++            const bool ti = u.i_v && u.i_r, to = u.o_v && u.o_r;
++            if (to) {
++                if (out >= want.size() || u.o_row != want[out] || bool(u.o_last) != (out + 1 == want.size())) {
++                    std::printf("FAIL: token %d (%d pools), cell %zu: %u, expected %u, last %d\n", it, np, out, unsigned(u.o_row), out < want.size() ? want[out] : 0, int(u.o_last)); return 1;
++                }
++                out++; last = u.o_last;
++            }
++            tick(); if (ti) in++;
++            if (++cyc > 2000000) { std::printf("FAIL: token %d hangs\n", it); return 1; }
++        }
++        if (out != want.size() || in != size_t(np) || (out && !last)) { std::printf("FAIL: token %d: %zu of %zu cells, %zu of %d pools\n", it, out, want.size(), in, np); return 1; }
++        if (!slow) { if (np == 4096) worst[0] = std::max(worst[0], cyc); if (np == 32768) worst[1] = std::max(worst[1], cyc); if (np == MAXP) worst[2] = std::max(worst[2], cyc); }
++        tokens++; cells += long(out);
++    }
++    std::printf("PASS qsasel: %ld tokens, %ld cells as the reference (%ld with equal scores at the boundary: lower pool first). Cycles for one token: 16K window %llu, 128K %llu, 256K %llu\n",
++                tokens, cells, straddled, static_cast<unsigned long long>(worst[0]), static_cast<unsigned long long>(worst[1]), static_cast<unsigned long long>(worst[2]));
++    return 0;
++}
+diff --git a/fpga/sim/nc/tb_qsasm.cpp b/fpga/sim/nc/tb_qsasm.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..094e0e645fa0acbd3b9cb9a20a39a80e09799efe
+--- /dev/null
++++ b/fpga/sim/nc/tb_qsasm.cpp
+@@ -0,0 +1,60 @@
++// The softmax over the chosen cells (nc_qsa_softmax.sv) against double precision, as fa_q8_sparse_head defines it: score = K.Q * scale,
++// e = exp(score - largest), 1 / sum(e). Head after head without a reset, with gaps in the input.
++#include "Vnc_qsa_softmax.h"
++#include "verilated.h"
++
++#include <cmath>
++#include <cstdio>
++#include <cstring>
++#include <random>
++#include <vector>
++
++static uint32_t bits(float f) { uint32_t w; std::memcpy(&w, &f, 4); return w; }
++static float value(uint32_t w) { float f; std::memcpy(&f, &w, 4); return f; }
++int main() {
++    Vnc_qsa_softmax u;
++    std::mt19937_64 rng(7); auto rnd = [&](uint64_t n) { return uint32_t(rng() % n); };
++    auto tick = [&] { u.clk = 1; u.eval(); u.clk = 0; u.eval(); };
++    u.clk = 0; u.rst_n = 0; u.start = u.i_v = 0;
++    for (int i = 0; i < 40; i++) tick();
++    u.rst_n = 1;
++    const float scale = 1.0f / std::sqrt(256.0f);
++    const int fixed[] = {1, 2, 3, 4, 5, 2051, 4096};
++    double worst_e = 0, worst_inv = 0, worst_p = 0; long cells = 0; uint64_t c2051 = 0;
++    for (int it = 0; it < 200; it++) {
++        const int n = it < 7 ? fixed[it] : 1 + int(rnd(400));
++        const int kind = int(rnd(4));
++        std::vector<float> dot(static_cast<size_t>(n));
++        for (auto& x : dot) {
++            const float r = float(rnd(1 << 24)) / float(1 << 24);
++            x = kind == 0 ? r * 200 - 100 : kind == 1 ? r * 4000 - 2000 : kind == 2 ? -1000 - r * 50 : 5.f;   // mixed, sharp, all negative, all equal
++        }
++        std::vector<double> e(static_cast<size_t>(n)); float mx = -INFINITY; double sum = 0;
++        for (float x : dot) mx = std::max(mx, x * scale);
++        for (int i = 0; i < n; i++) { e[size_t(i)] = std::exp(double(dot[size_t(i)] * scale - mx)); sum += e[size_t(i)]; }
++        u.start = 1; u.n = uint32_t(n); u.scale = bits(scale); tick(); u.start = 0;
++        size_t in = 0; std::vector<float> got; uint64_t cyc = 0; bool done = false; float inv = 0;
++        while (!done) {
++            u.i_v = in < size_t(n) && !(it % 2 && rnd(3) == 0);
++            if (u.i_v) u.i_dot = bits(dot[in]);
++            u.eval();
++            const bool ti = u.i_v && u.i_r;
++            if (u.o_v) got.push_back(value(u.o_e));
++            tick(); if (ti) in++;
++            if (u.done) { done = true; inv = value(u.o_inv); }
++            if (++cyc > 100000) { std::printf("FAIL: head %d hangs\n", it); return 1; }
++        }
++        if (got.size() != size_t(n) || u.busy) { std::printf("FAIL: head %d: %zu of %d\n", it, got.size(), n); return 1; }
++        for (int i = 0; i < n; i++) {
++            worst_e = std::max(worst_e, std::fabs(got[size_t(i)] - e[size_t(i)]));
++            worst_p = std::max(worst_p, std::fabs(double(got[size_t(i)]) * inv - e[size_t(i)] / sum));
++        }
++        worst_inv = std::max(worst_inv, std::fabs(inv * sum - 1));
++        if (!(worst_e < 2e-6 && worst_inv < 2e-5 && worst_p < 2e-5)) { std::printf("FAIL: head %d (%d cells): e %.2e, 1/sum %.2e, p %.2e\n", it, n, worst_e, worst_inv, worst_p); return 1; }
++        if (n == 2051) c2051 = cyc;
++        cells += n;
++    }
++    std::printf("PASS qsasm: %ld cells; largest error: e %.1e (absolute), 1/sum %.1e (relative), probability %.1e. One head of 2,051 cells: %llu cycles\n", cells, worst_e, worst_inv, worst_p,
++                static_cast<unsigned long long>(c2051));
++    return 0;
++}

@@ -188,6 +188,7 @@ SHORT = """  bun-engine status               what runs, what is installed, what 
   bun-engine cluster tune         the fastest settings for the one model over all PCs; copies: cluster tune NAME=USER@PC ...
   bun-engine cluster tune --lossy   also settings with which answers can differ (also: "rusting tune --lossy"); the result says which
   bun-engine cluster talk TOPIC      two Qwen4 talk with each other, JEPA listens in between
+  bun-engine swarm TASK              several small models instead of one: router, workers, judge (off until the pool file has "swarm"; docs/swarm.md)
   bun-engine jepa                 everything about JEPA here
   bun-engine jspace               J-Space (the J-Lens): what is there; also jspace convert LENS.pt, jspace read TEXT
 

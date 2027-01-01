@@ -90,7 +90,7 @@ Servers on port 8080 run one at a time, or give the next one `--port N`.
 | Measure | `bench [URL]`, `measure rusting\|qwen\|muse`, `idletest [cluster]` (what of the hardware stays idle), `cardtest` (the open points that need a card, [at night](quiet-hours.md#tests-that-need-a-graphics-card)), `switchbench` ([is a switch that was never measured faster](benchmarking.md#switches-never-measured)), `quality` ([do the answers get worse with a switch](benchmarking.md#quality-with-and-without-a-switch)), `rusting load` (how busy card and CPU are), `logs --day` (where a day went), `cpu-speed` |
 | Several PCs as one | `cluster pcs me@laptop` once, then `start cluster` (RustingStrata, the standard); `cluster --rusting me@laptop`, `cluster --deepseek me@laptop` (`--helper PC`: a third one); llama.cpp: `--llama` |
 | Long chats | `start rusting --shelf 8`, `--endless`, `--keep-thinking`, `--drop-thinking`, `--loop-guard act,note`; `start diet`; for one chat while it runs `preserve on\|off\|auto [N]` |
-| Several models | `pool`, `pool add\|load\|unload\|use\|switch\|swap\|remove`, `pool mode\|group\|ungroup\|reload\|example\|plan\|up` |
+| Several models | `pool`, `pool add\|load\|unload\|use\|switch\|swap\|remove`, `pool mode\|group\|ungroup\|reload\|example\|plan\|up`, `swarm` ([guide](swarm.md), off until set up) |
 | Share with others | `serve --users N`, `users add\|remove\|list`, `worker ADDRESS` |
 | FPGA boards | `fpga plan\|rank\|pack\|tune\|table`, `dual`; behind llama.cpp `split-model`, `pack`, `llama check`, `layers` |
 | Extras | `lora`, `trunk4`, `update` |

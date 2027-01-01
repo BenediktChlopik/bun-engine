@@ -24,7 +24,7 @@ Simulated at 200 MHz, 8 tokens, UD-IQ3_XXS as in the file. The DDR4 model matche
 | Experts, 40 layers, 45 different ones per layer | 17.6 ms | 23.4 ms (calculated) | 35.2 ms |
 | Everything else in the 40 layers, with the linear attention | 13.6 ms | 18.3 ms | 26.9 ms |
 | Output matrix (calculated) | 3.0 ms | 3.9 ms | 5.9 ms |
-| Sparse attention, 16K window (calculated, not built) | 1.2 ms | 1.5 ms | 2.3 ms |
+| Sparse attention, 16K window (products only, calculated; [what is built](#sparse-attention)) | 1.2 ms | 1.5 ms | 2.3 ms |
 | Guessing on the RTX 2060 (assumed) | 3-5 ms | 3-5 ms | 3-5 ms |
 
 45 different experts for 64 choices is an assumption. One outside measurement is lower: 21.9 different experts for 4 tokens x 8 choices = 0.68, on
@@ -61,7 +61,9 @@ program for the GPUs does not exist.
 | Quantizer | `nc_quant.sv` | fp32 to 8 bit with a scale per 256 values | simulated |
 | Exchange | `nc_xchg.sv` | 1 to 4 boards, up to 2 GPUs | simulated behind a model of PCIe |
 | Probe | `nc_probe_core.sv` | the matrix unit behind today's shell, to measure it on a board | simulated |
-| Sparse attention | - | index, 2,048 cells per token, softmax, rotation | open |
+| Sparse attention: choice of the cells | `nc_qsa_sel.sv` | score of every pool of 4 cells, the best 512, their cells ([below](#sparse-attention)) | simulated, the reference's cells except at equal scores |
+| Sparse attention: softmax | `nc_qsa_softmax.sv` | exp(score - largest) and 1 / sum, one query head at a time | simulated against double precision |
+| Sparse attention: the rest | - | products on the matrix unit, pooled keys, reading the cells, rotation, wiring | open |
 | Output | `nc_topk.sv` | the best 64 of 248,320 tokens per position, from the matrix unit's stream | simulated against a full sort |
 | Sequencer | - | runs the layer program, plus the compiler for it and the weight packer | open |
 | Shell | - | a second PCIe window, DMA descriptors from the core | open |
@@ -98,6 +100,23 @@ program for the GPUs does not exist.
   1.8 ms per step on 4 boards against one after the other.
 - Error against double precision over 400 steps with random acceptance: 1e-5 on average, 8e-5 at most. The 8-bit activations that follow are coarser.
   The effect on real text has not been measured.
+
+## Sparse attention
+
+Two parts of it are built, each alone, with the reference `qsa_sparse_fa.cpp`. Both are off by nature: nothing instantiates them yet, and the
+bitstream of today does not hold them.
+
+- **Cells** (`nc_qsa_sel.sv`): takes the dot products of the 4 index heads with every pooled key, adds max(q . k, 0) / sqrt(128) as the reference
+  does and keeps the 512 pools with the largest scores, by radix over the stored scores (3 passes, one histogram). Then the cells of these pools
+  and of the pool that is not full yet, ascending. Equal scores at the boundary: the lower pool wins; the reference leaves that to
+  `std::partial_sort`, so there the two can differ. The dot products are meant to come from the matrix unit, in 8 bits; the host computes them in
+  fp32, so the scores will differ a little. That effect is not measured.
+- **Softmax** (`nc_qsa_softmax.sv`): e = exp(score - largest) per cell and 1 / sum(e). The weighted sum of V is not in it.
+- **Too slow as they are.** Simulated cycles at an assumed 200 MHz, one unit of each: the choice takes 27K cycles per token and layer at 16K and
+  334K at 256K, the softmax 5.2K per head. For one step (8 tokens, 10 layers, 16 heads) that is 11 ms (16K) or 134 ms (256K) for the choice and
+  33 ms for the softmax. The 1.2 ms of the [table above](#speed) count only the products; they do not hold with these units. Several units,
+  or fewer passes, are open.
+- By hand: 7 and about 6 DSP blocks; block RAM for 65,536 scores (about 100 M20K). Not compiled in Quartus.
 
 ## Several users
 
@@ -137,7 +156,7 @@ Logic: the matrix unit needed 90-100K of 427K ALMs before the x2 mode. All count
 
 ```bash
 third_party/tritfabric/fpga/sim/nc/run.sh                      # Verilator, everything: about 20 minutes on 2 cores
-third_party/tritfabric/fpga/sim/nc/run.sh moe chain            # or by name: probe mvu moe gdn gdnpre gdnpost gdnmem chain func xchg hc quant topk
+third_party/tritfabric/fpga/sim/nc/run.sh moe chain            # or by name: probe mvu moe gdn gdnpre gdnpost gdnmem chain func xchg hc quant topk qsasel qsasm
 build-linux/nc_probe --mock             # the board tool without a board
 ```
 
@@ -150,6 +169,8 @@ build-linux/nc_probe --mock             # the board tool without a board
 | `chain` | time of all matrices of a layer on N boards, real matrix unit, real linear attention, one DDR4 |
 | `xchg` | random stalls, packets out of order, a dead board, GPUs that answer in shuffled pieces |
 | `topk` | ties, NaN, infinities, padding rows, and output matrices straight from the matrix unit: every rank equals a full sort |
+| `qsasel` | 120 tokens up to 256K, one after the other: the cells of the reference; where equal scores straddle the boundary, those of the lower pools |
+| `qsasm` | 1 to 4,096 cells: e within 2e-7, 1 / sum within 1e-6 of doubles |
 
 On real hardware:
 

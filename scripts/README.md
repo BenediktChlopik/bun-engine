@@ -56,7 +56,7 @@ The code of [`../bin/bun-engine`](../bin/bun-engine), in the order in which the 
 | [`cli_autoupdate.py`](cli/cli_autoupdate.py) | `autoupdate`: updates by themselves while this PC is unused; unused servers are restarted |
 | [`cli_commands.py`](cli/cli_commands.py) | `start`, `stop`, `status`, `autostart`, `hardware`, `logs`, `web` |
 | [`cli_agents.py`](cli/cli_agents.py) | `pool agent`, `pool agents` |
-| [`cli_pool_commands.py`](cli/cli_pool_commands.py) | `pool` and `pool add | load | use | unload | switch | swap | remote | remove | mode | group | talk` |
+| [`cli_pool_commands.py`](cli/cli_pool_commands.py) | `pool` and `pool add | load | use | unload | switch | swap | remote | remove | mode | group | talk`; `swarm` |
 | [`cli_job_commands.py`](cli/cli_job_commands.py) | `job start | stop | log`, `hf LINK`, `jepa` |
 | [`cli_terminal.py`](cli/cli_terminal.py) | the commands that run in this terminal: `rusting`, `llama`, `strata`, `fpga`, `muse`, `download`, `measure`, ... |
 | [`cli_short.py`](cli/cli_short.py) | `get`, `bench`, and what `start`, `stop` and `logs` understand in place of a server's name |
@@ -147,6 +147,7 @@ Several models behind one address.
 | [`pool_tune_use.py`](pool/pool_tune_use.py) | its part: what each PC uses under that work (card, processor, RAM, disks, network) |
 | [`pool_tune_pc.py`](pool/pool_tune_pc.py) | its part on each PC: what it has, and its engine with its own settings |
 | [`talk.py`](pool/talk.py) | `pool talk`: two models of the pool talk with each other, and JEPA listens in between |
+| [`swarm.py`](pool/swarm.py) | `swarm`: a router names roles, their models of the pool answer, a judge makes one answer (off until set up) |
 
 ## tools
 

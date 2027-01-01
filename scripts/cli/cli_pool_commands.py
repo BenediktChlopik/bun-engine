@@ -567,3 +567,23 @@ def pool_talk(names, got, extra):
     else:
         say("jepa    : off, it needs the small model \"embed\": bun-engine get embed, then bun-engine cluster add embed --cores 1")
     become(cmd + ["--", " ".join(names)])  # so that Ctrl-C reaches it alone
+
+
+@command("swarm", "a task for several small models of the pool: a router names the roles, their models answer, a judge makes one answer; off until the pool file has a \"swarm\" part",
+         args=[arg("TASK", many=True, hint="Write a function and say in German what it does")],
+         options=[opt("role", "A,B", "These roles, without asking the router", hint="code,translate"), opt("tokens", "N", "Longest answer of each model", hint="800")], web=False)
+def swarm(names, got, extra):
+    cfg = config()
+    sys.path.insert(0, ROOT + "/scripts/pool")
+    import swarm as S
+    try:
+        S.setup(cfg)
+    except S.SwarmError as e:
+        die(str(e))
+    if "tokens" in got:
+        numbers(got["tokens"], "--tokens")
+    if not server_runs("pool"):
+        die("the pool does not run: bun-engine start pool")
+    cmd = [sys.executable, ROOT + "/scripts/pool/swarm.py", "--url", url_of(cfg) + "/v1", "--pools", POOLS]
+    cmd += ["--%s=%s" % (k, got[k]) for k in ("role", "tokens") if k in got]
+    become(cmd + ["--", " ".join(names)])
