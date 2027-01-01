@@ -19,7 +19,11 @@ BANTAM = ROOT + "/third_party/bantam"
 REPO = "SC117/Qwen4-35B-A3B-abliterated-GSQ-RCO-GGUF"
 FILES = {"abliterated": ("GSQ-RCO-IQ3_XXS-abliterated", 15.54e9, "8c10000e08a4c97def0fdddf0aeda3bb9c801c832eb256d56aee03c0b5e4b4f3"),
          "abliterated-iq3s": ("GSQ-RCO-IQ3_S-abliterated", 16.61e9, "a1f258fcbb23f8e8aa598e2d42a90fb83268501a7403e4d9c245b5c8d96f8cda"),
-         "abliterated-iq2s": ("GSQ-RCO-IQ2_S-abliterated", 13.39e9, "e3a5937bda38d3fed42c6897b32abb40c56faf837e9403c5be98881319bd0c38")}
+         "abliterated-iq2s": ("GSQ-RCO-IQ2_S-abliterated", 13.39e9, "e3a5937bda38d3fed42c6897b32abb40c56faf837e9403c5be98881319bd0c38"),
+         "gsq-rco": ("GSQ-RCO-IQ3_XXS", 15.54e9, "6c9edd5ee7913f23bb57160408b0f9c7acf9d92354b84dcaba7bdbc0a0e5b033")}
+# "gsq-rco": ISTA-DASLab's own file, the weights as its makers quantized them (Apache 2.0), from which SC117's are made. Taken at a fixed revision; its
+# size and SHA-256 are what Hugging Face named there on 1 January 2027. Never loaded here
+ORIGINAL = ("ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF", "5b8788d17dd22efd7ba0b78c05ac2d02ce35a121")
 # The n-gram table in 4 bits (IQ4_NL): the second file of every UD quant up to UD-Q4_K_XL. Size and checksum as third_party/strata records them
 TABLE = ("unsloth/Qwen4-35B-A3B-GGUF", "UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00002-of-00002.gguf", 11_520_258_240,
          "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4")
@@ -51,9 +55,15 @@ def asked_as(q):
     return next((name for name, f in FILES.items() if f[0] == q), q)
 
 
+def source(name):
+    """(repository, revision of it or None for the newest, who made the file) of one of FILES"""
+    return (*ORIGINAL, "ISTA-DASLab") if name == "gsq-rco" else (REPO, None, "SC117")
+
+
 def folder(name):
-    """where the files of NAME go: beside the other quants if Q4_MODELS names their place, else models/qwen4-abliterated"""
-    return "%s/%s" % (os.environ["Q4_MODELS"], quant(name)) if os.environ.get("Q4_MODELS") else ROOT + "/models/qwen4-abliterated"
+    """where the files of NAME go: beside the other quants if Q4_MODELS names their place, else models/qwen4-abliterated (gsq-rco: models/qwen4-gsq-rco)"""
+    own = "gsq-rco" if name == "gsq-rco" else "abliterated"
+    return "%s/%s" % (os.environ["Q4_MODELS"], quant(name)) if os.environ.get("Q4_MODELS") else ROOT + "/models/qwen4-" + own
 
 
 def tables():
@@ -84,6 +94,7 @@ def link(table, second):
 def download(name, fetch, say, die, verify_only=False):
     """fetch(repository, file in it, folder): one file from Hugging Face.   verify_only: nothing is fetched, what is there is checked"""
     q, size, wanted = FILES[name]
+    repo, revision, _ = source(name)
     to = folder(name)
     first, second = to + "/" + NAME % (q, 1), to + "/" + NAME % (q, 2)
     have = tables()
@@ -94,11 +105,11 @@ def download(name, fetch, say, die, verify_only=False):
         if need > free:
             die("%s needs %.1f GB more in %s, only %.1f GB are free there" % (name, need / 1e9, to, free / 1e9))
         if not whole(first):
-            fetch(REPO, NAME % (q, 1), to)
+            fetch(repo, NAME % (q, 1), to, revision)
     if not os.path.isfile(first):
         die("no such file: %s (bin/bun-engine download %s)" % (first, name))
     if sha256(first) != wanted:
-        die("wrong checksum: delete %s and download it again. If it is wrong again, its maker has changed the file: see %s/blob/main/SHA256SUMS.txt" % (first, "https://huggingface.co/" + REPO))
+        die("wrong checksum: delete %s and download it again. If it is wrong again, its maker has changed the file: see %s" % (first, "https://huggingface.co/" + repo + ("" if revision else "/blob/main/SHA256SUMS.txt")))
     say("checksum ok: " + first)
     if os.path.islink(second) and not os.path.exists(second):  # a link to a table that is gone
         os.remove(second)

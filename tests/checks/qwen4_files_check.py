@@ -31,7 +31,7 @@ def die(text):
 
 
 real = dict(Q.FILES)
-check("three files of the model are known, each with a checksum of 64 hex digits", sorted(real) == ["abliterated", "abliterated-iq2s", "abliterated-iq3s"]
+check("the files of the model are known, each with a checksum of 64 hex digits", sorted(real) == ["abliterated", "abliterated-iq2s", "abliterated-iq3s", "gsq-rco"]
       and all(len(f[2]) == 64 and set(f[2]) <= set("0123456789abcdef") for f in real.values()) and len(Q.TABLE[3]) == 64, real)
 check("the names fit the files of the repository", Q.NAME % (real["abliterated"][0], 1) == "Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-abliterated-00001-of-00002.gguf"
       and Q.quant("UD-IQ2_S") == "UD-IQ2_S" and Q.asked_as("GSQ-RCO-IQ3_S-abliterated") == "abliterated-iq3s" and Q.asked_as("UD-IQ3_XXS") == "UD-IQ3_XXS")

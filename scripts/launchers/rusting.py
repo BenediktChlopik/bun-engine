@@ -62,7 +62,7 @@ usage: bin/bun-engine rusting build --boards            only the library for --b
                      the result in ~/.cache/rusting_strata/, which every later run reads by itself. "tune" does not need it
 The model is the one of "bin/bun-engine download UD-IQ3_XXS". --model NAME (run, tune, check, calibrate) takes another one: a quant of
 Unsloth such as UD-IQ2_S, or "abliterated" ("bin/bun-engine download abliterated": Qwen4 that refuses less, by SC117, a GSQ-RCO IQ3_XXS
-file of 15.5 GB; never run here). Or a .gguf file, such as "bin/bun-engine get LINK" fetches.
+file of 15.5 GB; never run here), or "gsq-rco" (the same kind of file with unchanged weights, by ISTA-DASLab). Or a .gguf file, such as "bin/bun-engine get LINK" fetches.
 QUANT_NAME in the environment does the same, RUSTING_MODEL names any file.
 The source is third_party/rustingstrata (a git submodule) with patches/rustingstrata; RUSTING_SRC builds another folder as it is.
 The server has no key and no web page. It listens on 127.0.0.1; Q4_HOST=0.0.0.0 opens it to the network (trusted LAN only).

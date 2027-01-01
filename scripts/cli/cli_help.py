@@ -32,6 +32,8 @@ abliterated      Qwen4 that refuses less (by SC117, Apache 2.0): the GSQ-RCO IQ3
                  (11.5 GB) unless one is on this PC already. abliterated-iq3s: 16.6 GB, abliterated-iq2s: 13.4 GB (2 bits).
                  Then "start rusting --model abliterated"; on two PCs "cluster --rusting OTHER_PC --model abliterated --download",
                  which fetches it on the other PC. Never run here
+gsq-rco          the same kind of file with the weights unchanged, by ISTA-DASLab (Apache 2.0): GSQ-RCO IQ3_XXS, 15.5 GB, at a fixed revision,
+                 used like "abliterated" ("--model gsq-rco"). Never run here
 dflash2          a small draft model for "rusting run --dflash" and "cluster --dflash" (instead of --mtp)
 vision           pictures for "start rusting": Qwen4's image reader (614 MB, checksum checked)
 loops            two small adapters (47 MB, MIT) for "start rusting --loops 2" and "--loops 3"

@@ -82,6 +82,9 @@ bin/bun-engine download abliterated          # check: "checksum ok" and "ready  
 bin/bun-engine start rusting --model abliterated
 ```
 
+- **With unchanged weights:** `--model gsq-rco` is [ISTA-DASLab's own GSQ-RCO IQ3_XXS](https://huggingface.co/ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF) (15.5 GB, Apache 2.0), the file that
+  SC117 started from. It is taken at a fixed revision, checked and used the same way (`download gsq-rco`, into `models/qwen4-gsq-rco`). It answers otherwise than UD-IQ3_XXS: compare with
+  `bin/bun-engine quality` first. Never loaded here.
 - **What is fetched:** the model's first file into `models/qwen4-abliterated` on the laptop, checked against the checksum of its maker's list. A file of this model needs the n-gram table beside it as its
   second file: the one of `download UD-IQ3_XXS` is linked if it is there (its maker names that table as usable), else Unsloth's table is fetched, 11.5 GB.
 - **RAM:** the file is 1.7 GB smaller than UD-IQ3_XXS, and on two PCs each holds only the experts of its own layers. `abliterated-iq3s` (16.6 GB) and `abliterated-iq2s` (13.4 GB, 2 bits) are the maker's other two.

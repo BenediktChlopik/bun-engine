@@ -164,7 +164,7 @@ def home(repo, b):
     first = os.path.basename(b["files"][0]["path"])
     if repo == UNSLOTH:
         return place(repo, b["name"]), b["name"]
-    name = next((n for n, f in qwen4_files.FILES.items() if first == qwen4_files.NAME % (f[0], 1)), None) if repo == qwen4_files.REPO else None
+    name = next((n for n, f in qwen4_files.FILES.items() if first == qwen4_files.NAME % (f[0], 1) and repo == qwen4_files.source(n)[0]), None)
     if name:  # where "download abliterated" puts it, and where a second PC looks for it
         return qwen4_files.folder(name), name
     return place(repo, b["name"]), place(repo, b["name"]) + "/" + first
@@ -468,11 +468,12 @@ def here():
     usual = os.path.dirname(place(UNSLOTH, "x"))
     known = {f[0]: name for name, f in qwen4_files.FILES.items()}
     quant = lambda first: os.path.basename(first)[len("Qwen4-35B-A3B-"):-len("-00001-of-00002.gguf")]
-    for folder in dict.fromkeys((usual, ROOT + "/models/qwen4-abliterated")):
+    for folder in dict.fromkeys((usual, ROOT + "/models/qwen4-abliterated", ROOT + "/models/qwen4-gsq-rco")):
         for first in sorted(glob.glob(glob.escape(folder) + "/**/" + qwen4_files.NAME % ("*", 1), recursive=True)):
             q = quant(first)
             if q in known:
-                add(known[q], known[q] if os.path.dirname(first) == qwen4_files.folder(known[q]) else first, first, "SC117", link=qwen4_files.REPO, file=os.path.basename(first))
+                repo, _, maker = qwen4_files.source(known[q])
+                add(known[q], known[q] if os.path.dirname(first) == qwen4_files.folder(known[q]) else first, first, maker, link=repo, file=os.path.basename(first))
             else:
                 add(q, q, first, "Unsloth", link=PINNED if q in qwen4_files.QUANTS else UNSLOTH, file=q)  # "Go on" must not mix two versions
     for note in sorted(glob.glob(glob.escape(STORE) + "/*/*/" + NOTE)):
@@ -490,9 +491,10 @@ def here():
 def offers():
     """Qwen4 files that the page offers without a link: [{"name", "model", "bytes" with the n-gram table, "about", "link", "file"}]"""
     out = [{"name": USUAL, "model": USUAL, "bytes": qwen4_files.QUANTS[USUAL][0] + qwen4_files.TABLE[2], "about": "Unsloth, made for small cards", "link": PINNED, "file": USUAL}]
-    bits = {"abliterated": "3 bits", "abliterated-iq3s": "3 bits, larger", "abliterated-iq2s": "2 bits"}
-    return out + [{"name": n, "model": n, "bytes": size + qwen4_files.TABLE[2], "about": "SC117, refuses less, " + bits.get(n, q), "link": qwen4_files.REPO, "file": qwen4_files.NAME % (q, 1)}
-                  for n, (q, size, _) in qwen4_files.FILES.items()]
+    about = {"abliterated": "refuses less, 3 bits", "abliterated-iq3s": "refuses less, 3 bits, larger", "abliterated-iq2s": "refuses less, 2 bits",
+             "gsq-rco": "weights unchanged, 3 bits"}
+    return out + [{"name": n, "model": n, "bytes": size + qwen4_files.TABLE[2], "about": "%s, %s" % (qwen4_files.source(n)[2], about.get(n, q)),
+                   "link": qwen4_files.source(n)[0], "file": qwen4_files.NAME % (q, 1)} for n, (q, size, _) in qwen4_files.FILES.items()]
 
 
 def show(link, as_json=False):
