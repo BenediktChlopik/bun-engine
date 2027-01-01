@@ -222,7 +222,7 @@ bin/bun-engine cluster                                                 # check: 
 - **An answer that breaks off** goes on here from the last word, or starts again if there was no text yet. Not possible in the middle of a tool call or of JSON output: then the client gets an error
   and has to ask again.
   - **In the reply itself:** an engine that can is given the unfinished reply, with its thoughts, and writes on in it: RustingStrata (not inside the thoughts, not behind a blank or a new line), llama.cpp and
-    Strata (inside the thoughts too). Everywhere else, and when a server refuses it, a new message asks for the rest, with thinking off. Read from the engines' sources; no engine was run.
+    Strata (inside the thoughts too). Everywhere else, and when a server refuses it, a new message asks for the rest, the thinking closed after one token (the thinking switches stay, so the chat stays read). Read from the engines' sources; no engine was run.
 - **Another engine there:** `start share --engine strata` (after `strata setup`) or `--engine muse` (Muse on llama.cpp); Muse on RustingStrata: `start share -- --muse`. The engine's own options go behind `--`. Use the same model on both PCs.
 - **`pool remote qwen off`** ends it. The connection has a key but **no encryption**: only in your own network or through a VPN.
 

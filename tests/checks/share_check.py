@@ -82,6 +82,9 @@ h.add(b'data: {"choices":[{"delta":{"content":"Hello wor"}}]}\n')
 rest = h.rest(ask)
 check("text: it is continued, with what was said and fewer tokens", rest["messages"][1:] == [{"role": "assistant", "content": "Hello wor"}, {"role": "user", "content": remote.GO_ON}]
       and rest["max_tokens"] == 98 and len(ask["messages"]) == 1 and not h.done)
+hard = h.rest(dict(ask, reasoning_effort="high"))
+check("... with the thinking switches as they were, which begin the prompt, and the thinking closed at once", "chat_template_kwargs" not in rest
+      and hard["reasoning_effort"] == "high" and "chat_template_kwargs" not in hard and hard["thinking_budget"] == hard["reasoning_budget_tokens"] == 1, hard)
 own = rest.own(remote.ANSWER)
 check("an engine that goes on in a reply gets it unfinished, with its thoughts and the same thinking switch", own["messages"][1:] == [{"role": "assistant",
       "content": "Hello wor", "reasoning_content": "hm"}] and own["continue_final_message"] is True and own["add_generation_prompt"] is False

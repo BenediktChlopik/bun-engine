@@ -7,8 +7,9 @@ usage: bin/bun-engine thoughts [--port 8093] [--engine http://127.0.0.1:8080] [-
        Point your programs at http://127.0.0.1:8093/v1 instead of the engine.
        --similar X   from which cosine two paragraphs say the same (0.92: a guess, look at the log and set it for your model)
        --times N     in circles: N of the last N+1 paragraphs came back to one of the --window before (the paragraph just before does not count)
-       --act         do something: end that thinking and ask the engine once more with thinking off, so that the answer follows.
-                     Without it only a line in the log, and no reply is changed.
+       --act         do something: end that thinking and ask the engine once more, its thinking closed after one token, so that the
+                     answer follows. The thinking switches stay as they are, so the chat stays read; an engine that does not take that
+                     limit is asked with thinking off. Without --act only a line in the log, and no reply is changed.
 
 Watched: POST /v1/chat/completions with "stream": true, while the reply only thinks. Everything else of the API goes through as it is, also the
 Messages API of Claude Code. RustingStrata's --loop-guard sees lines that repeat; this is for the same thought in new words. The idea is the first
@@ -36,6 +37,7 @@ from door import split  # noqa: E402
 from read_ahead import HOP  # noqa: E402
 
 SHORT, LONG = 200, 1500  # characters of a paragraph: shorter ones are joined to the next, longer ones cut
+IGNORED = 200  # characters of thought in the second try from which on the engine did not take the limit of one token
 HERE = ("127.0.0.1", "localhost", "::1")
 
 
@@ -102,6 +104,13 @@ class Watch:
     def close(self):
         self.todo.put(None)
         self.thread.join(5)
+
+
+def thinking_off(ask):
+    """the request with thinking off. An effort beside that switch is a conflict, which llama.cpp's template refuses"""
+    ask = {k: v for k, v in ask.items() if k != "reasoning_effort"}
+    inside = {k: v for k, v in (ask.get("chat_template_kwargs") or {}).items() if k != "reasoning_effort"}
+    return dict(ask, chat_template_kwargs=dict(inside, enable_thinking=False))
 
 
 def delta(line):
@@ -208,7 +217,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if again:
                 self.wfile.write(b"\n")  # ends the event that was passed on
                 upstream.close()
-                self.without_thinking(ask, first)
+                self.answer_now(ask, first)
         except (BrokenPipeError, ConnectionResetError):
             pass
         except (OSError, http.client.HTTPException):
@@ -222,20 +231,30 @@ class Handler(http.server.BaseHTTPRequestHandler):
             watch.close()
             self.note(watch, again)
 
-    def without_thinking(self, ask, first):
-        """the same request once more with thinking off; its stream goes on where the first one stopped"""
-        ask = dict(ask, chat_template_kwargs=dict(ask.get("chat_template_kwargs") or {}, enable_thinking=False))
+    def answer_now(self, ask, first):
+        """the same request once more, the thinking closed at once; its stream goes on where the first one stopped. An engine that does not
+        know that limit thinks on: then it is asked with thinking off, and reads the chat again"""
+        if not self.goes_on(front.brief_thinking(ask), first, IGNORED):
+            self.goes_on(thinking_off(ask), first)
+
+    def goes_on(self, ask, first, most=None):
+        """the stream of this request behind what the program has. False: its thinking got longer than most characters, and it was left"""
         body = json.dumps(ask).encode()
         upstream = http.client.HTTPConnection(*self.server.engine, timeout=7200)
         try:
             upstream.request("POST", self.path, body, dict(self.headers_on(body), **{"Content-Type": "application/json"}))
             r = front.answer_for(self.connection, upstream)
             if not r:
-                return
+                return True
             if r.status != 200:
                 raise OSError("status %d" % r.status)
+            thought = 0
             while line := r.readline():
-                chunk, _ = delta(line)
+                chunk, d = delta(line)
+                thought += len(d.get("reasoning_content") or d.get("reasoning") or "")
+                if most and thought > most:
+                    self.wfile.write(b"\n")  # ends the event that was passed on
+                    return False
                 if chunk is not None and first:
                     line = b"data: %s\n" % json.dumps(dict(chunk, id=first)).encode()
                 self.wfile.write(line)
@@ -247,6 +266,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.wfile.write(b"data: %s\n\n" % json.dumps(error).encode())
         finally:
             upstream.close()
+        return True
 
     def note(self, watch, again):
         c, counts = watch.circles, self.server.counts
@@ -259,7 +279,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             counts["circles"] += bool(c.at)
             counts["ended"] += again
         print("thoughts: %d paragraphs, %d came back, closest %.2f%s%s" % (
-            len(c.seen), sum(c.back), c.closest, "; in circles from paragraph %d" % c.at if c.at else "", "; asked again without thinking" if again else ""), flush=True)
+            len(c.seen), sum(c.back), c.closest, "; in circles from paragraph %d" % c.at if c.at else "", "; asked again, its thinking closed at once" if again else ""), flush=True)
 
 
 class Server(http.server.ThreadingHTTPServer):

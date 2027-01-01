@@ -129,6 +129,13 @@ def shut(handler, open_door, api_only=False, refuse=refuse):
     return True
 
 
+def brief_thinking(body):
+    """the chat request with its thinking closed after one token, for an answer that is wanted now. The thinking switches stay as they were: they
+    stand at the start of the prompt, and one changed has the engine read the whole chat again. RustingStrata reads thinking_budget, llama.cpp
+    and Strata reasoning_budget_tokens; 0 would mean "no limit" to RustingStrata and Strata"""
+    return dict(body, thinking_budget=1, reasoning_budget_tokens=1)
+
+
 class NoAnswer(Exception):
     """the server behind us gave no answer, and the program has been sent nothing yet"""
 

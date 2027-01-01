@@ -56,7 +56,7 @@ class Engine(http.server.BaseHTTPRequestHandler):
         asked.append((ask, dict(self.headers)))
         if not ask.get("stream"):
             return self.reply({"choices": [{"message": {"content": "whole"}}]})
-        thinks = (ask.get("chat_template_kwargs") or {}).get("enable_thinking") is not False
+        thinks = (ask.get("chat_template_kwargs") or {}).get("enable_thinking") is not False and (ask.get("thinking_budget") != 1 or ask["model"] == "deaf")
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.end_headers()
@@ -142,13 +142,22 @@ def acting(port, srv):
     check("--act: the thinking ends before the engine's end", code == 200 and 0 < len(said(data, "reasoning_content")) < len("".join(ROUND)), len(said(data, "reasoning_content")))
     check("--act: the answer follows, and the stream ends", said(data, "content") == "the answer" and data.rstrip().endswith(b"[DONE]"), data[-200:])
     check("--act: one id in the whole stream", {e["id"] for e in events(data)} == {"first"}, {e.get("id") for e in events(data)})
-    second = asked[-1][0]["chat_template_kwargs"]
-    check("--act: asked again with thinking off, other settings kept", len(asked) == 2 and second == {"other": 1, "enable_thinking": False}, (len(asked), second))
+    first, second = asked[0][0], asked[-1][0]
+    check("--act: asked again, the thinking closed at once and what begins the prompt as it was", len(asked) == 2 and second == dict(first, thinking_budget=1, reasoning_budget_tokens=1), (len(asked), second))
     check("the program's headers go on, and that it came through a server", asked[0][1].get("Authorization") == "Bearer k" and "X-Forwarded-For" in asked[0][1], asked[0][1])
     check("--act: counted", srv.counts == {"replies": 1, "circles": 1, "ended": 1}, srv.counts)
     del asked[:]
     code, data = ask(port, "POST", "/v1/chat/completions", chat("ahead"))
     check("--act leaves thinking that goes on alone", len(asked) == 1 and said(data, "reasoning_content") == "".join(AHEAD), len(asked))
+
+
+def deaf(port):
+    del asked[:]
+    code, data = ask(port, "POST", "/v1/chat/completions", chat("loop", model="deaf", reasoning_effort="low", chat_template_kwargs={"reasoning_effort": "low", "other": 1}))
+    last = asked[-1][0]
+    check("--act, an engine without that limit: then with thinking off, and no effort beside it", len(asked) == 3 and "reasoning_effort" not in last
+          and "thinking_budget" not in last and last["chat_template_kwargs"] == {"other": 1, "enable_thinking": False}, (len(asked), last))
+    check("... and the answer still follows", code == 200 and said(data, "content") == "the answer" and data.rstrip().endswith(b"[DONE]"), data[-200:])
 
 
 def passing(port, engine, embed_down):
@@ -180,7 +189,9 @@ def main():
     act = thoughts.Server(("127.0.0.1", 0), ("127.0.0.1", engine), embed, act=True)
     port = up(log)
     counting(port, log, engine)
-    acting(up(act), act)
+    port_act = up(act)
+    acting(port_act, act)
+    deaf(port_act)
     passing(port, engine, "http://127.0.0.1:1/v1/embeddings")
     print("%d failed" % len(failed))
     sys.exit(bool(failed))

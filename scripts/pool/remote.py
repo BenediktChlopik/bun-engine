@@ -15,6 +15,7 @@ import urllib.parse
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import script_folders  # noqa: E402,F401  every folder of scripts/ is on the import path from here on (scripts/script_folders.py)
+import front  # brief_thinking
 import users  # hung-up clients
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -203,8 +204,8 @@ class Heard:
         if chat:
             plain = fewer(asked, self.earlier + self.steps)
             plain["messages"] = asked["messages"] + [{"role": "assistant", "content": self.text}, {"role": "user", "content": GO_ON}]
-            plain["chat_template_kwargs"] = dict(asked.get("chat_template_kwargs") or {}, enable_thinking=False)
-            return Rest(plain, asked, self.text, self.thought, self.earlier + self.steps)
+            # the rest without much thought, and with the prompt's beginning as it was, so that the chat stays read
+            return Rest(front.brief_thinking(plain), asked, self.text, self.thought, self.earlier + self.steps)
         if self.path == "/v1/completions" and isinstance(body.get("prompt"), str):
             return dict(fewer(body, self.steps), prompt=body["prompt"] + self.text)
         return None

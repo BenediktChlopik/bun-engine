@@ -242,13 +242,13 @@ bin/bun-engine start embed
 bin/bun-engine start qwen
 bin/bun-engine start thoughts      # your program uses http://127.0.0.1:8093/v1
 bin/bun-engine logs thoughts       # for every reply: paragraphs, how many came back, the closest
-bin/bun-engine start thoughts --act   # ends such thinking; the engine is asked once more with thinking off
+bin/bun-engine start thoughts --act   # ends such thinking; the engine is asked once more, the thinking closed at once (the chat stays read)
 ```
 
 - **Count first.** `--similar 0.92` is a guess that was never tried with the real embedding model. Comparing meanings raises false alarms: in
   [a test on agents](https://arxiv.org/abs/2608.10216) it was never right more than 70 % of the time, balanced. Look at the log of your own chats, then set it.
 - **Watched** are streamed `/v1/chat/completions` while the reply only thinks. Claude Code's Messages API and replies that are not streamed pass through unwatched.
-- **With `--act`** the second try reads the prompt again where the engine did not keep it, and answers without thinking.
+- **With `--act`** the second try reads the prompt again where the engine did not keep it, and answers after one token of thought.
 - Checked with stand-ins for both models, not with a model.
 
 ### Layer 39: two heads off, for very long chats
