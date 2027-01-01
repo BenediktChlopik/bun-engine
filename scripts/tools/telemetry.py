@@ -34,6 +34,7 @@ LEFT = re.compile(r"the client left: (\d+) of (\d+) prompt tokens read")
 PANIC = re.compile(r"panicked at (?:\S*?/)?(src/[A-Za-z0-9_/]+\.rs:\d+:\d+)")
 COMPILE = re.compile(r"^\s*Compiling ([A-Za-z0-9_-]+) v(\d+\.\d+\.\d+)")
 CODE, BUILT = re.compile(r"^(error|warning)\[(E\d{4})\]"), re.compile(r"^\s*Finished .* in ((?:\d+m )?\d+(?:\.\d+)?s)\s*$")
+REFUSED = re.compile(r"\brefused with HTTP ([45]\d\d)\b")  # a line of the pool's log: 429 it is full or the agent's tokens are used up, 503 no model
 FAULTS = [(re.compile(r"out of (?:video )?memory", re.I), "out of memory"), (re.compile(r"CUDA_ERROR_[A-Z_]{1,40}"), None),
           (re.compile(r"fallen off the bus|device (?:is )?lost", re.I), "graphics card lost"), (re.compile(r"No space left on device"), "disk full"),
           (re.compile(r"^warning : without \S+: "), "a helper was left out"), (re.compile(r"^back    : \S+ is free again"), "a helper is back")]
@@ -95,6 +96,9 @@ def read_line(line):
     m = LEFT.search(line)
     if m:
         return "left", None, "the client left: %d of %d prompt tokens read" % (int(m[1]), int(m[2]))
+    m = REFUSED.search(line)
+    if m:
+        return "refused", m[1], "refused with HTTP " + m[1]
     m = PANIC.search(line)
     if m:
         return "panic", m[1], "panicked at " + m[1]
@@ -116,7 +120,7 @@ def read_line(line):
 
 def digest(text):
     """(the numbers of a log, its known lines written anew)"""
-    numbers = {"requests": [], "client_left": 0, "loop_guard": 0, "faults": {}, "panics": []}
+    numbers = {"requests": [], "client_left": 0, "loop_guard": 0, "faults": {}, "refused": {}, "panics": []}
     lines, left_out = [], 0
     for line in text.splitlines():
         got = read_line(line)
@@ -128,8 +132,9 @@ def digest(text):
         lines.append(("[%s] " % clock[1] if clock else "") + anew)
         if kind == "request":
             numbers["requests"].append(dict(data, **({"at": clock[1]} if clock else {})))
-        elif kind == "fault":
-            numbers["faults"][data] = numbers["faults"].get(data, 0) + 1
+        elif kind in ("fault", "refused"):
+            got = numbers["faults" if kind == "fault" else "refused"]
+            got[data] = got.get(data, 0) + 1
         elif kind == "panic":
             numbers["panics"].append(data)
         elif kind in ("left", "loop"):
