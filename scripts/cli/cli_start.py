@@ -37,6 +37,29 @@ def door_engine(options):
 
 # ---- what "rusting tune" and "strata tune" found
 
+DRAFTS = ("--mtp", "--draft-min-p", "--draft-skip", "--fast")  # tuned options that a typed --dflash does not go with
+
+
+def blocking(options):
+    """the tuned options that would stand against what is typed: "rusting run" refuses the two together"""
+    typed = options[:options.index("--")] if "--" in options else options
+    if any(w.split("=")[0] == "--dflash" for w in typed):
+        return DRAFTS
+    off = "--mtp=0" in typed or any(x == "--mtp" and y == "0" for x, y in zip(typed, typed[1:]))
+    return ("--draft-min-p", "--draft-skip") if off else ()
+
+
+def without_options(words, names):
+    """WORDS (of a start file) without these options and their values"""
+    out, skip = [], False
+    for word in words:
+        if word.startswith("--") or word == "$@":
+            skip = word.split("=")[0] in names
+        if not skip:
+            out.append(word)
+    return out
+
+
 def rusting_names(words):
     """the card or cards that "rusting run" takes with these options, as a start file notes them ("A + B"); None: nobody can tell"""
     import rusting_files
@@ -82,7 +105,7 @@ def tuned_file(words, options, path):
     return (file, None) if file else (None, noted_card(path))
 
 
-def tuned_command(file, words):
+def tuned_command(file, words, options):
     """the command that starts with the settings of FILE, None: it cannot be used. Says what it does"""
     with open(file) as f:
         text = f.read()
@@ -91,6 +114,17 @@ def tuned_command(file, words):
         say("note    : %s has engine options behind \"--\", so it is not used here" % rel(file))
         return None
     say("%-8s: with the settings of %s" % (words[0] if words[0] == "strata" else "rusting", rel(file)))
+    run = file
+    tuned = shlex.split(line)
+    kept = without_options(tuned, blocking(options))
+    if kept != tuned:
+        say("note    : left out of them, as they do not go with what you typed: %s" % " ".join(w for w in tuned if w.split("=")[0] in blocking(options)))
+        at = kept.index("exec")
+        again = ["%s=%s" % (k, shlex.quote(v)) for k, v in (w.split("=", 1) for w in kept[:at])] + ["exec"] + [shlex.quote(w) for w in kept[at + 1:-1]] + ['"$@"']
+        os.makedirs(STATE, exist_ok=True)
+        run = STATE + "/" + os.path.basename(file)
+        with open(run, "w") as f:
+            f.write("\n".join(text.splitlines()[:2] + [" " + " ".join(again), ""]))
     if marks_of(file):
         say("note    : answers can differ from the usual ones (tuned with --lossy): %s" % "; ".join(marks_of(file)))
     if words[:1] == ["rusting"]:
@@ -100,7 +134,7 @@ def tuned_command(file, words):
             say("note    : they were found %s, and an old size of the prompt's pieces or an old number of drafts stays in force. New ones, about an hour with --quick: "
                 "bin/bun-engine rusting tune --quick.   Without them: remove %s" % ("before %d newer patch%s" % (newer, "" if newer == 1 else "es") if seen else
                 "by an older version", rel(file)))
-    return ["bash", file] + words[2:]
+    return ["bash", run] + words[2:]
 
 
 def tuned_base(words, options):
@@ -112,11 +146,14 @@ def tuned_base(words, options):
         path = folder + "/start-tuned-users.sh"
     if not os.path.isfile(path):
         return None
+    if "--plain" in options:
+        say("note    : --plain: without the settings of %s" % rel(path))
+        return None
     file, other = tuned_file(words, words[2:] + options, path)
     if not file:
         say("note    : %s was tuned on another card (%s), so it is not used here. For this one: bin/bun-engine %s tune" % (rel(path), other, words[0]))
         return None
-    return tuned_command(file, words)
+    return tuned_command(file, words, options)
 
 
 def launch_command(name, options, port):

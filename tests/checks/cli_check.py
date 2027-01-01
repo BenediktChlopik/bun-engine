@@ -829,7 +829,7 @@ def six_checks(d, env, cli):
 
 
 def card_checks(d, env, cli, started, tuned, port):
-    """"start" takes tuned settings only on the card they were found on"""
+    """"start" takes tuned settings only on the card they were found on, not with --plain, and without what stands against --dflash or --mtp 0"""
     os.makedirs(d + "/one-card")
     with open(d + "/one-card/nvidia-smi", "w") as f:
         f.write("#!/bin/sh\necho '0, GeForce RTX 2060, 6144'\n")
@@ -855,6 +855,13 @@ def card_checks(d, env, cli, started, tuned, port):
     r, got = start()
     check("... but the file of this card is", got == ["rusting", "run", "--kv", "q8", "--port", port], r.stdout + r.stderr + str(got))
     os.remove(own)
+    write(tuned, "GeForce RTX 2060", "--kv q4 --mtp 2 --draft-min-p 0.5")
+    r, got = start("--plain")
+    check("qwen: --plain leaves the tuned settings out", got == plain + ["--plain"], r.stdout + r.stderr + str(got))
+    r, got = start("--mtp", "0")
+    check("qwen: --mtp 0 drops the tuned --draft-min-p only", got == ["rusting", "run", "--kv", "q4", "--mtp", "2", "--port", port, "--mtp", "0"] and "left out" in r.stdout, r.stdout + r.stderr + str(got))
+    r, got = start("--dflash")
+    check("qwen: --dflash drops the tuned drafts", got == ["rusting", "run", "--kv", "q4", "--port", port, "--dflash"], r.stdout + r.stderr + str(got))
     os.remove(tuned)
 
 
