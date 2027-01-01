@@ -302,7 +302,8 @@ def taken_by_tuner():
     for file in ["scripts/launchers/rusting_tune.py", "scripts/launchers/rusting_tune_steps.py", *glob.glob("scripts/pool/pool_tune*.py", root_dir=ROOT)]:
         with open(os.path.join(ROOT, file)) as f:
             taken |= set(re.findall(r"STRATA_[A-Z0-9_]*[A-Z0-9]", f.read()))
-    return taken
+    # the tuner names these, but only tells what they would give (offer=...); only the user's "tune --lossy" takes them
+    return taken - {"STRATA_DRAFT_CUT", "STRATA_APTO"}
 
 
 def may_be_taken(entries, taken):

@@ -135,12 +135,12 @@ PC or model can say about a new switch. Each is measured without and with it, tw
 | `NEW-DRAFT-ROUNDS` | `STRATA_RPC_ROUNDS=1` (92) | two PCs (`cluster pcs`) | 2 |
 | `NEW-DRAFT-MISSES`, `NEW-DRAFT-CUT` | `STRATA_DRAFT_MISSES`, `STRATA_DRAFT_CUT` (80, 81) | one card | 4 |
 | `NEW-DRAFT-EXPERTS`, `NEW-DRAFT-PRELOAD` | `STRATA_DRAFT_EXPERTS`, `STRATA_DRAFT_PRELOAD` (82, 83) | one card | 5 |
-| `NEW-PF-IDLE`, `NEW-APTO` | `STRATA_PF_IDLE`, `STRATA_APTO` with `--prefill-cpu` (78, 79) | one card | 6 |
-| `NEW-IQ3S-WORDS` | `STRATA_IQ3S_WORDS=1` (75) | one card, a CPU without AVX-512, a model file with IQ3_S experts | 7 |
-| `NEW-STAGE-PREDICT`, `NEW-COPY-READY` | `STRATA_STAGE_PREDICT=1`, `STRATA_COPY_READY=1` (76) | one card | 8 |
-| `NEW-STAGE-256`, `NEW-PF-STATS` | `STRATA_STAGE_EARLY=256` with `STRATA_STAGE_MIN=512` (77), `STRATA_PF_STATS` | one card | 9, 16 |
+| `NEW-PF-IDLE`, `NEW-APTO` | `STRATA_PF_IDLE`, `STRATA_APTO` with `--prefill-cpu` (86, 87) | one card | 6 |
+| `NEW-IQ3S-WORDS` | `STRATA_IQ3S_WORDS=1` (its patch is not in the repository) | one card, a CPU without AVX-512, a model file with IQ3_S experts | 7 |
+| `NEW-STAGE-PREDICT`, `NEW-COPY-READY` | `STRATA_STAGE_PREDICT=1`, `STRATA_COPY_READY=1` (84) | one card | 8 |
+| `NEW-STAGE-256`, `NEW-PF-STATS` | `STRATA_STAGE_EARLY=256` with `STRATA_STAGE_MIN=512` (85), `STRATA_PF_STATS` (93, 94) | one card | 9, 16 |
 | `NEW-TURING-I8` | `STRATA_TURING_I8=1` (06) | an RTX 20 | 10, 21 |
-| `NEW-VERIFY-TIMES`, `NEW-PLACES-COUNT` | `STRATA_VERIFY_TIMES=1`, `STRATA_PLACES_COUNT=1` (99-100, 99-101) | one card | 11, 13 |
+| `NEW-VERIFY-TIMES`, `NEW-PLACES-COUNT` | `STRATA_VERIFY_TIMES=1`, `STRATA_PLACES_COUNT=1` (96, 97) | one card | 11, 13 |
 
 A switch whose patch is not on main and built yet is `skipped`.
 
@@ -155,13 +155,13 @@ A switch whose patch is not on main and built yet is `skipped`.
 - **Answers:** four or five questions, one of them a prompt of about 10,000 tokens, have to be word for word those without the switch, else the test is `failed`. Where they differ, three more starts look again with
   the experts held still: a PC that does not repeat its own answers says nothing about the switch. Where an entry says that answers may differ (`DRAFT-CUT`, `DRAFT-ROUNDS`, `APTO`), it is only told.
   Of a switch that only measures (hit rates, waiting times) the engine's last line stands in the result.
-- **Not here:** `STRATA_DRAFT_RPC` (a draft model and its worker on another PC, started by hand), `STRATA_FORCED_COUNT` (needs requests with a grammar) and `STRATA_CKPT_KEEP` (a next turn's reading).
+- **Not here:** `STRATA_FORCED_COUNT` (needs requests with a grammar).
 - **Speed:** "faster" only where both runs with it beat both without by 2 % or more; with swap in use there is no verdict. Two runs are little: `switchbench --only NAME` takes three.
 - **Left out, as `skipped`:** a switch that the built engine does not know (not on main yet, or built before it), no RTX 20, no model here, too few PCs, a game on one of them. Nothing is downloaded or built.
 - **Kept:** one line for every measurement in `runs/cardtest/switches.jsonl`, the runs with their commands in `runs/cardtest/NEW-.../0/`. A result counts over updates until the built engine, the card,
   the model, the options or the tuned settings change, so it costs the night once.
 - **Time** (a guess, nothing was run on a card): about 20 minutes for the first test on one card and about 12 for each that shares its side without, more over several PCs; up to 3 starts more where answers
-  differ. With all patches built that is four hours or so on one card and an hour or two over three PCs, for each build: two to four nights of 120 minutes. Today, before the patches are on main, it is only `NEW-TURING-I8` on an RTX 20.
+  differ. With all patches built that is four hours or so on one card and an hour or two over three PCs, for each build: two to four nights of 120 minutes.
 - **A new switch** is one line in `night_switches.py`. The tuning takes over only what stands in [its own lists](rustingstrata.md#tune-lossy): a switch that changes answers does not belong there.
 
 Two of the tests are for the [GPU unlock](speed.md#gpu-unlock) and only read and measure: `UNLOCK-CARDS` notes every card's PCI device ID and VBIOS, `UNLOCK-READ`
