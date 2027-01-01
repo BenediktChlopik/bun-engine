@@ -249,7 +249,7 @@ later        --file X --tokens N --quiet X --stay --door URL
 night        --tests --quiet X --minutes N --server X --door URL --dry-run
 embed        --gpu N --port N
 speak        --port N --language X --voice NAME --threads N --repeat N
-voice        --port N --engine URL --model X --stt X --tts X --turn X --bridge --language X --hear X
+voice        --port N --engine URL --model X --stt X --tts X --turn X --bridge --steady-talk --language X --hear X
              --lan --lan-port N --rest MIN --threads N --repeat N --reference FILE --speaker NAME
              --pause SECONDS --sensitivity X
 voice save   the same settings, kept (also the web page "Voice")

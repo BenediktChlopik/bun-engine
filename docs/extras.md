@@ -149,7 +149,7 @@ bin/bun-engine voice measure     # how fast this PC speaks and hears: runs/measu
 - **Phone:** a browser gives the microphone only to the PC itself or over https. `--lan` opens https on port 8443 with a certificate of this PC (the
   browser warns once) and prints an address with a key. Open it only in a network you trust.
 - **Languages:** Thorsten speaks German. For others: `--language en --voice neutts` with `start speak` running.
-- **Long talks:** the model gets the last 40 pieces, so from then on it reads the talk again at every turn. `start voice --steady-talk` (off by default) keeps 40 to 59 and lets the old ones leave 20 at a time: read anew only every tenth turn, answers can differ. Not on the web page.
+- **Long talks:** beyond 40 pieces the model gets 40 to 59, and the oldest leave 20 at a time (`--steady-talk`, on by default): it reads the talk anew only every tenth turn. `start voice --no-steady-talk` keeps the last 40, read anew at every turn; answers can differ between the two. Also on the web page, under **More**. Not run with a model.
 - **Memory:** about 1.1 GB of RAM while it listens; after 10 quiet minutes (`--rest`) the recognition leaves the RAM.
 - **For other programs:** `POST /v1/audio/transcriptions` and `POST /v1/audio/speech` (`wav`, `pcm`), on this PC.
 - **Measured** on a 2-core cloud processor, with a synthetic voice as the microphone and a stand-in as the model: a sentence of 4 s is heard in
@@ -159,14 +159,14 @@ bin/bun-engine voice measure     # how fast this PC speaks and hears: runs/measu
 ### Voice settings
 
 The page **Voice** keeps them in `runs/voice/settings.json`; in a terminal: `bin/bun-engine voice save --pause 1.2 --sensitivity high` (`voice save` alone shows
-them). What is saved is the standard of every `voice` command and of `get voice` from then on; what you type wins (`--no-bridge`, `--no-lan` turn one off).
+them). What is saved is the standard of every `voice` command and of `get voice` from then on; what you type wins (`--no-bridge`, `--no-lan`, `--no-steady-talk` turn one off).
 
 - **The page starts with NeuTTS Mini 1** as the voice. Its model is gated: first [accept its terms](https://huggingface.co/neuphonic/neutts-mini-1) with your own
   Hugging Face account and [save your token](commands.md#hugging-face-login) on this PC. **Install** fetches Thorsten before it, so he is there also if that step is refused: pick him and Save.
 - Without anything saved, `start voice` in a terminal is as before (Thorsten, or `speak` if it runs).
 - **On the live page only:** `--pause SECONDS` (0.3 to 4.99; without: 0.8, with DuplexTurn 2) and `--sensitivity low|normal|high`.
 - Also there: language, the NeuTTS voice (`--speaker`), bridge phrases, turn detector, recognition, phone access (off unless you turn it on), and under
-  **More** the resting time, threads, the chat model's address (this PC or home network only) and name, VoXtream3's recording. The ports are those of
+  **More** the long talks, the resting time, threads, the chat model's address (this PC or home network only) and name, VoXtream3's recording. The ports are those of
   `start voice`; a key for the chat model stays `VOICE_ENGINE_KEY` in the environment.
 - Tried with stand-ins, also in a headless Chrome at a phone's size; **not** installed or run with NeuTTS Mini 1, and not tried on a phone.
 

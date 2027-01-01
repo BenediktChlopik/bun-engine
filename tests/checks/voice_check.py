@@ -140,11 +140,11 @@ def turns(port):
 
 
 def history_checks():
-    """a long talk: with --steady-talk its start stays the same over many turns, so the engine does not read it again"""
+    """a long talk: with --steady-talk (the usual) its start stays the same over many turns, so the engine does not read it again"""
     said = [{"role": ("user", "assistant")[i % 2], "content": str(i)} for i in range(200)]
-    check("without --steady-talk the model gets the last 40 pieces, as before", all(voice.talk(said[:n]) == said[:n][-40:] for n in range(0, 201, 2)) and not voice.options("serve").parse_args([]).steady_talk)
+    check("--no-steady-talk: the model gets the last 40 pieces", all(voice.talk(said[:n]) == said[:n][-40:] for n in range(0, 201, 2)) and not voice.options("serve").parse_args(["--no-steady-talk"]).steady_talk)
     kept_of = [voice.talk(said[:n], True) for n in range(0, 201, 2)]
-    check("with it a short talk goes on whole", voice.options("serve").parse_args(["--steady-talk"]).steady_talk and kept_of[20] == said[:40])
+    check("--steady-talk is on unless turned off; a short talk goes on whole", voice.options("serve").parse_args([]).steady_talk and kept_of[20] == said[:40])
     check("a long one keeps at least the last 40 pieces and under 60", all(k == said[2 * i - len(k):2 * i] and min(2 * i, 40) <= len(k) < 60 for i, k in enumerate(kept_of)))
     moved = sum(bool(a) and a[0] != b[0] for a, b in zip(kept_of, kept_of[1:]))
     check("... its start moves every tenth turn, not every turn, and is always the user's", moved == 8 and all(k[0]["role"] == "user" for k in kept_of[1:]), moved)
@@ -253,7 +253,7 @@ def part_checks(d):
     vox.worker.wait()
     a = voice.options("serve").parse_args(["--stt", "tinyasr", "--tts", "neutts-mini", "--turn", "duplexturn", "--bridge"])
     check("the selectors: --stt, --tts (the same as --voice), --turn, --bridge; the defaults stay", (a.stt, a.voice, a.turn, a.bridge) == ("tinyasr", "neutts-mini", "duplexturn", True)
-          and voice.options("serve").parse_args([]).__dict__.items() >= {"stt": "parakeet", "voice": "auto", "turn": "silence", "bridge": False}.items(), a)
+          and voice.options("serve").parse_args([]).__dict__.items() >= {"stt": "parakeet", "voice": "auto", "turn": "silence", "bridge": False, "steady_talk": True}.items(), a)
     a.what = "serve"
     check("... and the download that the start asks for has the same words", voice.chosen(a) == ["--stt", "tinyasr", "--tts", "neutts-mini", "--turn", "duplexturn"], voice.chosen(a))
     gone = voice.missing(a)
@@ -281,6 +281,12 @@ def settings_checks(d):
     check("saved settings are what \"start voice\" takes", (a.voice, a.pause, a.sensitivity, a.lan, a.bridge, a.speaker, a.stt) == ("neutts-mini", 1.2, "high", True, False, "lena", "parakeet"), a)
     a = voice.options("serve").parse_args(kept.words("serve") + ["--tts", "thorsten", "--no-lan"])
     check("... and what is typed wins", (a.voice, a.lan) == ("thorsten", False), a)
+    usual = voice.options("serve").parse_args(kept.words("serve")).steady_talk and "--steady-talk" not in kept.words("serve")
+    kept.save({"steady-talk": "off"})
+    off = kept.words("serve")
+    check("long talks: on as usual, \"off\" is kept, and what is typed wins", usual and "--no-steady-talk" in off and not voice.options("serve").parse_args(off).steady_talk
+          and voice.options("serve").parse_args(off + ["--steady-talk"]).steady_talk, off)
+    kept.save({"steady-talk": "on"})
     for what in ("setup", "download", "measure"):
         voice.options(what).parse_args(kept.words(what))
     check("... \"get voice\" fetches Thorsten first, as the way back without a login", kept.steps() == [["voice", "setup"], ["download", "voice", "--tts", "thorsten"], ["download", "voice"]], kept.steps())
@@ -436,7 +442,7 @@ def main():
     engine = up(http.server.ThreadingHTTPServer(("127.0.0.1", 0), Model))
     voice.NeuTTS.runs = staticmethod(lambda: False)
     house = voice.House(types.SimpleNamespace(language="de", voice="auto", engine="http://127.0.0.1:%d/v1" % engine, model=None, threads=1, rest=0,
-                                                stt="parakeet", hear=None, turn="silence", bridge=False, steady_talk=False, reference=None,
+                                                stt="parakeet", hear=None, turn="silence", bridge=False, steady_talk=True, reference=None,
                                                 speaker=None, pause=0, sensitivity="normal"))
     house.ear, house.own = Ear(), Mouth()
     port = up(voice.Server(("127.0.0.1", 0), type("Handler", (voice.Handler,), {"house": house})))

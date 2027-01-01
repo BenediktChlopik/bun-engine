@@ -38,6 +38,8 @@ FIELDS = [
     field("hear", "TinyASR listens for", hint="de,en", form=r"[a-z]{2,3}(,[a-z]{2,3}){0,5}", only=("stt", "tinyasr")),
     field("lan", "Also for the phone (home network, https, with a key)", "off", OFF_ON),
     field("rest", "Unload the recognition after (minutes of silence)", hint="10", form=r"\d{1,4}", note="0: it stays in the RAM.", rare=True),
+    field("steady-talk", "Long talks: forget the oldest 20 pieces at a time", "on", OFF_ON, rare=True,
+          note="On: the model gets 40 to 59 pieces and reads the talk anew only now and then. Off: the last 40, read anew at every turn."),
     field("threads", "Processor threads of the recognition", hint="automatic", form=r"\d{1,2}", rare=True),
     field("engine", "Address of the chat model", hint="http://127.0.0.1:8080/v1", note="This PC or your home network. A key for it: VOICE_ENGINE_KEY.", rare=True),
     field("model", "Model name (for a cluster with several)", hint="the first one", form=r"[\w./:-]{1,100}", rare=True),
@@ -129,11 +131,11 @@ def words(what):
     """the saved settings as options of "voice WHAT"; they stand before what is typed, so that typed words win"""
     out = []
     for name, value in saved().items():
-        if name not in TAKES[what] or value == "" or name in ("bridge", "lan") and value != "on":
-            continue
+        if name not in TAKES[what] or value == "" or name in ("bridge", "lan") and value != "on" or name == "steady-talk" and value == "on":
+            continue  # on/off: only what differs from the usual becomes a word
         if name == "tts" and value == "auto" and what != "serve":
             continue  # "download" and "measure" know no "auto"
-        out.append("--" + name if name in ("bridge", "lan") else "--%s=%s" % (name, value))
+        out.append("--" + name if name in ("bridge", "lan") else "--no-" + name if name == "steady-talk" else "--%s=%s" % (name, value))
     return out
 
 

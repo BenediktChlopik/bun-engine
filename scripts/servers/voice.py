@@ -12,8 +12,8 @@ the card, so they fit beside Qwen4 on a 6 GB card (issue #92). A page in the bro
   --tts neutts-mini | voxtream3   speaks with NeuTTS Mini 1, or VoXtream3 (needs PyTorch; --reference FILE.wav: the voice it copies)
   --turn duplexturn   DuplexTurn-Nano says whether your sentence is finished, and whether a "mhm" over the answer is an interruption
   --bridge         a short phrase ("Einen Moment.") at once, while the model starts its answer
-  --steady-talk    off. A talk beyond 40 pieces keeps 40 to 59 of them, the old ones leave 20 at a time, so that the model does not read it all again
-                   at every turn. Without it: the last 40
+  --steady-talk    on. A talk beyond 40 pieces keeps 40 to 59 of them, the old ones leave 20 at a time, so that the model does not read it all again
+                   at every turn. --no-steady-talk: the last 40
 
   voice save --tts neutts-mini ...   keeps settings (runs/voice/settings.json), also the page "Voice" of "bin/bun-engine web". What is saved is the
                   standard of every "voice" command from then on; what you type wins
@@ -263,8 +263,8 @@ class House:
 
 
 def talk(messages, steady=False):
-    """what was said before, from the page: the last 40 pieces. steady (--steady-talk): the last 40 to 59, the old ones leave 20 at a time: the engine
-    keeps what it has read only as long as the start of the talk stays the same, and one piece less at every turn makes it read all of it again"""
+    """what was said before, from the page: the last 40 pieces. steady (--steady-talk, on unless --no-steady-talk): the last 40 to 59, the old ones leave 20 at a time:
+    the engine keeps what it has read only as long as the start of the talk stays the same, and one piece less at every turn makes it read all of it again"""
     if messages is None:
         return []
     if not isinstance(messages, list) or not all(isinstance(m, dict) and m.get("role") in ("user", "assistant") and isinstance(m.get("content"), str) for m in messages):
@@ -589,7 +589,7 @@ def options(what):
         ap.add_argument("--model")
         ap.add_argument("--voice", "--tts", dest="voice", choices=("auto", "thorsten", "neutts", "neutts-mini", "voxtream3"), default="auto")
         ap.add_argument("--bridge", action=argparse.BooleanOptionalAction, default=False)
-        ap.add_argument("--steady-talk", action="store_true")
+        ap.add_argument("--steady-talk", action=argparse.BooleanOptionalAction, default=True)
         ap.add_argument("--pause", type=float, default=0)
         ap.add_argument("--sensitivity", choices=tuple(LOUDER), default="normal")
         ap.add_argument("--rest", type=float, default=10)
