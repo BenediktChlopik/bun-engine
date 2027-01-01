@@ -1,0 +1,104 @@
+bun-engine: STRATA_PLACES_COUNT=1: how often the latest earlier place of the text goes on wrong while an older one goes on right. For each reply
+token the end of the text before it is looked up as DraftBridge does it (the longest of 8, 6 or 4 tokens that is found, at most the 8 latest
+places); every 256 tokens that had a place the log gives the shares: latest right, only an older one right, none. Counted over all chats since the
+start. It needs the drafter from text (--spec-type, such as ngram-mod), which keeps the text; DraftBridge need not be on. It only counts, numbers
+only, no text in the log: no draft changes. On, each token searches the chat's whole text once on the CPU (not measured). Off unless set
+(src/draftbridge.rs, src/ngram.rs).
+Checked: compiles, unit test of the counter; never run with a model.
+Ours, for RustingStrata 1.9.3 by Vasyl Trefilov (RustingStrata License 1.0: LICENSE-RustingStrata, next to this patch; the patch is under the
+same licence). Goes on top of patches 01 to 77. Issue #141, point 13.
+
+diff --git a/src/draftbridge.rs b/src/draftbridge.rs
+index af6b8f1748139caf508f70abf48d3bb70b8d6ebc..fd9225c4434d360095ebd679d641a958b4148be8 100644
+--- a/src/draftbridge.rs
++++ b/src/draftbridge.rs
+@@ -107,6 +107,47 @@ pub fn alone(text: &[u32], root: u32, budget: usize, eos: &[u32]) -> Option<Vec<
+     best.map(|x| x.iter().copied().take(budget).collect::<Vec<_>>()).filter(|x| !x.is_empty())
+ }
+ 
++/// A line after this many tokens that had an earlier place.
++const LINE_EVERY: u64 = 256;
++
++/// How often the latest place of the text goes on with the token that came, and how often only an older one does (#141, 13).
++#[derive(Default)]
++pub struct Places {
++    /// Tokens before which the end of the text stood earlier in it, as `places` finds it.
++    found: u64,
++    latest: u64,
++    older: u64,
++}
++
++impl Places {
++    /// `next` came after `text`.
++    pub fn add(&mut self, text: &[u32], next: u32) -> Option<String> {
++        let ends = places(text, &[], WIDTHS[2]);
++        let (&last, before) = ends.split_first()?;
++        self.found += 1;
++        if text[last] == next {
++            self.latest += 1;
++        } else if before.iter().any(|&e| text[e] == next) {
++            self.older += 1;
++        }
++        if self.found % LINE_EVERY != 0 { return None; }
++        let share = |n: u64| 100.0 * n as f64 / self.found as f64;
++        Some(format!("draftbridge: {} tokens had an earlier place: the latest was right for {:.1}%, wrong with an older one right for {:.1}%, none for {:.1}%",
++            self.found, share(self.latest), share(self.older), share(self.found - self.latest - self.older)))
++    }
++}
++
++/// `STRATA_PLACES_COUNT=1`: count `Places` over the reply tokens that the drafter from text (`--spec-type`) takes, and log it. It only
++/// counts: no draft changes. Off unless asked; on, each token searches the chat's whole text once.
++pub fn count_place(text: &[u32], next: u32) {
++    static COUNT: std::sync::LazyLock<Option<std::sync::Mutex<Places>>> = std::sync::LazyLock::new(|| {
++        std::env::var_os("STRATA_PLACES_COUNT").is_some_and(|v| v == "1").then(Default::default)
++    });
++    let Some(count) = COUNT.as_ref() else { return };
++    let line = count.lock().map(|mut c| c.add(text, next));
++    if let Ok(Some(line)) = line { crate::say!("{line}"); }
++}
++
+ /// Times of the rounds of one request, for the gate.
+ #[derive(Default)]
+ pub struct Timings {
+@@ -203,6 +244,24 @@ mod tests {
+         assert!(!t.gate());
+     }
+ 
++    #[test]
++    fn the_latest_place_against_older_ones() {
++        let mut c = Places::default();
++        let text = &TEXT[..26]; // ends with 1 2 3 4: places go on with 5 (latest) and 5
++        assert_eq!(c.add(text, 5), None);
++        assert_eq!((c.found, c.latest, c.older), (1, 1, 0));
++        // "1 2 3 4" went on with 60 first and with 70 later
++        let two = [1, 2, 3, 4, 60, 0, 1, 2, 3, 4, 70, 0, 1, 2, 3, 4];
++        c.add(&two, 60);
++        c.add(&two, 99);
++        c.add(&two, 70);
++        assert_eq!((c.found, c.latest, c.older), (4, 2, 1));
++        assert_eq!(c.add(&[1, 2, 3], 4), None, "no earlier place: not counted");
++        assert_eq!(c.found, 4);
++        let lines: Vec<String> = (0..LINE_EVERY).filter_map(|_| c.add(&two, 60)).collect();
++        assert_eq!(lines, ["draftbridge: 256 tokens had an earlier place: the latest was right for 0.8%, wrong with an older one right for 98.8%, none for 0.4%"]);
++    }
++
+     #[test]
+     fn states_to_keep() {
+         assert_eq!((snapshots(None, false), snapshots(None, true), snapshots(Some("12"), false), snapshots(Some("x"), true)), (0, 8, 12, 8));
+diff --git a/src/ngram.rs b/src/ngram.rs
+index 16d27c72c1bf850787b2094fca8a392e182d686f..537de1dd44a143e87ec349541233a3fdcf5e1ed6 100644
+--- a/src/ngram.rs
++++ b/src/ngram.rs
+@@ -1188,7 +1188,11 @@ impl NgramDrafter {
+             }
+             _ => {}
+         }
+-        self.history.extend_from_slice(accepted_tokens);
++        // bun-engine: `STRATA_PLACES_COUNT` (`draftbridge.rs`) sees each token behind the text before it.
++        for &t in accepted_tokens {
++            crate::draftbridge::count_place(&self.history, t);
++            self.history.push(t);
++        }
+     }
+ 
+     /// Persist the dynamic lookup cache to disk if configured.

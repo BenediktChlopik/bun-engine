@@ -81,6 +81,9 @@ WRITING = [
     own("STRATA_HC_BF16", "Fewer kernel starts, BF16 files", "For the GSQ-RCO files only, with Fewer kernel starts on. Same bits. " + NEVER),
     own("STRATA_QSA_INDEX_FUSE", "Window search: fewer kernel starts", "Each sparse layer prepared in one start instead of three, same bits. " + NEVER),
     own("STRATA_SWAP_DEFER", "Move experts beside the next word", "Experts change places while the next word is computed. " + TRIED),
+    own("STRATA_VERIFY_TIMES", "Log how long guesses take to check", "By the number of guesses. Only counts. " + NEVER),
+    own("STRATA_PLACES_COUNT", "Log how good the text's guesses could be", "Only counts, with guesses from the text on. " + NEVER),
+    own("STRATA_FORCED_COUNT", "Log words that a format fixes", "With a grammar or the tool check. Only counts. " + NEVER),
 ]
 MEMORY = [
     auto("STRATA_ROW_PF", "Fetch experts from the RAM ahead", "Automatic: on (1568) below 24 GB. " + KEPT),

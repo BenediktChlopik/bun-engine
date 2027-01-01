@@ -1,0 +1,90 @@
+bun-engine: STRATA_FORCED_COUNT=1: how many reply tokens a format fixed. While a grammar holds (the request's grammar or response_format, or a
+tool call under --tool-check, patch 64) a token counts as forced when each of its characters was the only one the grammar allowed there and it
+could not end. Every 64 such tokens the log says how many were forced, since the start. Without a grammar or the tool check nothing is counted.
+It only counts: nothing is added to a reply, and the tokens are the same. Off unless set (src/grammar.rs).
+Checked: compiles, unit test on a small grammar; never run with a model.
+Ours, for RustingStrata 1.9.3 by Vasyl Trefilov (RustingStrata License 1.0: LICENSE-RustingStrata, next to this patch; the patch is under the
+same licence). Goes on top of patches 01 to 77. Issue #141, point 14.
+
+diff --git a/src/grammar.rs b/src/grammar.rs
+index 24d7644fef0baf98ed3f883ea8096549518c0a05..2e83856cd912d28774dcde4e01ea56232dd78f4c 100644
+--- a/src/grammar.rs
++++ b/src/grammar.rs
+@@ -743,6 +743,42 @@ impl Grammar {
+     }
+ }
+ 
++/// A line after this many tokens that a grammar held for.
++const LINE_EVERY: u64 = 64;
++
++/// bun-engine: `STRATA_FORCED_COUNT=1` (#141, 14): how many of the reply tokens that a grammar (the request's, or `--tool-check`) held
++/// for were forced, in the log, over all requests of the server. It only counts: nothing is added to a reply. Off unless asked.
++static FORCED: std::sync::LazyLock<Option<std::sync::Mutex<Forced>>> = std::sync::LazyLock::new(|| {
++    std::env::var_os("STRATA_FORCED_COUNT").is_some_and(|v| v == "1").then(Default::default)
++});
++
++#[derive(Default)]
++struct Forced { tokens: u64, forced: u64 }
++
++impl Forced {
++    fn add(&mut self, forced: bool) -> Option<String> {
++        self.tokens += 1;
++        self.forced += u64::from(forced);
++        (self.tokens % LINE_EVERY == 0).then(|| format!("grammar: {} of {} tokens under a grammar were forced ({:.1}%)", self.forced, self.tokens,
++            100.0 * self.forced as f64 / self.tokens as f64))
++    }
++}
++
++impl Grammar {
++    /// bun-engine: whether each character of `bytes` is the only one the grammar allows at its place, where it may not end either. A token
++    /// that starts or ends inside a character does not count.
++    fn forced(&self, stacks: &[Vec<(usize, usize, usize)>], bytes: &[u8]) -> bool {
++        let Ok(text) = std::str::from_utf8(bytes) else { return false };
++        let mut cur = stacks.to_vec();
++        !text.is_empty() && text.chars().all(|c| {
++            let only = !cur.is_empty() && cur.iter().all(|st| st.last().is_some_and(|&(r, a, e)|
++                matches!(&self.rules[r][a][e], Elem::Chars(false, rs) if !rs.is_empty() && rs.iter().all(|&(lo, hi)| lo == c as u32 && hi == lo))));
++            if only { cur = self.advance(&cur, c as u32, &mut STEPS.clone()); }
++            only
++        })
++    }
++}
++
+ /// Where a grammar is in the reply.
+ #[derive(Clone)]
+ struct Matcher { g: Arc<Grammar>, stacks: Vec<Vec<(usize, usize, usize)>>, part: Vec<u8>, bytes: Arc<Vec<Vec<u8>>> }
+@@ -889,6 +925,11 @@ impl Constraint {
+         }
+         if self.eos.contains(&t) { return; }
+         let b = m.bytes.get(t as usize).map_or(&[][..], Vec::as_slice);
++        if let Some(count) = FORCED.as_ref() {
++            let forced = m.part.is_empty() && m.g.forced(&m.stacks, b);
++            let line = count.lock().map(|mut c| c.add(forced));
++            if let Ok(Some(line)) = line { crate::say!("{line}"); }
++        }
+         (m.stacks, m.part) = m.g.feed(&m.stacks, &m.part, b, &mut STEPS.clone()).unwrap_or_default();
+         // A finished call (or a forced token the grammar cannot follow) leaves the reply free until the next one.
+         self.idle = self.open.is_some() && (m.stacks.is_empty() || m.stacks.iter().any(Vec::is_empty));
+@@ -911,6 +952,22 @@ pub fn greedy(lim: &mut Option<Constraint>, logits: &mut [f32]) -> u32 {
+ mod tests {
+     use super::*;
+ 
++    #[test]
++    fn forced_text_is_told_from_chosen_text() {
++        let g = Grammar::parse(r#"root ::= "{\"name\": \"" ("read" | "roll") "\"" [0-9]* "}""#).unwrap();
++        let at = |said: &str| { let (stacks, part) = g.feed(&g.start(), &[], said.as_bytes(), &mut STEPS.clone()).unwrap(); assert!(part.is_empty()); stacks };
++        assert!(g.forced(&g.start(), b"{\"name") && g.forced(&at("{\"na"), b"me\": \""), "one way only");
++        assert!(g.forced(&at("{\"name\": \""), b"r"), "both names start so");
++        assert!(!g.forced(&at("{\"name\": \""), b"re") && !g.forced(&at("{\"name\": \"r"), b"e"), "read or roll");
++        assert!(g.forced(&at("{\"name\": \"re"), b"ad\""));
++        assert!(!g.forced(&at("{\"name\": \"read\""), b"}"), "a digit may come instead");
++        assert!(!g.forced(&at("{\"name\": \"read\"}"), b"}"), "complete: nothing is forced");
++        assert!(!g.forced(&g.start(), b"x") && !g.forced(&g.start(), b"") && !g.forced(&g.start(), &[0xc3]));
++        let mut count = Forced::default();
++        let lines: Vec<String> = (0..2 * LINE_EVERY).filter_map(|i| count.add(i % 4 == 0)).collect();
++        assert_eq!(lines, ["grammar: 16 of 64 tokens under a grammar were forced (25.0%)", "grammar: 32 of 128 tokens under a grammar were forced (25.0%)"]);
++    }
++
+     #[test]
+     fn a_tool_call_names_what_the_request_has() {
+         let tools: Vec<crate::chat::Json> = serde_json::from_str(r#"[{"type":"function","function":{"name":"write","parameters":{"properties":{"path":{},"text":{}}}}}]"#).unwrap();

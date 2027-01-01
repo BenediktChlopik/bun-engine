@@ -178,6 +178,16 @@ bin/bun-engine rusting run --mtp 3 --set STRATA_MTP_ADAPT=0 --set STRATA_DRAFT_M
 bin/bun-engine switchbench --only draft-cut,draft-preload                                                               # whether 81 and 83 are faster
 ```
 
+**Counts in the log** ([#141](https://github.com/BenediktChlopik/bun-engine/issues/141), points 11, 13 and 14), each off unless set
+
+| Patch | Switch | What changes | Answers |
+|---|---|---|---|
+| 96 | `STRATA_VERIFY_TIMES=1` | only a measurement: the time of a check by the number of drafts in it, a line in the log every 128 checks | the same |
+| 97 | `STRATA_PLACES_COUNT=1` | only a count: how often the latest earlier place of the text goes on wrong while an older one goes on right; needs `--spec-type` | the same |
+| 98 | `STRATA_FORCED_COUNT=1` | only a count: reply tokens that a grammar or the tool check fixed | the same |
+
+All three compile and have unit tests; never run with a model.
+
 **Between two models**
 
 | Patch | Switch | What changes |

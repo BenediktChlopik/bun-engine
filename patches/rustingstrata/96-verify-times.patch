@@ -1,0 +1,119 @@
+bun-engine: STRATA_VERIFY_TIMES=1: the log says how long a check takes by the number of drafts in it, every 128 checks: for each length the mean
+(the newest weigh most, the first time of a length is not kept) and how often it was timed. Length 0 is a plain step of a sampled or greedy reply.
+Taken around the verify pass, so for the draft head, DFlash2 and drafts from the context alike; drafting steps of STRATA_CACHE_DRAFT and the passes
+of a separate draft model are left out. Until now these times were measured only with STRATA_SPECFIT=1 and never shown. It only measures: which
+drafts are made and checked stays as it is. Off unless set (src/specfit.rs, src/gpu_model.rs).
+Checked: compiles, unit test of the line; never run with a model or on a card.
+Ours, for RustingStrata 1.9.3 by Vasyl Trefilov (RustingStrata License 1.0: LICENSE-RustingStrata, next to this patch; the patch is under the
+same licence). Goes on top of patches 01 to 77, and on top of 80 to 83, which rename the two verify functions to
+*_inner: the times are taken inside them. Issue #141, point 11.
+
+diff --git a/src/gpu_model.rs b/src/gpu_model.rs
+index 78a7a14707031a396973c28dc9e52123b78e8841..703653b4c43c4a1ed087144174f8d5add8a1bf8e 100644
+--- a/src/gpu_model.rs
++++ b/src/gpu_model.rs
+@@ -1115,8 +1115,17 @@ struct OwnDrafts {
+     /// A drafting step runs: only experts on the card, no CPU part, no statistics.
+     on: std::cell::Cell<bool>,
++    /// A separate draft model: its checks are not the model's (`verify_timer`).
++    untimed: bool,
+     costs: crate::specfit::Costs,
+     rates: crate::specfit::Rates,
+ }
+ 
++impl OwnDrafts {
++    /// `STRATA_VERIFY_TIMES`: none for a drafting step, which runs only a part of the model, and for a separate draft model.
++    fn timer(&self, drafts: usize) -> Option<crate::specfit::Timed> {
++        if self.on.get() || self.untimed { None } else { crate::specfit::Timed::start(drafts) }
++    }
++}
++
+ fn parse_mtp_adapt_thresh(s: &str) -> Option<(u32, u32)> {
+     let mut it = s.split(',').filter_map(|p| p.trim().parse::<u32>().ok());
+@@ -5279,4 +5288,5 @@ impl<'a> GpuModel<'a> {
+         let (m, nvoc) = (toks.len() - 1, self.m.cfg.n_vocab);
+         const K_GPU: usize = 32;
++        let _timed = self.own.timer(m);  // bun-engine: `STRATA_VERIFY_TIMES` (`specfit.rs`)
+         if smp.can_use_topk(K_GPU) && std::env::var_os("STRATA_NO_GPU_TOPK").is_none() {
+             self.verify_run(toks)?;
+@@ -5340,4 +5350,5 @@ impl<'a> GpuModel<'a> {
+         self.kv_room(nt)?;
+         self.dflash_commit_ctx()?;
++        let _timed = self.own.timer(nt - 1);
+         let prof = std::env::var_os("STRATA_VK_PROF").is_some();
+         let t0 = prof.then(std::time::Instant::now);
+@@ -7888,4 +7899,5 @@ impl<'a> GpuModel<'a> {
+             pend.push(t);
+             let ed = tail.ext_draft.as_mut().unwrap();
++            ed.own.untimed = true;
+             if greedy {
+                 let first_d = if pend.len() == 1 {
+diff --git a/src/specfit.rs b/src/specfit.rs
+index 87e4c149d2499acdd34b5baca266774ee8b6b42d..87595929fe980a8a25c9bc8bd7e28598991162e7 100644
+--- a/src/specfit.rs
++++ b/src/specfit.rs
+@@ -144,4 +144,47 @@ impl Costs {
+ }
+ 
++/// bun-engine: every so many timed checks, a line.
++const LINE_EVERY: u64 = 128;
++
++impl Costs {
++    /// `add`, and every `LINE_EVERY` times a line: the mean time of each length (the newest weigh most) and how often it was timed. A
++    /// length that is not kept (above `MOST`) does not count, so that no line comes twice.
++    fn timed(&mut self, drafts: usize, seconds: f64) -> Option<String> {
++        if drafts > MOST { return None; }
++        self.add(drafts, seconds);
++        let times: u64 = self.seen.iter().map(|&n| u64::from(n)).sum();
++        if times % LINE_EVERY != 0 { return None; }
++        // the first time of a length is not kept (`add`)
++        let each: Vec<String> = (0..=MOST).filter(|&n| self.seen[n] > 1)
++            .map(|n| format!("{n}: {:.1} ms x{}", 1000.0 * self.mean[n], self.seen[n] - 1)).collect();
++        Some(format!("specfit: verify time by drafts: {}", each.join(", ")))
++    }
++}
++
++/// bun-engine: `STRATA_VERIFY_TIMES=1` (#141, 11): how long a check takes by the number of drafts in it, as a line in the log. It only
++/// measures: which drafts are checked stays as it is. Off unless asked.
++static VERIFY: std::sync::LazyLock<Option<std::sync::Mutex<Costs>>> = std::sync::LazyLock::new(|| {
++    std::env::var_os("STRATA_VERIFY_TIMES").is_some_and(|v| v == "1").then(Default::default)
++});
++
++/// A check that is being timed: it counts when this is dropped, however the function is left.
++pub struct Timed {
++    since: std::time::Instant,
++    drafts: usize,
++}
++
++impl Timed {
++    /// A check of `drafts` drafts starts; `None`: nobody asked for the times.
++    pub fn start(drafts: usize) -> Option<Timed> { VERIFY.is_some().then(|| Timed { since: std::time::Instant::now(), drafts }) }
++}
++
++impl Drop for Timed {
++    fn drop(&mut self) {
++        let seconds = self.since.elapsed().as_secs_f64();
++        let line = VERIFY.as_ref().and_then(|c| c.lock().ok()?.timed(self.drafts, seconds));
++        if let Some(line) = line { crate::say!("{line}"); }
++    }
++}
++
+ /// How often the draft at each place of a chain was kept once those before it were: probabilities for drafts that come
+ /// without any (looked up in the text, or made with the experts on the card).
+@@ -254,4 +297,16 @@ mod tests {
+     }
+ 
++    #[test]
++    fn verify_times_make_a_line_now_and_then() {
++        let mut c = Costs::default();
++        let mut lines = vec![];
++        for i in 0..2 * LINE_EVERY {
++            lines.extend(c.timed((i % 2) as usize * 2, if i % 2 == 0 { 0.030 } else { 0.045 }).map(|l| (i + 1, l)));
++        }
++        assert_eq!(lines.iter().map(|l| l.0).collect::<Vec<_>>(), [LINE_EVERY, 2 * LINE_EVERY]);
++        assert_eq!(lines[1].1, "specfit: verify time by drafts: 0: 30.0 ms x127, 2: 45.0 ms x127");
++        assert_eq!(c.timed(MOST + 1, 1.0), None, "a longer check does not bring the last line again");
++    }
++
+     #[test]
+     fn no_deeper_than_can_pay() {
