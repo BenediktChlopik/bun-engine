@@ -16,8 +16,8 @@ function paintRerank() {
   redraw($("rerankfile"), [here, on, fetching()], () => [
     el("div", { className: "line" }, el("span", { className: "grow", textContent: "Qwen3-Reranker-0.6B (" + size(spec.qwen4.extras.rerank.bytes) + "), on the processor: " + (here ? "on this PC" : "not on this PC") + (on ? ", the context diet runs with it" : "") }),
       here ? null : button("Get", () => job("download", "rerank"), "", fetching())),
-    el("p", { className: "dim" }, "No Start or Stop of its own: it starts and stops with the context diet (switch \"Rerank what was found\" under ", el("a", { href: "#/settings", textContent: "Settings" }),
-      "), or with the cluster for an agent that has it. Needs \"llama build\".")]);
+    el("p", { className: "dim" }, "The context diet starts it by itself (switch \"Rerank what was found\" under ", el("a", { href: "#/settings", textContent: "Settings" }),
+      "), and so does the cluster for an agent that has it. For your own programs: Start under \"Servers of the further models\". Needs \"llama build\".")]);
 }
 
 // -> [what, how, whether it was tried with the real model, the example]; KEY and NAME stay words: a key is shown only by its database, on demand
@@ -65,8 +65,75 @@ function paintUsers() {
     el("p", { className: "dim" }, ...where.map(w => typeof w === "string" ? w : el("a", { href: "#/" + w[0], textContent: w[1] }))), dim("Tried with the real model: " + tried))));
 }
 
+// ---- every model of the tool's catalogue (cli_embeddings.py): read when the page is shown, after a command, and every ten seconds
+let embedRead = 0, embedFound = null;
+
+async function loadCatalog() {
+  embedRead = Date.now();
+  try {
+    embedFound = JSON.parse(await read("embeddings", [], { json: true }));
+  } catch (e) {
+    $("embednote").textContent = e.message;
+    return;
+  }
+  paintCatalog();
+}
+
+async function embedRun(words, args, options) {
+  if (await run(cmd(words), args, options ? { options } : {})) await loadCatalog();
+}
+
+function catalogRow(m) {
+  const state = m.running ? "running" : m.here ? "downloaded" : m.startable ? "not downloaded" : m.name === "bm25" ? "built in" : "not usable";
+  const files = m.startable && m.name !== "bm25";
+  return el("div", { className: "item" },
+    el("div", { className: "line" }, el("span", { className: "name", textContent: m.name }), badge(state), m.chosen ? badge("chosen") : null,
+      el("span", { className: "dim", textContent: [m.title, m.bytes ? size(m.bytes) : ""].filter(Boolean).join(", ") })),
+    dim("License: " + m.license + (m.note ? ". " + m.note : "")),
+    el("div", { className: "line" },
+      files && !m.here ? button("Download", () => job("download", m.name), "small", fetching()) : null,
+      files && m.here && m.choosable && !m.chosen ? button("Use", () => embedRun("embeddings use", [m.name]), "small", false, "the model that the pool, the diet and the databases take") : null,
+      files && m.here ? button("Measure", () => job("embedbench", "", { extra: "" }).then(loadCatalog), "small") : null,
+      files && m.here ? button("Tune", () => job("embedtune", m.name), "small", false, "the fastest threads and batch size") : null,
+      files && m.here ? button("Add to the cluster", () => run(cmd("pool add"), [m.name]), "small", false, "a request that names this model starts it") : null,
+      files && m.here && !m.running ? button("Delete", () => embedRun("embeddings delete", [m.name]), "small danger") : null),
+    m.tuned ? dim("Tuned: " + m.tuned.threads + " threads" + (m.tuned.batch ? ", batch " + m.tuned.batch : "") + ", " + m.tuned.texts_per_second + " texts/s") : null);
+}
+
+function paintCatalog() {
+  if (!embedFound) return;
+  const { categories, models, again } = embedFound;
+  $("embednote").textContent = again;
+  redraw($("embedlist"), [models, fetching()], () => Object.entries(categories).flatMap(([id, title]) =>
+    [el("h4", { textContent: title }), ...models.filter(m => m.category === id).map(catalogRow)]));
+  choices($("embedtry").elements.model, models.filter(m => m.startable && m.running).map(m => m.name));
+  const results = models.flatMap(m => m.bench);
+  redraw($("embedresults"), results, () => results.length ? el("div", { style: "overflow-x:auto" }, el("table", {},
+    el("tr", {}, ...["Model", "On", "Load s", "Texts/s", "Tokens/s", "RAM MiB", "Right text first", "In the first three", "When"].map(t => el("th", { textContent: t }))),
+    ...results.map(r => el("tr", {}, ...[r.model, r.where, r.load_seconds, r.texts_per_second, r.tokens_per_second || "?", r.ram_mib || "?",
+      r.hit_first + " of " + r.questions, r.hit_three + " of " + r.questions, r.at].map(t => el("td", { textContent: t })))))) : dim("Nothing measured yet."));
+}
+
+$("embedbenchall").onclick = () => job("embedbench").then(loadCatalog);
+$("embedcheck").onclick = async () => { if (!busy) { await run(cmd("embeddings check"), []); view("Check of the servers", output.text); } };
+$("embedtry").onsubmit = async event => {
+  event.preventDefault();
+  const form = event.target.elements, input = form.query.value.replace(/\n/g, " ") + "\n" + form.texts.value;
+  const options = { stdin: true, json: true, ...(form.model.value ? { model: form.model.value } : {}) };
+  try {
+    const got = await api("/api/run", { command: cmd("embeddings compare").words, args: [], options, input });
+    if (got.code) throw new Error(got.output.trim().split("\n").pop().replace(/^bun-engine: /, ""));
+    const found = JSON.parse(got.output);
+    $("embedhits").replaceChildren(dim(found.how + ", " + found.model), ...found.hits.map(h => el("div", { className: "line" },
+      el("span", { className: "name", textContent: h.score }), el("span", { className: "grow", textContent: h.text }))));
+  } catch (e) {
+    $("embedhits").replaceChildren(el("p", { className: "bad", textContent: e.message }));
+  }
+};
+
 function paintEmbeddings() {
-  if (document.body.dataset.at !== "embeddings") return;
+  if (document.body.dataset.at !== "embeddings") { embedRead = 0; return; }
+  if (Date.now() - embedRead > 10000) loadCatalog();
   paintEmbedModel();
   paintRerank();
   paintConnections();

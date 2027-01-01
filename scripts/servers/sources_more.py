@@ -78,7 +78,7 @@ def overview(store):
     for name, spec in sorted(diet_sources.registry().items()):
         documents, pieces, pending = counts.get(name, (0, 0, 0))
         out.append({"name": name, "on": bool(spec.get("on")), "kind": "asked" if spec.get("url") else "pushed", "role": spec.get("kind", "main"), "url": spec.get("url"), "documents": documents,
-                    "pieces": pieces, "pending": pending, "hits": spec.get("k"), "least": spec.get("least"), "tokens": spec.get("tokens")})
+                    "pieces": pieces, "pending": pending, "hits": spec.get("k"), "least": spec.get("least"), "tokens": spec.get("tokens"), "sparse": spec.get("sparse")})
     return {"port": ports.DIET, "defaults": {"hits": diet_sources.K, "least": diet_sources.LEAST}, "sources": out}
 
 

@@ -187,7 +187,7 @@ command("embeddings delete", "removes a downloaded model's files", args=NAME, ow
 command("embeddings compare", "similarity of two texts, or texts put in order for a question (standard input, one a line); the model's server has to run",
         options=[opt("stdin", label="text from standard input"), opt("model", "NAME", "Model"), JSON], own=True, reads=True, label="Compare")(compare)
 command("embeddings bench", "texts/s, tokens/s, memory and hit rate of downloaded models, each with a server of its own",
-        args=[arg("NAME", required=False, many=True)], options=[GPU, opt("questions", "FILE", "Your questions", web=False)], own=True, label="Measure")(bench)
+        args=[arg("NAME", required=False, many=True)], options=[GPU, opt("questions", "FILE", "Your questions", web=False)], web=False)(bench)
 command("embeddings tune", "the fastest threads and batch size for a model; what changes vectors is only reported", args=[arg("NAME", required=False)],
-        options=[GPU], own=True, label="Tune")(tune)
+        options=[GPU], web=False)  # the page runs both as jobs(tune)
 command("embeddings check", "asks every running embedding server once whether the fitting text comes first", own=True, reads=True, label="Check")(check)

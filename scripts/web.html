@@ -239,6 +239,34 @@
     <div id="rerankfile" class="item"></div>
   </section>
 
+  <section class="tools card" data-page="embeddings" aria-labelledby="embedcatalogname">
+    <h3 id="embedcatalogname">All embedding models and rerankers</h3>
+    <p id="embednote" class="dim"></p>
+    <div id="embedlist"></div>
+    <div class="line"><button type="button" id="embedbenchall">Measure all downloaded</button><button type="button" id="embedcheck">Check running servers</button></div>
+  </section>
+
+  <section class="tools card" data-page="embeddings" aria-labelledby="embedserversname">
+    <h3 id="embedserversname">Servers of the further models</h3>
+    <p class="dim">Each on a port of its own, side by side. "--gpu 0" under Options computes on that card, without it on the processor. On another PC: start it there and add its address on the page <a href="#/pool">Cluster</a>.</p>
+    <div id="embedservers"></div>
+  </section>
+
+  <section class="tools card" data-page="embeddings" aria-labelledby="embedtryname">
+    <h3 id="embedtryname">Try it</h3>
+    <form id="embedtry">
+      <input name="query" aria-label="A text or a question" placeholder="a text or a question" required>
+      <textarea name="texts" rows="4" aria-label="Texts to compare with it, one a line" placeholder="one text a line: one gives the similarity, several are put in order" required></textarea>
+      <div class="line"><label>Model <select name="model"></select></label><button type="submit" class="main">Compare</button></div>
+    </form>
+    <div id="embedhits"></div>
+  </section>
+
+  <section class="tools card" data-page="embeddings" aria-labelledby="embedbenchname">
+    <h3 id="embedbenchname">Measured on this PC</h3>
+    <div id="embedresults"></div>
+  </section>
+
   <section id="freellm" class="tools" data-page="freellm">
     <section class="card" aria-labelledby="freellmname">
       <h3 id="freellmname">Free models on the internet</h3>

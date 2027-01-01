@@ -6,6 +6,8 @@ and GLM it names none, so those were looked up on Hugging Face on 30 December 20
 
 ABOUT is what the page's "Tools" writes under each server, in words for somebody who does not know it.
 """
+import embed_models
+
 # the key is that of "bun-engine get KEY"; "server" is what "start" takes; "bytes": what "get" fetches
 READY = [
     {"key": "muse", "server": "muse", "name": "Muse Glimmer 1.5 30B", "about": "ternary, on RustingStrata", "bytes": 11.7e9},
@@ -50,6 +52,8 @@ ABOUT = {
     "ternary": "Small ternary models on llama.cpp. \"bun-engine ternary list\" names them; type the name into Options.",
     "fpga": "bun-engine's own engine: the ternary model AitherZeal on FPGA boards, or on the processor. Wants 32 GB of RAM.",
     "embed": "Turns text into numbers, so that text is found by its meaning. Used by the context diet, \"thoughts\" and your own programs.",
+    **{s: ("Puts found passages in order of how well they fit a question: " if s == "rerank" else "Another embedding model, ") + embed_models.MODELS[m]["title"] + ", on a port of its own."
+       for s, m in embed_models.SERVED.items() if s != "embed"},
     "speak": "Reads text aloud with a German or English voice (NeuTTS). For programs; it has no page of its own.",
     "voice": "Talk with the running model: a page with the microphone. It hears and speaks on the processor, in German.",
     "harness": "A second web interface (CPM-o Desktop): an assistant with voice and tasks. First \"harness build\", needs Node.js 22.",
