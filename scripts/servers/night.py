@@ -30,6 +30,9 @@ slices are "cluster tune --minutes 20" (its options, if any, behind "--"), until
 model file on this PC and are left out without it. While the cluster goes without a helper (a game, no answer), no slice begins and the cluster is not stopped. A slice that a game spoiled is no failure and is tried again later; so is one other slice that does not work,
 the second one in a row ends the night. Starting the cluster again takes as long as any start of it; requests wait meanwhile.
 
+A cluster that a systemd service of your own runs ("pool up" in it) counts too: the night shift stops that service for a slice and starts it again with
+"systemctl --user start".
+
 With --tests, and other PCs set up ("cluster pcs", or copies that an earlier "cluster tune" was told), "cluster tune --minutes 20" follows the tuning of this PC in
 quiet times, until runs/pool-tune/best.json says "finished". The other PCs' cards have to be free then. If it does not work, the night goes on with the tests; a game
 on one of the PCs is no failure and it is tried again.
@@ -119,6 +122,8 @@ def plan(name):
     """{"server", "port", "options", "env"}: how the running server starts again; None if it does not run, or is none that the night shift knows.
     "pool" is the cluster, if a model of it is one over several PCs; then also "split": the names of those, and "file": the pool file"""
     s = running(name)
+    if name == "pool" and not s:
+        return service_plan()
     if not s or s.get("terminal"):  # one in a terminal cannot be started again as it was
         return None
     words = shlex.split(s["command"])
@@ -132,20 +137,39 @@ def plan(name):
         if "--muse" in words or not ("rusting" in words[:at] or words[0] == "bash" and "/start-tuned" in words[1]):
             return None
         got = {"options": words[at + 2:]}
-    env = {}
+    return dict(got, server=name, port=s["port"], env=carried(s["pid"]), pid=s["pid"])
+
+
+def carried(pid):
     try:
-        with open("/proc/%d/environ" % s["pid"], "rb") as f:
-            env = {k: v for k, v in (x.split("=", 1) for x in f.read().decode(errors="replace").split("\0") if "=" in x) if k in CARRY}
+        with open("/proc/%d/environ" % pid, "rb") as f:
+            return {k: v for k, v in (x.split("=", 1) for x in f.read().decode(errors="replace").split("\0") if "=" in x) if k in CARRY}
     except OSError:
-        pass
-    return dict(got, server=name, port=s["port"], env=env, pid=s["pid"])
+        return {}
+
+
+def service_plan():
+    """as plan("pool"), for a cluster that a systemd service of your own runs: "unit" is stopped and started with systemctl"""
+    u = night_guard.cli_jobs.pool_service()
+    split = split_models(u, u["file"]) if u else []
+    if not split:
+        return None
+    return {"server": "pool", "unit": u["unit"], "pid": u["pid"], "port": (read(u["file"]) or {}).get("port", ports.POOL), "options": [], "split": split,
+            "file": u["file"], "env": carried(u["pid"])}
 
 
 def again(p):
     """the command that starts it"""
+    if p.get("unit"):
+        return ["systemctl", "--user", "start", p["unit"]]
     if p["server"] == "pool":  # it takes no port and no options: they are in the pool file
         return TOOL + ["start", "pool"]
     return TOOL + ["start", p["server"], "--port", str(p["port"])] + p["options"]
+
+
+def typed(p):
+    """again(), as you would type it"""
+    return shlex.join(again(p) if p.get("unit") else ["bin/bun-engine"] + again(p)[2:])
 
 
 def lame(p):
@@ -171,7 +195,7 @@ def bring_back(p):
             forget()
             return True
         time.sleep(LOOK * (6 if p["server"] == "pool" else 1))  # the other PCs may need longer to let go of their cards and ports
-    print("\nnight   : THE SERVER DID NOT START AGAIN. The reason is at the end of %s. Start it with:\n%s" % (LOG, shlex.join(["bin/bun-engine"] + again(p)[2:])), file=sys.stderr, flush=True)
+    print("\nnight   : THE SERVER DID NOT START AGAIN. The reason is at the end of %s. Start it with:\n%s" % (LOG, typed(p)), file=sys.stderr, flush=True)
     return False
 
 
@@ -263,12 +287,13 @@ def stop_server(p):
     for x in was:
         signal.signal(x, lambda *_: asked.append(1))
     try:
-        try:
-            os.killpg(p["pid"], signal.SIGTERM)  # at once: nobody asked a moment ago
-        except ProcessLookupError:
-            pass
+        if not p.get("unit"):
+            try:
+                os.killpg(p["pid"], signal.SIGTERM)  # at once: nobody asked a moment ago
+            except ProcessLookupError:
+                pass
         with open(LOG, "w") as log:
-            subprocess.call(TOOL + ["stop", p["server"]], stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True)
+            subprocess.call(["systemctl", "--user", "stop", p["unit"]] if p.get("unit") else TOOL + ["stop", p["server"]], stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True)
     finally:
         for x, handler in was.items():
             signal.signal(x, handler)
@@ -482,7 +507,7 @@ def tests_for(p, a):
 
 def announce(p, a, todo):
     """says what it is going to do"""
-    start_it = shlex.join(["bin/bun-engine"] + again(p)[2:])
+    start_it = typed(p)
     if p["server"] != "pool":
         together = '; then "cluster tune" with the other PCs' if "clustertune" in todo else ""
         tests = ', each time until everything is tried%s; then "idletest" while the server runs, then "fieldtest", then "featuretest", then "cardtest"' % together if todo else ""
@@ -634,7 +659,7 @@ def main(argv=None):
     try:
         nights(p, a, quiet, todo)
     except KeyboardInterrupt:
-        say("stopped. The server %s" % ("runs" if running(p["server"]) else "DOES NOT RUN: " + shlex.join(["bin/bun-engine"] + again(p)[2:])))
+        say("stopped. The server %s" % ("runs" if running(p["server"]) else "DOES NOT RUN: " + typed(p)))
         sys.exit(130)
 
 

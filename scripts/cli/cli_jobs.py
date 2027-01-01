@@ -6,6 +6,7 @@ one job at a time in each lane. State and output: runs/cli/job-LANE.json and .lo
 import glob
 import json
 import os
+import shutil
 import re
 import shlex
 import signal
@@ -13,7 +14,7 @@ import subprocess
 import sys
 import time
 
-from cli_base import alive, boot, die, forget, groups, LAUNCH, load, ON_GPU, path, read_json, ROOT, say, SERVERS, signal_group, stat, STATE, STOP_WAIT, TOOL
+from cli_base import alive, boot, die, forget, groups, LAUNCH, load, ON_GPU, path, POOLS, read_json, ROOT, say, SERVERS, signal_group, stat, STATE, STOP_WAIT, TOOL
 from cli_logs import plain
 from cli_pool import gone
 
@@ -68,7 +69,35 @@ def qwen_running():
 
 def night_server():
     """what the night shift stops and starts again: Qwen4, or else the cluster (night.py says whether a model of it is one over several PCs)"""
-    return qwen_running() or ("pool" if alive("pool") else None)
+    return qwen_running() or ("pool" if alive("pool") or pool_service() else None)
+
+
+def pool_service():
+    """the cluster (or pool) that a systemd service of your own runs with "pool up", and no "start" of this tool: {"pid", "unit", "file"}, or None"""
+    try:
+        with open("/proc/self/cgroup") as f:
+            ours = f.read()
+        pids = [x for x in os.listdir(PROC) if x.isdigit()]
+    except OSError:
+        return None
+    for pid in pids:
+        try:
+            with open("%s/%s/cmdline" % (PROC, pid), "rb") as f:
+                words = [w for w in f.read().decode(errors="replace").split("\0") if w]
+            at = next((i for i, w in enumerate(words) if os.path.basename(w) == "pools.py"), None)
+            if at is None or words[at + 1:at + 2] != ["up"]:
+                continue
+            cwd = os.readlink("%s/%s/cwd" % (PROC, pid))
+            if os.path.realpath(os.path.join(cwd, words[at])) != os.path.realpath(ROOT + "/scripts/pool/pools.py") or "--llama" in words:
+                continue
+            with open("%s/%s/cgroup" % (PROC, pid)) as f:
+                found = re.search(r"/user@\d+\.service/.*?([^/\n]+\.service)$", f.read(), re.M)
+        except OSError:
+            continue
+        if found and "/" + found[1] not in ours and shutil.which("systemctl"):  # not our own service: stopping it would end the night
+            file = words[at + 2] if len(words) > at + 2 else POOLS
+            return {"pid": int(pid), "unit": found[1], "file": os.path.join(cwd, file)}
+    return None
 
 
 def below(pid):
@@ -102,6 +131,9 @@ def night_gives_way():
     while night_has_card() and time.monotonic() < end:
         time.sleep(0.2)
     return True
+
+
+PROC = "/proc"  # a test sets another
 
 
 def card_job():
