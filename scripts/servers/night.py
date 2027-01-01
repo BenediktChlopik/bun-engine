@@ -4,7 +4,7 @@
 usage: bin/bun-engine night [--tests] [--quiet 30] [--minutes 20] [--server qwen|cluster] [--door http://127.0.0.1:8092] [--no-lossy] [--dry-run] [-- options of "rusting tune"]
        --tests       when everything is tried, go on: "idletest", which only watches the running server for 10 minutes, then "fieldtest" and
                      "featuretest" in quiet times with the server stopped, then "cardtest": the open points that need a graphics card
-                     (runs/cardtest/REPORT.md). A test is not cut into slices: it goes on until it is through or somebody asks. They go on the next time
+                     (runs/cardtest/REPORT.md). With "idletest" also runs/idletest/DAY.md: where the server's time went ("logs --day") and its models. A test is not cut into slices: it goes on until it is through or somebody asks. They go on the next time
                      where they stopped, but the step, case or command that ran begins anew: some take hours and need as long a quiet time. After an
                      update of the repository they start over. Behind "--": options of "rusting tune" and "rusting run"
        --server      qwen, rusting or cluster ("pool"): which server of "bun-engine start"; without it the one that runs
@@ -341,6 +341,20 @@ def shift(p, a, quiet, todo):
     return what if back else "gone", said
 
 
+def the_day(p):
+    """runs/idletest/DAY.md, from what is there anyway: where the server's time went since its start ("logs --day": long reads and why) and the models it offers"""
+    r = subprocess.run(TOOL + ["logs", p["server"], "--day"], env=dict(os.environ, **p["env"]), stdin=subprocess.DEVNULL, capture_output=True, text=True)
+    try:
+        with urllib.request.urlopen("http://127.0.0.1:%d/v1/models" % p["port"], timeout=10) as got:
+            models = ", ".join(m["id"] for m in json.load(got)["data"])
+    except (OSError, ValueError, KeyError, TypeError):
+        models = "no answer"
+    folder = os.environ.get("IDLETEST_DIR") or ROOT + "/runs/idletest"
+    os.makedirs(folder, exist_ok=True)
+    with open(folder + "/DAY.md", "w") as f:
+        f.write("# The day of %s, %s\n\n```\n%s\n```\n\nModels at /v1/models: %s\n" % (p["server"], time.strftime("%Y-%m-%d %H:%M"), (r.stdout or r.stderr).strip(), models))
+
+
 def watch_hardware(p, todo):
     """idletest only looks: the server stays, and whoever asks is answered"""
     cluster = p["server"] == "pool"
@@ -349,6 +363,7 @@ def watch_hardware(p, todo):
     with open(LOG, "w") as log:
         code = subprocess.call(TUNE + words, env=dict(os.environ, **p["env"]), stdin=subprocess.DEVNULL, stdout=log, stderr=log)
     say("idletest is through" if code == 0 else "idletest did not work: %s" % tail(1))
+    the_day(p)
     todo.pop(0)
 
 

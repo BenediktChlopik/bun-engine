@@ -249,6 +249,7 @@ def of_pc(pc, every, slots, cpu_secs, role=""):
         out.append("While it answered, %.1f of %d chat places were taken." % (mean(chats), slots))
     if cpu_secs is not None:
         out.append("The CPU computed experts %.0f %% of the time, by the engine's own clock; the rest of its \"busy\" is waiting in a loop." % (100 * cpu_secs))
+    out += next((r["hardware"] for r in rows if r.get("hardware")), [])
     return out + [""] + table(rows) + [""]
 
 

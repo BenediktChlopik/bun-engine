@@ -51,6 +51,26 @@ def cards():
     return out
 
 
+def programs():
+    """what is on the cards beside the numbers, looked at once: [line], per card its link and heat, then the programs that hold memory on it"""
+    out = []
+    for line in output(["nvidia-smi", "--query-gpu=index,pcie.link.gen.current,pcie.link.gen.max,pcie.link.width.current,temperature.gpu", "--format=csv,noheader,nounits"]).splitlines():
+        p = [x.strip() for x in line.split(",")]
+        if len(p) == 5 and p[0].isdigit():
+            out.append("Card %s: PCIe gen %s of %s, x%s, %s °C." % tuple(p))
+    got = {}
+    for line in output(["nvidia-smi", "-q", "-d", "PIDS"]).splitlines():
+        key, _, value = (x.strip() for x in line.partition(":"))
+        if line.startswith("GPU "):
+            card = line.split()[1]
+        elif key in ("Process ID", "Type", "Name", "Used GPU Memory"):
+            got[key] = value
+            if key == "Used GPU Memory":
+                out.append("On card %s: %s (%s, %s)." % (card if "card" in locals() else "?", os.path.basename(got.get("Name", "?").split(" ")[0]), got.get("Type", "?"), value))
+                got = {}
+    return out
+
+
 def interfaces():
     """the network cards: what is real hardware, not the bridges of containers"""
     try:
@@ -102,12 +122,15 @@ def sample(a, b):
 
 def main(argv):
     every, seconds = float(argv[0]), float(argv[1])
-    end, before = time.time() + seconds, counters()
+    end, before, held = time.time() + seconds, counters(), programs()
     try:
         while before["at"] < end:
             time.sleep(max(before["at"] + every - time.time(), 0))
             now = counters()
-            print(json.dumps(sample(before, now)), flush=True)
+            row = sample(before, now)
+            if held:  # only with the first line
+                row["hardware"], held = held, []
+            print(json.dumps(row), flush=True)
             before = now
     except (KeyboardInterrupt, BrokenPipeError):
         os._exit(0)  # nobody listens any more
