@@ -1,6 +1,7 @@
 # A release every night at 00:00 German time, and after a push to main that changes RustingStrata or its patches, if main has changed since the last
 # one: all checks, then RustingStrata built for every CPU with AVX2, then a pre-release nightly-YYYY-MM-DD-COMMIT. No release if a check or the build
-# fails; an issue says so (issue #98). The runner has no GPU: a release is not tried on a card. No release is deleted here.
+# fails; an issue says so (issue #98). The runner has no GPU: a release is not tried on a card. The 14 newest nightly releases that this workflow
+# published are kept, older ones of them are deleted (their tags stay).
 name: release
 
 on:
@@ -32,7 +33,7 @@ jobs:
         name: is main newer than the last release?
         run: |
           last=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
-            -q '[.[] | select((.tag_name | startswith("nightly-")) and (.draft | not))] | sort_by(.published_at) | last | .tag_name // ""')
+            -q '[.[] | select((.tag_name | startswith("nightly-")) and (.draft | not) and .author.login == "github-actions[bot]")] | sort_by(.published_at) | last | .tag_name // ""')
           sha=""
           [ -z "$last" ] || sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/$last" -q .sha)
           new=true
@@ -112,6 +113,17 @@ jobs:
             if [ -n "$LAST" ]; then git log --format='- %s' "$LAST..$GITHUB_SHA"; else git log --format='- %s' -20 "$GITHUB_SHA"; fi
           } > "$RUNNER_TEMP/notes.md"
           gh release create "$tag" --target "$GITHUB_SHA" --prerelease --title "$tag" --notes-file "$RUNNER_TEMP/notes.md" "$RUNNER_TEMP"/dist/*
+      # only what this workflow published itself: a release that somebody made by hand stays
+      - name: keep the 14 newest nightly releases
+        shell: bash
+        run: |
+          gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+            -q '.[] | select((.tag_name | startswith("nightly-")) and (.draft | not) and .author.login == "github-actions[bot]") | [.published_at, .tag_name] | @tsv' |
+            sort -r | tail -n +15 | cut -f2 |
+            while read -r tag; do
+              echo "deleting release $tag"
+              gh release delete "$tag" --repo "$GITHUB_REPOSITORY" --yes
+            done
 
   report:
     needs: [changed, check, build, publish]

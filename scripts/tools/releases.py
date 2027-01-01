@@ -2,7 +2,7 @@
 
 Off until "bin/bun-engine releases on" (BUN_ENGINE_RELEASES=1 or 0 says otherwise for one command). GitHub is asked through "gh" with that program's own
 login: bun-engine keeps no token. A PC with such a login downloads, and hands the program to your other PCs through SSH as it does with one that it
-compiled (scripts/binaries.py). Taken is only a release that the workflow itself published, of a commit on origin/main, made of the same engine commit and
+compiled (scripts/binaries.py). Taken is only a release that the workflow itself published, with its tag and files, of a commit on origin/main, made of the same engine commit and
 patches as this repository asks for, with the checksum that the release names, and only if the program starts here. The checksum comes from the same
 release: it finds a broken download, not a changed one. The program is for x86-64-v3, not for this PC's own CPU; what that does to tok/s is not measured."""
 import hashlib
@@ -48,7 +48,9 @@ def checked():
     """[(release, commit)] of the releases that count, newest first"""
     try:
         found = [(r, r["target_commitish"]) for r in json.loads(gh("repos/{owner}/{repo}/releases?per_page=30"))
-                 if r["tag_name"].startswith("nightly-") and not r["draft"] and r["author"]["login"] == PUBLISHER]
+                 if r["tag_name"].startswith("nightly-") and not r["draft"] and r["author"]["login"] == PUBLISHER
+                 and r["tag_name"].endswith("-" + r["target_commitish"][:10])  # the workflow names it so: another commit was put in by hand
+                 and all(a["uploader"]["login"] == PUBLISHER for a in r["assets"])]  # a file put in by hand has not passed the checks either
         found.sort(key=lambda x: x[0]["published_at"], reverse=True)
     except (TypeError, ValueError, KeyError, AttributeError):
         return []
