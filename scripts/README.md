@@ -154,6 +154,7 @@ What the others share, and what does a job of its own.
 |---|---|
 | [`heads.py`](tools/heads.py) | `heads`: two attention heads of Qwen4's last layer off and on in the model file ([guide](../docs/long-chats.md#layer-39-two-heads-off-for-very-long-chats)) |
 | [`telemetry.py`](tools/telemetry.py) | `telemetry`: the two opt-in switches, the preview and the package that you send yourself |
+| [`telemetry_send.py`](tools/telemetry_send.py) | its part: `telemetry send`, off, a push of that to a branch of its own on `origin` |
 | [`tune_values.py`](tools/tune_values.py) | the file of recommended tuning values: what it may hold, which entry fits, how one is made from packages |
 | [`jlens_convert.py`](tools/jlens_convert.py) | a J-Lens saved by torch as one flat file, read without torch ([#120](https://github.com/BenediktChlopik/bun-engine/issues/120)) |
 | [`ports.py`](tools/ports.py) | every standard port (engine 8080, embed 8081, speak 8082, voice 8083, diet 8088, web 8090, ahead 8091, door 8092, thoughts 8093, share 8100, pool 8000, worker 50052) |

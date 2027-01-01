@@ -16,6 +16,10 @@ of the packages we use. Nothing was attacked for real; the findings come from re
 
 **What the web page can do since 29 December 2026:** whoever has its key can also start downloads, only from huggingface.co and into the model folders, and the jobs of `scripts/cli/cli_jobs.py`; the page passes on no other program or address.
 
+**`telemetry send`** (off unless switched on) is the one thing here that pushes by itself: filtered numbers and rewritten log lines, as a new commit on a branch
+`telemetry/<random>` of `origin`, never forced, never `main`, without asking for a password ([what goes](install.md#measurements-for-the-project)). Whoever reads
+the repository reads them, and whoever has the key of the web page can switch it on. Not part of the review above.
+
 What stays as it is, by design: an engine opened with `Q4_HOST=0.0.0.0` has **no key and no encryption** (trusted LAN only; the gates with keys are `serve`, the pool and `share`). `start voice --lan` is https with a key; its certificate is made on this PC and the browser cannot check it. The web page with `--lan` asks for its key, but the key
 crosses the home network unencrypted, and with it servers can be started and stopped. In order were: the web page on this PC (key, `Host` check, no foreign scripts), the downloads (all with a checksum), the files of the keys
 (readable by you only), two PCs as one model (everything through SSH) and the rights of the GitHub job; a search for keys in the files and the history found none.

@@ -16,6 +16,7 @@ from cli_jobs import job_info, job_name, job_words, JOBS, LANES, last_lines, nig
 from cli_jepa import jepa_overview
 from cli_jspace import jspace_convert, jspace_overview, jspace_read
 from cli_qwen4 import EXTRAS
+from cli_start import keep_updating
 from cli_table import arg, command, opt
 
 
@@ -148,12 +149,50 @@ def log_names():
     return [n for n in SERVERS if n not in ("web", "harness")] + ["job-" + lane for lane in LANES if lane not in ("talk", "later")] + ["night"]
 
 
-@command("telemetry", "what you may send the project by hand: both switches are off until you say on; nothing is ever sent by itself", web=False)
+@command("telemetry", "what you may send the project: every switch is off until you say on", web=False)
 def telemetry_status(names, got, extra):
     import telemetry
+    import telemetry_send
     for kind in telemetry.KINDS:
         say("telemetry %-7s: %s" % (kind, "on" if telemetry.on(kind) else "off"))
-    say("see it: bin/bun-engine telemetry show; write the package: bin/bun-engine telemetry export")
+    say_sending()
+    if telemetry_send.branch():
+        say("goes to          : the branch %s of \"origin\"" % telemetry_send.branch())
+    say("see it: bin/bun-engine telemetry preview (what is sent next); by hand: telemetry show, telemetry export")
+
+
+def say_sending():
+    import telemetry_send
+    sending = telemetry_send.info()
+    say("telemetry send   : %s%s" % ("on" if sending["on"] else "off", ", " + sending["note"] if sending["note"] else ""))
+
+
+@command("telemetry send", "send by itself, as a push to a branch of its own on \"origin\", at most once a day: off unless you say on; now: try at once",
+         args=[arg("WHAT", hint="on | off | now | auto", required=False)], own=True)
+def telemetry_sending(names, got, extra):
+    import telemetry_send
+    what = names[0] if names else ""
+    if what not in ("", "on", "off", "now", "auto"):
+        die("telemetry send on | off | now")
+    if what == "auto":
+        if not telemetry_send.why_not() and telemetry_send.due() and not cli_idle.busy():
+            telemetry_send.send(log_names())
+        return
+    if what in ("on", "off"):
+        telemetry_send.switch(what == "on")
+    if what == "on" and cli_idle.running():
+        keep_updating()  # the process beside the servers also asks for sending
+    if what == "now":
+        why = not telemetry_send.why_not() and cli_idle.busy()  # switched off: that is what to say
+        return say("telemetry send: %s" % ("not now, %s" % why if why else telemetry_send.send(log_names())))
+    say_sending()
+
+
+@command("telemetry preview", "the file that is sent next, exactly; sends nothing", label="Show what is sent next", reads=True)
+def telemetry_preview(names, got, extra):
+    import telemetry_send
+    data = telemetry_send.waiting(log_names())
+    say(data.decode().rstrip("\n") if data else "nothing: \"telemetry metrics\" and \"telemetry logs\" are both off, or there is nothing yet")
 
 
 def telemetry_switch(kind, names):
@@ -189,7 +228,7 @@ def telemetry_export(names, got, extra):
     path = telemetry.export(log_names())
     if not path:
         die("both switches are off, so nothing is collected: telemetry metrics on, telemetry logs on")
-    say("written : %s\nNothing was sent. Look first: bin/bun-engine telemetry show" % path)
+    say("written : %s\nNot sent by this command. Look first: bin/bun-engine telemetry show" % path)
 
 
 def card_taken():

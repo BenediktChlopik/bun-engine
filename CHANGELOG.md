@@ -5,6 +5,7 @@ One line per change; every single commit is in the [history](https://github.com/
 ## 2027-01-01
 
 - **The night shift writes down more for #101**: `runs/idletest/DAY.md` (`logs --day` and the models at `/v1/models`), and the idle report names each card's PCIe link, temperature and the programs that hold memory on it. Tried with stand-ins only.
+- **[Telemetry can send itself](docs/install.md#measurements-for-the-project)** (`telemetry send`, [#126](https://github.com/BenediktChlopik/bun-engine/issues/126), step 2; off): a push with this checkout's own git access to a branch `telemetry/<random>` of `origin`, only what your two switches allow, at most once a day while idle; `telemetry preview` shows the file. Without write access nothing is sent. Tried with a local repository only
 - **Pool: a full group waits for the first free place** (not only for its last server), two requests cannot take the last place, and a chat counts as read by a server only once that server takes it (#101).
 - **Pool with a second PC**: after its card was needed elsewhere, what it had read counts as lost, and it remembers chats instead of single requests (#101).
 - **`GET /health` no longer ends reading ahead**, and without a readable git the night shift no longer starts over and over (#101).

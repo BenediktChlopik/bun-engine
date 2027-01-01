@@ -153,10 +153,12 @@ def releases_info():
 
 
 def opt_ins():
-    """for "status" and the page: the switches of "telemetry" and "tuneupdate", all off unless switched on"""
+    """for "status" and the page: the switches of "telemetry" (with "send") and "tuneupdate", all off unless switched on"""
     import telemetry
+    import telemetry_send
     import tune_values
-    return {"telemetry metrics": telemetry.info("metrics"), "telemetry logs": telemetry.info("logs"), "tuneupdate": tune_values.info()}
+    return {"telemetry metrics": telemetry.info("metrics"), "telemetry logs": telemetry.info("logs"), "telemetry send": telemetry_send.info(),
+            "tuneupdate": tune_values.info()}
 
 
 @command("status", "what runs, where, since when", options=[opt("json", label="as JSON")], web=False)

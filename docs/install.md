@@ -164,12 +164,24 @@ tried first: the same answers, and faster beyond what two runs differ by, else n
 
 ### Measurements for the project
 
-`bin/bun-engine telemetry metrics on` and `telemetry logs on` (both off by themselves, also on the web page) allow a package; **nothing is ever sent**.
+`bin/bun-engine telemetry metrics on` and `telemetry logs on` (both off by themselves, also on the web page) allow a package; **nothing is sent unless you
+also switch sending on (below)**.
 `telemetry show` prints what it would hold, `telemetry export` writes it to `runs/cli/telemetry/`, and you send it yourself if you want. It holds numbers and fixed
 words: hardware, OS, commit, tuned options from the fixed list, per request tokens and speeds, counts of errors, panic places in the engine's source, build
 times. Log lines are not copied: each known one is written anew from its numbers, all others are left out. The logs of `harness`, `talk` and `later` are not read: they hold what you or a model wrote. Not collected yet: draft acceptance, RAM limit and
-slots, refusals (429/503), tool checks, ratings of answers, cluster speeds, voice, exit codes. Sending by itself waits for the decisions in
-[#126](https://github.com/BenediktChlopik/bun-engine/issues/126).
+slots, refusals (429/503), tool checks, ratings of answers, cluster speeds, voice, exit codes.
+
+**Sending by itself** (`bin/bun-engine telemetry send on`, or the switch on the web page; off) is a `git push` with the access that the checkout has already, only
+to `origin`: no server, account or token of its own. It needs write access to that repository; without it nothing is sent and `telemetry` says so. What
+"metrics" and "logs" allow goes as the file `telemetry.json`, at most 1 MB, to the branch `telemetry/<random number>` of this installation, which holds nothing
+else. Its commits name no person or PC; `main`, your folder, index and local branches are not touched, nothing is forced, and no password is ever asked for (ssh
+runs with `BatchMode`). **Whoever can read `origin` can read these branches,** the host sees the account that pushed, and every full clone
+fetches them along. The web page's server, or the process
+beside a running server (while `autoupdate` is on), tries at most once a day and only while nothing here is in use; `telemetry send now` does not wait for
+that minute-by-minute look (the day's limit and "in use" still count).
+`telemetry preview` prints the next file, and exactly its bytes are pushed; the last one stays in `runs/cli/telemetry-sent.json`. Switching off stops it, but
+what was pushed stays on `origin` until somebody deletes the branch (`git push origin --delete telemetry/...`). **Tried with a repository on the same PC as
+`origin` only.**
 
 ## Qwen4 on a GTX 1660 (16 GB RAM, 256K window)
 

@@ -1,4 +1,5 @@
-"""bin/bun-engine telemetry (issue #126, step 1): measurements and logs that you may send to the project, by hand. Nothing here sends anything.
+"""bin/bun-engine telemetry (issue #126, step 1): measurements and logs that you may send to the project. Nothing in this file sends anything: sending by
+itself is telemetry_send.py, off unless you switch it on.
 
 Two switches, both off: "telemetry metrics on" (numbers and fixed words) and "telemetry logs on" (lines of logs). "telemetry show" prints what a package would
 hold, "telemetry export" writes it to runs/cli/telemetry/. What is not on the list here is not taken: no line of a log is copied, each one that is known is written
@@ -21,6 +22,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 STATE = os.environ.get("BUN_ENGINE_STATE") or ROOT + "/runs/cli"
 RUSTING = os.environ.get("RUSTING_DIR") or ROOT + "/runs/rusting"
 SWITCHES, HISTORY = STATE + "/telemetry.json", STATE + "/telemetry-history.jsonl"
+NEXT = STATE + "/telemetry-next.json"  # the file that telemetry_send.py sends next
 KINDS = ("metrics", "logs")
 MOST_BYTES, MOST_REQUESTS, MOST_LINES, MOST_STARTS = 2 << 20, 500, 2000, 100
 
@@ -53,12 +55,15 @@ def on(kind):
 
 
 def switch(kind, yes):
+    """a file that waits to be sent was made for the switches as they were: it goes"""
     got = dict(settings(), **{kind: bool(yes)})
     got.setdefault("id", uuid.uuid4().hex)  # random: says only that two packages come from one installation, and is what a deletion would name
     os.makedirs(STATE, exist_ok=True)
     with open(SWITCHES + ".new", "w") as f:
         json.dump(got, f)
     os.replace(SWITCHES + ".new", SWITCHES)
+    if os.path.exists(NEXT):
+        os.remove(NEXT)
 
 
 def info(kind):

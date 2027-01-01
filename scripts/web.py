@@ -380,6 +380,7 @@ def nightshift():
             subprocess.run(CLI + ["nightshift", "auto"], stdin=subprocess.DEVNULL, capture_output=True)
         subprocess.run(CLI + ["autoupdate", "auto"], stdin=subprocess.DEVNULL, capture_output=True)  # not under the lock: it may ask GitHub
         subprocess.run(CLI + ["tuneupdate", "auto"], stdin=subprocess.DEVNULL, capture_output=True)  # does nothing unless "tuneupdate on"
+        subprocess.run(CLI + ["telemetry", "send", "auto"], stdin=subprocess.DEVNULL, capture_output=True)  # a git push; nothing unless switched on
 
 
 def follow_updates(stamp):
