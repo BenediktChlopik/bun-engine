@@ -154,6 +154,7 @@ What the others share, and what does a job of its own.
 | Script | Purpose |
 |---|---|
 | [`code_commit.py`](tools/code_commit.py) | which commit the night shift and its tests count as new: documents alone do not |
+| [`file_hash.py`](tools/file_hash.py) | SHA-256 of a large file without keeping it in the page cache |
 | [`heads.py`](tools/heads.py) | `heads`: two attention heads of Qwen4's last layer off and on in the model file ([guide](../docs/long-chats.md#layer-39-two-heads-off-for-very-long-chats)) |
 | [`telemetry.py`](tools/telemetry.py) | `telemetry`: the two opt-in switches, the preview and the package that you send yourself |
 | [`telemetry_send.py`](tools/telemetry_send.py) | its part: `telemetry send`, off, a push of that to a branch of its own on `origin` |

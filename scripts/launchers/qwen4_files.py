@@ -6,9 +6,10 @@ model. RustingStrata takes the table from the file that lies beside the first pa
 as a link to a table that is here already, else downloaded (Unsloth's, the smallest).
 """
 import glob
-import hashlib
 import os
 import shutil
+
+from file_hash import sha256
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 BANTAM = ROOT + "/third_party/bantam"
@@ -62,14 +63,6 @@ def tables():
     found += sorted(glob.glob(glob.escape(os.environ.get("BUN_ENGINE_HF") or ROOT + "/models/hf") + "/*/*/" + NAME % ("*", 2)))  # from a link (hugging_face.py)
     real = [os.path.realpath(f) for f in found if os.path.isfile(f) and os.path.getsize(f) > 1 << 30]  # a link that leads nowhere is no file
     return list(dict.fromkeys(real))
-
-
-def sha256(path):
-    digest = hashlib.sha256()
-    with open(path, "rb") as f:
-        for block in iter(lambda: f.read(1 << 22), b""):
-            digest.update(block)
-    return digest.hexdigest()
 
 
 def whole(path):

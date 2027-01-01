@@ -10,7 +10,6 @@
 
 The FPGA boards are not used here (only bin/bun-engine run uses them, for AitherZeal v2). Python 3 standard library only.
 """
-import hashlib
 import io
 import json
 import os
@@ -27,6 +26,7 @@ sys.dont_write_bytecode = True
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 import script_folders  # noqa: E402,F401  every folder of scripts/ is on the import path from here on (scripts/script_folders.py)
+import file_hash  # noqa: E402
 import hf_login  # noqa: E402
 from launchlib import CACHE_ARGS  # noqa: E402
 from make_trunk_gguf import Reader  # noqa: E402
@@ -205,14 +205,6 @@ def url_of(repo, path):
     return "%s/%s/resolve/main/%s" % (HUB, repo, urllib.parse.quote(path))
 
 
-def sha256_of(path):
-    h = hashlib.sha256()
-    with open(path, "rb") as f:
-        while chunk := f.read(1 << 22):
-            h.update(chunk)
-    return h.hexdigest()
-
-
 def download(spec):
     repo, name = split_spec(spec)
     files = repo_files(repo)
@@ -225,7 +217,7 @@ def download(spec):
         out = os.path.join(out_dir, p)
         os.makedirs(os.path.dirname(out), exist_ok=True)
         if os.path.exists(out):
-            if os.path.getsize(out) == size and sha256_of(out) == digest:
+            if os.path.getsize(out) == size and file_hash.sha256(out) == digest:
                 print("present : " + out)
                 continue
             die("%s exists and differs from the hub: move it away first" % out)
@@ -242,7 +234,7 @@ def download(spec):
                 die(hf_login.why(e.code, e.headers, repo))
         if os.path.getsize(tmp) != size:
             die("incomplete download of %s: run the command again" % p)
-        if sha256_of(tmp) != digest:
+        if file_hash.sha256(tmp) != digest:
             os.remove(tmp)
             die("sha256 mismatch for %s: removed" % p)
         os.replace(tmp, out)

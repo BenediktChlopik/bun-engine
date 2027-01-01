@@ -1,11 +1,11 @@
 """bin/bun-engine: fetching models with their checksums ("download"), and the models that "get" and "status" know."""
 
-import hashlib
 import json
 import os
 import shutil
 
 import cli_voice
+import file_hash
 from cli_base import die, MINICPM_O, pools_module, qwen4_files, ROOT, RUSTING, say
 from cli_build import (
     BANTAM, call, cards, dflash_file, engine_built, env, MUSE_DIR, MUSE_DRAFT_SMALL, MUSE_FAST, need_submodule, output, python, TRUNK)
@@ -31,11 +31,7 @@ def fetch(repo, file, folder, version=None):
 def check_sha256(file, wanted):
     if not os.path.isfile(file):
         die("no such file: " + file)
-    digest = hashlib.sha256()
-    with open(file, "rb") as f:
-        for block in iter(lambda: f.read(1 << 22), b""):
-            digest.update(block)
-    if digest.hexdigest() != wanted:
+    if file_hash.sha256(file) != wanted:
         die("wrong checksum: delete %s and download it again" % file)
     say("checksum ok: " + file)
 
