@@ -1,0 +1,127 @@
+bun-engine: STRATA_PF_STATS=1: one line per prompt, the time of the CPU's experts against the host's time for the experts' copies to the card (#141, 16). Off by
+default. RustingStrata 1.9.3 is by Vasyl Trefilov (RustingStrata License 1.0: LICENSE-RustingStrata, next to this patch; the patch is under the same licence).
+
+diff --git a/src/gpu_model/prefill.rs b/src/gpu_model/prefill.rs
+index 64c06e1938b6fe47f7e2838fb6a99733892805cc..7b0947c86fb8a5e356174c23500e5dc354a82fee 100644
+--- a/src/gpu_model/prefill.rs
++++ b/src/gpu_model/prefill.rs
+@@ -23,6 +23,8 @@ use crate::model::Model;
+ use crate::weights::Prefetch;
+ use super::pf_prof::{self, Pp};
+ use super::{apto, pf_idle};
++use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
++use std::time::{Duration, Instant};
+ 
+ /// What one part of a pipelined prefill hands the next: the chunk's `n` hidden-row values in `buf` (pinned, reused)
+ /// or else in `xs`, and the PLE input.
+@@ -91,6 +93,26 @@ static STAGE_MIN: std::sync::LazyLock<usize> = std::sync::LazyLock::new(|| stage
+ 
+ fn stage_min(v: Option<&str>) -> usize { v.and_then(|v| v.trim().parse().ok()).filter(|&n| n > 0).unwrap_or(EARLY_MIN_CHUNK) }
+ 
++/// bun-engine: `STRATA_PF_STATS=1` prints one line per prompt on stderr, for the question of where a long prompt's time goes when the CPU and
++/// the card share the experts: the time of the CPU's experts against the host time of the experts' copies to the card. Off (the default) nothing
++/// is timed.
++static PF_STATS: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| std::env::var("STRATA_PF_STATS").is_ok_and(|v| v.trim() == "1"));
++
++/// What the host spent on the staged experts' copies since the process started: nanoseconds and bytes. The copy itself can still run on the card's
++/// queue after the host's call has returned (weights locked in RAM).
++static COPY_NS: AtomicU64 = AtomicU64::new(0);
++static COPY_BYTES: AtomicU64 = AtomicU64::new(0);
++
++/// Books one stretch of copies that started at `from` (`None`: not timed).
++fn copied_stats(from: Option<Instant>, bytes: usize) {
++    let Some(from) = from else { return };
++    COPY_NS.fetch_add(from.elapsed().as_nanos() as u64, Relaxed);
++    COPY_BYTES.fetch_add(bytes as u64, Relaxed);
++}
++
++/// The counters as a prompt found them (`STRATA_PF_STATS`).
++struct PromptStats { start: Instant, cpu: Duration, copy_ns: u64, bytes: u64 }
++
+ /// Experts the early window holds for a chunk of `t` tokens (`STRATA_STAGE_EARLY`), at least the three sections.
+ fn early_window(n: usize, t: usize) -> usize {
+     let n = if *STAGE_EARLY_SCALE { n * t / 16384 } else { n };
+@@ -477,7 +499,24 @@ impl GpuModel<'_> {
+     }
+ 
+     fn prefill_with_inner(&mut self, tokens: &[u32], between: &mut dyn FnMut(&mut Self) -> anyhow::Result<()>) -> anyhow::Result<Vec<f32>> {
+-        self.prefill_with_ckpt(tokens, None, between)
++        let stats = self.pf_stats_start();
++        let logits = self.prefill_with_ckpt(tokens, None, between)?;
++        self.pf_stats_end(stats, tokens.len());
++        Ok(logits)
++    }
++
++    fn pf_stats_start(&self) -> Option<PromptStats> {
++        PF_STATS.then(|| PromptStats { start: Instant::now(), cpu: self.parts().map(|p| p.pf_cpu_time).sum(),
++            copy_ns: COPY_NS.load(Relaxed), bytes: COPY_BYTES.load(Relaxed) })
++    }
++
++    /// The prompt's line. Several engines in one process (the tests) share the copy counters.
++    fn pf_stats_end(&self, stats: Option<PromptStats>, tokens: usize) {
++        let Some(s) = stats else { return };
++        let cpu = self.parts().map(|p| p.pf_cpu_time).sum::<Duration>().saturating_sub(s.cpu);
++        crate::say!("pf_stats: {tokens} tokens in {:.3} s | CPU experts {:.1} ms | copies to the card {:.1} ms on the host, {:.1} MiB",
++            s.start.elapsed().as_secs_f64(), cpu.as_secs_f64() * 1e3, (COPY_NS.load(Relaxed) - s.copy_ns) as f64 / 1e6,
++            (COPY_BYTES.load(Relaxed) - s.bytes) as f64 / 1048576.0);
+     }
+ 
+     /// `prefill_with` on `tokens`, which are `prompt[from..]`. With `prompt` (the whole prompt the slot is prefilled
+@@ -963,6 +1002,7 @@ impl GpuModel<'_> {
+         self.chat = self.asked;
+         let reused = self.shelf_begin(tokens, keep, reused)?;
+         crate::term::reused(reused);
++        let stats = self.pf_stats_start();
+         if !self.pf_nested { self.pf_total = tokens.len(); }
+         // A context checkpoint from the first multiple of the step past the position the prompt resumed from; the
+         // ones before it are the slot's already (`cache_begin` keeps those it does not go past).
+@@ -984,6 +1024,7 @@ impl GpuModel<'_> {
+         }
+         if std::mem::take(&mut self.query) && self.saved_ids.len() == keep { self.keep_query()?; }
+         let logits = self.prefill_with_ckpt(&tokens[keep..], Some(tokens), between)?;
++        self.pf_stats_end(stats, tokens.len() - reused);
+         let resting = !self.pf_nested && self.pf_end().unwrap_or_else(|e| { crate::say!("prefill buffer: {e:#}; the reply runs with the buffer it has"); false });
+         if resting { if let Err(e) = self.adapt_experts() { crate::say!("prefill buffer: {e:#}; the experts stay where they are"); } }
+         self.ext_draft_sync_prompt(tokens)?;
+@@ -1383,6 +1424,7 @@ impl GpuModel<'_> {
+             let mut marks = Vec::new();
+             let Some(lx) = cache.layer(il).filter(|_| !experts.is_empty()) else { return Ok(marks); };
+             g.copy_beside(&mut || {
++                let (from, mut bytes) = (PF_STATS.then(Instant::now), 0);
+                 for (j, grp) in experts.chunks(STAGE).enumerate() {
+                     for (name, mat) in MATS.iter().zip(&lx.mats) {
+                         let w = model.w.layer(il, name)?;
+@@ -1392,11 +1434,13 @@ impl GpuModel<'_> {
+                             let (buf, o) = if in_wave { pf.kept(j) } else { pf.section(j) };
+                             g.htod(slice, buf, o + STAGE * mat.off + i * mat.bytes)?;
+                             cache.copied(il, run[0], mat.bytes, slice);
++                            bytes += slice.len();
+                             i += run.len();
+                         }
+                     }
+                     if STAGE_EARLY.is_some() || crate::weights::copy_ready() { marks.push(g.copy_mark()?); }
+                 }
++                copied_stats(from, bytes);
+                 Ok(())
+             })?;
+             Ok(marks)
+@@ -2103,6 +2147,7 @@ impl GpuModel<'_> {
+                     // `take`: how many of group j's experts, all unless `STRATA_APTO` gave some to the CPU.
+                     let copy = |j: usize, take: usize| -> anyhow::Result<()> {
+                         if npin.is_some() { return Ok(()); }
++                        let (from, mut bytes) = (PF_STATS.then(Instant::now), 0);
+                         let grp = &staged[j][..take];
+                         for (name, mat) in MATS.iter().zip(&lx.mats) {
+                             let w = self.m.w.layer(il, name)?;
+@@ -2114,9 +2159,11 @@ impl GpuModel<'_> {
+                                 g.htod(slice, buf, o + STAGE * mat.off + i * mat.bytes)?;
+                                 // Release cold streamed prefill experts from OS page cache when the model exceeds RAM.
+                                 cache.copied(il, e, mat.bytes, slice);
++                                bytes += slice.len();
+                                 i += run.len();
+                             }
+                         }
++                        copied_stats(from, bytes);
+                         Ok(())
+                     };
+                     // `beside` starts a step's copies after the GEMMs before it. They queue last, so the GEMMs need not

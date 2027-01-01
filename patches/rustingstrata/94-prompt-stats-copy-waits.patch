@@ -1,0 +1,126 @@
+bun-engine: STRATA_PF_STATS=1 also says how long the card's queue waited for those copies, by device timers (#141, 19). Off by default. Never run on a card.
+RustingStrata 1.9.3 is by Vasyl Trefilov (RustingStrata License 1.0: LICENSE-RustingStrata, next to this patch; the patch is under the same licence).
+
+diff --git a/src/gpu_model/prefill.rs b/src/gpu_model/prefill.rs
+index 7b0947c86fb8a5e356174c23500e5dc354a82fee..5e1ceb2076b69d1da5ee21e1afea0ddc1158c624 100644
+--- a/src/gpu_model/prefill.rs
++++ b/src/gpu_model/prefill.rs
+@@ -111,7 +111,40 @@ fn copied_stats(from: Option<Instant>, bytes: usize) {
+ }
+ 
+ /// The counters as a prompt found them (`STRATA_PF_STATS`).
+-struct PromptStats { start: Instant, cpu: Duration, copy_ns: u64, bytes: u64 }
++struct PromptStats { start: Instant, cpu: Duration, copy_ns: u64, bytes: u64, wait_ns: u64, waits: u64 }
++
++/// How long the card's queue stood at the waits for experts' copies, and how often, since the process started.
++static WAIT_NS: AtomicU64 = AtomicU64::new(0);
++static WAITS: AtomicU64 = AtomicU64::new(0);
++
++/// `STRATA_PF_STATS`: one chunk's waits for copies, each between the two ends of a device timer on the card's queue; booked when the chunk is
++/// over, on every way out of it. A backend without device timers books none. It is the queue that waited: the second queue (`beside`) may
++/// still have been computing, so the card itself was idle for that long at most. The copies made inside `beside` are ordered by the queues
++/// alone and are not among these waits.
++#[derive(Default)]
++struct CopyWaits(Vec<Box<dyn crate::backend::DeviceTimer>>);
++
++impl CopyWaits {
++    fn time(&mut self, g: &dyn Backend, wait: impl FnOnce() -> anyhow::Result<()>) -> anyhow::Result<()> {
++        let timer = if *PF_STATS { g.device_timer()? } else { None };
++        wait()?;
++        if let Some(mut timer) = timer {
++            timer.stop()?;
++            self.0.push(timer);
++        }
++        Ok(())
++    }
++}
++
++impl Drop for CopyWaits {
++    fn drop(&mut self) {
++        for timer in &self.0 {
++            let Ok(waited) = timer.elapsed() else { continue };
++            WAIT_NS.fetch_add(waited.as_nanos() as u64, Relaxed);
++            WAITS.fetch_add(1, Relaxed);
++        }
++    }
++}
+ 
+ /// Experts the early window holds for a chunk of `t` tokens (`STRATA_STAGE_EARLY`), at least the three sections.
+ fn early_window(n: usize, t: usize) -> usize {
+@@ -507,16 +540,16 @@ impl GpuModel<'_> {
+ 
+     fn pf_stats_start(&self) -> Option<PromptStats> {
+         PF_STATS.then(|| PromptStats { start: Instant::now(), cpu: self.parts().map(|p| p.pf_cpu_time).sum(),
+-            copy_ns: COPY_NS.load(Relaxed), bytes: COPY_BYTES.load(Relaxed) })
++            copy_ns: COPY_NS.load(Relaxed), bytes: COPY_BYTES.load(Relaxed), wait_ns: WAIT_NS.load(Relaxed), waits: WAITS.load(Relaxed) })
+     }
+ 
+     /// The prompt's line. Several engines in one process (the tests) share the copy counters.
+     fn pf_stats_end(&self, stats: Option<PromptStats>, tokens: usize) {
+         let Some(s) = stats else { return };
+         let cpu = self.parts().map(|p| p.pf_cpu_time).sum::<Duration>().saturating_sub(s.cpu);
+-        crate::say!("pf_stats: {tokens} tokens in {:.3} s | CPU experts {:.1} ms | copies to the card {:.1} ms on the host, {:.1} MiB",
++        crate::say!("pf_stats: {tokens} tokens in {:.3} s | CPU experts {:.1} ms | copies to the card {:.1} ms on the host, {:.1} MiB | card waited for copies {:.1} ms ({} timed waits)",
+             s.start.elapsed().as_secs_f64(), cpu.as_secs_f64() * 1e3, (COPY_NS.load(Relaxed) - s.copy_ns) as f64 / 1e6,
+-            (COPY_BYTES.load(Relaxed) - s.bytes) as f64 / 1048576.0);
++            (COPY_BYTES.load(Relaxed) - s.bytes) as f64 / 1048576.0, (WAIT_NS.load(Relaxed) - s.wait_ns) as f64 / 1e6, WAITS.load(Relaxed) - s.waits);
+     }
+ 
+     /// `prefill_with` on `tokens`, which are `prompt[from..]`. With `prompt` (the whole prompt the slot is prefilled
+@@ -1329,6 +1362,7 @@ impl GpuModel<'_> {
+         let d = c.hc_n.max(1) * ne;
+         let tl2 = std::time::Instant::now();
+         let mut pp = Pp::new(&**g)?;
++        let mut waits = CopyWaits::default();
+         let mut idle = pf_idle::on().then(|| pf_idle::Chunk::new(self.pos, toks.len()));
+         pf_prof::lead((tl1 - tl0).as_secs_f64(), (tl2 - tl1).as_secs_f64());
+         let pos0 = self.pos;
+@@ -2143,7 +2177,7 @@ impl GpuModel<'_> {
+                     let pre_staged = |j: usize| j < ne0;
+                     // The routed GEMMs below read the early groups: wait for their copies (long done behind the mixer).
+                     // With per-group marks (`STRATA_STAGE_EARLY`) each step waits for its own early group instead.
+-                    if !early.is_empty() && (early_marks.is_empty() || in_wave) { g.copy_join()?; }
++                    if !early.is_empty() && (early_marks.is_empty() || in_wave) { waits.time(&**g, || g.copy_join())?; }
+                     // `take`: how many of group j's experts, all unless `STRATA_APTO` gave some to the CPU.
+                     let copy = |j: usize, take: usize| -> anyhow::Result<()> {
+                         if npin.is_some() { return Ok(()); }
+@@ -2207,10 +2241,10 @@ impl GpuModel<'_> {
+                         pp.mark(&**g, pf_prof::MOE_SETUP)?;
+                         for (s, ((_, cp), (gu, downs))) in steps.iter().zip(&spans).enumerate() {
+                             // Step s runs staged group s - 2: an early one waits for its copy mark.
+-                            if let Some(&m) = s.checked_sub(2).filter(|&j| j < ne0).and_then(|j| early_marks.get(j)) { g.copy_wait(m)?; }
++                            if let Some(&m) = s.checked_sub(2).filter(|&j| j < ne0).and_then(|j| early_marks.get(j)) { waits.time(&**g, || g.copy_wait(m))?; }
+                             // A copy into a section whose early group was dropped as unused (past ne0) waits for that
+                             // early copy first, so the two queues never write one section at once.
+-                            if let Some(&m) = cp.filter(|&j| !pre_staged(j)).map(|j| j % pf.groups).filter(|&k| k >= ne0).and_then(|k| early_marks.get(k)) { g.copy_wait(m)?; }
++                            if let Some(&m) = cp.filter(|&j| !pre_staged(j)).map(|j| j % pf.groups).filter(|&k| k >= ne0).and_then(|k| early_marks.get(k)) { waits.time(&**g, || g.copy_wait(m))?; }
+                             // `STRATA_APTO`: the next group is taken when the card has finished the step before the last one.
+                             let mut take = cp.map_or(0, |j| staged[j].len());
+                             if let Some(j) = cp.filter(|&j| apto_on && !pre_staged(j)) {
+@@ -2254,7 +2288,7 @@ impl GpuModel<'_> {
+                         }
+                         g.beside_join()?;
+                         // bun-engine: with marks nothing has waited for the early copies that no expert used, and the next layer writes those sections.
+-                        if crate::weights::copy_ready() && !early_marks.is_empty() { g.copy_join()?; }
++                        if crate::weights::copy_ready() && !early_marks.is_empty() { waits.time(&**g, || g.copy_join())?; }
+                         let gpu_time = if let Some(timer) = timer.as_mut() {
+                             timer.stop()?;
+                             None
+@@ -2279,7 +2313,7 @@ impl GpuModel<'_> {
+                         self.pf_cpu_time += to - from;
+                         for (first, o) in apto::runs(&done, |e| row_ranges[e].clone(), ne) {
+                             g.copy_independent(&mut || g.put(&o, &pf.slab, l.ye + first * ne))?;
+-                            g.copy_join()?;
++                            waits.time(&**g, || g.copy_join())?;
+                         }
+                         // The CPU's last bite against the card's end steers how much of the next layers is copied ahead of the router (`plan_early`).
+                         if let Some(timer) = timer.take() { pending_timing = Some((timer, to)); }
+@@ -2289,7 +2323,7 @@ impl GpuModel<'_> {
+                         self.pf_cpu_time += cpu_time;  // bun-engine (patch 41)
+                         let dst = l.ye + (t * k * ne - o.len());
+                         g.copy_independent(&mut || g.put(&o, &pf.slab, dst))?;
+-                        g.copy_join()?;
++                        waits.time(&**g, || g.copy_join())?;
+                         if let Some(timer) = timer {
+                             pending_timing = Some((timer, cpu_time));
+                         } else if let Some(gpu_time) = gpu_time {
