@@ -77,6 +77,13 @@ def parts(body):
     return first + [json.dumps(m) for m in chat] if isinstance(chat, list) else []
 
 
+def noted(seen, chat):
+    """the last request of each chat: an earlier one that this one goes on from gives way, so that the room holds chats and not requests"""
+    for old in [o for o in seen if o and o == chat[:len(o)]]:
+        seen.remove(old)
+    seen.append(chat)
+
+
 def unread(chat, before):
     """characters of a request that none of the earlier ones began with"""
     most = 0
@@ -217,6 +224,9 @@ class Remote:
     def set(self, state):
         if state != self.state:
             self.state = state
+            if state != "ready":  # its model is gone or its card is another's: what it had read is lost
+                with self.lock:
+                    self.there.clear()
             self.say("%-8s: %s: %s" % (self.name, self.url, {"ready": "its card is free, requests go there", "busy": "its card is needed there, requests stay here",
                      "wrong key": "it does not take our key: bin/bun-engine cluster remote %s %s --key KEY" % (self.name, self.url)}.get(state, state)), flush=True)
 
@@ -259,7 +269,7 @@ class Remote:
                     self.kept += WORTH
                     go = False
         with self.lock:
-            (self.there if go else self.here).append(chat)
+            noted(self.there if go else self.here, chat)
             if go:
                 self.kept = 0
         return go
