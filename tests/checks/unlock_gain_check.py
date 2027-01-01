@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """benchmarks/unlock_gain.py (issue #125) against a stand-in nvidia-smi and a stand-in engine: what it says about a card, which kernels it
 counts as FP16 on the tensor cores, its bound, one whole "measure", and both as tests of "cardtest", which the night shift runs: skipped
-without an RTX 20, not measured twice, and no engine left when cardtest is stopped. No model, no card, nothing is downloaded."""
+without an RTX 20 or RTX 3060, not measured twice, and no engine left when cardtest is stopped. No model, no card, nothing is downloaded."""
 import contextlib
 import io
 import json
@@ -116,12 +116,12 @@ def check_measure(tmp):
     U.LAUNCH, U.OUT, U.own_lists = [sys.executable, tmp + "/engine.py"], tmp + "/out", lambda: dict(os.environ)
     smi(tmp, ("GTX 1660", "2184"))
     err = ran(["measure"])[1]
-    check("measure: not for a card without tensor cores", "RTX 20" in str(err), err)
+    check("measure: not for a card without tensor cores", "RTX 20 or RTX 3060" in str(err), err)
     smi(tmp, ("RTX 3060", "2504"), ("RTX 2060", "1f08"))
     said, err = ran(["measure"])
-    check("measure: with several cards it takes the RTX 20 by itself", err is None and "card      : NVIDIA GeForce RTX 2060" in said, (said, err))
-    err = ran(["measure", "--", "--main", "0"])[1]
-    check("measure: not for another card that is named", "nothing to do:" in str(err), err)
+    check("measure: with an RTX 20 and a 3060 it takes the RTX 20, with its factor", err is None and "card      : NVIDIA GeForce RTX 2060" in said and "1.51 times as fast" in said, (said, err))
+    said, err = ran(["measure", "--", "--main", "0"])
+    check("measure: the named RTX 3060 is measured, with its own factor", err is None and "card      : NVIDIA GeForce RTX 3060" in said and "1.80 times as fast, reading is at most 12.5 %" in said, (said, err))
     said, err = ran(["measure", "--", "--main", "1"])
     # 500 ms of FP16 in a read of 2000 ms (the first table, with 9999 ms, does not count)
     check("measure: the shares", err is None and "tensor cores 25 %, other kernels 25 %" in said and "waiting) 50 %" in said, (said, err))
@@ -129,6 +129,9 @@ def check_measure(tmp):
     check("measure: the report", os.path.isfile(tmp + "/out/report.md") and "verdict" in open(tmp + "/out/report.md").read())
     said = ran(["measure", "--noise", "20", "--", "--main", "1"])[0]
     check("measure: within the noise", "not above the 20 %" in said, said)
+    smi(tmp, ("RTX 3060", "2504"))
+    said, err = ran(["measure"])
+    check("measure: an RTX 3060 on its own is measured", err is None and "card      : NVIDIA GeForce RTX 3060" in said and "1.80 times as fast" in said, (said, err))
 
 
 def starts(tmp):
@@ -189,6 +192,10 @@ def check_cardtest(tmp):
     night_of(tmp, "--", "--", "--chunk", "512")
     del os.environ["STRATA_TURING_I8"]
     check("cardtest with another STRATA_ switch: measured again", len(starts(tmp)) == 8)
+    smi(tmp, ("RTX 3060", "2504"))
+    said, code, got = night_of(tmp, "--", "--", "--chunk", "512")
+    check("cardtest on a 3060 alone: UNLOCK-READ is measured, not skipped", code == 0 and got["UNLOCK-READ"]["result"] == "measured"
+          and len(starts(tmp)) == 10 and "NVIDIA GeForce RTX 3060" in open(tmp + "/cardtest/unlock/report.md").read(), (said, got.get("UNLOCK-READ")))
 
 
 def alive(pid):

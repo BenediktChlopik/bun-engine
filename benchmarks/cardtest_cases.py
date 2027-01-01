@@ -67,7 +67,7 @@ CASES = (
          "measure rusting --only =plain --ctx 262144 --fill 90000" + TAIL),
     case("RS-PROFILE", "where the time goes while RustingStrata reads a prompt", "B043", RS, 30, "STRATA_PF_PROF=1 " + PLAIN + TAIL),
     case("UNLOCK-CARDS", "GPU unlock (issue #125): every card's PCI device ID and VBIOS", "", "", 5, "unlock_gain.py cards"),
-    case("UNLOCK-READ", "GPU unlock (issue #125): how much of reading goes to FP16 on the tensor cores of an RTX 20", "", "rtx20 rusting model", 60,
+    case("UNLOCK-READ", "GPU unlock (issue #125): how much of reading goes to FP16/BF16 on the tensor cores of an RTX 20 or RTX 3060", "", "rtx20-or-3060 rusting model", 60,
          "unlock_gain.py measure -- {run} -- {engine}", adopt=("unlock",)),
 
     case("FT-BASIC", "does what is new on main run: answers, a long prompt, tool calls?", "2250", RS, 60,

@@ -7,11 +7,12 @@ program is used or fetched (docs/speed.md#gpu-unlock). The two starts of "measur
 shift gives way), without the updates that come by themselves.
 
 cards     every NVIDIA card's name, PCI device ID and VBIOS, and what the issue's table says about it (figures measured by others)
-measure   RTX 20 only: how much of RustingStrata's reading of a prompt is FP16 products on the tensor cores, the only part that
-          the unlock of the tensor cores speeds up. One start with STRATA_KPROF=1 (the card's time by kernel), one without it (the time
+measure   RTX 20 or RTX 3060: how much of RustingStrata's reading of a prompt is FP16/BF16 products on the tensor cores, the only part
+          that the unlock of the tensor cores speeds up. One start with STRATA_KPROF=1 (the card's time by kernel), one without it (the time
           that reading takes). From both the most that reading could gain is computed, not measured. Needs "rusting build" and the
-          model; stop a running server first. The report is also in runs/unlock/report.md.
-          Among several cards it takes the first RTX 20 (another one: -- --main N).
+          model; stop a running server first. The report is also in runs/unlock/report.md. On an RTX 3060 the quantized experts already
+          run as int8 (gemmi_*), which the unlock does not speed up, so only the FP16/BF16 attention (and any BF16 stream) is left to count.
+          Among several cards it takes the first RTX 20, else an RTX 3060 (another one: -- --main N).
 
 Both are tests of "bin/bun-engine cardtest" (UNLOCK-CARDS, UNLOCK-READ), so the night shift runs them; there the report is in runs/cardtest.
 """
@@ -39,8 +40,15 @@ from tune import free_port  # noqa: E402
 OUT = os.environ.get("UNLOCK_DIR") or os.path.dirname(os.path.dirname(os.path.abspath(__file__))) + "/runs/unlock"
 LAUNCH = shlex.split(os.environ.get("UNLOCK_LAUNCH", "")) or RUSTING_RUN  # the tests replace it
 RTX20 = re.compile(r"RTX 20[678]0")  # not the "RTX 2000 Ada"
+RTX3060 = re.compile(r"RTX 3060")  # GA106/GA104; the unlock speeds up its FP16/BF16 tensor kernels, not the int8 experts (gemmi_*)
 FACTOR = 39.5 / 26.1  # FP16 TFLOPS of an RTX 2060 6 GB after and before, measured by others (nv-uefi-unlocker issue 460)
-NOISE = 8.0  # percent by which runs on the RTX 2060 differed last (docs/results.md#rtx-2060-measured)
+FACTOR_3060 = 1.80  # BF16 products on an RTX 3060, after against before, measured by others (issue 238): the faster of its 1.6-1.9x, so the bound errs high
+NOISE = 8.0  # percent by which runs on the RTX 2060 differed last (docs/results.md#rtx-2060-measured); the RTX 3060's own noise is not measured, so this is the threshold there too
+
+
+def factor_of(card):
+    """how many times as fast the FP16/BF16 tensor products could run after the unlock, by card (others' figures; --factor overrides)"""
+    return FACTOR_3060 if RTX3060.search(card["name"]) else FACTOR
 # The kernels of kernels.cu and qsa_turing.cu that multiply FP16 on the tensor cores of an RTX 20 (they call mma16816)
 TENSOR = re.compile(r"^(gemm[sm]?_(?!splitk)|qsa_score_tc$|attn_gather_tc$|attn_prefill_(paged_)?\d+$|nemo_attn_tc$|mla_attn_tc$|ink_attn_prefill_128_tc$)")
 
@@ -95,12 +103,12 @@ def measured_card(extra):
         die("nothing to do: one card only: name it with -- --main N")
     if "--main" in extra:
         found = [c for c in found if str(c["index"]) == (extra + [""])[extra.index("--main") + 1]] or die("nothing to do: no card of that number")
-    rtx = [c for c in found if RTX20.search(c["name"])]
-    if not rtx:
-        die("nothing to do: measure is for an RTX 20 (its kernels are the ones listed here), this is: %s" % ", ".join(c["name"] for c in found))
+    able = [c for c in found if RTX20.search(c["name"])] or [c for c in found if RTX3060.search(c["name"])]
+    if not able:
+        die("nothing to do: measure is for an RTX 20 or RTX 3060 (the cards whose FP16/BF16 kernels the unlock speeds up), this is: %s" % ", ".join(c["name"] for c in found))
     if os.environ.get("STRATA_GEMM_FMA"):
         die("nothing to do: STRATA_GEMM_FMA is set: the engine then does not use the tensor cores")
-    return rtx[0], (["--main", str(rtx[0]["index"])] if len(found) > 1 else []) + extra
+    return able[0], (["--main", str(able[0]["index"])] if len(found) > 1 else []) + extra
 
 
 def trimmed(options):
@@ -205,15 +213,17 @@ def measure(argv):
     ap = argparse.ArgumentParser(prog="unlock_gain.py measure")
     ap.add_argument("--fill", type=int, default=8000, help="tokens of the prompt, about")
     ap.add_argument("--reads", type=int, default=3)
-    ap.add_argument("--factor", type=float, default=FACTOR)
+    ap.add_argument("--factor", type=float, default=None, help="default: the card's figure from factor_of()")
     ap.add_argument("--noise", type=float, default=NOISE)
     extra = argv[argv.index("--") + 1:] if "--" in argv else []
     a = ap.parse_args(argv[:argv.index("--")] if "--" in argv else argv)
-    if a.fill < 512 or a.reads < 1 or a.factor <= 1:
+    if a.fill < 512 or a.reads < 1 or (a.factor is not None and a.factor <= 1):
         die("--fill from 512, --reads from 1, --factor above 1")
     if "--port" in extra:
         die("--port is chosen by itself")
     card, run = measured_card(extra)
+    if a.factor is None:
+        a.factor = factor_of(card)
     signal.signal(signal.SIGTERM, lambda *_: die("ended by SIGTERM"))  # as an exception: served() then stops its server
     os.makedirs(OUT, exist_ok=True)
     if os.path.exists(OUT + "/report.json"):  # a run that is stopped leaves no finished report

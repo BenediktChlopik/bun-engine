@@ -123,6 +123,8 @@ def missing(test, found, pc):
         kind, _, value = need.partition(":")
         if kind == "rtx20" and not any(re.search(r"RTX 20[678]0", name) for name, _ in found):
             return "needs an RTX 20"
+        if kind == "rtx20-or-3060" and not any(re.search(r"RTX 20[678]0|RTX 3060", name) for name, _ in found):
+            return "needs an RTX 20 or RTX 3060"
         if kind == "cards" and len(found) < int(value):
             return "needs %s cards" % value
         if kind == "vram" and max(m for _, m in found) < float(value):

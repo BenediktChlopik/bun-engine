@@ -136,16 +136,18 @@ starts. bun-engine does not contain, fetch or run it, and whether to use it is t
 
 ```
 python3 benchmarks/unlock_gain.py cards       # name, PCI device ID and VBIOS of every card, and what the issue's table says about it
-python3 benchmarks/unlock_gain.py measure     # RTX 20 only; stop a running server first
+python3 benchmarks/unlock_gain.py measure     # RTX 20 or RTX 3060; stop a running server first
 ```
 
 - `measure` starts RustingStrata twice: once with `STRATA_KPROF=1` (the card's time by kernel), once without (the time that reading a prompt of about 8,000 tokens takes). It
   prints the share of the read that goes to FP16 products on the tensor cores, to other kernels and to everything outside the kernels (copies from RAM and SSD, CPU, waiting),
   and writes `runs/unlock/report.md`. The engine's warm-up of 512 tokens is counted with the kernels, so their shares and the bound err high. Both are ordinary starts
   (a running night shift gives way), without the updates that come by themselves.
-- **The bound is computed, not measured:** it takes those kernels as 1.51 times as fast (FP16 26.1 → 39.5 TFLOPS on an RTX 2060, measured by others; `--factor` for another
-  figure) and sets the result against the 8 % by which runs on the RTX 2060 differed (`--noise`). It is about the tensor cores only: switched-off blocks that come back
-  (TPCs, a GPC) would speed other kernels too, and writing is not looked at.
+- **The bound is computed, not measured:** it takes those kernels as faster by a figure others measured (RTX 2060: 1.51, FP16 26.1 → 39.5 TFLOPS; RTX 3060: 1.80, BF16, issue 238;
+  `--factor` for another) and sets the result against the 8 % by which runs on the RTX 2060 differed (`--noise`; the RTX 3060's own noise is not measured, so 8 % stands there too).
+  It is about the tensor cores only: switched-off blocks that come back (TPCs, a GPC) would speed other kernels too, and writing is not looked at.
+- **On an RTX 3060 most of the reading is int8** (the quantized experts run as `gemmi_*`, which the unlock does not touch), so the FP16/BF16 share it prints is usually small and
+  the bound low — which is the honest answer that the unlock buys our Qwen4 path little there. The figure is higher for FP16/BF16 work such as image generation (not what this measures).
 - Options of `rusting run` go behind `--`. With `STRATA_TURING_I8=1` set in the environment (patch 06: the matrix products of a prompt in int8) it shows how much FP16 is left then.
 - Clock and memory clock without any unlock: set them with a tool of your own (for example LACT) and compare `bin/bun-engine measure rusting --only =plain` before and after.
   bun-engine changes no clock.
