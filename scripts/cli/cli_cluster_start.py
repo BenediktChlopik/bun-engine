@@ -96,6 +96,8 @@ def rusting_fields():
         number("chunk", "Tokens of a prompt read at once", "All PCs read pieces of this size.", "--chunk", 64, 8192, "512", rare=True),
         text("first", "Helper that computes first", "One of the helpers, best the fastest card.", "--first", PC, "this PC", rare=True),
         text("elsesplit", "Share if writing together is left off", "As \"Share of each PC\", for a start where the other PC cannot hold the model.", "--else-split", NAMED_SPLIT, "as usual", rare=True),
+        flag("direct", "Helpers straight to the other PC", "The other PC reaches each helper by SSH itself, not through this PC. Needs a key there that asks nothing. Never run with real ssh.",
+             "--direct", rare=True),
         flag("stages", "Stages", "With helpers: each PC works on another step or piece meanwhile. Not with chats longer than the window or writing on the second PC.", "--stages", rare=True),
         choice("tuned", "Tuned settings of each card", "What \"rusting tune\" found on each PC.", "Used", [("off", "Not used", ["--tuned", "off"])], rare=True),
         choice("trim", "Thinking that looped", "Earlier thinking that went in circles.", "Hidden", [("off", "Shown as it was", ["--trim-loops", "off"])], rare=True),

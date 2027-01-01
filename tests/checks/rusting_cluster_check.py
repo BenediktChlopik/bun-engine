@@ -22,6 +22,14 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 args = sys.argv[1:]
 print(" ".join(args) + " card=" + os.environ.get("CUDA_VISIBLE_DEVICES", "") + " " + " ".join("=".join(x) for x in sorted(os.environ.items()) if x[0].startswith("STRATA_")),
       file=open(os.environ["LOG"], "a"), flush=True)
+if os.environ.get("HOLDS"):  # a worker that takes its port; "stubborn": SIGTERM does not end it
+    import signal, socket
+    if os.environ["HOLDS"] == "stubborn":
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    host, port = args[args.index("--addr") + 1].split(":")
+    held = socket.create_server((host, int(port)))
+    print("held", flush=True)
+    time.sleep(60)
 if os.environ.get("SLOW_END"):  # an engine that needs a moment to let go of its card
     import signal
     signal.signal(signal.SIGTERM, lambda *_: (time.sleep(2), os._exit(0)))
@@ -52,6 +60,15 @@ for line, gib in (("listening on 127.0.0.1:50070, 11.0 GiB for chats put aside (
     c.sendall(struct.pack("<BQQQ", 0, 16, gib << 30, 0))
     c.close()
 sys.exit("error: the stand-in ends")
+''' % sys.executable
+
+
+# a stand-in for "ssh -N -L 127.0.0.1:PORT:...": it listens on PORT until it is ended
+FORWARD = '''#!%s
+import signal, socket, sys
+host, port = sys.argv[sys.argv.index("-L") + 1].split(":")[:2]
+s = socket.create_server((host, int(port)))
+signal.pause()
 ''' % sys.executable
 
 
@@ -131,12 +148,13 @@ with tempfile.TemporaryDirectory() as d:
         open(home + "/q4/" + name, "w").close()
     script(d + "/engine", ENGINE)
     script(d + "/store", STORE)
+    script(d + "/forward", FORWARD)
     # this PC has a GTX 1660 (or CARD_HERE), the other one an RTX 2060
     script(d + "/bin/nvidia-smi", "#!/bin/sh\nif [ \"$THERE\" = gaming ]; then card='NVIDIA GeForce RTX 3060, 12288'; elif [ -n \"$THERE\" ]; then card='NVIDIA GeForce RTX 2060, 6144'; else card=${CARD_HERE:-NVIDIA GeForce GTX 1660, 6144}; fi\n"
            "case \"$*\" in *index*) echo \"0, $card\";; *) echo \"$card\";; esac\n")
     # the other PC is this one, seen from its home folder; ssh hands its last argument to a shell there
     # ssh takes no environment along: the mark of the server here must not be on the processes "there", or "already running" counts one that still ends
-    script(d + "/bin/ssh", '#!/bin/sh\nunset BUN_ENGINE_SERVER\necho "ssh $*" >> "$LOG"\nfor last; do :; done\ncase "$last" in *"test -f scripts/servers/kv_store.py"*) last=$(printf %s "$last" | sed "s|test -f scripts/servers/kv_store.py|true|");; esac\ncase "$last" in *sftp-server*) exec cat;; *"kv_store.py --port"*) exec "' + d + '/store";; *"bun-engine download"*) [ -n "$FULL_DISK" ] && case "$*" in *me@gaming*) exit 1;; *) exit 0;; esac;; esac\ncase "$*" in *me@gaming*) there=gaming; export SHARE_DIR="$HOME/share-gaming"; export RUSTING_DIR="$RUSTING_DIR-gaming"; [ -n "$GAMING_EMPTY" ] && export RUSTING_MODEL="/nowhere/${RUSTING_MODEL##*/}";; *) there=1;; esac\ncd "$HOME" && THERE=$there RUSTING_RAM_KB=${RAM_THERE_KB:-16000000} RUSTING_AVAIL_KB=${AVAIL_THERE_KB:-14000000} exec sh -c "$last"\n')
+    script(d + "/bin/ssh", '#!/bin/sh\nunset BUN_ENGINE_SERVER\necho "ssh $*" >> "$LOG"\nfor last; do :; done\ncase "$*" in "-N "*) exec "' + d + '/forward" "$@";; *"ConnectTimeout=5 me@gaming true") [ -n "$NO_DIRECT" ] && exit 255;; "-tt "*"rusting run"*) [ -n "$NOISY" ] && printf "channel 2: open failed: connect failed: Connection refused\\nchannel 3: open failed: other words\\n" >&2;; esac\ncase "$last" in *"test -f scripts/servers/kv_store.py"*) last=$(printf %s "$last" | sed "s|test -f scripts/servers/kv_store.py|true|");; esac\ncase "$last" in *sftp-server*) exec cat;; *"kv_store.py --port"*) exec "' + d + '/store";; *"bun-engine download"*) [ -n "$FULL_DISK" ] && case "$*" in *me@gaming*) exit 1;; *) exit 0;; esac;; esac\ncase "$*" in *me@gaming*) there=gaming; export SHARE_DIR="$HOME/share-gaming"; export RUSTING_DIR="$RUSTING_DIR-gaming"; [ -n "$GAMING_EMPTY" ] && export RUSTING_MODEL="/nowhere/${RUSTING_MODEL##*/}";; *) there=1;; esac\ncd "$HOME" && export THERE=$there RUSTING_RAM_KB=${RAM_THERE_KB:-16000000} RUSTING_AVAIL_KB=${AVAIL_THERE_KB:-14000000} || exit 1\ncase "$SURVIVES $last" in "1 "*"--worker"*) setsid sh -c "$last" & wait; exit;; esac\nexec sh -c "$last"\n')
     script(d + "/bin/sshfs", '#!/bin/sh\necho "sshfs $*" >> "$LOG"\ncase "$1" in *missing*) exit 1;; esac\n[ -n "$NO_READING" ] && [ "$THERE" = gaming ] && exit 1\ncd "$HOME" && cp "${1#*:}"/* "$2"\n# "passive": it stays until the connection ends\ncase "$*" in *passive*) trap "rm -f \\"$2\\"/*; exit 0" TERM; exec 3<&0; cat <&3 > /dev/null & wait; rm -f "$2"/*;; esac\n')
     script(d + "/bin/fusermount3", '#!/bin/sh\necho "fusermount3 $*" >> "$LOG"\nrm -f "$2"/*\n')
     env = dict(os.environ, PATH=d + "/bin:" + os.environ["PATH"], HOME=home, RUSTING_DIR=state, RUSTING_BIN=d + "/engine", LOG=log, IN_NIX_SHELL="1", BUN_ENGINE_FREE_GIB="60", POOL_PCS=d + "/pcs.json",
@@ -500,5 +518,63 @@ with tempfile.TemporaryDirectory() as d:
           lines and "bin/bun-engine download abliterated" in lines[0] and any(x.startswith("aria2c") and "-d %s/fetch/GSQ-RCO-IQ3_XXS-abliterated" % home in x
           and "https://huggingface.co/SC117/Qwen4-35B-A3B-abliterated-GSQ-RCO-GGUF/resolve/main/" + ABL in x for x in lines), out + did)
     check("... and a download that fails starts nothing", code != 0 and "the download on the other PC failed" in out and "sshfs" not in did and "rpc-worker" not in did, out + did)
+
+    os.rename(home + "/elsewhere/" + QWEN, home + "/q4/" + QWEN)
+
+    # a port that an earlier start still holds (#129)
+    def holder(addr, holds="1", mark="", words=("rpc-worker",)):
+        h = subprocess.Popen([d + "/engine", *words, "--addr", addr], env=dict(env, LOG=log, HOLDS=holds, BUN_ENGINE_CLUSTER_RUN=mark), stdout=subprocess.PIPE,
+                             stderr=subprocess.DEVNULL, text=True)
+        h.stdout.readline()
+        return h
+
+    def links(code):
+        r = subprocess.run([sys.executable, "-c", "import sys, socket, threading, time; sys.path[:0] = [%r]; import script_folders; import rusting_cluster_links as c\n" % os.path.join(ROOT, "scripts") + code],
+                           env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=60)
+        return r.returncode, r.stdout
+
+    old = holder("127.0.0.1:49872", "stubborn")
+    rc, out = links("c.end_leftovers('127.0.0.1', 49872, 2); print(c.port_free(49872))")
+    check("a left worker that does not end on SIGTERM gets SIGKILL, and its port is free after the clean-up", rc == 0 and out.endswith("True\n") and old.wait(10) == -signal.SIGKILL, out)
+    # the port is held by what is no worker (or one whose command line is gone already): waited for, not ended
+    rc, out = links("s = socket.create_server(('127.0.0.1', 49873)); threading.Timer(2, s.close).start(); t = time.time(); c.end_leftovers('127.0.0.1', 49873, 10); "
+                    "print(c.port_free(49873), time.time() - t > 1.5)")
+    check("... the clean-up returns only once a worker can listen", rc == 0 and out == "True True\n", out)
+    old = holder("127.0.0.1:49874")
+    busy = "s = socket.create_connection(('127.0.0.1', 49874)); "
+    rc, out = links(busy + "threading.Timer(2, s.close).start(); c.end_leftovers('127.0.0.1', 49874, 10)")
+    check("... while a connection is still open it waits and looks again", rc == 0 and "leftover: the worker" in out and old.wait(10) is not None, out)
+    old = holder("127.0.0.1:49875")
+    rc, out = links(busy.replace("49874", "49875") + "c.end_leftovers('127.0.0.1', 49875, 1)")
+    check("... and one that somebody stays connected to is left alone", rc == 0 and "nothing is ended" in out and old.poll() is None, out)
+    old.kill()
+    old.wait()
+    mine, serving = holder("127.0.0.1:49876", mark="aa"), holder("127.0.0.1:49877", mark="aa", words=("serve",))
+    others = holder("127.0.0.1:49878", mark="bb")
+    r = subprocess.run([sys.executable, ROOT + "/scripts/launchers/rusting_cluster.py", "--end-run", "aa"], env=env, timeout=60)
+    check("--end-run ends the engines of that start, and no other", r.returncode == 0 and mine.wait(10) is not None and serving.wait(10) is not None and others.poll() is None)
+    others.kill()
+    others.wait()
+    out, did, left, code = live(*three, SURVIVES="1")
+    check("rusting --helper: Ctrl-C ends a helper's worker by name, also one that outlives its connection", "--end-run " in did.partition("\nafter Ctrl-C:")[2]
+          and code == 0 and not left and "was not told" not in out, out + did + left)
+    for pid in left.split():
+        os.kill(int(pid), signal.SIGKILL)
+
+    # --direct: the other PC reaches the helper through its own SSH
+    code, out, did = run(*three, "--direct", "--dry-run")
+    there_line = out.split("there   : ")[-1]
+    check("rusting --direct --dry-run: the way to the helper starts on the other PC, and this PC hands none there", code == 0 and not did
+          and "--direct 50053 127.0.0.1 me@gaming -- bin/bun-engine rusting run --rpc 127.0.0.1:50052,127.0.0.1:50053" in there_line
+          and "-R 127.0.0.1:50052:" in there_line and "-R 127.0.0.1:50053:" not in there_line and "--direct" not in run(*three, "--dry-run")[1], out)
+    out, did, left, code = live(*three, "--direct")
+    check("rusting --direct: the engine gets its own SSH forward, and Ctrl-C ends it", "ssh -N -o BatchMode=yes" in did and "-L 127.0.0.1:50053:127.0.0.1:50052 me@gaming" in did
+          and "-R 127.0.0.1:50053:" not in did and "ready   : " in out and code == 0 and not left and gone(d + "/forward"), out + did + left)
+    out, did, left, code = live(*three, "--direct", NO_DIRECT="1")
+    check("rusting --direct: a helper that the other PC cannot reach without a question goes through this PC, and it is said", "me@gaming goes through this PC" in out
+          and "-R 127.0.0.1:50053:127.0.0.1:50053" in did and "ssh -N" not in did and "ready   : " in out and code == 0 and not left, out + did + left)
+    out, did, left, code = live(*q, "--copy", home + "/q4", NOISY="1")
+    check("rusting: ssh's word that the API there does not listen yet is not passed on, other lines of ssh are", "Connection refused" not in out
+          and "channel 3: open failed: other words" in out and "ready   : " in out and not left, out + did + left)
 
 sys.exit("rusting_cluster_check: %d failed" % len(failed) if failed else 0)

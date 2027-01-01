@@ -80,6 +80,7 @@ Plan, start and tune an engine.
 | [`rusting_tune_steps.py`](launchers/rusting_tune_steps.py) | its part: single steps, the report to send back, the questions of mathematics |
 | [`rusting_cluster.py`](launchers/rusting_cluster.py) | `cluster --rusting` and `cluster --deepseek`: one model on two PCs with RustingStrata, started through SSH from the PC without the model files |
 | [`rusting_tuned.py`](launchers/rusting_tuned.py) | which settings of `rusting tune` each PC of `cluster --rusting` takes over, and why not the others |
+| [`rusting_cluster_links.py`](launchers/rusting_cluster_links.py) | its part: a port an earlier worker still holds, the engines a cluster ends by name when it stops, `--direct`, and ssh's noise about an API that does not answer yet |
 | [`rusting_handover.py`](launchers/rusting_handover.py) | its part: `--hand-over`, the order of the PCs for it, and whether the PC that writes can hold the model at all |
 | [`rusting_drive.py`](launchers/rusting_drive.py) | whether a model file lies where reading it is slow (hard drive, NTFS, network share); the cluster says so for each PC |
 | [`rusting_stream.py`](launchers/rusting_stream.py) | a helper of `cluster --rusting` without the model's files: reads them over the network from the PC that has them, through the starting PC |

@@ -34,6 +34,10 @@ usage: bin/bun-engine cluster --rusting [USER@]OTHER_PC [options]       Qwen4 (t
        --users N     chats at once (4; 3 or 2 where the memory seems too small for more), each with the whole window. While two or more write, both PCs compute all the time: one works
                      on the step of some chats, the other on the step of the rest. A chat that writes alone goes through one PC after
                      the other, without drafts; with --users 1 it drafts (MTP)
+       --direct      the other PC reaches each helper through SSH by itself, so that the helper's data goes over the network once and not through
+                     this PC. Off unless asked for. It needs "ssh [USER@]PC true" on the other PC (the --helper's name, as given here) to ask for
+                     nothing: your key and SSH settings there, none are made or changed. A helper that it does not reach so goes through this PC.
+                     Never run with real ssh
        --first PC    that helper computes the first layers instead of this PC: only the first one works while the others do, so it is best
                      the fastest card. Without it (a game on it, no answer): this PC, as usual
        --split A,B   layers for this PC and for the other one, in percent (default: by the speed of the cards). With helpers one number
@@ -104,6 +108,7 @@ import rusting_drive
 import rusting_handover
 import rusting_stream
 import rusting_tuned
+from rusting_cluster_links import MARK, direct, end_leftovers, end_run, end_there, port_free, wait_free, without_noise  # noqa: F401
 from launchlib import DEEPSEEK_FILES, FLASH_NEXT, gpu_speed
 
 PORT = standard.WORKER  # of the worker, on 127.0.0.1 of both PCs
@@ -185,6 +190,7 @@ def parser(deepseek):
         ap.add_argument("--kv", choices=("q4", "q8", "f16"))
         ap.add_argument("--split")
         ap.add_argument("--first", metavar="[USER@]PC")
+        ap.add_argument("--direct", action="store_true")
         ap.add_argument("--endless", action="store_true")
         ap.add_argument("--hand-over", action="store_const", const="auto")
         ap.add_argument("--hand-over-always", dest="hand_over", action="store_const", const="always")
@@ -197,6 +203,7 @@ def parser(deepseek):
         ap.add_argument("--chunk", type=piece, default=rusting.RPC_CHUNK)
         for flag in ("--threads-on", "--margin-on"):  # one PC's CPU threads and MB of its card kept free ("cluster tune" tries them)
             ap.add_argument(flag, action="append", default=[], type=on_one, metavar="PC=N")
+    ap.set_defaults(mark={})  # one_round() gives each start its own
     return ap
 
 
@@ -258,7 +265,7 @@ def started(run, switches=()):
 
 def ssh(a, script, forward, workers=1):
     """forward: the connection that runs the engine there; it reaches the WORKERS of this PC (ports PORT, PORT+1, ...) and hands the API back"""
-    ports = [x for n in range(workers) for x in ("-R", "127.0.0.1:%d:127.0.0.1:%d" % (PORT + n, PORT + n))]
+    ports = [x for n in range(workers) if PORT + n not in getattr(a, "direct_ports", ()) for x in ("-R", "127.0.0.1:%d:127.0.0.1:%d" % (PORT + n, PORT + n))]
     ports += ["-R", "127.0.0.1:%d:127.0.0.1:%d" % (STORE, STORE)] if getattr(a, "store", None) else []  # the engine there reaches the store through this PC
     ports += ["-L", "%s:%d:127.0.0.1:%d" % (os.environ.get("Q4_HOST") or "127.0.0.1", a.port, a.port)]
     return ["ssh", *(["-tt", "-o", "ExitOnForwardFailure=yes", *ports] if forward else ["-o", "BatchMode=yes"]), "-o", "ServerAliveInterval=15", a.other, script]
@@ -420,16 +427,6 @@ def has_store():
         return False
 
 
-def port_free(port):
-    with socket.socket() as s:
-        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)  # a connection of an earlier run that is just closing does not count
-        try:
-            s.bind(("127.0.0.1", port))
-        except OSError:
-            return False
-    return True
-
-
 def has_store_there(x):
     """(patch 70 is in the engine of that PC, the store's port is free there)"""
     try:
@@ -555,6 +552,27 @@ def with_store(a, cluster_pcs, over):
     return a.store, tunnel(a.store.other, STORE, there(a.store, "exec python3 scripts/servers/kv_store.py --port %d" % STORE), remote=STORE)
 
 
+def straight(a):
+    """--direct: {port of a worker: (where it listens as seen from that helper, [USER@]PC)} for the helpers that the other PC reaches through SSH by itself"""
+    if not a.direct:
+        return {}
+    if a.other in DOCKER:
+        print("warning : --direct: the engine on %s runs in a container, which has no SSH key: the helpers go through this PC" % a.other, flush=True)
+        return {}
+    got = {}
+    for i, x in enumerate(helper(a, pc) for pc in a.helper):
+        line = "ssh -o BatchMode=yes -o ConnectTimeout=5 %s true" % shlex.quote(x.other)
+        try:
+            reached = a.dry_run or subprocess.run(ssh(a, line, False), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, timeout=60).returncode == 0
+        except subprocess.TimeoutExpired:
+            reached = False
+        if reached:
+            got[PORT + 1 + i] = (box_address(x.other, a.dry_run) if x.other in DOCKER else "127.0.0.1", x.other)
+        else:
+            print("warning : --direct: \"%s\" on %s does not work without a question, so %s goes through this PC" % (line, a.other, x.other), flush=True)
+    return got
+
+
 def engine_words(a, order, flags, split, taken):
     """the command of the engine on the other PC. ORDER: the PCs in the order of their layers; TAKEN: what "rusting tune" found for that PC"""
     run = ["bin/bun-engine", "rusting", "run", "--rpc", ",".join("127.0.0.1:%d" % (PORT + i) for i in order[:-1]), "--port", str(a.port), "--ctx", str(a.ctx), "--chunk", str(a.chunk)]
@@ -566,6 +584,10 @@ def engine_words(a, order, flags, split, taken):
     run += ["--model", a.model] if a.model and not a.dir else []  # with --dir the file is named below
     run += ["--other", a.flash] if a.flash else []
     run += on(a, a.other, rusting_tuned.options(taken)) + a.more
+    a.direct_ports = straight(a)  # ssh() then leaves out its own way to those workers
+    if a.direct_ports:
+        forwards = [str(w) for port, (dest, pc) in sorted(a.direct_ports.items()) for w in (port, dest, pc)]
+        run = ["python3", "scripts/launchers/rusting_cluster.py", "--direct", *forwards, "--", *run]
     return run
 
 
@@ -629,13 +651,14 @@ def qwen(a, use):
     split = shares(a, use, said, order, cards, memory)
     if not a.dry_run:
         placed([names[i] for i in order], [cards[i] for i in order], split)
+        print('log     : "[here]" = this PC (%s), "on this machine" = %s (%s)' % (cards[0] or "?", a.other, cards[-1] or "?"), flush=True)
     tuned, differ = rusting_tuned.settle(a, names, cards[0], theirs + [said])
     env = {k: v for k, v in dict(switches, **rusting_tuned.switches(tuned[0]), **kernel_env(flags)).items() if k not in os.environ}
     window = [x for flag, value in flags if flag != "--chunk" for x in (flag, value)]
     helpers = []
     for i, (x, t) in enumerate(zip(others, theirs)):  # each worker has the switches for its own card; yours of this PC count there too
         set_there = settings(a.ctx * a.users, size, ram, a.chunk, [t.get("card", "")], t.get("mib", 0))[1]
-        set_there.update(rusting_tuned.switches(tuned[1 + i]), **kernel_env(flags, x.other))
+        set_there.update(rusting_tuned.switches(tuned[1 + i]), **kernel_env(flags, x.other), **a.mark)
         helpers.append(helper_tunnel(a, x, i, ["env", *("%s=%s" % (k, os.environ.get(k, v)) for k, v in set_there.items()),
                                                "python3", "scripts/launchers/rusting_cluster.py", "--worker", rusting_stream.MARK + name if x.other in lacking else t.get("model") or "<its model file>",
                                                *on(a, x.other, window)]))
@@ -649,7 +672,7 @@ def qwen(a, use):
     over = ["STRATA_RPC_HANDOVER=" + os.environ.get("STRATA_RPC_HANDOVER", "1")] if a.hand_over else []
     over += ["STRATA_RPC_STAGES=1"] if a.stages else []
     over += rusting_tuned.told(differ)
-    over += ["%s=%s" % x for x in kernel_env([], a.other).items() if x[0] not in os.environ]
+    over += ["%s=%s" % x for x in kernel_env([], a.other).items() if x[0] not in os.environ] + ["%s=%s" % x for x in a.mark.items() if a.other in DOCKER]  # it stays in its container too
     store = with_store(a, [a] + others, over)  # asked last: by now every PC has the engine it starts with
     if a.hand_over:
         print("hand-over: long prompts are read by all PCs, answers are written on %s alone" % a.other, flush=True)
@@ -708,7 +731,7 @@ def deepseek(a, use):
     here = os.path.abspath(a.copy) if a.copy else rusting.STATE + "/other-pc"
     first = DEEPSEEK_FILES[0][0]
     lacking = rusting_stream.without_files(others, theirs, first, DOCKER, "deepseek")
-    helpers = [helper_tunnel(a, x, i, ["python3", "scripts/launchers/rusting_cluster.py", "--worker",
+    helpers = [helper_tunnel(a, x, i, [*(["env", *("%s=%s" % m for m in a.mark.items())] if a.mark else []), "python3", "scripts/launchers/rusting_cluster.py", "--worker",
                                        rusting_stream.MARK + first if x.other in lacking else t.get("model") or "<its model file>"])
                for i, (x, t) in enumerate(zip(others, theirs))]
     worker = [rusting.BIN, "rpc-worker", "--backend", "cuda", "--device", "0", "--addr", "127.0.0.1:%d" % PORT, "--model", here + "/" + first]
@@ -716,8 +739,9 @@ def deepseek(a, use):
     run = ["bin/bun-engine", "rusting", "run", "--deepseek", "--rpc", rpc, "--port", str(a.port), "--ctx", str(a.ctx)]
     run += ["--split", "%d,%d" % (a.layers, 40 - a.layers)] if a.layers else ["--split", a.split] if a.split else []
     run += a.more
+    mark = ["%s=%s" % x for x in a.mark.items() if a.other in DOCKER]
     # the folder may be given from the home folder on; bin/bun-engine wants all of it
-    script = "DEEPSEEK_DIR=$(cd %s && pwd) && export DEEPSEEK_DIR && " % shlex.quote(folder) + there(a, started(run))
+    script = "DEEPSEEK_DIR=$(cd %s && pwd) && export DEEPSEEK_DIR && " % shlex.quote(folder) + there(a, started(run, mark))
     return {"mount": mounting(a, folder, here), "here": here, "file": first, "worker": worker, "env": {}, "helpers": helpers,
             "streams": [rusting_stream.commands(a.other, x.other, folder, functools.partial(there, x)) for x in others if x.other in lacking],
             "ssh": ssh(a, script, True, 1 + len(others)),
@@ -893,49 +917,6 @@ def idle(port):
     return not got or got.get("state") == "idle" and not got.get("chats")
 
 
-def established(port, tables=("/proc/net/tcp", "/proc/net/tcp6")):
-    """whether a TCP connection to PORT of this PC is open"""
-    for table in tables:
-        try:
-            with open(table) as f:
-                rows = [x.split() for x in f.read().splitlines()[1:]]
-        except OSError:
-            continue
-        if any(len(r) > 3 and r[1].endswith(":%04X" % port) and r[3] == "01" for r in rows):
-            return True
-    return False
-
-
-def left_workers(addr):
-    """the process numbers of engine workers of this checkout that were started for ADDR (IP:PORT). "docker exec" hands no signal on, so the worker of a cluster whose
-    connection ended stays in its container, and the next start cannot listen (issue #101: ten starts in a row failed)"""
-    found = []
-    for pid in filter(str.isdigit, os.listdir("/proc")):
-        try:
-            with open("/proc/%s/cmdline" % pid, "rb") as f:
-                words = f.read().decode(errors="replace").split("\0")
-        except OSError:
-            continue
-        if rusting.BIN in words[:2] and "rpc-worker" in words and addr in words:
-            found.append(int(pid))
-    return found
-
-
-def end_leftovers(ip, port):
-    """ends those that nobody is connected to"""
-    addr = "%s:%d" % (ip, port)
-    left = [] if established(port) else left_workers(addr)
-    for pid in left:
-        print("leftover: the worker of an earlier start still holds port %d, ended (process %d)" % (port, pid), flush=True)
-        try:
-            os.kill(pid, signal.SIGTERM)
-        except OSError:
-            pass
-    until = time.time() + 15
-    while left and left_workers(addr) and time.time() < until:
-        time.sleep(0.2)
-
-
 def serve_as_helper(argv):
     """on a helper, run through the connection of tunnel(): MODEL_FILE and the window's options. Runs the worker, and ends it when a game starts"""
     file, window = argv[0], argv[1:]
@@ -947,6 +928,8 @@ def serve_as_helper(argv):
     env = rusting.card_env(use, dict(os.environ))
     if os.environ.get("RPC_ADDR"):  # in a container (there() sets it); elsewhere the worker ends with its connection
         end_leftovers(os.environ["RPC_ADDR"], PORT)  # before the card is looked at: it would hold that too
+    elif not wait_free(PORT):  # one that just ended may still hold it
+        print("leftover: port %d is still taken" % PORT, flush=True)
     w = watch(use[0][0])
     w.look()
     if w.why:
@@ -975,6 +958,10 @@ def serve_as_helper(argv):
 def cluster(argv):
     if argv[:1] == ["--worker"] and len(argv) > 1:
         return serve_as_helper(argv[1:])
+    if argv[:1] == ["--end-run"] and len(argv) == 2:
+        return end_run(argv[1])
+    if argv[:1] == ["--direct"] and "--" in argv:
+        return direct(argv[1:])
     if argv == ["--free"]:
         return free_as_helper()
     if argv == ["--has-store"]:
@@ -1034,6 +1021,15 @@ def watched(a, away, children, busy):
     return False
 
 
+def end_round(a, helpers, engine):
+    """after the connections are closed: ends by name what this start ran on the helpers whose workers were started, and an engine in a container"""
+    if engine:
+        engine.said.join(5)  # its last words
+    pcs = helpers + ([a.other] if engine and a.other in DOCKER else []) if a.mark else []
+    line = "python3 scripts/launchers/rusting_cluster.py --end-run " + a.mark.get(MARK, "")
+    end_there([(pc, ssh(helper(a, pc), there(helper(a, pc), line), False)) for pc in pcs])
+
+
 def one_round(a, ds, use, away, told):
     """the cluster with the helpers that are not away, until it ends. True: a helper left or came back, start it again. TOLD: gets the signals that
     arrive while it stops"""
@@ -1044,6 +1040,7 @@ def one_round(a, ds, use, away, told):
     if not ds:
         b.else_split = a.else_split if not away or a.else_split in NAMED else None
         b.first = a.first if a.first in b.helper else None
+    b.mark = {} if a.dry_run else {MARK: os.urandom(8).hex()}  # by which the engines of this start are ended with it
     p = (deepseek if ds else qwen)(b, use)
     a.download = False  # once is enough
     env = rusting.card_env(use, dict(os.environ, **p["env"]))
@@ -1057,7 +1054,7 @@ def one_round(a, ds, use, away, told):
     if a.dry_run:
         return False
     os.path.isfile(rusting.BIN) or rusting.die("not built yet: bin/bun-engine rusting build")
-    mounted, store = False, None
+    mounted, store, engine = False, None, None
     children, flows, busy = [], [], {}  # flows: the connections through which helpers read the model
 
     def left(n):
@@ -1072,6 +1069,7 @@ def one_round(a, ds, use, away, told):
     try:
         mounted = bool(p["mount"]) and mount(a, p)
         os.path.isfile(p["here"] + "/" + p["file"]) or rusting.die(p["missing"] % p["file"])
+        wait_free(PORT) or print("warning : port %d is still taken on this PC" % PORT, flush=True)  # a worker that just ended may still hold it
         # in a session of their own: Ctrl-C reaches this script alone, which then ends them in order
         children.append(subprocess.Popen(p["worker"], env=env, stderr=subprocess.PIPE, text=True, errors="replace", start_new_session=True))
         listening(children[0], children[0].stderr) or rusting.die("the worker on this PC did not start")
@@ -1084,7 +1082,7 @@ def one_round(a, ds, use, away, told):
                     return True
                 rusting.die("the worker on %s did not start" % pc)
         store = Store(*p["store"]) if p.get("store") else None  # not one of the children: nothing waits for it
-        children.append(subprocess.Popen(p["ssh"], stdin=subprocess.DEVNULL))
+        children.append(engine := without_noise(p["ssh"]))
         threading.Thread(target=tell_ready, args=("http://127.0.0.1:%d/v1" % a.port, children[-1]), daemon=True).start()
         if watched(a, away, children + flows, busy):
             return True
@@ -1109,6 +1107,7 @@ def one_round(a, ds, use, away, told):
             store.stop()
         if mounted:
             unmount(p["here"])
+        end_round(b, [pc for pc, _ in helpers[:max(len(children) - 1, 0)]], engine)  # last: "stop" kills a cluster that waits long for a PC
         for s, handler in was:
             signal.signal(s, handler)
 
