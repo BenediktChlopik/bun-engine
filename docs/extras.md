@@ -70,7 +70,7 @@ It gets `POST {"query":"...","k":8}` and answers `[{"text":"...","source":"react
 
 ### Per agent, on the web page
 
-An [agent](pools.md) of the cluster has them as settings: on the page **Settings** pick the agent as the profile, sub-tab **Context** (in a terminal: `bin/bun-engine cluster agent NAME --diet --diet-budget 16384 --sources code,libraries --jepa`, `--without sources,jepa` takes them back). All are off unless set.
+An [agent](pools.md) of the cluster has them as settings: on the page **Settings** pick the agent as the profile, sub-tab **Context**, and **JEPA & J-Space** for `jepa` and [`jlens`](rustingstrata.md#rusting-jlens) (what cannot be used is grey, with the reason; in a terminal: `bin/bun-engine cluster agent NAME --diet --diet-budget 16384 --sources code,libraries --jepa`, `--without sources,jepa` takes them back). All are off unless set.
 
 - **Shorten long chats** (diet) is done by the cluster's own server for this agent: OpenAI chat requests, nothing is read ahead.
 - **Recall, shorter tool results, memory, rerank** (`--recall --trim --trim-limit 8000 --memory --rerank`, [what they do](long-chats.md#shorter-tool-results-memory-repaired-calls-reranking)) and, on the sub-tab **Rights**, **checked mathematics** and **mended tool calls** (`--math --tool-repair`). Only tried with stand-ins.

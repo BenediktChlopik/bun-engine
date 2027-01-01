@@ -359,7 +359,7 @@ with tempfile.TemporaryDirectory() as d:
 # ---- the Settings page: the page as it was, for a profile to pick: Global (how Qwen4 starts), or an agent with settings of its own
 html = web.page()
 check("the Settings page keeps all of its settings, with a profile to pick above them", 'id="profilepick"' in html and 'id="settings"' in html and 'id="cats"' in html and 'id="find"' in html and 'id="agentsettings"' not in html)
-check("... every setting of an agent is in one sub-tab of that page, and there is no second form for them", all(f.get("group") in ("behaviour", "sampling", "limits", "rights", "context") for f in A.FIELDS if not f.get("hidden") and f["name"] != "off")
+check("... every setting of an agent is in one sub-tab of that page, and there is no second form for them", all(f.get("group") in ("behaviour", "sampling", "limits", "rights", "context", "jepa") for f in A.FIELDS if not f.get("hidden") and f["name"] != "off")
       and "function newAgentForm" in html and "function agentForm" not in html and "function buildAgentTabs" in html and "editAgent(a.name)" in html)
 check("... they are saved by the same command, with the settings for Qwen4", 'run(cmd("pool agent"), [name], { options })' in html and "options.start = JSON.stringify(start)" in html)
 ok_start = {"model": "far", "start": {"chosen": {"effort": "low", "fast": True}, "model": "", "further": "--set A=1"}}

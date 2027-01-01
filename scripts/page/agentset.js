@@ -1,9 +1,9 @@
 // ---- the Settings page for one profile: "Global" is how Qwen4 starts and the default, as it always was. An agent has all of the same settings of its own;
 // until it is saved with its own, it has those of Global. The page is the one of qwen4.js: its values (chosen, model, further) are swapped in place.
-// Beside them an agent has sub-tabs of its own (instructions, sampling, limits, rights), drawn from the fields of scripts/pool/pools_agents.py.
+// Beside them an agent has sub-tabs of its own (instructions, sampling, limits, rights, context, JEPA and J-Space), drawn from the fields of scripts/pool/pools_agents.py.
 let profile = "";  // "" is Global, else the name of an agent
 let kept = null;   // Global's values while an agent is shown
-const AGENT_TABS = [["behaviour", "Behaviour"], ["sampling", "Sampling"], ["limits", "Limits"], ["rights", "Rights"], ["context", "Context"]];
+const AGENT_TABS = [["behaviour", "Behaviour"], ["sampling", "Sampling"], ["limits", "Limits"], ["rights", "Rights"], ["context", "Context"], ["jepa", "JEPA & J-Space"]];
 const drafts = {};  // {agent: {setting: what was typed here and is not saved}}
 
 const agentFields = () => spec.agents.fields.filter(f => f.group);
@@ -17,6 +17,14 @@ function shownValue(f, value) {
 }
 
 const typedValue = (f, input) => f.kind === "flag" ? input.checked : f.kind === "lines" ? input.value.replace(/^\n+|\n+$/g, "") : input.value.trim();
+
+// why a switch cannot be used with what the agent has now, or ""
+function unavailable(f, now) {
+  if (f.name === "jepa") return state.pool.no_jepa || (now.sources ? "" : "Needs a source: tick one under Context.");
+  if (f.name !== "jlens") return "";
+  const m = state.pool.models.find(m => m.name === now.model);
+  return m ? m.no_jlens : "The model is not in the cluster.";
+}
 
 function agentField(f, now) {
   const value = now[f.name], id = "agent-" + f.name;
@@ -33,9 +41,11 @@ function agentField(f, now) {
   const help = f.help ? dim(f.help) : null;
   if (help) { help.id = id + "-help"; input.setAttribute("aria-describedby", help.id); }
   input.oninput = input.onchange = () => draft(f, input);
-  if (f.kind === "flag") return el("div", { className: "feature agentfield" }, el("label", { className: "check" }, input, f.label), help);
+  const why = unavailable(f, now), need = why ? el("p", { className: "dim need", textContent: why }) : null;
+  if (why) input.disabled = !value;  // what is on can still be switched off
+  if (f.kind === "flag") return el("div", { className: "feature agentfield" }, el("label", { className: "check" }, input, f.label), help, need);
   if (f.kind === "sources") return sourceTicks(f, input, help);
-  return el("div", { className: "feature agentfield" }, el("label", { htmlFor: id }, f.label + (f.unit ? " (" + f.unit + ")" : "")), input, help);
+  return el("div", { className: "feature agentfield" }, el("label", { htmlFor: id }, f.label + (f.unit ? " (" + f.unit + ")" : "")), input, help, need);
 }
 
 // one tick for each source of "bun-engine sources"; the hidden input holds the names that are ticked
@@ -80,7 +90,8 @@ function paintAgentTabs() {
   for (const f of agentFields()) values[f.name] = (drafts[profile] || {})[f.name] ?? shownValue(f, set[f.name]);
   for (const d of drawnSettings.filter(d => d.agent)) {
     const fields = agentFields().filter(f => f.group === d.group);
-    const sign = JSON.stringify([profile, fields.map(f => set[f.name]), state.pool.models.map(m => m.name), state.pool.sources]);
+    const hangs = d.group === "jepa" ? [values.model, values.sources, state.pool.models.map(m => m.no_jlens), state.pool.no_jepa] : null;  // what greys a switch
+    const sign = JSON.stringify([profile, fields.map(f => set[f.name]), state.pool.models.map(m => m.name), state.pool.sources, hangs]);
     if (d.box.dataset.from !== sign) {
       d.box.dataset.from = sign;
       d.box.replaceChildren(...fields.map(f => agentField(f, values)));
