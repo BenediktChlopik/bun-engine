@@ -1,0 +1,300 @@
+bun-engine: STRATA_DRAFT_MISSES=1 (N above 1: every N checks): how many experts each place of a checked draft block misses on the card.
+
+The first step of #141 point 4 (HybridSpec, arXiv 2611.04055, which cuts drafts that wake expensive experts). after_experts already reads every
+layer's routing of a check; with the switch it is also counted by place: the token already decided, draft 1, draft 2, ... For each, per token:
+the picks whose expert was not on the card, and of those the experts that no earlier place of the same check missed; and how often that draft
+was kept. Every 256 checks with drafts (or N) a line in the log. Nothing more is read from the card; layers whose routing is not read (all
+experts on the card) miss none, layers on a worker (--rpc) and the draft head's own layer are not counted. The two verify functions are renamed
+to *_inner and wrapped in src/gpu_model/draft_watch.rs. Off unless set: rusting run --set STRATA_DRAFT_MISSES=1.
+Checked on the simulated card: tests/standin_cuda/run.py experts. Never run on a real card. No code of others.
+Ours, for RustingStrata 1.9.3 by Vasyl Trefilov (RustingStrata License 1.0: LICENSE-RustingStrata, next to this patch; the patch is under the
+same licence).
+
+diff --git a/src/gpu_model.rs b/src/gpu_model.rs
+index 78a7a14707031a396973c28dc9e52123b78e8841..2f493ad6582c8fbaf52fc7673ad9368d43a8fbb6 100644
+--- a/src/gpu_model.rs
++++ b/src/gpu_model.rs
+@@ -184,6 +184,7 @@ fn win_min(a: usize, b: usize) -> usize { if a == 0 || b == 0 { a.max(b) } else
+ use crate::gpu_arena::weights as arena;
+ mod dense_stream;
+ mod dense_stream_runtime;
++mod draft_watch;
+ mod host_share;
+ mod prefill;
+ mod ahead;
+@@ -1576,6 +1577,8 @@ pub struct GpuModel<'a> {
+     graph_tag: u64,
+     /// bun-engine
+     own: OwnDrafts,
++    /// bun-engine: what drafts cost in experts (`draft_watch.rs`), `None` unless a switch asks.
++    watch: Option<Box<draft_watch::Watch>>,
+     /// bun-engine: `STRATA_KV_BLOCK_CACHE`.
+     blocks: Option<BlockCache>,
+     /// Speculative N-gram / lookup cache drafter (standalone or combined with `mtp`/`dflash` via `hybrid_spec_step`).
+@@ -3398,6 +3401,7 @@ impl<'a> GpuModel<'a> {
+                       kv_win: if grow { vec![0; ns] } else { vec![] }, kv_drop: vec![0; ns.max(1)],
+                       kv_window_on: std::env::var_os("STRATA_KV_WINDOW").is_some_and(|v| v != "0"), rows: vec![], row_keys: HashMap::new(), row_tokens: 0, cpu_frac: 0.5, cpu_unsampled: 0, kv_stage, stage_rows: 0, pf_total: 0, pf_nested: false, mid_wave: false, ahead: None, ahead_at: Default::default(), ahead_log: None, pf_new: 0, pf_all_cpu: false, pinned_host, hand: Vec::new(), stream: dense_stream, ledger, host_kv_bytes: kv_mapped_host, paged_kv_pinned_bytes, kvrt, ptables, kv_pl,
+                       kv_replacements: Vec::new(), #[cfg(test)] kv_resize_fault: None,
++                      watch: draft_watch::Watch::from_env(),
+                       kv_kind: kv_kind(), prompt_cache_dirty: false, adapter_identity: Default::default() })
+     }
+ 
+@@ -5275,7 +5279,7 @@ impl<'a> GpuModel<'a> {
+     /// Verify sampled (`smp.temp > 0`) speculative `toks = [t, d_1..d_m]` using:
+     /// 1) GPU `topk_rows` (1 KB D2H instead of 4-6 MB D2H) when `smp.can_use_topk(32)`;
+     /// 2) Zero-clone `verify_flat` + in-place `pick_mut`/`accept_mut` fallback otherwise.
+-    fn verify_spec_sampled(&mut self, toks: &[u32], smp: &mut Sampler) -> anyhow::Result<(usize, u32)> {
++    fn verify_spec_sampled_inner(&mut self, toks: &[u32], smp: &mut Sampler) -> anyhow::Result<(usize, u32)> {
+         let (m, nvoc) = (toks.len() - 1, self.m.cfg.n_vocab);
+         const K_GPU: usize = 32;
+         if smp.can_use_topk(K_GPU) && std::env::var_os("STRATA_NO_GPU_TOPK").is_none() {
+@@ -5333,7 +5337,7 @@ impl<'a> GpuModel<'a> {
+     }
+ 
+     /// `verify` for greedy speculation: `keep` gets the argmax of every row; returns its row n and that row's argmax.
+-    fn verify_greedy(&mut self, tokens: &[u32], keep: impl FnOnce(&[u32]) -> usize) -> anyhow::Result<(usize, u32)> {
++    fn verify_greedy_inner(&mut self, tokens: &[u32], keep: impl FnOnce(&[u32]) -> usize) -> anyhow::Result<(usize, u32)> {
+         // A growing K/V grows here too (a long greedy decode passes the cap the prompt reserved).
+         let (nt, nvoc) = (tokens.len(), self.m.cfg.n_vocab);
+         if self.pos + nt > self.limit() { bail!("context full ({} tokens; raise --ctx)", self.ctx); }
+@@ -7767,15 +7771,18 @@ impl<'a> GpuModel<'a> {
+         } else if greedy {
+             self.verify_spec_sampled(&toks, smp)?
+         } else {
++            self.watch_block(&toks);
+             let l = self.verify(&toks)?;
+             let mut n = 0;
+-            loop {
+-                if n == k_prop || smp.in_call() { break (n, smp.pick(&l[n])? as u32); }
++            let next = loop {
++                if n == k_prop || smp.in_call() { break smp.pick(&l[n])? as u32; }
+                 match smp.accept_dist(&l[n], toks[n + 1] as usize, &q_dists[n])? {
+                     None => n += 1,
+-                    Some(x) => break (n, x as u32),
++                    Some(x) => break x as u32,
+                 }
+-            }
++            };
++            self.watch_kept(n);
++            (n, next)
+         };
+ 
+         self.drafts.0 += k_prop;
+@@ -7937,15 +7944,18 @@ impl<'a> GpuModel<'a> {
+         } else if greedy {
+             self.verify_spec_sampled(&toks, smp)?
+         } else {
++            self.watch_block(&toks);
+             let l = self.verify(&toks)?;
+             let mut n = 0;
+-            loop {
+-                if n == k_eff || smp.in_call() { break (n, smp.pick(&l[n])? as u32); }
++            let next = loop {
++                if n == k_eff || smp.in_call() { break smp.pick(&l[n])? as u32; }
+                 match smp.accept_dist(&l[n], toks[n + 1] as usize, &q_dists[n])? {
+                     None => n += 1,
+-                    Some(x) => break (n, x as u32),
++                    Some(x) => break x as u32,
+                 }
+-            }
++            };
++            self.watch_kept(n);
++            (n, next)
+         };
+         self.drafts.0 += k_eff;
+         self.drafts.1 += n;
+@@ -9502,6 +9512,7 @@ impl<'a> GpuModel<'a> {
+                 self.misses += misses;
+                 debug_assert!(misses == 0 || !cache.fully_resident(), "a missed expert in a fully resident cache");
+                 cache.record(il, &r.iter().map(|x| x.0).collect::<Vec<_>>());
++                if let Some(d) = self.watch.as_mut() { d.layer(il, &r); }
+             }
+             self.ahead_log = None;
+             self.cpu_time = w.busy();
+diff --git a/src/gpu_model/draft_watch.rs b/src/gpu_model/draft_watch.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..dff6ef5d21a0267cc8a9dd6322a91e6969770c8c
+--- /dev/null
++++ b/src/gpu_model/draft_watch.rs
+@@ -0,0 +1,181 @@
++//! bun-engine: what the drafts of a step cost in experts. Every switch here is off unless set; with none set nothing is kept.
++//! `STRATA_DRAFT_MISSES` counts, for each place of a checked block (place 0: the token already decided, 1..: the drafts), the experts
++//! that were not on the card (HybridSpec, arXiv 2611.04055, counts the same at its first MoE layer). The numbers come from the routing
++//! that `after_experts` reads anyway: nothing more is read from the card. Layers whose routing is not read (every expert on the card)
++//! miss none; layers on a worker (`--rpc`) and the draft head's layer are not counted.
++use super::GpuModel;
++use crate::ops::Sampler;
++
++/// Places of a block that are counted: the token already decided and 31 drafts.
++const PLACES: usize = 32;
++/// `STRATA_DRAFT_MISSES=1`: a report every so many checks with drafts.
++const EVERY: u64 = 256;
++
++#[derive(Default)]
++pub(super) struct Watch {
++    every: u64,
++    /// The tokens of the check that runs (empty: none).
++    block: Vec<u32>,
++    /// This part's layers, this check: experts not on the card at each place, and those of them that no earlier place missed.
++    now: [(u32, u32); PLACES],
++    /// Since the model loaded (the first part adds up): tokens checked, their misses and the first misses, the drafts checked and kept.
++    rows: [u64; PLACES],
++    missed: [u64; PLACES],
++    fresh: [u64; PLACES],
++    checked: [u64; PLACES],
++    kept: [u64; PLACES],
++    blocks: u64,
++}
++
++/// `N` of a switch that reports: unset or 0 is off, 1 the usual `EVERY`, above 1 that many.
++fn every_asked(v: Option<&str>) -> u64 {
++    match v.and_then(|v| v.trim().parse::<u64>().ok()) {
++        Some(1) => EVERY,
++        Some(n) => n,
++        None => 0,
++    }
++}
++
++impl Watch {
++    pub(super) fn from_env() -> Option<Box<Watch>> {
++        let every = every_asked(std::env::var("STRATA_DRAFT_MISSES").ok().as_deref());
++        (every > 0).then(|| Box::new(Watch { every, ..Default::default() }))
++    }
++
++    /// One layer's routing of the check that runs: `k` picks (expert, weight, slot; slot below 0: not on the card) for each token.
++    pub(super) fn layer(&mut self, _il: usize, picks: &[(i32, f32, i32)]) {
++        let n = self.block.len();
++        if n == 0 || picks.is_empty() || picks.len() % n != 0 { return; }
++        let mut before: Vec<i32> = Vec::new();
++        for (place, row) in picks.chunks(picks.len() / n).enumerate().take(PLACES) {
++            for &(e, _, slot) in row {
++                if slot >= 0 { continue; }
++                self.now[place].0 += 1;
++                if !before.contains(&e) {
++                    before.push(e);
++                    self.now[place].1 += 1;
++                }
++            }
++        }
++    }
++
++    /// The check is through: of its `tokens - 1` drafts the first `kept` were right. `now`: the misses of all parts. The report, if due.
++    fn checked(&mut self, now: &[(u32, u32); PLACES], tokens: usize, kept: usize) -> Option<String> {
++        let drafts = tokens.saturating_sub(1).min(PLACES - 1);
++        for (place, &(missed, fresh)) in now.iter().enumerate().take(drafts + 1) {
++            self.rows[place] += 1;
++            self.missed[place] += u64::from(missed);
++            self.fresh[place] += u64::from(fresh);
++        }
++        // A draft was judged only if all before it were right.
++        for place in 1..=drafts.min(kept + 1) {
++            self.checked[place] += 1;
++            self.kept[place] += u64::from(place <= kept);
++        }
++        if drafts == 0 { return None; }
++        self.blocks += 1;
++        (self.every > 0 && self.blocks % self.every == 0).then(|| self.report())
++    }
++
++    fn report(&self) -> String {
++        let mean = |sum: u64, place: usize| sum as f64 / self.rows[place].max(1) as f64;
++        let places: Vec<String> = (0..PLACES).filter(|&p| self.rows[p] > 0).map(|p| {
++            let cost = format!("{:.2} ({:.2}) in {} tokens", mean(self.missed[p], p), mean(self.fresh[p], p), self.rows[p]);
++            match p {
++                0 => format!("decided token {cost}"),
++                _ => format!("draft {p} {cost}, right {:.0}% of {}", 100.0 * self.kept[p] as f64 / self.checked[p].max(1) as f64, self.checked[p]),
++            }
++        }).collect();
++        format!("draft misses after {} checks with drafts, experts not on the card for each token (first missed in its check): {}", self.blocks, places.join("; "))
++    }
++}
++
++impl<'a> GpuModel<'a> {
++    /// Before a check of `tokens` (the decided one and its drafts): every part notes them for `after_experts`.
++    pub(super) fn watch_block(&mut self, tokens: &[u32]) {
++        // Drafting steps of the model itself (`STRATA_CACHE_DRAFT`) are not checks: they miss nothing by design.
++        if self.watch.is_none() || self.own.on.get() { return; }
++        let mut part = Some(self);
++        while let Some(p) = part {
++            if let Some(w) = p.watch.as_mut() {
++                w.block.clear();
++                w.block.extend_from_slice(tokens);
++                w.now = [(0, 0); PLACES];
++            }
++            part = p.next.as_deref_mut();
++        }
++    }
++
++    /// After that check, of whose drafts the first `kept` were right.
++    pub(super) fn watch_kept(&mut self, kept: usize) {
++        if self.watch.is_none() { return; }
++        let (mut now, mut tokens) = ([(0, 0); PLACES], 0);
++        let mut part = Some(&mut *self);
++        while let Some(p) = part {
++            if let Some(w) = p.watch.as_mut() {
++                for (sum, x) in now.iter_mut().zip(w.now) { *sum = (sum.0 + x.0, sum.1 + x.1); }
++                tokens = tokens.max(w.block.len());
++                w.block.clear();
++            }
++            part = p.next.as_deref_mut();
++        }
++        if tokens == 0 { return; }
++        // A model with no expert cache (a draft model of its own) has nothing to report.
++        let cached = self.parts().any(|p| p.cache.is_some());
++        if let Some(line) = self.watch.as_mut().and_then(|w| w.checked(&now, tokens, kept)).filter(|_| cached) { crate::say!("{line}"); }
++    }
++
++    /// `verify_spec_sampled_inner`, watched.
++    pub(super) fn verify_spec_sampled(&mut self, toks: &[u32], smp: &mut Sampler) -> anyhow::Result<(usize, u32)> {
++        self.watch_block(toks);
++        let r = self.verify_spec_sampled_inner(toks, smp)?;
++        self.watch_kept(r.0);
++        Ok(r)
++    }
++
++    /// `verify_greedy_inner`, watched.
++    pub(super) fn verify_greedy(&mut self, tokens: &[u32], keep: impl FnOnce(&[u32]) -> usize) -> anyhow::Result<(usize, u32)> {
++        self.watch_block(tokens);
++        let r = self.verify_greedy_inner(tokens, keep)?;
++        self.watch_kept(r.0);
++        Ok(r)
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    /// A pick of expert `e`: on the card (`slot` 0) or not (-1).
++    fn p(e: i32, slot: i32) -> (i32, f32, i32) { (e, 1.0, slot) }
++
++    #[test]
++    fn a_report_is_asked_by_number() {
++        assert_eq!(every_asked(None), 0);
++        assert_eq!(every_asked(Some("0")), 0);
++        assert_eq!(every_asked(Some("yes")), 0);
++        assert_eq!(every_asked(Some("1")), EVERY);
++        assert_eq!(every_asked(Some("16")), 16);
++    }
++
++    #[test]
++    fn misses_by_place_and_first_misses() {
++        let mut w = Watch { every: 1, block: vec![10, 11, 12], ..Default::default() };
++        // two picks a token: place 1 misses expert 5 again and 6 anew, place 2 nothing new
++        w.layer(0, &[p(5, -1), p(1, 0), p(5, -1), p(6, -1), p(6, -1), p(2, 0)]);
++        w.layer(1, &[p(5, 0), p(1, 0), p(5, -1), p(1, 0), p(5, -1), p(1, 0)]);
++        assert_eq!(w.now[..3], [(1, 1), (3, 2), (2, 0)]);
++        let now = w.now;
++        let line = w.checked(&now, 3, 0).unwrap();
++        assert!(line.contains("decided token 1.00 (1.00) in 1 tokens; draft 1 3.00 (2.00) in 1 tokens, right 0% of 1; draft 2 2.00 (0.00) in 1 tokens, right 0% of 0"), "{line}");
++    }
++
++    #[test]
++    fn a_layer_of_another_shape_is_left_out() {
++        let mut w = Watch { block: vec![1, 2], ..Default::default() };
++        w.layer(0, &[p(1, -1); 3]);
++        w.block.clear();
++        w.layer(0, &[p(1, -1); 4]);
++        assert_eq!(w.now[..2], [(0, 0); 2]);
++    }
++}
