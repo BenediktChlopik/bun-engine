@@ -71,6 +71,14 @@ READING = [
     own("STRATA_QSA_TC", "Search the window on tensor cores", "RTX 2060 only, in long chats. Rounds a little differently. " + NEVER),
     auto("STRATA_READ_AHEAD", "Read again while nobody waits", "Where earlier thinking leaves a chat, the rest is read right behind the answer. Automatic: on. " + NEVER),
 ]
+READING += [
+    own("STRATA_STAGE_PREDICT", "Prompts: copy ahead the experts used most", "Those that this prompt used most so far. " + NEVER),
+    own("STRATA_COPY_READY", "Prompts: copy experts in the RAM first", "Each group is computed when it is there. " + NEVER),
+    pick("STRATA_STAGE_MIN", "Prompts: all experts ahead, also in small pieces", "Also for pieces of 512 tokens. Takes room on the card. STRATA_STAGE_EARLY, STRATA_STAGE_MIN. " + NEVER,
+         choice("", "Off"), choice("on", "On", "", sets("STRATA_STAGE_EARLY=256", "STRATA_STAGE_MIN=512")), sets=True),
+    own("STRATA_PF_IDLE", "Log who waits while a prompt is read", "Only measures; prompts are read more slowly with it. " + NEVER),
+    own("STRATA_PF_STATS", "Log where a prompt's time goes", "One line per prompt, only measures. " + NEVER),
+]
 WRITING = [
     auto("STRATA_HC_FUSE", "Fewer kernel starts", "3 instead of 5 before every half layer, same bits. Automatic: on below 24 GB. " + NEVER),
     own("STRATA_QSA_PAR", "Pick window blocks with the whole card", "Counts in long chats. Same bits. " + NEVER),
@@ -84,6 +92,9 @@ WRITING = [
     own("STRATA_VERIFY_TIMES", "Log how long guesses take to check", "By the number of guesses. Only counts. " + NEVER),
     own("STRATA_PLACES_COUNT", "Log how good the text's guesses could be", "Only counts, with guesses from the text on. " + NEVER),
     own("STRATA_FORCED_COUNT", "Log words that a format fixes", "With a grammar or the tool check. Only counts. " + NEVER),
+    own("STRATA_DRAFT_MISSES", "Log the experts that guesses miss", "Only counts. " + NEVER),
+    own("STRATA_DRAFT_EXPERTS", "Log how well the experts of guesses are foreseen", "Only measures. " + NEVER),
+    number("STRATA_DRAFT_PRELOAD", "Load experts of further guesses from the SSD", "So many words more are guessed than are checked. Same answers. " + NEVER, r"\d{1,2}(,\d{1,4})?", "4", "words"),
 ]
 MEMORY = [
     auto("STRATA_ROW_PF", "Fetch experts from the RAM ahead", "Automatic: on (1568) below 24 GB. " + KEPT),
@@ -138,6 +149,8 @@ TWO_PCS = [
          choice("on", "On", "", sets("STRATA_RPC_TIMES=1")), sets=True, **PCS),
 ]
 ANSWERS = [
+    number("STRATA_DRAFT_CUT", "Fewer guesses where they miss experts", "Can differ at a near tie or with sampling. " + NEVER, r"\d(\.\d+)?", "0.5"),
+    own("STRATA_APTO", "Prompts: processor and card share the experts", "Only with --prefill-cpu, and answers can differ as with it. " + NEVER),
     own("STRATA_COPRUNE", "Leave out weak experts in guesses", "While guesses are checked. 48 instead of 36 tok/s in one try on an RTX 2060."),
     number("STRATA_ROUTE_NEAR", "Prefer experts on the card", "They count this many times. 41.5 instead of 36 tok/s in one try at 1.5 on an RTX 2060. A second number (1.5,2): that many strongest ones too.",
            r"\d{1,2}(\.\d+)?(,\d)?", "1.5"),

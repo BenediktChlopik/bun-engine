@@ -595,6 +595,7 @@ CASES = [
     ("rest", "--smooth: chats leave the RAM while nobody asks (patch 51)", 7, rest, False),
     ("loop-guard", "--loop-guard act,note and --count-term (patch 43)", 8, loop_guard, False),
     ("trim-loops", "--trim-loops on: thinking that went in circles leaves the chat (patch 52)", 5, plain_start("--trim-loops", "on"), True),
+    ("chat-modes", "--chat-modes endless: a request may name the mode of its chat (patch 77)", 5, plain_start("--chat-modes", "endless"), True),
     ("tool-check", "--tool-check: tool calls stay with the request's tools (patch 64)", 4, tool_check, False),
     ("kv-store", "chats that RAM drops go to a store and come back (patch 70)", 8, kv_store, False),
     ("handover", "a hand-over writes the same tokens as one PC (needs --pc)", 10, handover, False),

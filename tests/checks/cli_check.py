@@ -545,6 +545,7 @@ def pool_checks(d, env, cli):
     check("two physical cores are not enough for a third model: refused, not saved", len(os.sched_getaffinity(0)) > 3 or
           (r.returncode != 0 and "cores" in r.stderr and "bad" not in cfg()["pools"]), out(r))
     cli("pool", "remove", "tiny")
+    cli("pool", "remove", "bad")  # with more than 3 processor threads the add above is not refused and has saved it
     r = cli("pool", "add", "bad", "--engine", "muse", "--gpus", "1", "--cores", "1", "--", "--fail")
     check("a model that does not start: said, with the log; the others keep running", r.returncode != 0 and "bad did not start" in r.stderr
           and "not even attention" in r.stdout and ask("qwen")[0] == 200 and server() == first, out(r))
