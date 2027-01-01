@@ -536,7 +536,7 @@ def talk_sides(names):
                   opt("role-a", "TEXT", "What the first one does", hint="brings ideas"), opt("role-b", "TEXT", "What the second one does", hint="examines them"),
                   opt("text", label="pass messages on as text"), opt("mix", "PERCENT", "Prediction in the vectors, %", hint="what the check found"),
                   opt("check", label="only check again whether the vectors are understood"), opt("no-jepa", label="without the listener"),
-                  opt("no-sources", label="without your sources"), opt("sources-jepa", label="JEPA's guess orders your sources")], label="Let them talk")
+                  opt("no-sources", label="without your sources"), opt("sources-jepa", label="JEPA's guess orders your sources")], web=False)
 def pool_talk(names, got, extra):
     two = got["with"].split(",") if "with" in got else []
     if two and len(two) != 2:

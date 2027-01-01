@@ -75,9 +75,9 @@ def page_checks(env):
     check("web: each tuning job with and without --lossy", sorted(b["job"] for b in tuners) == ["llamatune", "pooltune", "stratatune"]
           and all(argv("job start", [b["job"]], extra=x)[0] for b in tuners for x in ("", "--lossy"))
           and argv("job start", ["pooltune"], extra="--keep-all --lossy")[0], [b["job"] for b in tuners])
-    check("web: the unlock check and the reranker are jobs of the page", argv("job start", ["unlock"])[0] and argv("job start", ["download", "rerank"])[0])
+    check("web: the reranker is a job of the page, the tests are the night shift's", argv("job start", ["download", "rerank"])[0] and not {"unlock", "bench", "load", "check"} & {b.get("job") for b in beside})
     reads = [words for b in beside for words in b.get("shows", [])]
-    check("web: what \"shows\" names only reads", reads == ["unlock cards", "unlock report"] and all(argv(w)[1] for w in reads), reads)
+    check("web: what \"shows\" names only reads", all(argv(w)[1] for w in reads), reads)
     switch = next(b for b in beside if b.get("words"))
     check("web: the night shift's lossy switch", argv(switch["words"][0], [switch["words"][1], "off"])[0] == ["nightshift", "lossy", "off"], argv("nightshift", ["lossy", "off"]))
     with open(ROOT + "/scripts/page/extras.js") as f:

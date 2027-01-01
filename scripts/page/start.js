@@ -10,8 +10,6 @@ function paint() {
   paintOverview();
   paintPcs();
   paintQwen();
-  paintJepa();
-  paintJSpace();
   paintVectors();
   paintChats();
   paintMore();

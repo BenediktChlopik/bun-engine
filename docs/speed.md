@@ -139,7 +139,7 @@ python3 benchmarks/unlock_gain.py cards       # name, PCI device ID and VBIOS of
 python3 benchmarks/unlock_gain.py measure     # RTX 20 or RTX 3060; stop a running server first
 ```
 
-The same as `bin/bun-engine unlock cards | measure`; `unlock report` shows what it and the night's `UNLOCK-READ` wrote. On the web page: "Tools", "GPU unlock: what could it bring?".
+The same as `bin/bun-engine unlock cards | measure`; `unlock report` shows what it and the night's `UNLOCK-READ` wrote. The web page has no button for it: the night shift runs it.
 
 - `measure` starts RustingStrata twice: once with `STRATA_KPROF=1` (the card's time by kernel), once without (the time that reading a prompt of about 8,000 tokens takes). It
   prints the share of the read that goes to FP16 products on the tensor cores, to other kernels and to everything outside the kernels (copies from RAM and SSD, CPU, waiting),

@@ -4,7 +4,10 @@
 usage: bin/bun-engine night [--tests] [--quiet 30] [--minutes 20] [--server qwen|cluster] [--door http://127.0.0.1:8092] [--no-lossy] [--dry-run] [-- options of "rusting tune"]
        --tests       when everything is tried, go on: "idletest", which only watches the running server for 10 minutes, then "fieldtest" and
                      "featuretest" in quiet times with the server stopped, then "cardtest": the open points that need a graphics card
-                     (runs/cardtest/REPORT.md). With "idletest" also runs/idletest/DAY.md: where the server's time went ("logs --day") and its models. A test is not cut into slices: it goes on until it is through or somebody asks. They go on the next time
+                     (runs/cardtest/REPORT.md).
+                     Also the tests and experiments that the web page once had as buttons: "bench", "rusting load", "math bench" (if set up) and
+                     "pool talk --check" (without a pool) ask the running server; "rusting check", the comparison "rusting tune --jepa" and the simulated
+                     arm run with it stopped (the last two need torch and transformers, once). What they said: night-tests.md beside night.log. With "idletest" also runs/idletest/DAY.md: where the server's time went ("logs --day") and its models. A test is not cut into slices: it goes on until it is through or somebody asks. They go on the next time
                      where they stopped, but the step, case or command that ran begins anew: some take hours and need as long a quiet time. After an
                      update of the repository they start over. Behind "--": options of "rusting tune" and "rusting run"
        --server      qwen, rusting or cluster ("pool"): which server of "bun-engine start"; without it the one that runs
@@ -44,6 +47,7 @@ it. It ends nothing but this server and its own tuning or test. In a terminal it
 while its switch "Tune and test while nobody asks" is on, which it is until you turn it off ("bin/bun-engine nightshift off"), once for each commit.
 Checked with stand-ins (tests/checks/night_check.py), not with an engine, a card or a second PC."""
 import argparse
+import importlib.util
 import json
 import os
 import re
@@ -58,6 +62,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import script_folders  # noqa: E402,F401  every folder of scripts/ is on the import path from here on (scripts/script_folders.py)
 from code_commit import code_commit  # noqa: E402  documents alone start nothing over
 import door  # noqa: E402  whether it is quiet, and whether somebody waits
+import math_tool  # noqa: E402  whether the mathematics tool is set up
 import live  # noqa: E402
 import night_guard  # noqa: E402  games, your own use of the card, and what a run left behind
 import pools_plan  # noqa: E402  which model of the pool file is split over several PCs
@@ -76,7 +81,10 @@ TUNE = shlex.split(os.environ.get("BUN_ENGINE_LAUNCH", "")) or TOOL  # the tests
 NOTE, LOG = STATE + "/night.json", STATE + "/night.log"
 YIELD = STATE + "/night.yield"  # written when you start something that needs the card (cli_jobs.py)
 LOSSY_OFF = STATE + "/nightshift.lossy-off"  # there after "nightshift lossy off" (cli_jobs.py): the tuning without --lossy
-TESTS = ("tune", "clustertune", "idletest", "fieldtest", "featuretest", "cardtest")  # what "--tests" does, in this order
+TESTS = ("tune", "clustertune", "idletest", "measure", "check", "fieldtest", "featuretest", "cardtest", "jepa", "arm")  # what "--tests" does, in this order
+# The check of the tuned settings and the experiments: the words behind "bin/bun-engine", or a script of this repository. Whatever they find, the night goes on
+OWN = {"check": ["rusting", "check"], "jepa": ["rusting", "tune", "--jepa"], "arm": ["research_notes/jepa_vla/jepa_vla.py", "all", "--out", "runs/jepa_vla"]}
+REPORT = STATE + "/night-tests.md"  # what "measure" and the steps of OWN said
 TRIED = STATE + "/nightshift.tried"  # for which commit all of it was through, or did not work: "nightshift auto" starts no second run of it
 MINUTE = float(os.environ.get("NIGHT_MINUTE", 60))  # seconds; the tests take less
 LOOK = min(5, MINUTE / 12)
@@ -244,6 +252,8 @@ def stop(*_):
 def work(p, a, name):
     """the words behind "bin/bun-engine" that run while the server is stopped"""
     lossy = ["--lossy"] if a.lossy else []
+    if name in OWN:
+        return list(OWN[name])
     if name == "clustertune":  # beside Qwen4 alone: the options behind "--" are those of this PC's tuning, not of this one
         return ["cluster", "tune", "--minutes", "%g" % a.minutes] + lossy
     if name != "tune":
@@ -256,7 +266,9 @@ def begin(p, a, name):
         env = dict(os.environ, PYTHONUNBUFFERED="1", **p["env"], **{night_guard.RUN: str(os.getpid())})
         if work(p, a, name)[0] == "cluster":  # at night also where the time of a token goes (patch 71, runs/pool-tune/rpc-times.log)
             env.setdefault("STRATA_RPC_TIMES", "1")
-        return subprocess.Popen(TUNE + work(p, a, name), env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True)
+        words = work(p, a, name)
+        cmd = [sys.executable, ROOT + "/" + words[0]] + words[1:] if words[0].endswith(".py") else TUNE + words
+        return subprocess.Popen(cmd, env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True)
 
 
 def games():
@@ -348,7 +360,9 @@ def shift(p, a, quiet, todo):
                         say("a game was in the way: %s" % why)
                         what = "game"
                 break
-            if t.returncode and not any(x in tail(3) for x in ("not measured:", "FAILED:")):  # it did not get to its end
+            if name in OWN:
+                keep(" ".join(OWN[name]), t.returncode, tail(20))
+            elif t.returncode and not any(x in tail(3) for x in ("not measured:", "FAILED:")):  # it did not get to its end
                 what, said = "failed", tail(8)
                 break
             say("%s is through%s" % (todo.pop(0), ", with problems that its report names" if t.returncode else ""))
@@ -392,6 +406,29 @@ def watch_hardware(p, todo):
         code = subprocess.call(TUNE + words, env=dict(os.environ, **p["env"]), stdin=subprocess.DEVNULL, stdout=log, stderr=log)
     say("idletest is through" if code == 0 else "idletest did not work: %s" % tail(1))
     the_day(p)
+    todo.pop(0)
+
+
+def keep(what, code, said):
+    with open(REPORT, "a") as f:
+        f.write("## %s  %s (%s)\n\n```\n%s\n```\n\n" % (time.strftime("%Y-%m-%d %H:%M"), what, "done" if code == 0 else "exit %s" % code, said.strip()))
+
+
+def measure(p, todo):
+    """what was measured from the web page: it asks the running Qwen4, which stays. Nothing of it ends the night"""
+    url = "http://127.0.0.1:%d" % p["port"]
+    runs = [["bench", p["server"]], ["rusting", "load", "--port", str(p["port"])]]
+    if os.path.isfile(math_tool.VENV + "/bin/python"):  # "bun-engine math setup" was run
+        runs.append(["math", "bench", "--url", url])
+    if not (read(POOLS) or {}).get("pools"):  # without a pool the running server speaks for both; a pool would be started
+        runs.append(["pool", "talk", "--check"])
+    say("measuring the running server: %s (%s)" % (", ".join(" ".join(x[:2]) for x in runs), REPORT))
+    for words in runs:
+        try:
+            r = subprocess.run(TUNE + words, env=dict(os.environ, **p["env"]), stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace", timeout=1800)
+            keep(" ".join(words), r.returncode, "\n".join((r.stdout + r.stderr).splitlines()[-40:]))
+        except subprocess.TimeoutExpired:
+            keep(" ".join(words), "after 30 minutes", "")
     todo.pop(0)
 
 
@@ -496,27 +533,44 @@ def more_pcs():
     return bool(read(POOLTUNE + "/pcs.json"))
 
 
+def experiments():
+    """(the experiments that are still to run and can run here; what does not and why). One that has its result is not run again"""
+    arm = (read(ROOT + "/runs/jepa_vla/report.json") or {}).get("act") or {}
+    steps, why = [], []
+    for name, needs, done in (("jepa", ("torch", "transformers"), (read(RUSTING + "/tune-jepa.json") or {}).get("runs")),
+                              ("arm", ("numpy", "torch", "transformers"), "success" in arm)):
+        lacks = [m for m in needs if not importlib.util.find_spec(m)]
+        if not done and lacks:
+            why.append("the experiment \"%s\" does not run: Python lacks %s" % (name, " and ".join(lacks)))
+        elif not done:
+            steps.append(name)
+    return steps, why
+
+
 def tests_for(p, a):
     """(what "--tests" does here, in this order; what it leaves out and why)"""
+    own, why = experiments()
     if p["server"] != "pool":
-        return [x for x in TESTS if x != "clustertune" or more_pcs()], ""
+        return [x for x in TESTS if (x != "clustertune" or more_pcs()) and (x not in ("jepa", "arm") or x in own)], "; ".join(why)
     file, there = model_file(p, a)
     if there:
-        return ["idletest", "tune", "fieldtest", "featuretest", "cardtest"], ""
-    return ["idletest", "tune"], ("\"fieldtest\", \"featuretest\" and \"cardtest\" are left out: they need the model on this PC, and with the cluster it has none (%s is not here)"
-                                  % (file or "the model file"))
+        return ["idletest", "tune", "fieldtest", "featuretest", "cardtest"] + own, "; ".join(why)
+    return ["idletest", "tune"] + own, "; ".join(["\"fieldtest\", \"featuretest\" and \"cardtest\" are left out: they need the model on this PC, and with the cluster it has none (%s is not here)"
+                                                % (file or "the model file")] + why)
 
 
 def announce(p, a, todo):
     """says what it is going to do"""
     start_it = typed(p)
+    own = ", ".join(x for x in todo if x in ("measure", "check", "jepa", "arm"))
+    own = " (also: %s)" % own if own else ""
     if p["server"] != "pool":
         together = '; then "cluster tune" with the other PCs' if "clustertune" in todo else ""
         tests = ', each time until everything is tried%s; then "idletest" while the server runs, then "fieldtest", then "featuretest", then "cardtest"' % together if todo else ""
-        return say("after %g quiet minutes: stop %s, \"%s\"%s, then %s" % (a.quiet, p["server"], shlex.join(work(p, a, "tune")), tests, start_it))
+        return say("after %g quiet minutes: stop %s, \"%s\"%s, then %s" % (a.quiet, p["server"], shlex.join(work(p, a, "tune")), tests + own, start_it))
     tests = ", each time until everything is tried" + (', then "fieldtest", then "featuretest", then "cardtest"' if "fieldtest" in todo else "") if todo else ""
     say("%safter %g quiet minutes: stop the cluster, \"%s\"%s, then %s" % ('first "idletest pool" while the cluster runs; then ' if todo else "", a.quiet,
-                                                                       shlex.join(work(p, a, "tune")), tests, start_it))
+                                                                       shlex.join(work(p, a, "tune")), tests + own, start_it))
 
 
 def answers_note(a):
@@ -599,6 +653,9 @@ def nights(p, a, quiet, todo):
             held, since = busy, time.monotonic()
             continue
         held = None
+        if todo[:1] == ["measure"]:
+            measure(p, todo)
+            continue
         tuning, together = todo[:1] in ([], ["tune"]), todo[:1] == ["clustertune"]
         why = left_out(p) if tuning else None
         if why:  # "cluster tune" measures nothing without that PC, and stopping the cluster for it would only make requests wait
@@ -640,7 +697,7 @@ def nights(p, a, quiet, todo):
             tried()
             report = "runs/idletest/REPORT%s.md" % ("-pool" if p["server"] == "pool" else "")
             more = ", runs/fieldtest/REPORT.md, runs/featuretest/REPORT.md, runs/cardtest/REPORT.md" if p["server"] != "pool" or model_file(p, a)[1] else ""
-            say("tuning and tests are through. The reports: %s%s" % (report, more))
+            say("tuning and tests are through. The reports: %s%s%s" % (report, more, ", " + REPORT if os.path.exists(REPORT) else ""))
             answers(p)
             return
         say("%s: the server runs again; it goes on after %g quiet minutes" % (time.strftime("%H:%M"), a.quiet))

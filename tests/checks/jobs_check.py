@@ -123,7 +123,7 @@ def main():
             check("the page may start a job", ok(command=["job", "start"], args=["tune"], extra="--quick")[0] == ["job", "start", "tune", "--", "--quick"])
             check("... but not run its inside, or a name that is an option", ok(command=["job", "run"], args=["work"])[2] and ok(command=["job", "start"], args=["--restart"])[2])
             text = web.page()
-            check("the page is one file with its look and its code in it", "/* file:" not in text and "function buildQwen()" in text and "function loadJepa()" in text and "function loadJSpace()" in text and "src=" not in text)
+            check("the page is one file with its look and its code in it", "/* file:" not in text and "function buildQwen()" in text and "src=" not in text)
         finally:
             for lane in ("work", "download"):
                 cli("job", "stop", lane)

@@ -357,12 +357,12 @@ def job_log(names, got, extra):
 
 
 @command("jepa", "everything about JEPA here: what uses it, what is there on this PC, numbers, plans", options=[opt("json", label="as JSON, with the chapters of the documents")],
-         reads=True, own=True)
+         reads=True, web=False)
 def jepa(names, got, extra):
     jepa_overview("json" in got)
 
 
-@command("jspace", "J-Space (the J-Lens): what was built, what is there on this PC, what is missing", options=[opt("json", label="as JSON")], reads=True, own=True)
+@command("jspace", "J-Space (the J-Lens): what was built, what is there on this PC, what is missing", options=[opt("json", label="as JSON")], reads=True, web=False)
 def jspace(names, got, extra):
     jspace_overview("json" in got)
 

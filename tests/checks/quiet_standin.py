@@ -196,6 +196,9 @@ def program(argv):
             time.sleep(600)
         time.sleep(0.5)
         return
+    if argv[0] in ("bench", "math", "pool") or argv[:2] in (["rusting", "check"], ["rusting", "load"]):  # measured and checked at night
+        time.sleep(0.2)
+        return
     if argv[0] == "idletest":
         time.sleep(0.3)
         return
