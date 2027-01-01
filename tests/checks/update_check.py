@@ -147,9 +147,30 @@ class Copy:
         with open(archive, "rb") as f:
             total = hashlib.sha256(b"spoiled" if spoil else f.read()).hexdigest()
         write(self.d + "/gh/asset-2", "%s  rustingstrata-linux-x86-64-v3.tar.gz\n" % total)
-        write(self.d + "/gh/releases.json", json.dumps([{"tag_name": "nightly-2030-01-01", "draft": False, "author": {"login": "github-actions[bot]"},
-                                                          "target_commitish": commit, "published_at": "2030-01-01T00:00:00Z",
-                                                          "assets": [{"id": 1, "name": "rustingstrata-linux-x86-64-v3.tar.gz"}, {"id": 2, "name": "SHA256SUMS"}]}]))
+        write(self.d + "/gh/releases.json", json.dumps([published(commit)]))
+
+
+def published(commit, author="github-actions[bot]", uploader="github-actions[bot]", tag=None):
+    """a release as "gh api" shows it"""
+    return {"tag_name": tag or "nightly-2030-01-01-" + commit[:10], "draft": False, "author": {"login": author}, "target_commitish": commit,
+            "published_at": "2030-01-01T00:00:00Z",
+            "assets": [{"id": 1, "name": "rustingstrata-linux-x86-64-v3.tar.gz", "uploader": {"login": uploader}},
+                       {"id": 2, "name": "SHA256SUMS", "uploader": {"login": uploader}}]}
+
+
+def counted():
+    """which releases count at all, on every kind of PC: gh and git are stand-ins here"""
+    code = """import json, sys, types
+sys.path.insert(0, %r); import script_folders, releases
+releases.engines.git = lambda *a, **k: types.SimpleNamespace(returncode=0)
+releases.gh = lambda *a, **k: json.dumps(json.loads(sys.argv[1])).encode()
+print(releases.newest())""" % (ROOT + "/scripts")
+    commit, other = "a" * 40, "b" * 40
+    ask = lambda r: subprocess.run([sys.executable, "-c", code, json.dumps([r])], capture_output=True, text=True, timeout=60).stdout.strip()
+    check("releases: the workflow's own release counts", ask(published(commit)) == commit)
+    for what, r in (("made by hand", published(commit, author="somebody")), ("with a file put in by hand", published(commit, uploader="somebody")),
+                    ("whose commit was changed by hand", published(other, tag="nightly-2030-01-01-" + commit[:10]))):
+        check("releases: one %s does not count" % what, ask(r) == "None", ask(r))
 
 
 def updates(c):
@@ -515,6 +536,7 @@ def main():
         c = Copy(d)
         c.build()
         updates(c)
+        counted()
         releases(c)
         by_itself(c)
         own(c)
