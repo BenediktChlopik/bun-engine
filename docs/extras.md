@@ -90,6 +90,9 @@ An [agent](pools.md) of the cluster has them as settings: on the page **Settings
 - **Silent at first:** it needs at least 5 chats and 20 guessable questions, and has to beat simple guesses ("like the last question") on chats it did not learn from. The line `jepa    :` at start says which of the two it is. It learns anew only at a start of the diet.
 - `cluster talk` uses its own listener; with `--sources-jepa` its guess orders your sources too.
 - A trained JEPA would need an encoder and a predictor trained together on your questions and texts; there is no such training here.
+- <a id="jepa-bench"></a>**Does it find more?** `bin/bun-engine jepa bench [--url http://127.0.0.1:8080]` asks the same questions without and with it, against a server that runs, and tells how often the right piece was given, its place, right answers and seconds.
+  Sources and chats are made up and lie in the repository (`benchmarks/jepa_sources.json`); yours are not touched. It needs numpy and the embedding model, downloads nothing, and says "not measured" without them. It is a best case (every chat asks in the same order) and a few questions, once.
+  The night shift runs it with its tests. **Not run with the real embedding model or Qwen4 yet.**
 
 ## Mathematics that is checked
 

@@ -1,0 +1,30 @@
+{
+  "about": "Made-up devices for benchmarks/jepa_sources.py. Nothing here is a user's data, and no model can know the values.",
+  "topics": {
+    "use": {"piece": "The {name} {kind} is used for {value}.",
+            "ask": ["What is the {name} {kind} used for?", "And what is it used for?", "What is the {kind} meant to do?"]},
+    "power": {"piece": "The {name} {kind} is powered by {value}.",
+              "ask": ["How is the {name} {kind} powered?", "And how is it powered?", "What power does the {kind} need?"]},
+    "care": {"piece": "The {name} {kind} has to be cleaned every {value}.",
+             "ask": ["How often must the {name} {kind} be cleaned?", "How often do I have to clean it?", "When is the {kind} due for cleaning?"]},
+    "fault": {"piece": "When the {name} {kind} shows code E4, {value}.",
+              "ask": ["What does code E4 mean on the {name} {kind}?", "It shows E4, what is that?", "Why does the {kind} show E4?"]},
+    "warranty": {"piece": "The warranty of the {name} {kind} lasts {value}.",
+                 "ask": ["How long is the warranty of the {name} {kind}?", "And how long is the warranty?", "Is the {kind} still under warranty after a while?"]}
+  },
+  "devices": [
+    {"name": "Varnholt", "kind": "pump", "use": "draining flooded cellars", "power": "a 24 volt adapter", "care": "6 weeks", "fault": "the intake is blocked", "warranty": "26 months"},
+    {"name": "Ossery", "kind": "sensor", "use": "watching the humidity of a wine store", "power": "two AA cells", "care": "11 months", "fault": "the probe is wet", "warranty": "14 months"},
+    {"name": "Tallgrave", "kind": "valve", "use": "shutting off the garden water", "power": "a solar panel", "care": "9 weeks", "fault": "the membrane is torn", "warranty": "31 months"},
+    {"name": "Brimsdale", "kind": "fan", "use": "cooling a server cupboard", "power": "a USB cable", "care": "3 months", "fault": "a blade is jammed", "warranty": "19 months"},
+    {"name": "Quellmar", "kind": "heater", "use": "keeping a greenhouse frost-free", "power": "a 230 volt socket", "care": "5 months", "fault": "the element has overheated", "warranty": "22 months"},
+    {"name": "Hadrick", "kind": "lamp", "use": "lighting a seedling shelf", "power": "a 12 volt car battery", "care": "7 weeks", "fault": "the driver is too warm", "warranty": "41 months"},
+    {"name": "Nessport", "kind": "feeder", "use": "feeding pond fish on a timer", "power": "four D cells", "care": "2 weeks", "fault": "the food hopper is empty", "warranty": "17 months"},
+    {"name": "Corvane", "kind": "scale", "use": "weighing beehives", "power": "a lithium coin cell", "care": "8 months", "fault": "the load cell has drifted", "warranty": "28 months"},
+    {"name": "Ludgrove", "kind": "siren", "use": "warning of smoke in a barn", "power": "a sealed ten year battery", "care": "4 months", "fault": "the smoke chamber is dusty", "warranty": "63 months"},
+    {"name": "Merrivale", "kind": "mixer", "use": "stirring liquid fertiliser", "power": "a 48 volt rail", "care": "10 days", "fault": "the motor brushes are worn", "warranty": "16 months"},
+    {"name": "Skelbrook", "kind": "camera", "use": "counting birds at a nest box", "power": "power over Ethernet", "care": "13 weeks", "fault": "the memory card is full", "warranty": "33 months"},
+    {"name": "Pennard", "kind": "meter", "use": "measuring rain on a roof", "power": "a hand-wound capacitor", "care": "21 days", "fault": "leaves cover the funnel", "warranty": "47 months"}
+  ],
+  "train": 9
+}

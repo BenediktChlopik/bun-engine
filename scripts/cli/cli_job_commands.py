@@ -9,8 +9,8 @@ import time
 import cli_autoupdate
 import cli_idle
 import cli_voice
-from cli_base import alive, die, load, one_at_a_time, ON_GPU, say, SERVERS
-from cli_build import need_submodule
+from cli_base import alive, die, load, one_at_a_time, ON_GPU, ROOT, say, SERVERS
+from cli_build import become, need_submodule
 from cli_fetch import models
 from cli_jobs import job_info, job_name, job_words, JOBS, LANES, last_lines, night_gives_way, nightshift_lossy, nightshift_on, nightshift_runs, run_job, start_job, start_nightshift, steps_of, stop_job, switch_nightshift, switch_nightshift_lossy
 from cli_jepa import jepa_overview
@@ -360,6 +360,12 @@ def job_log(names, got, extra):
          reads=True, web=False)
 def jepa(names, got, extra):
     jepa_overview("json" in got)
+
+
+@command("jepa bench", "does \"jepa\" find the right sources more often? Made-up sources and chats of the repository, without and with it, asked of a server that runs (benchmarks/jepa_sources.py)",
+         options=[opt("url", "URL", "where the server listens"), opt("embed-port", "N", "where the embedding server listens, or is started")], web=False)
+def jepa_bench(names, got, extra):
+    become([sys.executable, ROOT + "/benchmarks/jepa_sources.py"] + [w for name, value in got.items() for w in ("--" + name, value)])
 
 
 @command("jspace", "J-Space (the J-Lens): what was built, what is there on this PC, what is missing", options=[opt("json", label="as JSON")], reads=True, web=False)

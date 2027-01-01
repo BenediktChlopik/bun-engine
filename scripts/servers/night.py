@@ -5,8 +5,8 @@ usage: bin/bun-engine night [--tests] [--quiet 30] [--minutes 20] [--server qwen
        --tests       when everything is tried, go on: "idletest", which only watches the running server for 10 minutes, then "fieldtest" and
                      "featuretest" in quiet times with the server stopped, then "cardtest": the open points that need a graphics card
                      (runs/cardtest/REPORT.md).
-                     Also the tests and experiments that the web page once had as buttons: "bench", "rusting load", "math bench" (if set up) and
-                     "pool talk --check" (without a pool) ask the running server; "rusting check", the comparison "rusting tune --jepa" and the simulated
+                     Also the tests and experiments that the web page once had as buttons: "bench", "rusting load", "math bench" (if set up),
+                     "jepa bench" and "pool talk --check" (without a pool) ask the running server; "rusting check", the comparison "rusting tune --jepa" and the simulated
                      arm run with it stopped (the last two need torch and transformers, once). What they said: night-tests.md beside night.log. With "idletest" also runs/idletest/DAY.md: where the server's time went ("logs --day") and its models. A test is not cut into slices: it goes on until it is through or somebody asks. They go on the next time
                      where they stopped, but the step, case or command that ran begins anew: some take hours and need as long a quiet time. After an
                      update of the repository they start over. Behind "--": options of "rusting tune" and "rusting run"
@@ -420,6 +420,7 @@ def measure(p, todo):
     runs = [["bench", p["server"]], ["rusting", "load", "--port", str(p["port"])]]
     if os.path.isfile(math_tool.VENV + "/bin/python"):  # "bun-engine math setup" was run
         runs.append(["math", "bench", "--url", url])
+    runs.append(["jepa", "bench", "--url", url])  # made-up sources of the repository; it says "not measured" without numpy and the embedding model
     if not (read(POOLS) or {}).get("pools"):  # without a pool the running server speaks for both; a pool would be started
         runs.append(["pool", "talk", "--check"])
     say("measuring the running server: %s (%s)" % (", ".join(" ".join(x[:2]) for x in runs), REPORT))

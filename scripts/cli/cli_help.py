@@ -201,6 +201,7 @@ SHORT = """  bun-engine status               what runs, what is installed, what 
   bun-engine cluster talk TOPIC      two Qwen4 talk with each other, JEPA listens in between
   bun-engine swarm TASK              several small models instead of one: router, workers, judge (off until the pool file has "swarm"; docs/swarm.md)
   bun-engine jepa                 everything about JEPA here
+  bun-engine jepa bench           do the sources that JEPA orders give better hits? Made-up sources, against a running server
   bun-engine jspace               J-Space (the J-Lens): what is there; also jspace convert LENS.pt, jspace read TEXT
 
 MODEL: qwen, muse, deepseek, minicpm-o, embed, speak, voice, aitherzeal or a GGUF file.
