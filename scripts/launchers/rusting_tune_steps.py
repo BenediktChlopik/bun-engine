@@ -16,7 +16,8 @@ from bench_tps import ask, lines
 from rusting import die, say
 from tries import stamp
 from tune import free_port, run_once
-from rusting_tune_tables import BORROW, CHUNKS, GROW, LAUNCH, LEND, ROUNDS, SO_FAR, STRATA_1660, TIMES, WAVES
+from rusting_tune_tables import (
+    BORROW, CHUNKS, GROW, KERNELS, LAUNCH, LEND, PROMPTS, ROUNDS, RTX20, SO_FAR, STRATA_1660, SYSTEM, TIMES, WAVES)
 from rusting_tune_tries import CARD, command, cores, DIFFER, own_lists, parts, reading, set_aside, start_config, TRIED, usual_options, write_start
 
 
@@ -73,10 +74,11 @@ def chunks(t, card, **how):
     usual = usual_options(t.a, card).get("--chunk")
     if usual == "dynamic":  # a prompt borrows the experts' room (patch 16), at most for so many tokens
         size = {} if t.on("--chunk") in (None, "dynamic") else {"--chunk": "dynamic"}  # from another start: go to dynamic too
+        back = borrowing_again(t)
         if size:
-            t.go("prompts: pieces as big as each prompt needs", {"--chunk": "dynamic"}, **how)
+            t.go("prompts: pieces as big as each prompt needs", {"--chunk": "dynamic"}, back, **how)
         for n in lent(t, card):
-            t.go("prompts: up to %s tokens at once" % n, size, {"STRATA_CHUNK_MAX": n}, **how)
+            t.go("prompts: up to %s tokens at once" % n, size, dict(back, STRATA_CHUNK_MAX=n), **how)
         for n in FIXED_SIZES[::2] if t.a.quick else FIXED_SIZES:
             t.go(*fixed(n), **how)
         return
@@ -110,6 +112,14 @@ def fixed(n):
             dict({"STRATA_PF_LEND": "0", "STRATA_CHUNK_MAX": None}, **LEND[1], **GROW[1]))
 
 
+def borrowing_again(t):
+    """fixed() switches lending off. A later try with pieces that borrow the experts' room takes that back, or it would run without patch 16.
+    Gives the switches as the run started with them (None: as "rusting run" sets them), {} where lending is not off"""
+    if t.set("STRATA_PF_LEND") != "0":
+        return {}
+    return {k: t.first["set"].get(k) for k in dict({"STRATA_PF_LEND": "0"}, **LEND[1], **GROW[1])}
+
+
 WORSE = "answers can get worse, because the boards round the experts once more"
 
 
@@ -125,8 +135,18 @@ def boards(t):
 def waves(t, card, **how):
     """prompts layer by layer (patch 20). They need the room that the experts lend (patch 16), so that is switched on with it where it is not"""
     if (t.on("--chunk") or usual_options(t.a, card).get("--chunk")) == "dynamic" or R.long_window(t.a.ctx, card[2]) and not t.a.plain:
+        back = borrowing_again(t)
         for label, env in WAVES[:1] if t.a.quick else WAVES:
-            t.go(label, {"--chunk": "dynamic"}, dict(BORROW[2], **env), **how)
+            t.go(label, {"--chunk": "dynamic"}, {**back, **BORROW[2], **env}, **how)
+
+
+def reading_switches(t, card, fill):
+    """the switches that change how a prompt is read were judged by a short one (a few thousand tokens): those not kept there, again behind the long one"""
+    left = [(label, None, env) for label, env in PROMPTS + KERNELS[4:] + SYSTEM[3:] if any(t.set(k) != v for k, v in env.items())]
+    t.many(left, key="read", margin=1.02, fill=fill)
+    if "RTX 20" in card[1]:
+        for label, env in RTX20:
+            t.go(label, env=env, key="read", margin=1.02, fill=fill)
 
 
 def lent(t, card):

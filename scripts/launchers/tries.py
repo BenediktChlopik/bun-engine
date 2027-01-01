@@ -11,7 +11,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import script_folders  # noqa: E402,F401  every folder of scripts/ is on the import path from here on (scripts/script_folders.py)
 from engine_choice import TURN
 
-SPEEDS = ("gen", "prompt", "filled", "read", "both")
+# the figures of a result that two measurements of one setting are averaged in; from "all" on: those with several chats at once
+FIGURES = ("gen", "prompt", "filled", "read", "both", "all", "wait", "busy", "again", "quick", "share")
 GOAL = (30, 300)  # tok/s, writing and reading: what this project wants from Qwen4 with 256K on a 6 GB card
 COLD = -1  # for measure(again=...): the first start of all, which reads the model from the disk
 
@@ -27,7 +28,7 @@ def stamp(path):
 
 def mean(a, b):
     """both measurements of one setting as one"""
-    out = dict(a, **{k: (a[k] + b[k]) / 2 for k in SPEEDS if k in a and k in b})
+    out = dict(a, **{k: (a[k] + b[k]) / 2 for k in FIGURES if k in a and k in b})
     if a.get("long_read") and b.get("long_read"):
         out["long_read"] = [a["long_read"][0], (a["long_read"][1] + b["long_read"][1]) / 2]
     return out
@@ -82,6 +83,7 @@ class Saved:
     def __init__(self, path, about, fresh=False, total=0, way="full"):
         self.path, self.about, self.total, self.way = path, json.loads(json.dumps(about)), total, way
         self.n, self.new, self.times, self.reused = 0, 0, [], 0
+        self.warm = None  # the cold start of the run before, to be made once more (run)
         try:
             with open(path) as f:
                 got = json.load(f)
@@ -99,11 +101,19 @@ class Saved:
         minutes = " about %d min left" % (left * sum(self.times) / len(self.times) / 60 + 1) if self.times else ""
         print("[%d/%d%s] %-*s " % (self.n, max(self.total, self.n), "," + minutes if minutes else "", width, label), end="", flush=True)
 
-    def run(self, key, start):
+    def run(self, key, start, cold=False):
+        """the kept result of `key`, else start().   cold: the start that only fills the file cache, whose figure counts nowhere. A run that goes on
+        makes it once more before its first new try: the cache is cold by then, and what that try is compared with was measured warm"""
         name = json.dumps(key, sort_keys=True)
         if name in self.kept:
             self.reused += 1
+            if cold:
+                self.warm = start
             return dict(self.kept[name])
+        if self.warm:
+            warm, self.warm = self.warm, None
+            print("(one start first, to fill the file cache again) ", end="", flush=True)
+            warm()
         began = time.time()
         r = start()
         self.times.append(time.time() - began)

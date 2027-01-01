@@ -199,6 +199,7 @@ class Tries:
         only counts the tries.   tag: keeps these results apart from others in `saved`"""
         self.a, self.first, self.file, self.then, self.tag = a, first, "%s/%s.json" % (R.STATE, name), then, tag
         self.results, self.best, self.high, self.noise = [], None, {}, 1.0
+        self.start = None  # the setting to start from as steady() measured it: the mean of its two starts
         self.saved, self.counting, self.count, self.ended = saved, counting, 0, []
         # deadline: --minutes, as time.time(); cut: it has passed and tries were left out.   kept_now(r): called for every gain that is kept
         self.deadline, self.cut, self.kept_now, self.proven = None, False, None, False  # proven: the settings ran behind a long prompt
@@ -233,7 +234,7 @@ class Tries:
                     r["log"] = log(f.read())
             return r
 
-        r = self.saved.run([c, fill, tokens or self.a.tokens, again, bool(log)] + ([then.__name__] if then else []) + ([self.tag] if self.tag else []), start) if self.saved else start()
+        r = self.saved.run([c, fill, tokens or self.a.tokens, again, bool(log)] + ([then.__name__] if then else []) + ([self.tag] if self.tag else []), start, cold=again == COLD) if self.saved else start()
         r = dict(r, label=label, config=c, fill=fill)
         if "error" not in r:
             r["turn"] = turn(r)
@@ -277,13 +278,15 @@ class Tries:
     def steady(self, label, key):
         """the setting to start from, twice"""
         self.go(label)
+        self.start = self.best
         if self.best:
             again = self.measure(label, self.first, again=1)
             if "error" not in again:
                 a, b = self.best[key], again[key]
                 self.noise = 1 + min(abs(a - b) / max(a, b), 0.1)
                 self.twice(self.best, again)
-                self.keep(self.both(self.best, again), anew=True)
+                self.start = self.both(self.best, again)
+                self.keep(self.start, anew=True)
                 self.say("noise   : the same setting twice differs by %.1f %%; smaller gains do not count" % (100 * (self.noise - 1)))
                 if self.noise > 1.05 and not self.counting:  # issue #45: 6 to 8 % with 4 GiB of swap in use; most patches bring less than that
                     self.say("warning : that hides what most patches bring. Close other programs, empty the swap (sudo swapoff -a && sudo swapon -a) and start again with --fresh")

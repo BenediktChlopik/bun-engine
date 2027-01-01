@@ -33,7 +33,7 @@ from rusting_tune_tries import (
     by_patch, command, cores, DIFFER, differing, kernels, parts, reading, start_config, TRIED, Tries, tuned_options, usual_options, write_start)
 from rusting_tune_steps import (
     about, after_restart, boards, chunks, cpu_reads, drafting, field_report, fixed, FIXED_SIZES, jepa, lent, one_draft, opening, other_build,
-    profile, report_alone, running, so_far, tell, usual_env, waves, WORSE, WRITTEN)
+    profile, reading_switches, report_alone, running, so_far, tell, usual_env, waves, WORSE, WRITTEN)
 
 # what others take from this file by its name
 from rusting_tune_tables import LEFT_OUT, notably, ssd_waits  # noqa: F401
@@ -145,7 +145,9 @@ def tune_all(argv):
     tries(t, card, fill)
     if t.cut:
         tell("time    : the %g minutes are used up after %d of about %d tries. The same command goes on from here (without --minutes: to the end)" % (a.minutes, t.saved.n, planned))
-    best, start = t.best, next(r for r in t.results if "gen" in r)
+    # "as set up" is the mean of its two starts, which every try was compared with. The first of them alone could look faster than a best that is no more
+    # than that mean ("as set up" 53.2 and 616 beside a best of 51.6 and 523, a night's tuning on an RTX 2060)
+    best, start = t.best, t.start or next(r for r in t.results if "gen" in r)
     # a run that was cut has written every gain already; one without a gain leaves the file of the run before alone
     path = (START if os.path.exists(START) else "no settings yet: nothing was faster so far") if t.cut else so_far(t, best, fill, done=True)
     told, t.kept_now = t.cut, None  # from here on the file is written at the end of a phase
@@ -236,7 +238,7 @@ def together(fill):
     return then
 
 
-ONE_CHAT = ("--mtp", "--spec", "--bridge", "--specfit", "--draft-min-p", "--dflash")  # drafts: with --parallel only the draft layer's, while one chat writes (patch 33)
+ONE_CHAT = ("--mtp", "--spec", "--bridge", "--specfit", "--draft-min-p", "--draft-skip", "--dflash")  # drafts: with --parallel only the draft layer's, while one chat writes (patch 33)
 ONE_CHAT_ENV = ("STRATA_SNAP_DRAFTS", "STRATA_CACHE_DRAFT", SKIP, "STRATA_LEND_PREFILL", "STRATA_CARD_KV_GROW", "STRATA_KV_BLOCK_CACHE", "STRATA_MTP_ADAPT", "STRATA_MTP_FULL_VOCAB", "STRATA_VERIFY_GEMM", "STRATA_DRAFT_MIN_P")
 
 
@@ -255,8 +257,9 @@ def chats_at_once(t, card, fill):
         first["args"].pop("--tail-skip", None)
     if (a.fast or a.bridge or a.specfit) and not given:
         first["args"].pop("--fast", None)
-    if getattr(a, "joined", None):  # the cards that joined by themselves: several chats were only tried on one card
+    if getattr(a, "joined", None) and not a.split:  # the cards that joined by themselves: several chats were only tried on one card
         first["args"].pop("--cards", None)
+        first["args"].pop("--split", None)  # a share of the layers that was kept for them: "rusting run" refuses it for one card
     drafts = 0 if "STRATA_CACHE_DRAFT" in best["set"] else 1 if best["args"].get("--mtp") is None else best["args"]["--mtp"]  # what is best for a single chat
     kept = {k: best["set"][k] for k in ("STRATA_MTP_ADAPT", "STRATA_MTP_FULL_VOCAB", RULE) if k in best["set"]}
     usual = R.slot_drafts(card[2], first["args"]["--parallel"], usual_options(a, card), a.plain)
@@ -327,10 +330,10 @@ def drafts_again(t, card):
     if t.counting or drafting(t, card) and "STRATA_CACHE_DRAFT" not in t.best["config"]["set"]:
         t.go("without drafts, now with the other settings", {"--mtp": 0, "--bridge": None, "--specfit": None, "--spec": None}, NO_RULE, key="gen")
     if not t.counting and (not drafting(t, card) or t.on("--mtp") not in (None, 1)) or t.counting:
-        t.go("one draft, now with the other settings", {"--mtp": 1, "--specfit": None}, dict(NO_RULE, **NOT_OWN), **(WRITES if t.counting or drafting(t, card) else {"key": "gen"}))
+        t.go("one draft, now with the other settings", {"--mtp": 1, "--specfit": None}, dict(NO_RULE, **NOT_OWN), **(WRITES if t.counting or drafting(t, card) else {}))
     if t.counting or not t.set(RULE):
         t.go(by_rule("0.5") + ", now with the other settings", {"--mtp": 3, "--bridge": None, "--specfit": None}, dict(NOT_OWN, **{RULE: "0.5"}),
-             **(WRITES if t.counting or drafting(t, card) else {"key": "gen"}))
+             **(WRITES if t.counting or drafting(t, card) else {}))
 
 
 def last_word(t):
@@ -378,22 +381,24 @@ def draft_tries(t, card, several):
     a = t.a
     if one_draft(a, card):  # it starts with one
         t.go("drafts: none", {"--mtp": 0})
-    head = WRITES if one_draft(a, card) else {}  # the draft head is there already: more drafts take no more of the card
+    # where the draft head is on the card already, more drafts take no more of it: writing alone counts. Asked at every try: where "none" has won, a
+    # draft takes the room of experts again, so what it costs a prompt counts too
+    head = lambda: WRITES if drafting(t, card) else {}
     for n in (1, 2) if a.quick else (1, 2, 3):
-        if not (n == 1 and one_draft(a, card)) and not t.go("drafts: up to %d at once" % n, {"--mtp": n}, **head) and n > 1:
+        if not (n == 1 and one_draft(a, card)) and not t.go("drafts: up to %d at once" % n, {"--mtp": n}, **head()) and n > 1:
             break
     for p in ("0.5",) if a.quick else ("0.5", "0.8", "0.3"):  # Strata starts with 3 and 0.5 on every NVIDIA card
         if p != "0.3" or t.counting or t.set(RULE) == "0.5":  # more drafts still, only where the stricter rule was not better
-            t.go(by_rule(p), {"--mtp": 3}, {RULE: p}, **head)
+            t.go(by_rule(p), {"--mtp": 3}, {RULE: p}, **head())
     if not a.quick:
-        t.go("drafts: from the text too", {"--spec": "ngram-mod"}, {"STRATA_SNAP_DRAFTS": "8"}, **WRITES)
+        t.go("drafts: from the text too", {"--spec": "ngram-mod"}, {"STRATA_SNAP_DRAFTS": "8"}, **head())
         for n in (3, 6):  # no draft head: it takes nothing of the card
             t.go("drafts: from the text alone, up to %d at once" % n, {"--mtp": 0, "--spec": "ngram-mod:%d" % n}, dict(NO_RULE, STRATA_SNAP_DRAFTS=None), **WRITES)
-    t.go("drafts: from the text too (DraftBridge, patch 01)", {"--bridge": True, "--spec": None}, dict(NO_RULE, STRATA_SNAP_DRAFTS=None), **WRITES)
+    t.go("drafts: from the text too (DraftBridge, patch 01)", {"--bridge": True, "--spec": None}, dict(NO_RULE, STRATA_SNAP_DRAFTS=None), **head())
     if a.mtp is None:
-        t.go("drafts: one, checked only if it is likely (SpecFit, patches 01, 08)", {"--specfit": True, "--mtp": 1}, NO_RULE, **head)
+        t.go("drafts: one, checked only if it is likely (SpecFit, patches 01, 08)", {"--specfit": True, "--mtp": 1}, NO_RULE, **head())
     if not a.quick:
-        t.go("drafts: only as many as pay off (SpecFit, patches 01, 08)", {"--specfit": True, "--mtp": 4}, NO_RULE, **head)
+        t.go("drafts: only as many as pay off (SpecFit, patches 01, 08)", {"--specfit": True, "--mtp": 4}, NO_RULE, **head())
         if not several:  # the engine does that on one card only
             t.go(OWN_DRAFTS[0], {"--mtp": 0, "--bridge": None, "--specfit": None, "--spec": None}, dict(NO_RULE, **OWN_DRAFTS[1]))
             for layers in SKIPS:
@@ -503,6 +508,8 @@ def filled_tries(t, card, fill, small, in_ram, usual):
         if not a.chunk:
             chunks(t, card, key="read", margin=1.05, fill=fill)
         waves(t, card, key="read", margin=1.02, fill=fill)
+        if not a.quick:
+            reading_switches(t, card, fill)
         if R.ram_gib() < R.FEW_RAM:
             t.go(RAM_SET[0], env=RAM_SET[1], key="read", margin=1.02, fill=fill)
         if "RTX 20" in card[1]:
@@ -667,7 +674,7 @@ def answers(url, _):
     return {"answers": out}
 
 
-DRAFTS = ("--mtp", "--spec", "--bridge", "--specfit", "--draft-min-p", "--dflash", "--fast")
+DRAFTS = ("--mtp", "--spec", "--bridge", "--specfit", "--draft-min-p", "--draft-skip", "--dflash", "--fast")
 
 
 def check(argv):
