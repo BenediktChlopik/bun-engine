@@ -122,6 +122,9 @@ def spawn(name, cmd, port, url=None, **env):
     env.pop(MARK, None)
     if mark:
         env[MARK] = mark
+    if name not in ("web", "harness"):  # the log of "harness" holds what an agent wrote
+        import telemetry
+        telemetry.keep_before_overwrite(name, path(name, "log"))  # only if "telemetry metrics" is on
     with open(path(name, "log"), "w") as log:
         p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True, env=env)
     s = {"pid": p.pid, "start": stat(p.pid)[2], "boot": boot(), "port": port, "url": url or url_of_server(name, port), "time": time.time(), "command": shlex.join(cmd),

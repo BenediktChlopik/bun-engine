@@ -83,6 +83,7 @@ Plan, start and tune an engine.
 | [`rusting_handover.py`](launchers/rusting_handover.py) | its part: `--hand-over`, the order of the PCs for it, and whether the PC that writes can hold the model at all |
 | [`rusting_drive.py`](launchers/rusting_drive.py) | whether a model file lies where reading it is slow (hard drive, NTFS, network share); the cluster says so for each PC |
 | [`rusting_stream.py`](launchers/rusting_stream.py) | a helper of `cluster --rusting` without the model's files: reads them over the network from the PC that has them, through the starting PC |
+| [`tuneupdate.py`](launchers/tuneupdate.py) | `tuneupdate`: recommended tuning values of this repository, tried here before they count; `back` |
 | [`strata.py`](launchers/strata.py) | set up, run and tune Strata |
 | [`strata_tune.py`](launchers/strata_tune.py) | `strata tune` and `strata check` |
 | [`strata_lookup.py`](launchers/strata_lookup.py) | drafts from project files and earlier requests ([`docs/lookup.md`](../docs/lookup.md)) |
@@ -152,6 +153,8 @@ What the others share, and what does a job of its own.
 | Script | Purpose |
 |---|---|
 | [`heads.py`](tools/heads.py) | `heads`: two attention heads of Qwen4's last layer off and on in the model file ([guide](../docs/long-chats.md#layer-39-two-heads-off-for-very-long-chats)) |
+| [`telemetry.py`](tools/telemetry.py) | `telemetry`: the two opt-in switches, the preview and the package that you send yourself |
+| [`tune_values.py`](tools/tune_values.py) | the file of recommended tuning values: what it may hold, which entry fits, how one is made from packages |
 | [`jlens_convert.py`](tools/jlens_convert.py) | a J-Lens saved by torch as one flat file, read without torch ([#120](https://github.com/BenediktChlopik/bun-engine/issues/120)) |
 | [`ports.py`](tools/ports.py) | every standard port (engine 8080, embed 8081, speak 8082, voice 8083, diet 8088, web 8090, ahead 8091, door 8092, thoughts 8093, share 8100, pool 8000, worker 50052) |
 | [`shelf_entropy.py`](tools/shelf_entropy.py) | how much smaller the chats on the SSD (`--shelf`) could get without losing a bit; reads only, prints no text ([guide](../docs/long-chats.md#chats-on-the-ssd)) |

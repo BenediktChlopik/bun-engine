@@ -154,6 +154,23 @@ Another version of an engine is never taken by itself: `update --new-engine` tak
 here (after a `git pull` without a build; a llama.cpp that was built before this version has no note: it waits for one `llama build`). Strata, `fpga` and `glimmer15` are not built by
 themselves. Tried with stand-ins only (`tests/checks/update_check.py`), not on a PC with a card.
 
+### Recommended tuning values
+
+Off until `bin/bun-engine tuneupdate on` (or the switch on the web page). The web page's server then looks at most once a day, while nothing here is in use
+and no model holds the card, at `configs/tuned-values.json` of this repository's `origin/main`. An entry that fits the card, RAM, model, engine and patches is
+tried first: the same answers, and faster beyond what two runs differ by, else nothing changes. It goes into `start-tuned.sh`; your own options still win.
+`tuneupdate now` tries it at once, `show` says what there is, `back` restores the settings from before. The file holds values only, from a fixed list with ranges
+(`scripts/tools/tune_values.py`). **It has no entries yet, and none of this has run on a card.** While a model is always running, nothing is tried by itself.
+
+### Measurements for the project
+
+`bin/bun-engine telemetry metrics on` and `telemetry logs on` (both off by themselves, also on the web page) allow a package; **nothing is ever sent**.
+`telemetry show` prints what it would hold, `telemetry export` writes it to `runs/cli/telemetry/`, and you send it yourself if you want. It holds numbers and fixed
+words: hardware, OS, commit, tuned options from the fixed list, per request tokens and speeds, counts of errors, panic places in the engine's source, build
+times. Log lines are not copied: each known one is written anew from its numbers, all others are left out. The logs of `harness`, `talk` and `later` are not read: they hold what you or a model wrote. Not collected yet: draft acceptance, RAM limit and
+slots, refusals (429/503), tool checks, ratings of answers, cluster speeds, voice, exit codes. Sending by itself waits for the decisions in
+[#126](https://github.com/BenediktChlopik/bun-engine/issues/126).
+
 ## Qwen4 on a GTX 1660 (16 GB RAM, 256K window)
 
 The main path: a GTX 1660 (6 GB, no tensor cores), with Qwen4 first and then [a pool with Qwen4 and Muse](#pool-qwen-muse). With an RTX 2060 in the PC too, or instead, see [With the RTX 2060](#with-the-rtx-2060).

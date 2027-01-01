@@ -26,7 +26,7 @@ from cli_chats import chats_now, with_games
 from cli_cluster import cluster_info, cluster_words, other_pcs
 from cli_loaded import loaded_info
 from cli_logs import gather, places_from, places_text, pool_logs, show_all
-from cli_jobs import card_job, job_info, job_words, night_gives_way, nightshift_on
+from cli_jobs import card_job, job_info, JOBS, job_words, night_gives_way, nightshift_on
 from cli_qwen4 import qwen4_info
 
 
@@ -41,7 +41,7 @@ def port_of(got, name):
 
 def refuse_card_job(name, got):
     if name in ON_GPU and "dry-run" not in got and (job := card_job()):
-        how = "end it in its terminal" if job.get("terminal") else "bun-engine job stop %s" % ("night" if job.get("kind") == "night" else "work")
+        how = "end it in its terminal" if job.get("terminal") else "bun-engine job stop %s" % JOBS.get(job.get("kind"), {}).get("lane", "work")
         die("%s needs the card for itself. Wait for it, or: %s" % (job["title"], how))
 
 
@@ -152,6 +152,13 @@ def releases_info():
     return {"on": releases.on(), "note": ""}
 
 
+def opt_ins():
+    """for "status" and the page: the switches of "telemetry" and "tuneupdate", all off unless switched on"""
+    import telemetry
+    import tune_values
+    return {"telemetry metrics": telemetry.info("metrics"), "telemetry logs": telemetry.info("logs"), "tuneupdate": tune_values.info()}
+
+
 @command("status", "what runs, where, since when", options=[opt("json", label="as JSON")], web=False)
 def status(names, got, extra):
     services = {name: info for name in SERVERS if (info := service_info(name))}
@@ -164,7 +171,7 @@ def status(names, got, extra):
         chats = chats_now(services, cluster)
         far = cli_cards.shown(STATE + "/cards.json", other_pcs(services), every=cli_cards.BUSY_EVERY if chats else cli_cards.EVERY)
         return say(json.dumps({"version": version(), "services": services, "pool": pool_info(), "cards": with_games(cards), "pc_cards": far, "cluster": cluster, "chats": chats, "loaded": loaded_info(services, cards, cluster), "foreign": foreign, "autostart": autostart_info(),
-                               "jobs": job_info(), "nightshift": nightshift_on(), "autoupdate": cli_autoupdate.info(), "releases": releases_info(), "qwen4": qwen4_info(),
+                               "jobs": job_info(), "nightshift": nightshift_on(), "autoupdate": cli_autoupdate.info(), "releases": releases_info(), **opt_ins(), "qwen4": qwen4_info(),
                                "voice": cli_voice.info(load("voice")["time"] if alive("voice") else None)}))
     for name, i in services.items():
         if i["state"] == "broken":

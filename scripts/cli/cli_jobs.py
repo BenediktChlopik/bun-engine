@@ -42,6 +42,7 @@ JOBS = {
     "night": {"lane": "night", "title": "Tuning and testing while nobody asks", "words": ["night", "--tests", "--server", "{server}", "--door", "http://127.0.0.1:{door}"], "needs": "door"},
     "later": {"lane": "later", "title": "Doing the tasks for later", "words": ["later", "run", "--stay"], "needs": "door"},
     "autoupdate": {"lane": "update", "title": "Updating bun-engine", "words": ["autoupdate", "run"]},
+    "tuneupdate": {"lane": "update", "title": "Trying recommended tuning values", "words": ["tuneupdate", "run"], "needs": "card"},
 }
 QWEN = ("qwen", "rusting")  # the servers that are Qwen4 on RustingStrata
 # "[12/75, about 40 min left] ..." of the tuner, "[3.10/17.21 GB, about 9 min left] FILE" of a download
@@ -105,11 +106,12 @@ def night_gives_way():
 
 def card_job():
     """the running job that needs the card for itself, or None. Not asked by the job itself, when it starts the server again"""
-    job = load(job_name("work"))
     if os.environ.get("BUN_ENGINE_JOB"):
         return None
-    if job and JOBS.get(job["kind"], {}).get("needs") == "card" and alive(job_name("work")):
-        return job
+    for lane in ("work", "update"):
+        job = load(job_name(lane))
+        if job and JOBS.get(job["kind"], {}).get("needs") == "card" and alive(job_name(lane)):
+            return job
     if night_has_card():
         return {"kind": "night", "title": JOBS["night"]["title"]}
     return next((i for i in terminal_info().values() if i["card"]), None)  # "rusting tune" typed by somebody
@@ -278,10 +280,10 @@ def on_disk(file):
 
 # what somebody types in a terminal and may take minutes: the page lists it with the jobs, so that both show the same
 LONG = ("download", "get", "measure", "bench", "idletest", "fieldtest", "featuretest", "night", "cardtest", "update", "tandem", "cpu-speed", "lora", "trunk4", "split-model", "pack", "layers")
-LONG_SECOND = ("build", "tune", "setup", "check", "load", "run", "download")  # "rusting tune", "math setup", "rusting run", ...
+LONG_SECOND = ("build", "tune", "setup", "check", "load", "run", "download", "now")  # "rusting tune", "math setup", "rusting run", ...
 
 
-CARD_WORDS = ("rusting tune", "rusting check", "strata tune", "strata check", "llama tune", "cardtest")  # they need the card for themselves
+CARD_WORDS = ("rusting tune", "rusting check", "strata tune", "strata check", "llama tune", "cardtest", "tuneupdate now")  # they need the card for themselves
 CARD_TOOLS = CARD_WORDS + ("measure", "fieldtest", "featuretest")  # typed by you, they end a run of the night shift first
 NIGHT_WAIT = float(os.environ.get("NIGHT_WAIT", 900))  # seconds for the night shift to bring its server back; the tests take less
 

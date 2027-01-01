@@ -1,14 +1,15 @@
 """bin/bun-engine: the commands "job ..." (work in the background, cli_jobs.py), "hf LINK" (what a link of Hugging Face holds),
-"hf login | check | logout" (the user's token, scripts/tools/hf_login.py), "jepa" and "jspace"."""
+"hf login | check | logout" (the user's token, scripts/tools/hf_login.py), "jepa", "jspace", "telemetry" and "tuneupdate"."""
 
 import getpass
 import shlex
 import sys
+import time
 
 import cli_autoupdate
 import cli_idle
 import cli_voice
-from cli_base import alive, die, one_at_a_time, say
+from cli_base import alive, die, load, one_at_a_time, ON_GPU, say, SERVERS
 from cli_build import need_submodule
 from cli_fetch import models
 from cli_jobs import job_info, job_name, job_words, JOBS, LANES, last_lines, night_gives_way, nightshift_lossy, nightshift_on, nightshift_runs, run_job, start_job, start_nightshift, steps_of, stop_job, switch_nightshift, switch_nightshift_lossy
@@ -133,11 +134,112 @@ def autoupdate(names, got, extra):
         return getattr(cli_autoupdate, what)()
     if what:
         cli_autoupdate.switch(what == "on")
-        if what == "off" and alive(job_name("update")) and not cli_autoupdate.notes().get("restarting"):  # a restart is finished, not killed
+        updating = alive(job_name("update")) and (load(job_name("update")) or {}).get("kind") == "autoupdate"
+        if what == "off" and updating and not cli_autoupdate.notes().get("restarting"):  # a restart is finished, not killed
             stop_job("update")
     n = cli_autoupdate.info()
     say("autoupdate: %s%s%s" % ("on" if n["on"] else "off", ", " + n["note"] if n["note"] else "",
                               "" if not n["on"] or cli_idle.watched() or alive("web") else " (only while a server or the web page of bun-engine runs)"))
+
+
+def log_names():
+    """whose logs "telemetry" reads: servers and jobs that this tool names, never one that the user named, and none that holds what you or a model
+    wrote (harness, talk, later)"""
+    return [n for n in SERVERS if n not in ("web", "harness")] + ["job-" + lane for lane in LANES if lane not in ("talk", "later")] + ["night"]
+
+
+@command("telemetry", "what you may send the project by hand: both switches are off until you say on; nothing is ever sent by itself", web=False)
+def telemetry_status(names, got, extra):
+    import telemetry
+    for kind in telemetry.KINDS:
+        say("telemetry %-7s: %s" % (kind, "on" if telemetry.on(kind) else "off"))
+    say("see it: bin/bun-engine telemetry show; write the package: bin/bun-engine telemetry export")
+
+
+def telemetry_switch(kind, names):
+    import telemetry
+    what = names[0] if names else ""
+    if what not in ("", "on", "off"):
+        die("telemetry %s on | off" % kind)
+    if what:
+        telemetry.switch(kind, what == "on")
+    say("telemetry %s: %s" % (kind, "on" if telemetry.on(kind) else "off"))
+
+
+@command("telemetry metrics", "numbers of this PC and its requests may go into a package: off unless you say on", args=[arg("WHAT", hint="on | off", required=False)], own=True)
+def telemetry_metrics(names, got, extra):
+    telemetry_switch("metrics", names)
+
+
+@command("telemetry logs", "known lines of logs, written anew from their numbers, may go into a package: off unless you say on",
+         args=[arg("WHAT", hint="on | off", required=False)], own=True)
+def telemetry_logs(names, got, extra):
+    telemetry_switch("logs", names)
+
+
+@command("telemetry show", "all that a package would hold, with the switches as they are", label="Show what a package would hold", reads=True)
+def telemetry_show(names, got, extra):
+    import telemetry
+    say(telemetry.shown(log_names()) or "nothing: both switches are off (bin/bun-engine telemetry metrics on, telemetry logs on), or there is nothing yet")
+
+
+@command("telemetry export", "write the package to runs/cli/telemetry/; you send it yourself, if you want", label="Write a telemetry package", reads=True)
+def telemetry_export(names, got, extra):
+    import telemetry
+    path = telemetry.export(log_names())
+    if not path:
+        die("both switches are off, so nothing is collected: telemetry metrics on, telemetry logs on")
+    say("written : %s\nNothing was sent. Look first: bin/bun-engine telemetry show" % path)
+
+
+def card_taken():
+    """why "tuneupdate" may not have the card now; "": it may"""
+    running = next((n for n in ON_GPU if alive(n)), None)
+    if running:
+        return "%s runs" % running
+    import share
+    other = share.game([]) or cli_idle.engine_process(None, set())  # also an engine that was started in a terminal, between two tries
+    return "%s runs" % other if other else ""
+
+
+def tuneupdate_auto():
+    """asked every minute by the web page's server: at most once a day, and only while nothing here is in use and no model holds the card"""
+    import tune_values
+    noted = tune_values.notes()
+    if noted.get("on") is not True or time.time() - noted.get("checked", 0) < 86400 or alive(job_name("update")):
+        return
+    why = cli_idle.busy() or card_taken()
+    if why:
+        return tune_values.keep(note="waits: " + why)
+    tune_values.keep(checked=time.time())
+    with one_at_a_time():
+        start_job("tuneupdate", JOBS["tuneupdate"]["title"], [{"words": ["tuneupdate", "run"]}])
+
+
+@command("tuneupdate", "recommended tuning values from this repository, tried here before they count: off unless you say on; now: try them; back: as before",
+         args=[arg("WHAT", hint="on | off | show | now | back", required=False)], own=True)
+def tune_update(names, got, extra):
+    import tune_values
+    what = names[0] if names else ""
+    if what not in ("", "on", "off", "show", "now", "back", "auto", "run"):
+        die("tuneupdate on | off | show | now | back")
+    if what in ("on", "off"):
+        tune_values.keep(on=what == "on", checked=0)
+    if what == "auto":
+        return tuneupdate_auto()
+    if what in ("", "on", "off"):
+        noted = tune_values.info()
+        return say("tuneupdate: %s%s" % ("on" if noted["on"] else "off", ", " + noted["note"] if noted["note"] else ""))
+    import tuneupdate
+    if what == "show":
+        return tuneupdate.show()
+    why = cli_idle.busy() or card_taken()
+    if why:
+        tune_values.keep(note="waits: " + why)
+        return say("tuneupdate: not now, %s" % why)
+    if what == "back":
+        return tuneupdate.back()
+    tuneupdate.run(forced=what == "now", held=card_taken)
 
 
 @command("releases", "take RustingStrata from this repository's GitHub releases instead of compiling it: off unless you say on",
