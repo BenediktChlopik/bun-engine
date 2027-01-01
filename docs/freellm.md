@@ -91,6 +91,17 @@ The token of `hf login` is never used for Hugging Face.
 - **Where the count is rough:** when the cluster itself answers tool calls in between ([your own sources](extras.md#your-own-sources), memory), a chat is
   several requests to providers but is counted as one, with `?` for provider and model and no key.
 
+## What was looked through in the proxy's source
+
+On 2027-01-01, v0.1.24 (commit 44d2395), by an AI: the places where the proxy (`cmd/free-llm-proxy`, `pkg/proxy`, `pkg/config`, `pkg/catalog`) sends,
+listens, runs a program, writes a file or logs. **Not** a line-by-line audit, and the Go modules it is built with were not read.
+
+- With our configuration it sends requests only to the addresses of the providers that are switched on, and looks their names up at its start. No telemetry
+  or update check was found. The code that runs `git` and scans providers for models is off (`git_sync` is not enabled).
+- It writes its counts under its own home folder. It reads `.env` and `.secrets` files from four folders; we remove them before each start.
+- **It follows redirects** (Go's usual way): a provider that answers a request with 307 or 308 gets the text of the request sent on to the address it
+  names. The key goes along only within the same domain. Our own key check refuses redirects; the proxy does not.
+
 ## What is kept, and where
 
 In `~/.config/bun-engine/freellm` (`$BUN_ENGINE_FREELLM`), readable for you alone: what is switched on, your keys (not encrypted), the proxy's token, the
