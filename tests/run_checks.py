@@ -18,6 +18,7 @@ FOLDER = os.path.dirname(os.path.abspath(__file__)) + "/checks/"
 NEEDS = {"cluster": "a built llama.cpp", "e2e": "a built llama.cpp", "iq3_kernel": "the sources of llama.cpp", "mtp": "a built llama.cpp",
          "muse": "a built llama.cpp", "muse_draft": "a built llama.cpp"}  # left out here
 SLOW = ("math", "rusting", "rusting_kernels", "strata", "strata_drafts")  # 2 to 6 minutes each; left out with --quick
+ALONE = ("share",)  # never beside others: the game that it makes up is seen by every check that looks for one, which then leaves a PC out
 LIMIT = 900  # seconds for one check
 PARTS = {"cluster-tune": ("pool_tune_rpc",), "rusting": ("rusting",), "slow": ("math", "rusting_kernels", "strata", "strata_drafts")}  # "rest": all others
 
@@ -59,12 +60,12 @@ def main():
         names = [n for n in names if (n in PARTS[a.part] if a.part != "rest" else n not in elsewhere)]
     again, failed = [], []
     with concurrent.futures.ThreadPoolExecutor(a.jobs) as pool:
-        for done in concurrent.futures.as_completed([pool.submit(run, n) for n in names]):
+        for done in concurrent.futures.as_completed([pool.submit(run, n) for n in names if n not in ALONE]):
             name, code, _, seconds = done.result()
             print("%s %-18s %4.0f s" % ("ok  " if code == 0 else "?   ", name, seconds), flush=True)
             if code:
                 again.append(name)
-    for name, code, out, seconds in map(run, sorted(again)):
+    for name, code, out, seconds in map(run, sorted(again) + [n for n in names if n in ALONE]):
         print("%s %-18s %4.0f s, alone" % ("ok  " if code == 0 else "FAIL", name, seconds), flush=True)
         if code:
             failed.append(name)

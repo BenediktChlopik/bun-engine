@@ -4,6 +4,7 @@ One line per change; every single commit is in the [history](https://github.com/
 
 ## 2027-01-01
 
+- Checks: `run_checks.py` runs `share` alone (its made-up game made `rusting_cluster` leave a PC out); `rusting_cluster_check` takes free ports, and a cluster that never gets ready fails with its output instead of hanging for 900 s.
 - **[Main and context databases](docs/vectors.md#kinds)**: a database of the kind `context` gets the questions and answers of your chats and is marked to the model as unchecked; a `main` one only what you put in. Chosen on the page Embeddings or with `--kind`. Never run with a real model.
 - **`rusting tune`, faults found in a code review** (#136): "as set up" is now the mean of its two starts, as every try is compared with (the first alone could look faster than the best: 53.2 against 51.6 tok/s); a resumed run fills the file cache again before its first new try; figures with several chats are averaged over both runs; after a fixed `--chunk` won, later tries lend the experts' room again; without drafts, a new way to draft must pay for what it costs reading; the settings for several chats drop `--draft-skip` and a kept `--split`; the reading switches are also tried behind the long prompt (a full tune takes longer). Tried with stand-ins only, not run on a real card.
 - **Agent profiles get the sources' window and the way from home**: `--source-window` (tab Context of an agent), and "Connect" also shows the `ssh` line for a PC in another network. Never run with a real model or between two networks.

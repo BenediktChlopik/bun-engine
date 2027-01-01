@@ -112,22 +112,43 @@ def gone(words, wait=10):
     return True
 
 
+def started(log):
+    """[(process number, its environment)] of everything that this check started with that log"""
+    found = []
+    for e in filter(str.isdigit, os.listdir("/proc")):
+        try:
+            with open("/proc/%s/environ" % e, "rb") as f:
+                words = f.read().split(b"\0")
+        except OSError:
+            continue
+        if ("LOG=" + log).encode() in words:
+            found.append((int(e), words))
+    return found
+
+
 def settled(log, wait=30):
     """waits until no process carries the mark of a cluster that this check started: what ends with the launcher ("PR_SET_PDEATHSIG") ends a moment
     later, and the next start would say "already running" on a busy PC"""
     end = time.time() + wait
-    while time.time() < end:
-        left = False
-        for e in os.listdir("/proc"):
-            try:
-                with open("/proc/%s/environ" % e, "rb") as f:
-                    words = f.read().split(b"\0")
-            except OSError:
-                continue
-            left = left or ("LOG=" + log).encode() in words and any(x.startswith(b"BUN_ENGINE_SERVER=") for x in words)
-        if not left:
-            return
+    while time.time() < end and any(x.startswith(b"BUN_ENGINE_SERVER=") for _, words in started(log) for x in words):
         time.sleep(0.1)
+
+
+def end_all(log, late):
+    """a cluster that does not get ready: ends all that was started for it, so that the check fails with what was said and does not hang (900 s on GitHub)"""
+    late.append(1)
+    for pid, _ in started(log):
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except OSError:
+            pass
+
+
+def free_port():
+    """a port that nobody holds now. A fixed one lies in the range from which programs get theirs, and two runs of this check then wait for each other's"""
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
 
 
 def script(path, text):
@@ -161,9 +182,7 @@ with tempfile.TemporaryDirectory() as d:
                RUSTING_MODEL=home + "/q4/" + QWEN, RUSTING_RAM_GIB="16",
                BUN_ENGINE_STATE=d + "/cli")  # its own: a "cluster" of another check, or a real one here, is none of this
     env.pop("DEEPSEEK_DIR", None)
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        port = str(s.getsockname()[1])
+    port = str(free_port())
 
     def run(*words, **extra):
         open(log, "w").close()
@@ -174,11 +193,16 @@ with tempfile.TemporaryDirectory() as d:
         """start it, wait until the API answers, press Ctrl-C: (what it printed, what ran, the engines that are left)"""
         open(log, "w").close()
         p = subprocess.Popen([ROOT + "/bin/bun-engine", "cluster", "--port", port, *words], env=dict(env, **extra), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, start_new_session=True)
-        out = ""
+        out, late = "", []
+        watchdog = threading.Timer(200, end_all, (log, late))
+        watchdog.start()
         for line in p.stdout:
             out += line
             if line.startswith("ready"):
                 break
+        watchdog.cancel()
+        if late:
+            check("a cluster is ready within 200 s: " + " ".join(words), False, out + open(log).read())
         did = open(log).read()
         os.killpg(p.pid, signal.SIGINT)
         out += p.communicate(timeout=60)[0]
@@ -367,7 +391,7 @@ with tempfile.TemporaryDirectory() as d:
     open(log, "w").close()
     p = subprocess.Popen([ROOT + "/bin/bun-engine", "cluster", "--port", port, *three], env=dict(env, CLUSTER_LOOK="1", CLUSTER_BACK="2"), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                          text=True, start_new_session=True)
-    watchdog = threading.Timer(90, os.killpg, (p.pid, signal.SIGKILL))
+    watchdog = threading.Timer(90, end_all, (log, []))
     watchdog.start()
     out, ready = "", []
     for line in p.stdout:
@@ -391,7 +415,7 @@ with tempfile.TemporaryDirectory() as d:
     open(log, "w").close()
     p = subprocess.Popen([ROOT + "/bin/bun-engine", "cluster", "--port", port, *three], env=dict(env, SLOW_END="1"), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                          start_new_session=True)
-    watchdog = threading.Timer(90, os.killpg, (p.pid, signal.SIGKILL))
+    watchdog = threading.Timer(90, end_all, (log, []))
     watchdog.start()
     out = ""
     for line in p.stdout:
@@ -414,10 +438,11 @@ with tempfile.TemporaryDirectory() as d:
     for pid in left.split():
         os.kill(int(pid), signal.SIGKILL)  # this check's own engines: a failed try leaves none behind
     # a worker that "docker exec" left running is ended before the next one starts
-    old = subprocess.Popen([d + "/engine", "rpc-worker", "--addr", "0.0.0.0:49871"], env=dict(env, LOG=log), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    other = subprocess.Popen([d + "/engine", "rpc-worker", "--addr", "127.0.0.1:49871"], env=dict(env, LOG=log), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    left_port = free_port()
+    old = subprocess.Popen([d + "/engine", "rpc-worker", "--addr", "0.0.0.0:%d" % left_port], env=dict(env, LOG=log), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    other = subprocess.Popen([d + "/engine", "rpc-worker", "--addr", "127.0.0.1:%d" % left_port], env=dict(env, LOG=log), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     time.sleep(1)
-    r = subprocess.run([sys.executable, "-c", "import sys; sys.path[:0] = [%r]; import script_folders; import rusting_cluster as c; c.end_leftovers('0.0.0.0', 49871)" % os.path.join(ROOT, "scripts")],
+    r = subprocess.run([sys.executable, "-c", "import sys; sys.path[:0] = [%r]; import script_folders; import rusting_cluster as c; c.end_leftovers('0.0.0.0', %d)" % (os.path.join(ROOT, "scripts"), left_port)],
                        env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=60)
     check("a helper in a container ends the worker that an earlier start left there, and no other", r.returncode == 0 and "leftover: " in r.stdout and old.wait(10) is not None
           and other.poll() is None, r.stdout)
@@ -451,7 +476,7 @@ with tempfile.TemporaryDirectory() as d:
     open(log, "w").close()
     p = subprocess.Popen([ROOT + "/bin/bun-engine", "cluster", "--port", port, *words], env=dict(stored, RUSTING_BIN=d + "/engine70"),
                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, start_new_session=True)
-    watchdog = threading.Timer(60, os.killpg, (p.pid, signal.SIGKILL))
+    watchdog = threading.Timer(60, end_all, (log, []))
     watchdog.start()
     out = ""
     for line in p.stdout:
@@ -533,24 +558,25 @@ with tempfile.TemporaryDirectory() as d:
                            env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=60)
         return r.returncode, r.stdout
 
-    old = holder("127.0.0.1:49872", "stubborn")
-    rc, out = links("c.end_leftovers('127.0.0.1', 49872, 2); print(c.port_free(49872))")
+    stubborn, closing, connected, kept = (free_port() for _ in range(4))
+    old = holder("127.0.0.1:%d" % stubborn, "stubborn")
+    rc, out = links("c.end_leftovers('127.0.0.1', %d, 2); print(c.port_free(%d))" % (stubborn, stubborn))
     check("a left worker that does not end on SIGTERM gets SIGKILL, and its port is free after the clean-up", rc == 0 and out.endswith("True\n") and old.wait(10) == -signal.SIGKILL, out)
     # the port is held by what is no worker (or one whose command line is gone already): waited for, not ended
-    rc, out = links("s = socket.create_server(('127.0.0.1', 49873)); threading.Timer(2, s.close).start(); t = time.time(); c.end_leftovers('127.0.0.1', 49873, 10); "
-                    "print(c.port_free(49873), time.time() - t > 1.5)")
+    rc, out = links("s = socket.create_server(('127.0.0.1', %d)); threading.Timer(2, s.close).start(); t = time.time(); c.end_leftovers('127.0.0.1', %d, 10); "
+                    "print(c.port_free(%d), time.time() - t > 1.5)" % (closing, closing, closing))
     check("... the clean-up returns only once a worker can listen", rc == 0 and out == "True True\n", out)
-    old = holder("127.0.0.1:49874")
-    busy = "s = socket.create_connection(('127.0.0.1', 49874)); "
-    rc, out = links(busy + "threading.Timer(2, s.close).start(); c.end_leftovers('127.0.0.1', 49874, 10)")
+    old = holder("127.0.0.1:%d" % connected)
+    busy = "s = socket.create_connection(('127.0.0.1', %d)); "
+    rc, out = links(busy % connected + "threading.Timer(2, s.close).start(); c.end_leftovers('127.0.0.1', %d, 10)" % connected)
     check("... while a connection is still open it waits and looks again", rc == 0 and "leftover: the worker" in out and old.wait(10) is not None, out)
-    old = holder("127.0.0.1:49875")
-    rc, out = links(busy.replace("49874", "49875") + "c.end_leftovers('127.0.0.1', 49875, 1)")
+    old = holder("127.0.0.1:%d" % kept)
+    rc, out = links(busy % kept + "c.end_leftovers('127.0.0.1', %d, 1)" % kept)
     check("... and one that somebody stays connected to is left alone", rc == 0 and "nothing is ended" in out and old.poll() is None, out)
     old.kill()
     old.wait()
-    mine, serving = holder("127.0.0.1:49876", mark="aa"), holder("127.0.0.1:49877", mark="aa", words=("serve",))
-    others = holder("127.0.0.1:49878", mark="bb")
+    mine, serving = holder("127.0.0.1:%d" % free_port(), mark="aa"), holder("127.0.0.1:%d" % free_port(), mark="aa", words=("serve",))
+    others = holder("127.0.0.1:%d" % free_port(), mark="bb")
     r = subprocess.run([sys.executable, ROOT + "/scripts/launchers/rusting_cluster.py", "--end-run", "aa"], env=env, timeout=60)
     check("--end-run ends the engines of that start, and no other", r.returncode == 0 and mine.wait(10) is not None and serving.wait(10) is not None and others.poll() is None)
     others.kill()
