@@ -207,6 +207,14 @@ bin/bun-engine switchbench --only draft-cut,draft-preload                       
 
 All three compile and have unit tests; never run with a model.
 
+**Experts that drafts share** ([#141](https://github.com/BenediktChlopik/bun-engine/issues/141), point 12, first step)
+
+| Patch | Switch | What changes | Answers |
+|---|---|---|---|
+| 100 | `STRATA_DRAFT_SHARED=1` (N above 1: every N checks) | only a count: for every two drafts of a check and every layer, whether they share an expert and how many of the later one's are the earlier one's too, also of those not on the card. No draft is chosen by it ([EcoSpec](https://arxiv.org/abs/2607.12696) would) | the same |
+
+100 compiles; never run with a model or a card.
+
 **Between two models**
 
 | Patch | Switch | What changes |

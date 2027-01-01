@@ -5,6 +5,7 @@ One line per change; every single commit is in the [history](https://github.com/
 ## 2027-01-01
 
 - **[More embedding models and rerankers](docs/extras.md#other-models-and-rerankers)** (#149): Qwen3 4B and 8B, BGE-M3, EmbeddingGemma 300M and 2, a ColBERT model, the reranker as a server of its own; `embeddings` to choose, try, measure, tune and delete them; routing by `"model"` in the cluster with `/v1/rerank`; BM25 order for a database; the same on the web page **Embeddings**. `start embed` is as before. The new models were never run here.
+- **[How often drafts share experts](RUSTING_PATCHES.md)** (#147; #141, point 12, patch 100): `STRATA_DRAFT_SHARED` only counts, off unless set. Compiles, never run with a model.
 - **Patch numbers of 100 and more are applied in the order of their numbers** (#147): by file name, `100-...` came before `11-...`. The order of the older patches is the same. The tuner, `start` and two checks read three digits too.
 - **[One chat on three PCs can guess a token ahead](docs/two-pcs.md#guess-three-pcs)** (patch 74, from the research for #114): off unless `--set STRATA_RPC_GUESS_FIRST=1`; only the first PC guesses. The same bits on the simulated card (an earlier state of the patch), no speed measured, never run on real PCs. Needs `rusting build`.
 - **The second PC of three can guess ahead too** (patch 90): off unless `--set STRATA_RPC_GUESS_SECOND=1` beside `STRATA_RPC_GUESS_FIRST=1`. Compiles, not run; no speed measured. Needs `rusting build`.

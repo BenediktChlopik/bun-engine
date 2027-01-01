@@ -1,0 +1,149 @@
+bun-engine: STRATA_DRAFT_SHARED=1 (N above 1: every N checks): how often two drafts of one check take the same experts.
+
+The first step of #141 point 12 (drafts that reuse experts: EcoSpec, arXiv 2607.12696, S2-MoE, arXiv 2608.15018, BigMoMo, arXiv 2609.14643).
+For every two drafts of a check and every layer whose routing is read: whether they share an expert, how many of the later draft's experts are
+the earlier one's too, and the same for those not on the card. Every 256 checks with drafts (or N) a line in the log. It only counts: no draft
+is chosen by it, so drafts and answers are the same. Layers whose routing is not read (every expert on the card), layers on a worker (--rpc)
+and the draft head's layer are not counted. Off unless set: rusting run --set STRATA_DRAFT_SHARED=1.
+Checked: compiles; never run with a model or a card. No code of others.
+Ours, for RustingStrata 1.9.3 by Vasyl Trefilov (RustingStrata License 1.0: LICENSE-RustingStrata, next to this patch; the patch is under the
+same licence). Goes on top of patches 01 to 98 (needs 80 to 83).
+
+diff --git a/src/gpu_model/draft_watch.rs b/src/gpu_model/draft_watch.rs
+index d9054c46d94448093a35a9ac1eb04917c9c5cee5..5ebb5853434a3c2b25475faaa749e144fa6bb41b 100644
+--- a/src/gpu_model/draft_watch.rs
++++ b/src/gpu_model/draft_watch.rs
+@@ -3,6 +3,8 @@
+ //! that were not on the card (HybridSpec, arXiv 2611.04055, counts the same at its first MoE layer). The numbers come from the routing
+ //! that `after_experts` reads anyway: nothing more is read from the card. Layers whose routing is not read (every expert on the card)
+ //! miss none; layers on a worker (`--rpc`) and the draft head's layer are not counted.
++//! `STRATA_DRAFT_SHARED` counts how often two drafts of one check take the same experts at a layer (#141, point 12: EcoSpec, arXiv
++//! 2607.12696, would rather take a draft that reuses experts). It only counts; no draft is chosen by it.
+ //! `STRATA_DRAFT_CUT=R` checks fewer drafts where they wake experts (HybridSpec's question, not its method: that one looks at the first
+ //! MoE layer of each draft before the rest, this engine checks all layers in one pass, so only what places cost so far is known). Draft
+ //! `i` is checked only while its chance to be kept, times what the decided token misses, is at least R times what place `i` misses
+@@ -82,6 +84,45 @@ impl Hits {
+     }
+ }
+ 
++/// `STRATA_DRAFT_SHARED`: every two drafts of a check at every layer. Of the later draft's experts, those that the earlier one takes
++/// too, and the same of those not on the card.
++#[derive(Default, Clone, Copy)]
++struct Shared { pairs: u64, sharing: u64, picks: u64, same: u64, missed: u64, missed_same: u64 }
++
++impl Shared {
++    fn sum(self, o: Shared) -> Shared {
++        Shared { pairs: self.pairs + o.pairs, sharing: self.sharing + o.sharing, picks: self.picks + o.picks, same: self.same + o.same,
++            missed: self.missed + o.missed, missed_same: self.missed_same + o.missed_same }
++    }
++
++    /// One layer's routing of a check, `k` picks for each token; the first token is the one already decided, not a draft.
++    fn layer(&mut self, picks: &[(i32, f32, i32)], k: usize) {
++        for (i, earlier) in picks.chunks(k).enumerate().take(PLACES).skip(1) {
++            for later in picks.chunks(k).take(PLACES).skip(i + 1) {
++                let before = self.same;
++                for &(e, _, slot) in later {
++                    let same = u64::from(earlier.iter().any(|x| x.0 == e));
++                    self.picks += 1;
++                    self.same += same;
++                    if slot < 0 {
++                        self.missed += 1;
++                        self.missed_same += same;
++                    }
++                }
++                self.pairs += 1;
++                self.sharing += u64::from(self.same > before);
++            }
++        }
++    }
++
++    fn report(&self) -> String {
++        let part = |a: u64, b: u64| 100.0 * a as f64 / b.max(1) as f64;
++        format!("experts shared by two drafts of one check, {} times a pair of drafts at a layer: they shared one in {:.0}%; {:.0}% of the later \
++            draft's experts were the earlier one's too ({:.0}% of those not on the card)", self.pairs, part(self.sharing, self.pairs),
++            part(self.same, self.picks), part(self.missed_same, self.missed))
++    }
++}
++
+ /// `STRATA_DRAFT_PRELOAD`: experts asked for while not in RAM, their bytes, and how many a check missed on the card soon after.
+ #[derive(Default, Clone, Copy)]
+ struct Loads { named: u64, asked: u64, bytes: u64, used: u64 }
+@@ -179,6 +220,9 @@ pub(super) struct Watch {
+     /// `STRATA_DRAFT_MISSES` asked for its report; `STRATA_DRAFT_EXPERTS` for the guess.
+     misses: bool,
+     experts: bool,
++    /// `STRATA_DRAFT_SHARED` asked for its report, and this part's counts since the model loaded.
++    sharing: bool,
++    shared: Shared,
+     guess: Option<Box<Guess>>,
+     /// `STRATA_DRAFT_PRELOAD`: drafts beyond the check, bytes a step, the drafts not checked of this step, and what was asked.
+     more: usize,
+@@ -231,11 +275,15 @@ impl Watch {
+         let var = |name| std::env::var(name).ok();
+         let misses = every_asked(var("STRATA_DRAFT_MISSES").as_deref());
+         let experts = every_asked(var("STRATA_DRAFT_EXPERTS").as_deref());
++        let sharing = every_asked(var("STRATA_DRAFT_SHARED").as_deref());
+         let cut = cut_asked(var("STRATA_DRAFT_CUT").as_deref());
+         let (more, room) = preload_asked(var("STRATA_DRAFT_PRELOAD").as_deref());
+-        let every = match (misses, experts) { (0, 0) if more > 0 => EVERY, (0, n) => n, (n, _) => n };
++        let asked = [misses, experts, sharing].into_iter().find(|&n| n > 0);
++        let every = asked.unwrap_or(if more > 0 { EVERY } else { 0 });
+         let guess = (experts > 0 || more > 0).then(Box::default);
+-        (every > 0 || cut > 0.0).then(|| Box::new(Watch { misses: misses > 0, experts: experts > 0, guess, every, cut, more, room, ..Default::default() }))
++        (every > 0 || cut > 0.0).then(|| Box::new(Watch {
++            misses: misses > 0, experts: experts > 0, sharing: sharing > 0, guess, every, cut, more, room, ..Default::default()
++        }))
+     }
+ 
+     /// Drafts that are not checked: with `STRATA_DRAFT_PRELOAD` their experts are asked for before the next check.
+@@ -266,6 +314,7 @@ impl Watch {
+         if n == 0 || picks.is_empty() || picks.len() % n != 0 { return; }
+         if let Some(g) = self.guess.as_mut() { g.layer(il, &self.block, picks); }
+         self.preload.needed(il, picks);
++        if self.sharing { self.shared.layer(picks, picks.len() / n); }
+         let mut before: Vec<i32> = Vec::new();
+         for (place, row) in picks.chunks(picks.len() / n).enumerate().take(PLACES) {
+             for &(e, _, slot) in row {
+@@ -281,7 +330,7 @@ impl Watch {
+ 
+     /// The check is through: of its `tokens - 1` drafts the first `kept` were right. `now`, `hits`: the counts of all parts.
+     /// The report, if due.
+-    fn checked(&mut self, now: &[(u32, u32); PLACES], (hits, loads): (Hits, Loads), tokens: usize, kept: usize) -> Option<String> {
++    fn checked(&mut self, now: &[(u32, u32); PLACES], (hits, loads, shared): (Hits, Loads, Shared), tokens: usize, kept: usize) -> Option<String> {
+         let drafts = tokens.saturating_sub(1).min(PLACES - 1);
+         for (place, &(missed, fresh)) in now.iter().enumerate().take(drafts + 1) {
+             self.rows[place] += 1;
+@@ -303,6 +352,7 @@ impl Watch {
+             let mut lines = Vec::new();
+             if self.misses { lines.push(self.report()); }
+             if self.experts { lines.push(hits.report()); }
++            if self.sharing { lines.push(shared.report()); }
+             if self.more > 0 { lines.push(loads.report()); }
+             lines.join("\n")
+         })
+@@ -395,7 +445,7 @@ impl<'a> GpuModel<'a> {
+     /// After that check, of whose drafts the first `kept` were right.
+     pub(super) fn watch_kept(&mut self, kept: usize) {
+         if self.watch.is_none() { return; }
+-        let (mut now, mut tokens, mut hits, mut loads) = ([(0, 0); PLACES], 0, Hits::default(), Loads::default());
++        let (mut now, mut tokens, mut hits, mut loads, mut shared) = ([(0, 0); PLACES], 0, Hits::default(), Loads::default(), Shared::default());
+         let mut part = Some(&mut *self);
+         while let Some(p) = part {
+             if let Some(w) = p.watch.as_mut() {
+@@ -403,6 +453,7 @@ impl<'a> GpuModel<'a> {
+                 tokens = tokens.max(w.block.len());
+                 if let Some(g) = &w.guess { hits = hits.sum(g.hits); }
+                 loads = loads.sum(w.preload.loads);
++                shared = shared.sum(w.shared);
+                 w.block.clear();
+             }
+             part = p.next.as_deref_mut();
+@@ -410,7 +461,7 @@ impl<'a> GpuModel<'a> {
+         if tokens == 0 { return; }
+         // A model with no expert cache (a draft model of its own) has nothing to report.
+         let cached = self.parts().any(|p| p.cache.is_some());
+-        if let Some(lines) = self.watch.as_mut().and_then(|w| w.checked(&now, (hits, loads), tokens, kept)).filter(|_| cached) { crate::say!("{lines}"); }
++        if let Some(lines) = self.watch.as_mut().and_then(|w| w.checked(&now, (hits, loads, shared), tokens, kept)).filter(|_| cached) { crate::say!("{lines}"); }
+     }
+ 
+     /// `verify_spec_sampled_inner`, watched.

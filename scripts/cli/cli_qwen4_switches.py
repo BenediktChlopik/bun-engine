@@ -93,6 +93,7 @@ WRITING = [
     own("STRATA_PLACES_COUNT", "Log how good the text's guesses could be", "Only counts, with guesses from the text on. " + NEVER),
     own("STRATA_FORCED_COUNT", "Log words that a format fixes", "With a grammar or the tool check. Only counts. " + NEVER),
     own("STRATA_DRAFT_MISSES", "Log the experts that guesses miss", "Only counts. " + NEVER),
+    own("STRATA_DRAFT_SHARED", "Log the experts that guesses share", "Only counts. " + NEVER),
     own("STRATA_DRAFT_EXPERTS", "Log how well the experts of guesses are foreseen", "Only measures. " + NEVER),
     number("STRATA_DRAFT_PRELOAD", "Load experts of further guesses from the SSD", "So many words more are guessed than are checked. Same answers. " + NEVER, r"\d{1,2}(,\d{1,4})?", "4", "words"),
 ]
