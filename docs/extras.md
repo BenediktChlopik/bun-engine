@@ -17,6 +17,37 @@ It takes about 1.5 GB of memory of its own ([measured](results.md#3-this-fork-cp
 and changes the numbers a little (then embed all files again). `--gpu N` puts it on card N instead, which then has that much less for the chat model; `--port` moves it. A text may have up to 8192 tokens. Queries work a
 little better with a one-line instruction in front, as the model page shows.
 
+### Other models, and rerankers
+
+`bin/bun-engine embeddings` lists them by category with license, size and state; the web page **Embeddings** does everything below without a terminal.
+Apart from Qwen3-Embedding-0.6B and the reranker, **none was run here**, and `bench` and `tune` have not run with a real model.
+
+| Category | `download NAME` | Server (port) | Notes |
+|---|---|---|---|
+| Dense | `embed` (`qwen3-0.6b`, `-f16`) | `embed` (8081) | Apache 2.0; the standard |
+| Dense | `qwen3-4b`, `qwen3-8b` (`-q4`) | `embed-qwen4b` (8099), `embed-qwen8b` (8101) | Apache 2.0; 2.5 to 8 GB |
+| Dense | `bge-m3` | `embed-bge-m3` (8096) | MIT; its dense vectors only |
+| Dense | `embeddinggemma-300m` | `embed-gemma` (8097) | Gemma terms: read them first; used without its task prompts |
+| Multimodal | `embeddinggemma-2` | `embed-gemma2` (8098) | Apache 2.0; text and pictures over `/v1/embeddings` (`{"input":[{"content":[{"type":"image_url",...}]}]}`), no PDF pages |
+| Multi-vector | `colbert` (`-q4`) | `embed-colbert` (8102) | LFM Open License 1.0: read it first; one vector per token (`/embedding`), MaxSim in `embeddings compare`, not in the databases |
+| Reranker | `rerank` | `rerank` (8094) | Apache 2.0 |
+| Sparse | none: BM25 | | `sources set NAME --sparse bm25` |
+
+Not usable, and listed as such: Harrier-OSS-v1 (no GGUF from its maker), SPLADE v3 (PyTorch only, not for commercial use, its terms to accept), the
+sparse and multi-vector outputs of BGE-M3 (llama.cpp has no layer for them) and ColPali (no GGUF). A `.gguf` file of your own in `models/embed/`,
+`models/rerank/` or `models/multivector/` is a model under its file name: `start embed --model NAME`.
+
+- **Which one is used** by the pool, the diet and the databases: `embeddings use NAME` (nothing changes it by itself). Another dense model makes other vectors:
+  the diet embeds the databases again after its next start and keeps the chat vectors in a file of their own. The score thresholds are guesses made for Qwen3.
+- **Several side by side:** `start embed-bge-m3`, each with `stop` and `logs`; `--gpu 0` for a card.
+- **Behind the cluster's address:** `cluster add bge-m3` (or `rerank`), then `"model": "bge-m3"` in `/v1/embeddings` or `/v1/rerank`; with `cluster auto on`
+  a request starts it and it is unloaded when idle. On another PC: start it there and `cluster add NAME --url http://PC:PORT`; `--among A,B` spreads requests.
+- **Try, measure, tune:** `embeddings compare` (standard input: a question, then texts), `embeddings bench` (texts/s, tokens/s, RAM, and how often the
+  right text of [twelve questions](../benchmarks/embed_questions.json) is first; `--questions FILE` for yours), `embeddings tune NAME` (keeps threads and
+  batch size; a card and other quantizations are only reported), `embeddings check` (asks each running server). The night shift runs `bench` with its other
+  measurements.
+- **Delete** downloaded files: `embeddings delete NAME`.
+
 ### Better work from the model: what embeddings bring, and what JEPA does not
 
 Read on 29 December 2026, nothing of it measured here. In short: embeddings help by giving the model **the right text**; JEPA as a training method has not reliably improved a finished text model.

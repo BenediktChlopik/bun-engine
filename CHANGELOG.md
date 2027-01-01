@@ -4,6 +4,7 @@ One line per change; every single commit is in the [history](https://github.com/
 
 ## 2027-01-01
 
+- **[More embedding models and rerankers](docs/extras.md#other-models-and-rerankers)** (#149): Qwen3 4B and 8B, BGE-M3, EmbeddingGemma 300M and 2, a ColBERT model, the reranker as a server of its own; `embeddings` to choose, try, measure, tune and delete them; routing by `"model"` in the cluster with `/v1/rerank`; BM25 order for a database; the same on the web page **Embeddings**. `start embed` is as before. The new models were never run here.
 - **[One chat on three PCs can guess a token ahead](docs/two-pcs.md#guess-three-pcs)** (patch 74, from the research for #114): off unless `--set STRATA_RPC_GUESS_FIRST=1`; only the first PC guesses. The same bits on the simulated card (an earlier state of the patch), no speed measured, never run on real PCs. Needs `rusting build`.
 - **The second PC of three can guess ahead too** (patch 90): off unless `--set STRATA_RPC_GUESS_SECOND=1` beside `STRATA_RPC_GUESS_FIRST=1`. Compiles, not run; no speed measured. Needs `rusting build`.
 - **One chat checks drafts and computes the next round at the same time** (patch 92): off unless `--set STRATA_RPC_ROUNDS=1`. Compiles, not run; no speed measured, can be slower. The first helper PC needs this build too (the protocol version stays 11; off, nothing new is sent). Patches 77 and 80 to 83 come before it.

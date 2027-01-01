@@ -189,5 +189,5 @@ command("embeddings compare", "similarity of two texts, or texts put in order fo
 command("embeddings bench", "texts/s, tokens/s, memory and hit rate of downloaded models, each with a server of its own",
         args=[arg("NAME", required=False, many=True)], options=[GPU, opt("questions", "FILE", "Your questions", web=False)], web=False)(bench)
 command("embeddings tune", "the fastest threads and batch size for a model; what changes vectors is only reported", args=[arg("NAME", required=False)],
-        options=[GPU], web=False)  # the page runs both as jobs(tune)
+        options=[GPU], web=False)(tune)  # the page runs bench and tune as jobs
 command("embeddings check", "asks every running embedding server once whether the fitting text comes first", own=True, reads=True, label="Check")(check)

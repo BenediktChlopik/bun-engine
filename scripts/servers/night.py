@@ -63,6 +63,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import script_folders  # noqa: E402,F401  every folder of scripts/ is on the import path from here on (scripts/script_folders.py)
 from code_commit import code_commit  # noqa: E402  documents alone start nothing over
 import door  # noqa: E402  whether it is quiet, and whether somebody waits
+import embed_models  # noqa: E402  the embedding models that are downloaded
 import math_tool  # noqa: E402  whether the mathematics tool is set up
 import live  # noqa: E402
 import night_guard  # noqa: E402  games, your own use of the card, and what a run left behind
@@ -423,6 +424,8 @@ def measure(p, todo):
     if os.path.isfile(math_tool.VENV + "/bin/python"):  # "bun-engine math setup" was run
         runs.append(["math", "bench", "--url", url])
     runs.append(["jepa", "bench", "--url", url])  # made-up sources of the repository; it says "not measured" without numpy and the embedding model
+    if any(embed_models.here(n) for n, m in embed_models.MODELS.items() if m["category"] != "sparse" and embed_models.startable(m)):
+        runs.append(["embeddings", "bench"])  # the downloaded embedding models and rerankers, on the processor, each with a server of its own
     if not (read(POOLS) or {}).get("pools"):  # without a pool the running server speaks for both; a pool would be started
         runs.append(["pool", "talk", "--check"])
     say("measuring the running server: %s (%s)" % (", ".join(" ".join(x[:2]) for x in runs), REPORT))
