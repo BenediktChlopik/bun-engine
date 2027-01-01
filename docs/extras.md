@@ -66,6 +66,15 @@ It gets `POST {"query":"...","k":8}` and answers `[{"text":"...","source":"react
 - `cluster talk` searches them too and gives the pieces to the models that talk (`--no-sources`: without).
 - **Embeddings for your own index:** your tools can call `embed` directly, `POST http://127.0.0.1:8081/v1/embeddings` (the diet starts it if it is not running).
 
+### Per agent, on the web page
+
+An [agent](pools.md) of the cluster has them as settings: on the page **Settings** pick the agent as the profile, sub-tab **Context** (in a terminal: `bin/bun-engine cluster agent NAME --diet --diet-budget 16384 --sources code,libraries --jepa`, `--without sources,jepa` takes them back). All are off unless set.
+
+- **Shorten long chats** (diet) is done by the cluster's own server for this agent: OpenAI chat requests, nothing is read ahead and there is no `recall`.
+- **Sources** and **JEPA**: only for a program on this PC, and none while the cluster is open to the network (`Q4_HOST`). Every person whose key the agent takes gets them on this PC: give an agent with private sources to yourself (`--user`).
+- Vectors come from `start embed`; start it before the cluster, else text is found by its words.
+- **Not settings of an agent:** chat mode (endless, daily) and "show looped thinking" hold for a model and all its agents; `diet`, `door`, `thoughts` and `rusting ahead` as servers hold for the whole PC. The page **Agents** has them, named so.
+
 ### With JEPA, for one model
 
 `bin/bun-engine start diet --jepa ...` (needs numpy) keeps one vector for each question you ask (numbers, no text; `sources forget` removes them). At start a small predictor is fitted that guesses the next question's vector from the earlier ones of the chat. Its guess moves the pieces that your question found up or down; it brings nothing in by itself.

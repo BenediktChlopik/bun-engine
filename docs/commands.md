@@ -75,6 +75,7 @@ bun-engine bench                  # tok/s of the running server
 | `speak` | 8082 | text to speech | `speak setup`, `download neutts` |
 | `voice` | 8083 | [talk with the model](extras.md#talk-with-the-model-voice) by microphone; hears and speaks on the processor | `voice setup`, `download voice`, a model that runs |
 | `diet` | 8088 | long chats, shortened, in front of a running model ([how](long-chats.md#context-diet)); [your own sources](extras.md#your-own-sources): `sources add NAME` | `llama build`, `download embed`, a model that runs |
+| `ahead` | 8091 | `rusting ahead`: reads tool results early, in front of a running RustingStrata | a model that runs |
 | `thoughts` | 8093 | notices [the same thought in new words](long-chats.md#the-same-thought-in-new-words), in front of a running model | `start embed`, a model that runs |
 | `door` | 8092 | requests wait while the engine behind it loads or restarts ([how](quiet-hours.md)); [preserved thinking per chat](long-chats.md#preserve-per-chat) | nothing; the engine may come later |
 | `pool` | 8000 | several models behind one address | `pool add NAME` |

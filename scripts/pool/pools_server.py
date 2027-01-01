@@ -17,6 +17,7 @@ import remote
 import users
 import front
 import pools_agents
+import pools_context
 from pools_limits import BUDGET, Clock, TOO_LONG
 import preserve
 import pools_log
@@ -501,6 +502,8 @@ class Handler(BaseHTTPRequestHandler):
             body = pools_agents.settle(a, path, body, ":".join([model] + rest))
             if a.get("preserve") == "off" and isinstance(body.get("messages"), list) and (body.get("chat_template_kwargs") or {}).get("preserve_thinking") is not True:
                 body["messages"] = preserve.without_thinking(body["messages"])  # the engine does not take the switch over the Messages API
+            if a.get("diet") or a.get("sources"):
+                body = pools_context.CONTEXT.apply(a, path, body, bool(a.get("sources")) and front.from_this_pc(self))
         except (TypeError, ValueError, AttributeError):
             return self.refuse(400, "not a chat")
         return model, body, json.dumps(body).encode()

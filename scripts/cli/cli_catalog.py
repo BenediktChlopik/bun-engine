@@ -57,6 +57,7 @@ ABOUT = {
     "share": "Lends this PC's graphics card to the pool of another PC, only while no game or other program here needs it.",
     "diet": "Shortens long chats to the parts that fit the question before the model reads them, so answers start sooner.",
     "door": "One address that is always there: requests wait while the model behind it loads or restarts.",
+    "ahead": "Reads what a tool will probably answer while the tool still runs. Needs a running RustingStrata.",
     "thoughts": "Notices when the model's thinking goes in circles in other words. Needs \"embed\" and a running model.",
 }
 

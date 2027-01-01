@@ -140,6 +140,7 @@ Several models behind one address.
 | [`pools_demand.py`](pool/pools_demand.py) | its part: models that are started when somebody asks for them, or as soon as there is room (`pool auto`) |
 | [`pools_limits.py`](pool/pools_limits.py) | its part: an agent's time limit per answer and its tokens a day |
 | [`pools_agents.py`](pool/pools_agents.py) | its part: agents, names that answer with settings of their own, for several people (`pool agent`) |
+| [`pools_context.py`](pool/pools_context.py) | its part: "diet", "sources" and "jepa" as settings of an agent |
 | [`pools_log.py`](pool/pools_log.py) | its part: the log of the requests (tokens, speeds, times) and `/v1/cluster`, what each server does now |
 | [`remote.py`](pool/remote.py) | the pool's side of it: requests go to the other PC while its card is free, else to the model here |
 | [`pool_tune.py`](pool/pool_tune.py) | `pool tune`: tries settings for several PCs together and keeps what is faster in total (copies: each PC its own model) |

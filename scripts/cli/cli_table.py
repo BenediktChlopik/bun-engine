@@ -4,7 +4,7 @@ import glob
 import hashlib
 
 import cli_voice
-from cli_base import die, pools_module, ROOT, SERVERS, TOOL
+from cli_base import die, FRONT, pools_module, ROOT, SERVERS, TOOL
 from cli_qwen4 import qwen4_table
 from cli_cluster_start import cluster_start_table
 
@@ -134,7 +134,7 @@ def table():
     commands = [dict({k: v for k, v in c.items() if k != "run"},
                      options=[dict(o, choices=engines) if o["choices"] == "engines" else o for o in c["options"]]) for c in COMMANDS]
     return {"version": version(), "servers": SERVERS, "commands": commands, "qwen4": qwen4_table(), "cluster_start": cluster_start_table(), "voice": cli_voice.table(),
-            "agents": {"fields": pools_module().pools_agents.FIELDS, "kinds": pools_module().pools_agents.KINDS}}
+            "agents": {"fields": pools_module().pools_agents.FIELDS, "kinds": pools_module().pools_agents.KINDS, "front": FRONT}}
 
 
 def terminal(words, help, work):

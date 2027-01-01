@@ -16,12 +16,12 @@ PRESERVE = ("on", "off")
 NUMBERS = {  # name: (least, most, whole numbers only)
     "temperature": (0, 2, False), "top_p": (0, 1, False), "top_k": (0, 1000, True), "min_p": (0, 1, False), "presence_penalty": (-2, 2, False), "frequency_penalty": (-2, 2, False),
     "repeat_penalty": (0.5, 2, False), "max_tokens": (1, 262144, True), "thinking_budget": (0, 262144, True), "seed": (0, 2**31 - 1, True),
-    "max_seconds": (1, 86400, True), "day_tokens": (1, 10**9, True)}
-SAMPLING = [n for n in NUMBERS if n not in ("max_tokens", "thinking_budget", "max_seconds", "day_tokens")]  # these go to the engine under their names
+    "max_seconds": (1, 86400, True), "day_tokens": (1, 10**9, True), "diet_budget": (2048, 262144, True)}
+SAMPLING = [n for n in NUMBERS if n not in ("max_tokens", "thinking_budget", "max_seconds", "day_tokens", "diet_budget")]  # these go to the engine under their names
 CHOICES = {"format": ("text", "json"), "loop": ("off", "log", "act", "note", "end"), "images": ("off",)}
 LOOPS = {"off": False, "log": "log", "act": "act", "note": "act,note", "end": "act,note,end"}  # what the engine gets as "loop_guard"
 NO_PICTURE = "[a picture was left out: this agent takes no pictures]"
-FLAGS = ("no_tools", "fixed", "usual", "off", "priority")
+FLAGS = ("no_tools", "fixed", "usual", "off", "priority", "diet", "jepa")
 LONGEST = 20000  # characters of the instructions
 OWN = ("model", "messages", "input", "prompt", "system", "instructions", "stream", "tools")  # what "more" may not touch
 TOOLS = ("tools", "tool_choice", "parallel_tool_calls", "functions", "function_call")
@@ -69,6 +69,10 @@ FIELDS = [
     {"name": "allowed_tools", "group": "rights", "label": "Only these tools", "kind": "names", "help": "Names with commas. Other tools that the program offers are left out. Empty: all."},
     {"name": "images", "group": "rights", "label": "Pictures", "kind": "choice", "choices": [["", "Allowed"], ["off", "Left out"]], "help": "Left out: the model gets a note in place of each picture."},
     {"name": "usual", "group": "rights", "label": "For everything this person asks", "kind": "flag", "help": "Needs a person with a key: every request with that key gets these settings, unless it names another agent."},
+    {"name": "diet", "group": "context", "label": "Shorten long chats (diet)", "kind": "flag", "help": "Of a chat longer than the budget the model gets the latest messages and older passages that fit the question; the rest it does not see. OpenAI chat requests. Nothing is read ahead. Only tried with stand-ins."},
+    {"name": "diet_budget", "group": "context", "label": "Budget of the diet", "kind": "number", "unit": "tokens", "help": "Empty: 16384."},
+    {"name": "sources", "group": "context", "label": "Sources", "kind": "sources", "help": "Your tools' text (bun-engine sources): what fits a question goes in front of it. None ticked: none. Only for programs on this PC; off while the cluster is open to the network. Only tried with stand-ins."},
+    {"name": "jepa", "group": "context", "label": "JEPA orders the sources", "kind": "flag", "help": "A small predictor guesses what your next question is about and moves the found pieces by it. A heuristic, not a trained JEPA; silent until it has learned from your chats; needs numpy."},
     {"name": "start", "label": "Settings of the Settings page", "kind": "json", "hidden": True, "help": "Set on the page Settings: pick the agent as the profile."},
     {"name": "off", "label": "Switched off", "kind": "flag", "help": "It stays here, and nobody can use it."},
 ]
@@ -106,7 +110,7 @@ def check_one(name, a):
     for key, allowed in CHOICES.items():
         if key in a and a[key] not in allowed:
             no('"%s" is one of %s' % (key, ", ".join(allowed)))
-    for key, many, long in (("stop", 16, 256), ("allowed_tools", 64, 200)):
+    for key, many, long in (("stop", 16, 256), ("allowed_tools", 64, 200), ("sources", 32, 40)):
         v = a.get(key, [])
         if not isinstance(v, list) or len(v) > many or not all(isinstance(x, str) and x and len(x.encode()) <= long for x in v):
             no('"%s" is a list of at most %d texts of 1 to %d bytes' % (key, many, long))
@@ -124,6 +128,8 @@ def check_one(name, a):
     if not isinstance(start, dict) or set(start) - {"chosen", "model", "further"} or not isinstance(start.get("chosen", {}), dict) or len(json.dumps(start)) > 20000 \
             or not all(isinstance(v, (str, bool)) for v in start.get("chosen", {}).values()) or not all(isinstance(start.get(k, ""), str) for k in ("model", "further")):
         no('"start" holds the settings of the page Settings: {"chosen": {"effort": "low", ...}, "model": "", "further": ""}')
+    if a.get("jepa") and not a.get("sources"):
+        no('"jepa" orders sources: it needs "sources"')
     if a.get("usual") and not a.get("user"):
         no('"usual" needs a "user": it counts for everything that person asks')
 
@@ -351,13 +357,13 @@ def typed(key, text):
         except ValueError:
             raise Wrong("%s: %s is no number" % (key, text))
         return int(value) if value == int(value) else value
-    if key in ("stop", "allowed_tools"):  # a list: as JSON, else one per line (tools: with commas, too)
+    if key in ("stop", "allowed_tools", "sources"):  # a list: as JSON, else one per line (tools and sources: with commas, too)
         try:
             value = json.loads(text) if text.startswith("[") else None
         except ValueError:
             value = None
         parts = value if isinstance(value, list) else text.split("\n") if key == "stop" else text.replace("\n", ",").split(",")
-        return [x for x in ((p.strip() if key == "allowed_tools" and isinstance(p, str) else p) for p in parts) if x != ""]
+        return [x for x in ((p.strip() if key != "stop" and isinstance(p, str) else p) for p in parts) if x != ""]
     if key in ("more", "start"):
         try:
             return json.loads(text)

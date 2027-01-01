@@ -10,7 +10,7 @@ from cli_pool import apply, base_of, checked, config, mode_of, pool_info, url_of
 from cli_table import arg, command, NO_WAIT, opt
 
 CODE = {"system-place": "system_place", "thinking-budget": "thinking_budget", "max-tokens": "max_tokens", "top-p": "top_p", "top-k": "top_k", "min-p": "min_p", "repeat-penalty": "repeat_penalty",
-        "presence-penalty": "presence_penalty", "frequency-penalty": "frequency_penalty", "no-tools": "no_tools", "allowed-tools": "allowed_tools", "max-seconds": "max_seconds", "day-tokens": "day_tokens"}  # option: setting, where they differ
+        "presence-penalty": "presence_penalty", "frequency-penalty": "frequency_penalty", "no-tools": "no_tools", "allowed-tools": "allowed_tools", "max-seconds": "max_seconds", "day-tokens": "day_tokens", "diet-budget": "diet_budget"}  # option: setting, where they differ
 
 
 def first_model(cfg):
@@ -39,6 +39,7 @@ def about_people(cfg, people):
                   opt("presence-penalty", "X", "Presence penalty"), opt("frequency-penalty", "X", "Frequency penalty"), opt("seed", "N", "Seed"), opt("more", "JSON", "Further request fields", long=True),
                   opt("language", "NAME", "Answer in", hint="German"), opt("format", "HOW", "Form of the answer", hint="text or json"), opt("stop", "WORDS", "Stop words, one per line", long=True), opt("loop", "HOW", "When it goes in circles", hint="off, log, act, note or end"),
                   opt("allowed-tools", "A,B", "Only these tools", long=True), opt("images", "HOW", "Pictures", hint="off"), opt("max-seconds", "N", "Time for one answer at most"), opt("day-tokens", "N", "Tokens a day at most"), opt("start", "JSON", "Settings of the page Settings, for this agent", long=True),
+                  opt("diet", label="shorten long chats"), opt("diet-budget", "TOKENS", "Budget of the diet"), opt("sources", "A,B", "Sources", long=True), opt("jepa", label="JEPA orders the sources"),
                   opt("fixed", label="these settings win over the program's"), opt("no-tools", label="leave out the tools a program offers"), opt("usual", label="for everything this person asks"), opt("priority", label="its requests go first"), opt("off", label="keep it, but nobody can use it"),
                   opt("without", "A,B", "Settings to remove", hint="temperature,fixed"), opt("anew", label="forget its earlier settings"), opt("remove", label="remove the agent"), NO_WAIT], own=True)
 def pool_agent(names, got, extra):
@@ -113,7 +114,8 @@ MODES = {"normal": [], "endless": ["--endless"], "daily": ["--smooth"]}  # the c
 
 @command("pool chatmode", "the chat mode of a Qwen4 of the pool: normal; endless = chats may grow longer than the window; daily = \"All-day mode\", endless and chats are kept on the SSD. "
          "Holds for the model and every agent of it; the model starts anew",
-         args=[arg("MODE", hint="normal, endless or daily"), arg("NAME", "models")], options=[NO_WAIT], own=True, label="Set chat mode")
+         args=[arg("MODE", hint="normal, endless or daily"), arg("NAME", "models")],
+         options=[opt("trim-loops", "HOW", "Thinking that looped: on = hide it (the usual), off = show it", hint="on or off"), NO_WAIT], own=True, label="Set chat mode")
 def pool_chatmode(names, got, extra):
     mode, cfg = names[0], config()
     name = base_of(cfg, names[1])
@@ -124,12 +126,19 @@ def pool_chatmode(names, got, extra):
         die("chat modes are for Qwen4 on RustingStrata")
     if mode == "daily" and (pools_module().split(cfg, m) or "--dflash" in m.get("args", [])):
         die("\"daily\" is for a model on one PC without --dflash; over several PCs there is \"endless\"")
+    trim = got.get("trim-loops")
+    if trim not in (None, "on", "off"):
+        die("--trim-loops is on or off")
     args = m.get("args", [])
     cut = args.index("--") if "--" in args else len(args)
-    m["args"] = [x for x in args[:cut] if x not in ("--endless", "--smooth")] + MODES[mode] + args[cut:]
+    head = [x for x in args[:cut] if x not in ("--endless", "--smooth")]
+    if trim:
+        head = [x for i, x in enumerate(head) if x != "--trim-loops" and not x.startswith("--trim-loops=") and not (i and head[i - 1] == "--trim-loops")]
+        head += ["--trim-loops", "off"] if trim == "off" else []
+    m["args"] = head + MODES[mode] + args[cut:]
     if not m["args"]:
         del m["args"]
-    say("chat    : %s is in the mode %s now" % (name, mode))
+    say("chat    : %s is in the mode %s now%s" % (name, mode, ", thinking that looped is %s" % ("shown again" if trim == "off" else "hidden") if trim else ""))
     apply(cfg, waits="no-wait" not in got)
 
 

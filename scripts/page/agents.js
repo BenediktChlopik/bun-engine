@@ -31,7 +31,7 @@ function agentLine(set) {
   const choice = (name, value) => (spec.agents.fields.find(f => f.name === name).choices.find(c => c[0] === value) || ["", value])[1].toLowerCase();
   return [set.priority && "priority", set.preserve && (set.preserve === "on" ? "keeps earlier thinking" : "drops earlier thinking"), set.thinking && "thinking " + choice("thinking", set.thinking), set.temperature !== undefined && "temperature " + set.temperature, set.max_tokens && "at most " + count(set.max_tokens) + " tokens",
     set.no_tools && "no tools", set.allowed_tools && "only " + plural(set.allowed_tools.length, "tool"), set.images === "off" && "no pictures", set.language && "answers in " + set.language, set.format === "json" && "answers in JSON",
-    set.max_seconds && "at most " + set.max_seconds + " s", set.day_tokens && count(set.day_tokens) + " tokens a day", set.fixed && "wins over the program", set.usual && "for everything " + set.user + " asks"].filter(Boolean).join(", ");
+    set.diet && "shortens long chats", set.sources && "sources " + set.sources.join(", "), set.jepa && "JEPA", set.max_seconds && "at most " + set.max_seconds + " s", set.day_tokens && count(set.day_tokens) + " tokens a day", set.fixed && "wins over the program", set.usual && "for everything " + set.user + " asks"].filter(Boolean).join(", ");
 }
 
 function agentRow(a) {
@@ -63,13 +63,33 @@ const MODES = [["normal", "Normal"], ["endless", "Endless"], ["daily", "Daily (a
 function paintModes() {
   const models = state.pool.models.filter(m => m.mode);
   $("chatmodes").hidden = !models.length;
-  redraw($("moderows"), [models.map(m => [m.name, m.mode, m.split, m.state]), busy], () => models.map(m => {
+  redraw($("moderows"), [models.map(m => [m.name, m.mode, m.trim, m.split, m.state]), busy], () => models.map(m => {
     const pick = el("select", { id: "mode-" + m.name, disabled: busy }, ...MODES.map(([v, text]) => el("option", { value: v, textContent: text, disabled: v === "daily" && m.split })));
     pick.value = m.mode;
     pick.onchange = async () => {
       if (!await run(cmd("pool chatmode"), [pick.value, m.name], { sure: confirm("Set " + m.name + " to " + pick.selectedOptions[0].textContent + "? A running model starts anew.") })) pick.value = m.mode;
     };
-    return el("div", { className: "line" }, el("label", { htmlFor: pick.id, className: "name", textContent: m.name }), pick, m.split ? dim("over several PCs: no daily mode") : null);
+    const trim = el("select", { id: "trim-" + m.name, disabled: busy }, el("option", { value: "on", textContent: "Hide looped thinking" }), el("option", { value: "off", textContent: "Show looped thinking" }));
+    trim.value = m.trim;
+    trim.onchange = async () => {
+      if (!await run(cmd("pool chatmode"), [m.mode, m.name], { options: { "trim-loops": trim.value }, sure: confirm("Change this for " + m.name + " and all of its agents? A running model starts anew.") })) trim.value = m.trim;
+    };
+    trim.setAttribute("aria-label", "Thinking that looped, " + m.name);
+    return el("div", { className: "line" }, el("label", { htmlFor: pick.id, className: "name", textContent: m.name }), pick, trim, m.split ? dim("over several PCs: no daily mode") : null);
+  }));
+}
+
+// ---- servers in front of the cluster ("start"), for the whole PC; which there are comes from the tool (scripts/cli/cli_base.py)
+function paintWhole() {
+  const url = (state.pool.url || "").replace(/\/v1$/, "");
+  redraw($("wholerows"), [url, spec.agents.front.map(f => [runs(state.services[f.server]), (state.services[f.server] || {}).url])], () => spec.agents.front.map(f => {
+    const s = state.services[f.server], on = runs(s), blocked = !on && !url && Boolean(f.extra);
+    const flip = el("input", { type: "checkbox", id: "whole-" + f.server, aria: { role: "switch" }, checked: on, disabled: busy || blocked });
+    flip.onchange = async () => {
+      const ok = on ? await run(cmd("stop"), [f.server], { sure: confirm("Stop " + f.label + "? It counts for the whole PC.") }) : await run(cmd("start"), [f.server], { extra: f.extra.replace("{url}", url) });
+      if (!ok) flip.checked = on;
+    };
+    return el("div", { className: "feature" }, el("label", { className: "check" }, flip, f.label), dim(f.help + (on && s.url ? " On at " + s.url : blocked ? " Start the cluster first." : "")));
   }));
 }
 
@@ -138,6 +158,7 @@ addEventListener("hashchange", () => { connectShown = null; if (state) paintConn
 
 function paintAgents() {
   paintModes();
+  paintWhole();
   paintConnect();
   const { agents, models, people } = state.pool, place = $("agentlist");
   $("agentsnote").textContent = "Names at the cluster's address with settings of their own, sharing the loaded model. " + (!models.length ? "The cluster has no model yet: add one on the page Cluster."

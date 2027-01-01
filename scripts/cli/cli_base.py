@@ -107,9 +107,21 @@ SERVERS = {
              "help": "one address that is always there: requests wait while the engine behind it loads or restarts (\"bun-engine help door\")"},
     "thoughts": {"run": ["thoughts"], "port": ports.THOUGHTS, "path": "/v1", "options": "--act",
                  "help": "notices thinking that goes in circles in other words, in front of a model that runs; needs \"start embed\" (\"bun-engine help thoughts\")"},
+    "ahead": {"run": ["rusting", "ahead"], "port": ports.AHEAD, "path": "/v1", "options": "--files ~/code/my-project",
+              "help": "reads tool results early, in front of a RustingStrata that runs already (\"bun-engine rusting ahead -h\"); never run against the engine"},
     "web": {"port": ports.WEB, "path": "/", "web": False, "help": "the web page"},
 }
 ON_GPU = tuple(n for n, s in SERVERS.items() if s.get("gpu"))
+
+
+# the servers that can stand in front of the cluster, for the page Agents: none of them is a setting of an agent. {url}: the cluster's address without /v1
+FRONT = [
+    {"server": "diet", "label": "Context diet", "extra": "--url {url}/v1", "help": "Shortens long chats and adds your sources, for every program that uses its address."},
+    {"server": "door", "label": "Front door", "extra": "--engine {url}", "help": "Requests wait while the cluster loads or restarts."},
+    {"server": "thoughts", "label": "Thinking in circles", "extra": "--engine {url}", "help": "Notices the same thought in new words (only counts). Needs Embeddings."},
+    {"server": "ahead", "label": "Reading ahead", "extra": "--engine {url}", "help": "Reads tool results early. Made for RustingStrata alone; never run against the engine."},
+    {"server": "embed", "label": "Embeddings", "extra": "", "help": "Finds text by its meaning: for diet and sources. Start it before the cluster."},
+]
 
 
 def say(*a):

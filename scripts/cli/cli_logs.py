@@ -13,7 +13,7 @@ import pools_log
 from cli_base import alive, die, load, path, pool_state, say, SERVERS, STATE
 from cli_cluster import outside_log
 
-NO_MODELS = ("web", "door", "diet")  # they stand in front of a model or beside it
+NO_MODELS = ("web", "door", "diet", "ahead")  # they stand in front of a model or beside it
 MOST, PIECE, LONGEST = 12, 65536, 2000  # logs at once; bytes of one log per look; characters of a line
 MUCH, LINE = 8 << 20, 200  # bytes of one log at the first look at most, if many lines are asked for; bytes that a line usually has
 OUTSIDE = "cluster"  # a pool that was not started with this tool: it has no file here and is asked for its lines

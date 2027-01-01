@@ -210,6 +210,11 @@
       <details><summary class="quiet">What the modes do</summary>
         <p class="dim">Holds for a model and all of its agents; the model starts anew. Normal: a chat ends when the window is full. Endless: the least used passages are dropped, and the model no longer knows them. Daily: endless, and chats are also kept on the SSD (8 GB, unencrypted) and leave the RAM after ten quiet minutes.</p></details>
     </section>
+    <section id="wholepc" class="card" aria-labelledby="wholepcname">
+      <h3 id="wholepcname">Servers for the whole PC</h3>
+      <p class="dim">Not settings of an agent. Each is a server of its own in front of the cluster: it counts only for programs that use its address, with the agent's name as "model". The agents' own addresses do not go through it.</p>
+      <div id="wholerows" class="rows"></div>
+    </section>
     <section id="connect" class="card" hidden aria-labelledby="connectname">
       <h3 id="connectname">Connect a program</h3>
       <div class="pair">

@@ -148,7 +148,7 @@ def web_checks(d, env, cli):
         spec = json.loads(text)
         listed = json.loads(cli("help", "--json").stdout)
         check("web: the page gets the tool's own table of commands", code == 200 and spec == listed and ["pool", "switch"] in [c["words"] for c in spec["commands"]]
-              and set(spec["servers"]) == {"muse", "qwen", "rusting", "bantam", "cluster", "ternary", "fpga", "embed", "speak", "voice", "thoughts", "pool", "share", "diet", "door", "web", "harness", "deepseek", "other", "minicpm-o"}, text[:300])
+              and set(spec["servers"]) == {"muse", "qwen", "rusting", "bantam", "cluster", "ternary", "fpga", "embed", "speak", "voice", "thoughts", "pool", "share", "diet", "door", "web", "harness", "deepseek", "other", "minicpm-o", "ahead"}, text[:300])
         sources = page + json.dumps(spec["qwen4"]["beside"])
         own = [" ".join(c["words"]) for c in spec["commands"] if c["web"] and c["own"]]
         check("web: every command with a place of its own has one on the page", all('"%s"' % n in sources for n in own), [n for n in own if '"%s"' % n not in sources])

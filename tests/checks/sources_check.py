@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Check of "bun-engine sources" (scripts/servers/diet_sources.py), of diet with them, of "diet --jepa" and of their place in "cluster talk".
+"""Check of "bun-engine sources" (scripts/servers/diet_sources.py), of diet with them, of "diet --jepa", of their place in "cluster talk" and of "diet" and
+"sources" as settings of an agent (scripts/pool/pools_context.py).
 The chat model, the embedding model and the tool that is asked are stand-ins. python3 tests/checks/sources_check.py"""
 import array
 import http.client
@@ -298,6 +299,75 @@ def talk_checks(sources):
     check("... and no piece twice", json.dumps(side.read) == before, side.read)
 
 
+def agent_checks(model, d):
+    """"diet" and "sources" as settings of an agent of the pool: through the pool's own server, with the stand-in model behind it"""
+    import diet_sources
+    import pools
+    import pools_agents
+    import pools_context
+    import ports
+    diet_sources.FOLDER, ports.EMBED = d + "/agents/sources", port()  # nothing there: by words
+    diet_sources.save_registry({n: {"on": True, "key": "k"} for n in ("code", "other")})
+    store = diet_sources.Store()
+    store.put("code", [("rules.md", "Harbour rules: the port is open from 6:15.")])
+    store.put("other", [("no.md", "The harbour port is closed, says the other source.")])
+    pools_context.CONTEXT = pools_context.Context()
+    door = pools.gate(("127.0.0.1", 0), {"m": model}, {"m": True}, True)
+    threading.Thread(target=door.serve_forever, daemon=True).start()
+    door.RequestHandlerClass.desk.agents = {"plain": {"model": "m"}, "reader": {"model": "m", "sources": ["code"]}, "short": {"model": "m", "diet": True, "diet_budget": 2048}}
+    base, ask = "http://127.0.0.1:%d" % door.server_port, [{"role": "user", "content": "When is the harbour port open?"}]
+    body = got(base, "/v1/chat/completions", {"model": "plain", "messages": ask})
+    check("agent without these settings: its chat as it came", body.get("messages") == ask, body)
+    text = got(base, "/v1/chat/completions", {"model": "reader", "messages": ask}).get("messages", [{}])[-1].get("content", "")
+    check("agent with sources: what fits of them, and of no other source", "6:15" in text and "closed" not in text and text.endswith(ask[0]["content"]), text)
+    body = got(base, "/agents/reader/v1/messages", {"messages": ask, "max_tokens": 5})
+    check("... at its own address and over /v1/messages too", "6:15" in json.dumps(body), body)
+    body = got(base, "/v1/chat/completions", {"model": "reader", "messages": ask}, **{"X-Forwarded-For": "192.168.1.9"})
+    check("... nothing for a request from another PC", body.get("messages") == ask, body)
+    long = [{"role": "user", "content": "Start."}]
+    for i in range(20):
+        long += [{"role": "assistant", "content": "note %d " % i + "word " * 150}, {"role": "user", "content": "go on %d" % i}]
+    less = got(base, "/v1/chat/completions", {"model": "short", "messages": long}).get("messages", [])
+    check("agent with diet: a long chat is shortened, the newest message whole", 0 < len(less) < len(long) and less[-1]["content"].endswith("go on 19"), (len(less), len(long)))
+    door.shutdown()
+    door.server_close()
+    for bad in ({"model": "m", "jepa": True}, {"model": "m", "sources": "code"}, {"model": "m", "diet_budget": 100}):
+        try:
+            pools_agents.check_one("x", bad)
+            check("refused: %s" % bad, False)
+        except pools_agents.Wrong:
+            check("refused: %s" % bad, True)
+    check("--sources a,b is a list", pools_agents.typed("sources", "code, other") == ["code", "other"])
+    trim_checks(d)
+
+
+def trim_checks(d):
+    with open(d + "/pools.json", "w") as f:
+        json.dump({"gpu_pools": {}, "pools": {"qwen": {"engine": "rusting", "gpus": [0], "args": ["--trim-loops=on"]}}}, f)
+    env = dict(os.environ, BUN_ENGINE_POOLS=d + "/pools.json", BUN_ENGINE_STATE=d + "/state")
+    for how, want in (("off", ["--trim-loops", "off"]), ("on", None)):
+        r = subprocess.run([sys.executable, ROOT + "/bin/bun-engine", "cluster", "chatmode", "normal", "qwen", "--trim-loops", how, "--no-wait"], env=env, capture_output=True, text=True, timeout=60)
+        with open(d + "/pools.json") as f:
+            args = json.load(f)["pools"]["qwen"].get("args")
+        check("cluster chatmode --trim-loops %s" % how, r.returncode == 0 and args == want, (r.stdout + r.stderr, args))
+
+
+def front_checks(model, d):
+    """the switches "Servers for the whole PC" of the page: each starts its server with the words of cli_base.FRONT, here with a stand-in behind it"""
+    import cli_base
+    env = dict(os.environ, BUN_ENGINE_STATE=d + "/front", BUN_ENGINE_POOLS=d + "/none.json")
+    run = lambda *a: subprocess.run([sys.executable, ROOT + "/bin/bun-engine", *a], env=env, capture_output=True, text=True, timeout=120)
+    for front in cli_base.FRONT:
+        name = front["server"]
+        if name in ("diet", "embed"):  # they load the embedding model
+            continue
+        words = front["extra"].replace("{url}", "http://127.0.0.1:%d" % model).split()
+        r = run("start", name, "--no-wait", *words, "--port", str(port()))
+        s = run("status", name)
+        run("stop", name)
+        check("start %s with the page's words" % name, r.returncode == 0, r.stdout + r.stderr + s.stdout)
+
+
 def main():
     model, embed, tool = serve(diet_check.Model), port(), serve(Tool)
     with tempfile.TemporaryDirectory() as d:
@@ -305,6 +375,8 @@ def main():
         env.pop("Q4_HOST", None)
         server_checks(model.server_port, tool.server_address[1], env, d)
         jepa_checks(d)
+        agent_checks(model.server_port, d)
+        front_checks(model.server_port, d)
     print("%d failed" % diet_check.failed if diet_check.failed else "all ok")
     return bool(diet_check.failed)
 

@@ -3,7 +3,7 @@
 // Beside them an agent has sub-tabs of its own (instructions, sampling, limits, rights), drawn from the fields of scripts/pool/pools_agents.py.
 let profile = "";  // "" is Global, else the name of an agent
 let kept = null;   // Global's values while an agent is shown
-const AGENT_TABS = [["behaviour", "Behaviour"], ["sampling", "Sampling"], ["limits", "Limits"], ["rights", "Rights"]];
+const AGENT_TABS = [["behaviour", "Behaviour"], ["sampling", "Sampling"], ["limits", "Limits"], ["rights", "Rights"], ["context", "Context"]];
 const drafts = {};  // {agent: {setting: what was typed here and is not saved}}
 
 const agentFields = () => spec.agents.fields.filter(f => f.group);
@@ -12,7 +12,7 @@ const agentFields = () => spec.agents.fields.filter(f => f.group);
 function shownValue(f, value) {
   if (f.kind === "flag") return Boolean(value);
   if (value === undefined) return "";
-  return f.kind === "json" ? JSON.stringify(value) : f.kind === "lines" ? value.join("\n") : f.kind === "names" ? value.join(", ") : String(value);
+  return f.kind === "json" ? JSON.stringify(value) : f.kind === "lines" ? value.join("\n") : f.kind === "names" || f.kind === "sources" ? value.join(", ") : String(value);
 }
 
 const typedValue = (f, input) => f.kind === "flag" ? input.checked : f.kind === "lines" ? input.value.replace(/^\n+|\n+$/g, "") : input.value.trim();
@@ -22,6 +22,7 @@ function agentField(f, now) {
   const input = f.kind === "long" ? el("textarea", { rows: 5, maxLength: 20000 }) : f.kind === "lines" ? el("textarea", { rows: 3 }) : f.kind === "flag" ? el("input", { type: "checkbox" })
     : f.kind === "choice" ? el("select", {}, ...f.choices.map(([v, text]) => el("option", { value: v, textContent: text })))
     : f.kind === "model" ? el("select", {}, ...state.pool.models.map(m => el("option", { value: m.name, textContent: m.name })))
+    : f.kind === "sources" ? el("input", { type: "hidden" })
     : el("input", { type: "text", autocomplete: "off", spellcheck: false, inputMode: f.kind === "number" ? "decimal" : "text" });
   Object.assign(input, { id, name: f.name });
   if (f.kind === "user") input.setAttribute("list", "people");
@@ -32,7 +33,21 @@ function agentField(f, now) {
   if (help) { help.id = id + "-help"; input.setAttribute("aria-describedby", help.id); }
   input.oninput = input.onchange = () => draft(f, input);
   if (f.kind === "flag") return el("div", { className: "feature agentfield" }, el("label", { className: "check" }, input, f.label), help);
+  if (f.kind === "sources") return sourceTicks(f, input, help);
   return el("div", { className: "feature agentfield" }, el("label", { htmlFor: id }, f.label + (f.unit ? " (" + f.unit + ")" : "")), input, help);
+}
+
+// one tick for each source of "bun-engine sources"; the hidden input holds the names that are ticked
+function sourceTicks(f, input, help) {
+  const picked = input.value.split(",").map(x => x.trim()).filter(Boolean), known = state.pool.sources;
+  const all = [...known, ...picked.filter(n => !known.some(s => s.name === n)).map(name => ({ name, gone: true }))];
+  const boxes = all.map(s => el("input", { type: "checkbox", value: s.name, checked: picked.includes(s.name) }));
+  for (const box of boxes) box.onchange = () => {
+    input.value = [...picked.filter(n => boxes.some(b => b.value === n && b.checked)), ...boxes.filter(b => b.checked && !picked.includes(b.value)).map(b => b.value)].join(", ");
+    draft(f, input);
+  };
+  const ticks = all.map((s, i) => el("label", { className: "check" }, boxes[i], s.name + (s.gone ? " (no such source)" : s.on ? "" : " (off)")));
+  return el("div", { className: "feature agentfield" }, el("b", { textContent: f.label }), input, ...ticks, all.length ? null : dim("No source yet: in a terminal, bin/bun-engine sources add NAME"), help);
 }
 
 // what differs from the saved agent is kept until it is saved, also while another agent is looked at
@@ -54,7 +69,7 @@ function buildAgentTabs() {
     $("settings").append(card);
     return [caption, tab];
   });
-  $("cats").prepend(...tabs.flat().filter(Boolean), el("span", { className: "setname", id: "qwencaption", textContent: "Qwen4, for this agent", hidden: true }));
+  $("cats").prepend(...tabs.flat().filter(Boolean), el("span", { className: "setname", id: "qwencaption", textContent: "Qwen4: for the model, not per agent", hidden: true }));
 }
 
 // the fields of the shown agent; drawn anew only when it is another one or was changed elsewhere, so that typing is not lost
@@ -64,7 +79,7 @@ function paintAgentTabs() {
   for (const f of agentFields()) values[f.name] = (drafts[profile] || {})[f.name] ?? shownValue(f, set[f.name]);
   for (const d of drawnSettings.filter(d => d.agent)) {
     const fields = agentFields().filter(f => f.group === d.group);
-    const sign = JSON.stringify([profile, fields.map(f => set[f.name]), state.pool.models.map(m => m.name)]);
+    const sign = JSON.stringify([profile, fields.map(f => set[f.name]), state.pool.models.map(m => m.name), state.pool.sources]);
     if (d.box.dataset.from !== sign) {
       d.box.dataset.from = sign;
       d.box.replaceChildren(...fields.map(f => agentField(f, values)));
@@ -140,7 +155,7 @@ function paintProfile() {
   $("profilesave").disabled = busy || !differs;
   $("profilecopy").disabled = busy || !profile || samePlace(startOf(), kept) && !own;
   $("profilenote").textContent = profile ? (own ? "These are the settings of the agent " + profile : "The agent " + profile + " has the settings of Global for Qwen4" + (differs ? "" : " until you save its own"))
-    + (differs ? ", with changes that are not saved." : ".") + " Starting Qwen4 is on Global." : "";
+    + (differs ? ", with changes that are not saved." : ".") + " Starting Qwen4 is on Global. The Qwen4 settings are only kept with the agent and change nothing in the cluster: they hold for a whole model." : "";
 }
 
 // all of the agent goes to the tool: what is empty is gone

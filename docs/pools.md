@@ -267,7 +267,8 @@ A program reaches an agent in two ways:
 - **Priority connection:** `--priority`. While every place of the model is taken, the others wait at the pool's address and this agent gets the next free place. A running answer is never cut off. Meanwhile short requests of the others no longer
   overtake at the engine. With keys, give such an agent a `--user`, else everybody may use it.
 - **Chat mode:** `bin/bun-engine cluster chatmode endless qwen` (`normal`, `endless`, `daily`). It is a switch of the engine, so it holds for the model and all its agents, and the model starts anew. `daily` is "All-day mode" (`--smooth`):
-  endless, and chats are kept on the SSD, unencrypted. It is not there for one model over several PCs. Qwen4 on RustingStrata only.
+  endless, and chats are kept on the SSD, unencrypted. It is not there for one model over several PCs. Qwen4 on RustingStrata only. `--trim-loops off` on the same command shows the model earlier looped thinking again (`on`: hidden, the usual).
+- **Diet, sources and JEPA per agent:** `--diet`, `--sources code,libraries`, `--jepa`, off unless set ([what they do](extras.md#per-agent-on-the-web-page)). Only tried with stand-ins.
 - **Connect a program:** `bin/bun-engine cluster connect ben-coder` prints the addresses, the key and lines to copy for Claude Code, opencode, the OpenAI variables and `curl`. `bin/bun-engine cluster key ben` saves a key (made for you, or the
   one you write after the name), `--remove` takes it away. On the page **Agents**: the button **Connect** of an agent, **Chat mode** above the list.
 - **Other settings:** `--model`, `--thinking-budget`, `--max-tokens`, `--top-p`, `--top-k`, `--min-p`, the penalties, `--seed`, `--no-tools`, `--more '{"dry_multiplier": 0.5}'` for any other field of a request, `--off`,
