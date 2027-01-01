@@ -3,7 +3,7 @@
 Other OpenAI-compatible servers (Strata, vLLM) work too: without llama.cpp's own timings the stream is measured from outside.
 Three kinds of text, 512 tokens each, twice; the first round also fills the expert cache and is not counted. Then one long prompt.
 --with URL2: measure both servers alone and then at the same time (bin/bun-engine dual).
---users N: N requests at the same time, speed of each and in total; the key comes from BENCH_KEYS (comma-separated, one per user).
+--users N: N requests at the same time, speed of each and in total (by the clock, total_speed); the key comes from BENCH_KEYS (comma-separated, one per user).
 --fill N: instead, read a prompt of about N tokens and measure generation behind it: the speed with a full context window.
 --runs N: count N rounds instead of one, so that median and spread mean something. --german: then a German text too, never part of the mean.
 --json FILE: write commit, server, GPUs, every single run, and median, spread and draft acceptance per text.
@@ -152,11 +152,17 @@ def lines(n):
     return "".join("%d: station %d reports wind %d and rain %d\n" % (i, i * 7 % 31, i * 13 % 47, i * 5 % 19) for i in range(n))
 
 
+def fresh(text):
+    """text behind a first line of its own, so that no server has its start: a long prompt out of the cache is not read again, and its length in tokens and
+    its reading speed came out wrong (also against a server that was measured before)"""
+    return "Run %s.\n%s" % (os.urandom(6).hex(), text)
+
+
 def filled(url, tokens, runs=None, show=True):
     """tok/s behind a long prompt; the size of a line in tokens is measured first"""
     # another first line than the log's: a server keeps prompts in pieces, and would read the start of the log from there (issue #39)
-    per_line = ask(url, "Count these lines.\n" + lines(400), 1)["prompt_n"] / 400
-    log = lines(int(tokens / per_line))
+    per_line = ask(url, fresh("Count these lines.\n" + lines(400)), 1)["prompt_n"] / 400
+    log = fresh(lines(int(tokens / per_line)))
     t = ask(url, log + "Say OK.", 4, True)
     record(runs, url, "filled", "log", t)
     if show:
@@ -194,8 +200,8 @@ def measure(url, tokens=512, show=True, prompt_lines=250, repeat=1, runs=None, w
     grows the engine's buffers: its speed jumped by 15 % from try to try, that of later ones by 1 %"""
     speeds = rounds(url, TASKS, tokens, show, repeat, runs)
     if warm:
-        ask(url, "Count the lines of this log.\n" + lines(prompt_lines), 1)
-    t = ask(url, "Summarize this log in one word.\n" + lines(prompt_lines), 4)
+        ask(url, fresh("Count the lines of this log.\n" + lines(prompt_lines)), 1)
+    t = ask(url, fresh("Summarize this log in one word.\n" + lines(prompt_lines)), 4)
     record(runs, url, "alone", "log", t)
     return sum(speeds) / len(speeds), t["prompt_per_second"]
 
@@ -244,18 +250,19 @@ def crowd(url, users, tokens=256, runs=None):
     text = lambda i: "You are user %d. " % i + list(TASKS.values())[i % len(TASKS)]
     ask(url, text(0), tokens, key=keys[0])  # fills the expert cache
     alone = ask(url, text(0), tokens, key=keys[0])["predicted_per_second"]
-    got, errors = [None] * users, []
+    got, came, errors = [None] * users, [], []
 
     def one(i):
         try:
             t0 = time.time()
             got[i] = t = ask(url, text(i), tokens, key=keys[i % len(keys)])
-            t["wall_s"] = time.time() - t0
+            end = time.time()
+            t["wall_s"] = end - t0
+            came.append((end, t))
             record(runs, url, "users", list(TASKS)[i % len(TASKS)], t)
         except Exception as e:
             errors.append("user %d: %s" % (i, e))
 
-    t0 = time.time()
     threads = [threading.Thread(target=one, args=(i,)) for i in range(users)]
     for t in threads:
         t.start()
@@ -266,7 +273,8 @@ def crowd(url, users, tokens=256, runs=None):
     speeds = [t["predicted_per_second"] for t in got]
     for i, t in enumerate(got):
         print("user %-3d %6.1f tok/s, answer after %.0f s" % (i, speeds[i], t["wall_s"]))
-    print("alone %.1f, together %.1f to %.1f tok/s each, %.1f in total" % (alone, min(speeds), max(speeds), sum(t["predicted_n"] for t in got) / (time.time() - t0)))
+    # "in total" as "rusting load" and "rusting tune" count it; with the time of reading in it, it would not compare with "alone"
+    print("alone %.1f, together %.1f to %.1f tok/s each, %.1f in total" % (alone, min(speeds), max(speeds), total_speed(came)))
 
 
 def details(runs):

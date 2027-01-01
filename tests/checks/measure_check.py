@@ -184,6 +184,24 @@ def main():
         check("rusting: the long prompt's own reading speed", "| 100 (2.0K) | 20.0 (2K) |" in read(d + "/out/rusting.md"), read(d + "/out/rusting.md"))
         check("rusting: behind a long prompt where asked", p.returncode == 0 and "filled" in json.loads(read(d + "/out/rusting.json"))["results"][0]
               and starts[0]["args"][3] == "65536", p.stdout + p.stderr)
+        os.makedirs(d + "/rusting", exist_ok=True)
+
+        def fill_of(*args):
+            p, _ = run("rusting", "--only", "=plain", *args)
+            return json.loads(read(d + "/out/rusting.json"))["results"][0]["fill"] if not p.returncode else p.stdout + p.stderr
+
+        named = fill_of("--ctx", "262144")
+        with open(d + "/rusting/start-tuned.sh", "w") as f:  # a window that "rusting tune" put into the file
+            f.write("#!/usr/bin/env bash\n# tuned\nexec bun-engine rusting run --ctx 262144 \"$@\"\n")
+        tuned = fill_of()
+        check("rusting: the long prompt has one length, with --ctx and in the tuned window", named == tuned == 8000, (named, tuned))
+        sys.path.insert(0, ROOT + "/benchmarks")
+        import cardtest_cases  # noqa: E402
+
+        rows = [c.split(" -- ")[0].split() for case in cardtest_cases.CASES for c in case["commands"] if "measure rusting " in c]
+        word = lambda words, name: int(words[len(words) - words[::-1].index(name)]) if name in words else 0  # the last one counts
+        small = [" ".join(w) for w in rows if word(w, "--fill") and word(w, "--ctx") < word(w, "--fill") + 6000]
+        check("cardtest: every \"measure rusting\" with a long prompt names a window that holds it, tuned or not", len(rows) > 10 and not small, small)
         p, _ = run("muse", "--only", "no such setting")
         check("nothing to do is an error", p.returncode == 1 and "nothing to do" in p.stderr)
     print("[%s] measure" % ("FAIL" if failed else "PASS"))

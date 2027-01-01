@@ -20,7 +20,7 @@ rusting  RustingStrata on one card, after "rusting build": the settings of "rust
        behind a long prompt). Options of "rusting run" go behind --, engine options behind a second --: -- --main 1 -- --threads 6
 --lookup DIR   also with drafts from the files of this folder (qwen: first "strata build")
 --only TEXT    only the settings whose name contains TEXT; =NAME: only the one with exactly this name
---fill N       tokens of the long prompt (muse 30000, qwen 200000, rusting: see above); 0: without it
+--fill N       tokens of the long prompt (muse 30000, qwen 200000, rusting 8000, also with --ctx); 0: without it
 --list         show the settings and what each needs, start nothing
 """
 import argparse
@@ -67,6 +67,7 @@ EDIT = ("Repeat this function, renaming total to grand_total and adding type hin
         "def total(items):\n    result = 0\n    for item in items:\n        result += item.price * item.count\n    return result\n")
 
 
+RUSTING_FILL = 8000  # the long prompt of "measure rusting" in a window that holds one: the same however the window was named, or reports do not compare
 SMALL_WINDOW = "strata, window in 4 bits"
 PHASES = "strata, where the time goes"
 CLOCKS = {"STRATA_DECODE_TIMING": "1", "STRATA_VERIFY_PROFILE": "1", "STRATA_PREFILL_TIMING": "1", "STRATA_INSTANCE": "phases"}
@@ -201,9 +202,9 @@ def rusting_window():
     return 0 if not tuned else int(tuned[tuned.index("--ctx") + 1]) if "--ctx" in tuned else 262144
 
 
-def rusting_settings(ctx, fill=None):
+def rusting_settings(ctx):
     files = {rusting.model(): "UD-IQ3_XXS"}
-    fill = fill if fill is not None else min(200000, ctx - 6000) if ctx >= 65536 else 0
+    fill = RUSTING_FILL if ctx >= 65536 else 0
 
     def s(name, *args, engine=()):
         return (name, ["--ctx", str(ctx), *args, *(("--", *engine) if engine else ())], {}, fill, files, 0)
@@ -442,8 +443,7 @@ def main(argv):
     if a.ctx is not None and a.what != "rusting":
         ap.error("--ctx is for rusting")
     if a.what == "rusting":
-        window = a.ctx or rusting_window()
-        settings = rusting_settings(window or 16384, None if a.ctx or window < 65536 else 8000)
+        settings = rusting_settings(a.ctx or rusting_window() or 16384)
     else:
         settings = (muse_settings if a.what == "muse" else qwen_settings)(a.lookup)
     only = a.only.lower()

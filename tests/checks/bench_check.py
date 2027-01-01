@@ -37,8 +37,11 @@ def generate(passes, limit):
     return n, drafted, accepted, steps
 
 
+WHOLE = []  # every prompt that a server() got
+
+
 def server(draft, props=True):
-    """(url, the texts asked for, {text: [drafted, accepted, passes, tokens after the first] of the counted runs})"""
+    """(url, the texts asked for, {text: [drafted, accepted, passes, tokens after the first] of the counted runs}); WHOLE gets every prompt in full"""
     asked, truth, lock = [], {}, threading.Lock()
 
     class H(BaseHTTPRequestHandler):
@@ -60,6 +63,7 @@ def server(draft, props=True):
             body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             k = kind(body["messages"][0]["content"])
             with lock:
+                WHOLE.append(body["messages"][0]["content"])
                 nth = asked.count(k)
                 asked.append(k)
             t = {"prompt_n": 1000, "prompt_ms": 5000, "prompt_per_second": 200, "predicted_n": body["max_tokens"], "predicted_per_second": 1}
@@ -123,9 +127,9 @@ def other_server(rate, need_model):
 def main():
     results = []
 
-    def check(name, ok):
+    def check(name, ok, note=""):
         results.append(bool(ok))
-        print("[%s] %s" % ("PASS" if ok else "FAIL", name))
+        print("[%s] %s%s" % ("PASS" if ok else "FAIL", name, "" if ok else "\n%s" % note))
 
     near = lambda a, b: a is not None and abs(a - b) < 1e-9
     with tempfile.TemporaryDirectory() as d:
@@ -184,6 +188,29 @@ def main():
         j = result("fill.json")
         check("--fill: every text behind the prompt; no working nvidia-smi is no error", r.returncode == 0 and j["gpus"] is None and j["fill"] == 2000
               and [x["text"] for x in j["runs"]] == ["log", "prose", "code", "edit"])
+        url = server(False)[0]
+        runs = []
+        for _ in range(2):  # the same server twice: its cache has the first run's prompts
+            del WHOLE[:]
+            r = bench(url, "--fill", "2000")
+            runs.append([WHOLE[0], next(x for x in WHOLE if x.endswith("Say OK.")), *(x for x in WHOLE if "Ignore the log above." in x)])
+        (probe, log, *behind), (probe2, log2, *_) = runs
+        start = lambda a, b: len(os.path.commonprefix([a, b]))
+        check("--fill: neither the long prompt nor the one that counts its lines can come out of the cache of an earlier run",
+              r.returncode == 0 and start(probe, probe2) < 20 and start(log, log2) < 20 and start(probe, log) < 20)
+        check("--fill: the three texts still go on from the long prompt", len(behind) == 3 and all(x.startswith(log[:-len("Say OK.")]) for x in behind))
+        url = server(False)[0]
+        del WHOLE[:]
+        bench(url)
+        bench(url)
+        longs = [x for x in WHOLE if "Summarize this log" in x]
+        check("... and so is the long prompt without --fill", len(longs) == 2 and start(*longs) < 20)
+        url = server(False)[0]
+        r = bench(url, "--users", "3")
+        said = r.stdout.split() if r.returncode == 0 else []
+        slowest, total = (float(said[said.index("together") + 1]), float(said[-3])) if "together" in said else (1, 0)
+        # answers come at once here, each said to have written 256 tokens: by the clock of the words all three are done when the slowest is, 3 times its speed
+        check("--users: \"in total\" is counted by the clock of the words, as everywhere else", abs(total - 3 * slowest) < 1, r.stdout + r.stderr)
         url, asked, _ = server(False)
         check("a file that cannot be written is refused before the measurement", bench(url, "--json", d + "/none/x.json").returncode != 0 and not asked)
         for need_model in (False, True):

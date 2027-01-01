@@ -20,6 +20,7 @@ def case(name, what, points, needs="", minutes=30, *commands, adopt=None, check=
 
 RS = "rusting model"
 TAIL = " -- {run} -- {engine}"
+WINDOW = " --ctx 262144"  # "measure rusting" has 16,384 tokens on a PC without "rusting tune": too few for the long prompt behind PLAIN
 
 
 def switches(name, what, needs, *names, tail=TAIL):
@@ -43,29 +44,29 @@ CASES = (
     case("RS-CHECK", "does the tuned engine give the same answers?", "1299", RS + " tuned", 30, "rusting check", adopt=("fieldtest", "check"), check=True),
     case("RS-MATRIX", "every setting of RustingStrata at the project's window", "B021 B036 B051 B052 1158 1161 1295 1296 2115 2146 2147 2240", RS, 240,
          "measure rusting --ctx 262144 --fill 22500" + TAIL),
-    case("ENG-22K", "RustingStrata and Strata on the same new prompt of 22,500 tokens", "B022 B028 1157 1323 1326", RS, 40, PLAIN + TAIL, STRATA),
-    case("RS-NOCPU", "does the CPU's help pay off while a prompt is read?", "B026", RS, 30, PLAIN + " -- {run} --no-prefill-cpu -- {engine}",
+    case("ENG-22K", "RustingStrata and Strata on the same new prompt of 22,500 tokens", "B022 B028 1157 1323 1326", RS, 40, PLAIN + WINDOW + TAIL, STRATA),
+    case("RS-NOCPU", "does the CPU's help pay off while a prompt is read?", "B026", RS, 30, PLAIN + WINDOW + " -- {run} --no-prefill-cpu -- {engine}",
          adopt=("fieldtest", "nocpu")),
     case("RS-LOAD", "how busy are card, CPU and SSD with the server running?", "1089 1143 1147", RS, 30, "start rusting --port {port} --ctx 262144 {run} -- {engine}",
          "rusting load --port {port} --fill 30000", adopt=("fieldtest", "load")),
     case("RS-USERS", "1, 2 and 4 chats at once", "B054 1086 1138 1146 1215 2116", RS, 60,
          "start rusting --port {port} --users 2 {run} -- {engine}", BENCH + " --users 2", "stop rusting",
          "start rusting --port {port} --users 4 {run} -- {engine}", BENCH + " --users 4"),
-    case("RS-SSD", "is the SSD read during a prompt of 60,000 tokens?", "B008 1165 1181", RS, 40, "measure rusting --only =plain --fill 60000" + TAIL),
+    case("RS-SSD", "is the SSD read during a prompt of 60,000 tokens?", "B008 1165 1181", RS, 40, "measure rusting --only =plain --fill 60000" + WINDOW + TAIL),
     case("RS-LONG", "a nearly full window: 190,000 tokens, with and without drafts", "B039 1292 1300 1317 1320 1327 1329 1330", RS, 240,
          "measure rusting --only =plain --ctx 262144 --fill 190000" + TAIL,
          "measure rusting --only \"=mtp 1\" --ctx 262144 --fill 190000" + TAIL,
          "measure qwen --only =strata --fill 190000"),
     case("RS-CHUNK", "long prompts in pieces of 512 and 4,096 tokens", "1087 1139 1324", RS, 40,
-         PLAIN + " -- {run} -- {engine} --chunk 512", PLAIN + " -- {run} -- {engine} --chunk 4096"),
+         PLAIN + WINDOW + " -- {run} -- {engine} --chunk 512", PLAIN + WINDOW + " -- {run} -- {engine} --chunk 4096"),
     case("RS-KNOBS", "window kept on the card, memory reserve, precision of the window", "1322 1325 2205", RS, 120,
-         PLAIN + " -- {run} -- {engine} --kv-resident 16384", PLAIN + " -- {run} -- {engine} --kv-resident 65536",
-         PLAIN + " -- {run} -- {engine} --vram-margin 256", PLAIN + " --ctx 65536 -- {run} -- {engine} --kv q4",
+         PLAIN + WINDOW + " -- {run} -- {engine} --kv-resident 16384", PLAIN + WINDOW + " -- {run} -- {engine} --kv-resident 65536",
+         PLAIN + WINDOW + " -- {run} -- {engine} --vram-margin 256", PLAIN + " --ctx 65536 -- {run} -- {engine} --kv q4",
          PLAIN + " --ctx 65536 -- {run} -- {engine} --kv f16"),
     case("RS-DENSE", "patch 56 and its row width, from 65,536 rows on", "1233", RS, 90,
          "STRATA_ROWS_DENSE=1 STRATA_RPW_DENSE=1 measure rusting --only =plain --ctx 262144 --fill 90000" + TAIL,
          "measure rusting --only =plain --ctx 262144 --fill 90000" + TAIL),
-    case("RS-PROFILE", "where the time goes while RustingStrata reads a prompt", "B043", RS, 30, "STRATA_PF_PROF=1 " + PLAIN + TAIL),
+    case("RS-PROFILE", "where the time goes while RustingStrata reads a prompt", "B043", RS, 30, "STRATA_PF_PROF=1 " + PLAIN + WINDOW + TAIL),
     case("UNLOCK-CARDS", "GPU unlock (issue #125): every card's PCI device ID and VBIOS", "", "", 5, "unlock_gain.py cards"),
     case("UNLOCK-READ", "GPU unlock (issue #125): how much of reading goes to FP16/BF16 on the tensor cores of an RTX 20 or RTX 3060", "", "rtx20-or-3060 rusting model", 60,
          "unlock_gain.py measure -- {run} -- {engine}", adopt=("unlock",)),
