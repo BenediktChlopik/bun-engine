@@ -1,0 +1,532 @@
+bun-engine: STRATA_RPC_ROUNDS=1, with --rpc, one chat and --mtp: parallel rounds of drafts. When a round was right throughout, the head drafts
+two at once; while the main machine checks the first, the first worker computes the second (GUESS_ROUND), and takes it back (UNDO_ROUND) if a
+draft of the first was wrong. It keeps a copy of its recurrent states and rollback snapshots for that. Only every other round can go ahead,
+the head runs about twice as often for it, and drafts of a round that stood are from one round earlier. The first worker needs this
+build too (it says so in HELLO_OK, the protocol version stays 11; without the switch nothing new is sent, and old and new builds work together).
+Near the reply's token limit a longer round is taken back. With STRATA_DRAFT_CUT (patch 81) a step that is cut drops the round behind it, and a
+round computed ahead is checked whole. Goes on top of patches 77 and 80 to 83. Not with STRATA_ENDLESS, DraftBridge or SpecFit. Off unless set: cluster --rusting PC --users 1 -- --set STRATA_RPC_ROUNDS=1.
+The idea of overlapping draft rounds: PipeInfer (arXiv 2407.11798), no code. Compiles, not run: its test (tests/rpc.rs
+qwen4_rpc_rounds) never passed.
+Never run on real PCs, no speed measured, and it can be slower. Ours.
+
+diff --git a/docs/RPC.md b/docs/RPC.md
+index 5f32a10..9abae9e 100644
+--- a/docs/RPC.md
++++ b/docs/RPC.md
+@@ -85,6 +85,12 @@ With `STRATA_RPC_GUESS_SECOND=1` beside both, the second worker computes the gue
+ worker's rows on as they arrive, while it computes. A wrong guess is taken back by both. Further workers are not asked ahead.
+ Both workers then compute the guess one after the other, so this pays only if the two together are done before the main machine.
+ 
++Rounds of drafts (bun-engine): with `STRATA_RPC_ROUNDS=1` on the main machine, one conversation and `--mtp`, the head drafts two
++rounds at once when the last one was right throughout, and the first worker computes the second while the main machine checks the
++first. The second stands only if the first is right to the end; else the worker puts back its states and rollback snapshots, of
++which it keeps a copy. Only every other round can go ahead. The worker needs this build too; with an older one there are no rounds.
++Without the switch nothing new is sent. Near the reply's token limit a round computed ahead that is too long is taken back.
++
+ Several conversations (bun-engine): `--parallel N` works with `--rpc`. A decode step of several slots is one message
+ (STEP_ROWS). With `STRATA_RPC_AHEAD=1` and two or more chats writing, their steps go to the first worker in two halves:
+ while the main machine computes the step of one half of the chats, the worker computes the step of the other half, so
+diff --git a/src/gpu_model.rs b/src/gpu_model.rs
+index bcb43c8..9efb5ef 100644
+--- a/src/gpu_model.rs
++++ b/src/gpu_model.rs
+@@ -1603,6 +1603,10 @@ pub struct GpuModel<'a> {
+     pub rpc: Vec<rpc::Remote>,
+     /// bun-engine: the pieces of prompts that are with the first worker already, in the order they were handed over.
+     rpc_ahead: std::collections::VecDeque<rpc::Front>,
++    /// bun-engine: a worker's copy of its states and rollback snapshots before a round of drafts that it computes ahead (`guess.rs`),
++    /// and whether they can be put back.
++    round_kept: Vec<Buf>,
++    round_open: bool,
+     /// bun-engine: the token that the first worker computes ahead of this machine, and the one before it (`guess.rs`).
+     rpc_early: std::collections::VecDeque<rpc::Early>,
+     /// bun-engine: the RoPE offset that the workers have for a slot (none: 0), see `rpc_rope`.
+@@ -3402,7 +3406,7 @@ impl<'a> GpuModel<'a> {
+             }
+         }
+         let short = if dense_stream.is_some() && chunk > 0 { 2 } else { 32 };
+-        Ok(GpuModel { m, endless: None, x_of: None, query: false, away: vec![], pf_cpu_time: Duration::ZERO, rpc_early: Default::default(), rpc_rope_at: Default::default(), rpc_park_next: 1, rpc_park_gone: Default::default(), rpc_held: Default::default(), handover: None, skip: 0, guess: guess::Pace::from_env(), times: rpc_times::Times::from_env(), shelf: None, rpc_ahead: Default::default(), look_ahead: *RPC_AHEAD, stages: *RPC_STAGES, deep: *RPC_DEEP, jlens_cap: None, jlens_seen: Default::default(), keep_history: *RPC_HISTORY, own: Default::default(), blocks, card_cap, _expert_reg: expert_reg, _held: held, gpu, layers, output_norm, output_hc, output, ple_ring, qsa, ple_prev: [-1, -1], saved_ple_prev: [-1, -1], ple_undo: ([-1, -1], vec![]), bufs, x, worker, logits, amax, ids, slots, step_buf, ple_step, rope_buf, rope_offset: 0, hada, mrope: false, mrope_buf: gpu_mrope, pf_mrope: None, pf_mrope_buf: None, ctx, pos: 0, last_head: None, saved, saved_pos: 0, saved_ids: vec![], reply_base: vec![], reply_mark: 0, reply_kept: false, checkpoints: vec![], parked: vec![], owner: 0, saved_owner: 0, saved_cvec: false, asked: Default::default(), chat: Default::default(), #[cfg(feature = "cvec")] slot_cvec: false, #[cfg(feature = "cvec")] cvec: None, cache_ram: 0, ck_max: CK_DEFAULT, ck_step: CK_STEP, ck_next: 0, slot_used: vec![0; ns], use_tick: 1, cache, adapt_every, adapt_swaps, keep_decode_set, hits: 0, misses: 0, tokens: 0, mailbox_writes: Default::default(), mailbox_reads: Default::default(), pids, loops, dense_pf, host_exp, hc_defer: Default::default(), hc_pend: Default::default(), hc_cnt, cpu_time: Duration::ZERO, handoff_route_scratch: Default::default(), handoff_cpu_y: Default::default(), resumed: Default::default(), lora_applied: Default::default(), lora_down, lora_tmp, output_lora, output_lora_zero, output_lora_tmp, lora_host, lora_host_deltas: lora_host || std::env::var_os("STRATA_LORA_HOST").is_some(), drafts: (0, 0), split_time: Default::default(), k, nsnap, short, pf, pf_auto, pf_arena, prompt_cache_path: None, bt, mtp, dflash, ext_draft, ext_draft_pend: Vec::new(), drafts_off: None, mhc_ones, graph_tag: 0, ngram: None, first: range.start, next: None, rpc: Vec::new(), vram_margin,
++        Ok(GpuModel { m, endless: None, x_of: None, query: false, away: vec![], pf_cpu_time: Duration::ZERO, rpc_early: Default::default(), round_kept: vec![], round_open: false, rpc_rope_at: Default::default(), rpc_park_next: 1, rpc_park_gone: Default::default(), rpc_held: Default::default(), handover: None, skip: 0, guess: guess::Pace::from_env(), times: rpc_times::Times::from_env(), shelf: None, rpc_ahead: Default::default(), look_ahead: *RPC_AHEAD, stages: *RPC_STAGES, deep: *RPC_DEEP, jlens_cap: None, jlens_seen: Default::default(), keep_history: *RPC_HISTORY, own: Default::default(), blocks, card_cap, _expert_reg: expert_reg, _held: held, gpu, layers, output_norm, output_hc, output, ple_ring, qsa, ple_prev: [-1, -1], saved_ple_prev: [-1, -1], ple_undo: ([-1, -1], vec![]), bufs, x, worker, logits, amax, ids, slots, step_buf, ple_step, rope_buf, rope_offset: 0, hada, mrope: false, mrope_buf: gpu_mrope, pf_mrope: None, pf_mrope_buf: None, ctx, pos: 0, last_head: None, saved, saved_pos: 0, saved_ids: vec![], reply_base: vec![], reply_mark: 0, reply_kept: false, checkpoints: vec![], parked: vec![], owner: 0, saved_owner: 0, saved_cvec: false, asked: Default::default(), chat: Default::default(), #[cfg(feature = "cvec")] slot_cvec: false, #[cfg(feature = "cvec")] cvec: None, cache_ram: 0, ck_max: CK_DEFAULT, ck_step: CK_STEP, ck_next: 0, slot_used: vec![0; ns], use_tick: 1, cache, adapt_every, adapt_swaps, keep_decode_set, hits: 0, misses: 0, tokens: 0, mailbox_writes: Default::default(), mailbox_reads: Default::default(), pids, loops, dense_pf, host_exp, hc_defer: Default::default(), hc_pend: Default::default(), hc_cnt, cpu_time: Duration::ZERO, handoff_route_scratch: Default::default(), handoff_cpu_y: Default::default(), resumed: Default::default(), lora_applied: Default::default(), lora_down, lora_tmp, output_lora, output_lora_zero, output_lora_tmp, lora_host, lora_host_deltas: lora_host || std::env::var_os("STRATA_LORA_HOST").is_some(), drafts: (0, 0), split_time: Default::default(), k, nsnap, short, pf, pf_auto, pf_arena, prompt_cache_path: None, bt, mtp, dflash, ext_draft, ext_draft_pend: Vec::new(), drafts_off: None, mhc_ones, graph_tag: 0, ngram: None, first: range.start, next: None, rpc: Vec::new(), vram_margin,
+                       cur: 0, seqs, kv_cap: if grow { vec![kv0; ns] } else { vec![] }, kv0, kv_ready: steps.map_or(vec![], |n| vec![n; ns]), kv_first: steps.unwrap_or(0),
+                       kv_win: if grow { vec![0; ns] } else { vec![] }, kv_drop: vec![0; ns.max(1)],
+                       kv_window_on: std::env::var_os("STRATA_KV_WINDOW").is_some_and(|v| v != "0"), rows: vec![], row_keys: HashMap::new(), row_tokens: 0, cpu_frac: 0.5, cpu_unsampled: 0, kv_stage, stage_rows: 0, pf_total: 0, pf_nested: false, mid_wave: false, ahead: None, ahead_at: Default::default(), ahead_log: None, pf_new: 0, pf_all_cpu: false, pinned_host, hand: Vec::new(), stream: dense_stream, ledger, host_kv_bytes: kv_mapped_host, paged_kv_pinned_bytes, kvrt, ptables, kv_pl,
+@@ -8020,6 +8024,10 @@ impl<'a> GpuModel<'a> {
+         if self.tail().ext_draft.is_some() {
+             return self.ext_draft_spec_step(t, smp);
+         }
++        // bun-engine: a round of drafts that the first worker computed during the last one (`guess.rs`).
++        if !smp.in_call() && let Some(round) = self.rpc_round_ready(t, row) { return self.round_step(round, row, smp); }
++        // One that is not taken (the reply's token limit leaves less room, a tool call) goes back before this step.
++        if self.rpc_early.front().is_some_and(|e| e.round) { self.rpc_unguess()?; }
+         let k = if smp.in_call() { 0 } else { self.k };  // bun-engine: inside a checked tool call the head only takes the tokens
+         // No draft head (an image prompt dropped it, see `prefill_image`): plain steps.
+         if self.pos + k + 1 > self.limit() || self.tail().mtp.is_none() {
+@@ -8068,14 +8076,17 @@ impl<'a> GpuModel<'a> {
+         let known = self.ngram.as_ref().filter(|ng| bridge && ng.bridge.gate())
+             .and_then(|ng| crate::draftbridge::alone(&ng.history, t, most, ng.eos()));
+         let drafted = known.is_none();
++        // bun-engine: with `STRATA_RPC_ROUNDS` twice as many and one, the second half being the next round (`guess.rs`).
++        let long = self.round_wanted(k_eff, bridge || specfit || is_eagle || min_p > 0.0);
+         let t_draft = std::time::Instant::now();
+         if let Some(chain) = known {
+             // The gate: drafting is dear and the text has a candidate. The head only takes the tokens.
+             self.mtp_run(&first, hid, false)?;
+             toks.extend(chain);
+         } else {
+-            for i in 0..k_eff {
+-                let d = if i == 0 { self.mtp_run(&first, hid, true)? } else { self.mtp_run(&toks[i..=i], hid, true)? };
++            for i in 0..if long { 2 * k_eff + 1 } else { k_eff } {
++                let mut d = if i == 0 { self.mtp_run(&first, hid, true)? } else { self.mtp_run(&toks[i..=i], hid, true)? };
++                if let Some(x) = self.guess.draft_script.pop_front() { d = x; }
+                 hid = self.tail().mtp.as_ref().unwrap().x.addr() + 4 * ((if i == 0 { nf } else { 1 } - 1) * self.row_width()) as u64;
+                 if bridge || specfit { p.push(self.draft_share()?); }
+                 toks.push(d);
+@@ -8098,17 +8109,26 @@ impl<'a> GpuModel<'a> {
+             let keep = self.tail_mut().mtp.as_mut().unwrap().costs.choose(&p);
+             toks.truncate(keep + 1);
+         }
++        // bun-engine: the drafts beyond `k_eff` are the next round, which starts with the token expected after this one. A round that
++        // `STRATA_DRAFT_CUT` cuts short has none behind it.
++        let mut ahead = if long { toks.split_off(k_eff + 1) } else { vec![] };
+         self.cut_drafts(&mut toks, 1, 0);  // bun-engine: `STRATA_DRAFT_CUT` (`draft_watch.rs`)
++        if toks.len() <= k_eff { ahead.clear(); }
+         let m = toks.len() - 1;
+         // STRATA_MTP_TRACE=1: every draft, to compare two settings of the draft head.
+         if std::env::var_os("STRATA_MTP_TRACE").is_some() { eprintln!("mtp-trace pos {} drafts {:?}", self.pos, &toks[1..]); }
+         let start = self.pos;
++        // bun-engine: the first worker computes the next round while this one is checked.
++        if !ahead.is_empty() { self.rpc_round_ask(&toks, &ahead)?; }
+         let t_verify = std::time::Instant::now();
+         let (n, next) = if smp.is_raw_greedy() {
+             self.verify_greedy(&toks, |am| (0..m).take_while(|&i| am[i] == toks[i + 1]).count())?
+         } else {
+             self.verify_spec_sampled(&toks, smp)?
+         };
++        // bun-engine: the next round stands only behind a round that was right throughout.
++        if !ahead.is_empty() && !(n == m && next == ahead[0]) { self.rpc_unguess()?; }
++        if m > 0 { self.guess.full = n == m; }
+         let verify_secs = t_verify.elapsed().as_secs_f64();
+         if bridge { if let Some(ng) = self.ngram.as_mut() { ng.bridge.add(draft_secs, verify_secs); } }
+         if specfit { self.tail_mut().mtp.as_mut().unwrap().costs.add(m, verify_secs); }
+diff --git a/src/gpu_model/guess.rs b/src/gpu_model/guess.rs
+index 3f55810..0f4abd5 100644
+--- a/src/gpu_model/guess.rs
++++ b/src/gpu_model/guess.rs
+@@ -16,6 +16,14 @@
+ //! it sends the second worker nothing, so that the second one gets its messages in one order. Not with `STRATA_ENDLESS`, whose
+ //! squeezes are told to the workers at any time. Further workers are not asked ahead.
+ //!
++//! With `STRATA_RPC_ROUNDS=1` drafts that are checked in one forward go ahead too (`spec_step`): when the last round was right
++//! throughout, the head drafts two rounds at once. While this machine checks the first, the first worker computes the second
++//! (GUESS_ROUND). It stands if every draft of the first is right and the token after them is the one the second begins with; the
++//! next step then drafts nothing and checks it. Else the worker puts back what it had (UNDO_ROUND) and the first round is rolled
++//! back as ever. The worker keeps a copy of its recurrent states and rollback snapshots for that. Only the first worker goes ahead,
++//! and only every other round can, because the head cannot draft behind a round before this machine has computed it. For a round
++//! that stood, the drafts are the head's from one round earlier, so others can be taken than without the switch.
++//!
+ //! Drafts that are checked in one forward of several rows (`spec_step`) are the other way to use the head. Which is faster depends on
+ //! the cards, the split and the text: `auto` measures both.
+ 
+@@ -40,6 +48,12 @@ pub struct Pace {
+     pub second: bool,
+     /// Guesses that came true and had been through the second worker.
+     pub twice: usize,
++    /// `STRATA_RPC_ROUNDS=1`: the first worker computes the next round of drafts while this one is checked.
++    pub rounds: bool,
++    /// Whether the last round of drafts was right throughout.
++    pub full: bool,
++    /// Rounds that the first worker had computed ahead and that were checked.
++    pub rounds_used: usize,
+     /// 0: trying guesses, 1: trying drafts, 2: staying with the faster one.
+     phase: usize,
+     calls: usize,
+@@ -49,16 +63,19 @@ pub struct Pace {
+     speed: [f64; 2],
+     /// Guesses in place of the draft head's, for tests.
+     pub script: std::collections::VecDeque<u32>,
++    /// Drafts in place of the head's where drafts are checked, for tests.
++    pub draft_script: std::collections::VecDeque<u32>,
+ }
+ 
+ impl Pace {
+-    pub fn new(mode: Mode) -> Pace { Pace { mode, first: false, second: false, twice: 0, phase: 0, calls: 0, tokens: 0, secs: 0.0, speed: [0.0; 2], script: Default::default() } }
++    pub fn new(mode: Mode) -> Pace { Pace { mode, first: false, second: false, twice: 0, rounds: false, full: false, rounds_used: 0, phase: 0, calls: 0, tokens: 0, secs: 0.0, speed: [0.0; 2], script: Default::default(), draft_script: Default::default() } }
+ 
+     /// `STRATA_RPC_GUESS`: `1` always guesses, `auto` measures guesses against drafts; anything else: off.
+     pub fn from_env() -> Pace {
+         let mut p = Pace::new(match std::env::var("STRATA_RPC_GUESS").as_deref() { Ok("1") => Mode::Always, Ok("auto") => Mode::Auto, _ => Mode::Off });
+         p.first = std::env::var("STRATA_RPC_GUESS_FIRST").is_ok_and(|v| v == "1");
+         p.second = std::env::var("STRATA_RPC_GUESS_SECOND").is_ok_and(|v| v == "1");
++        p.rounds = std::env::var("STRATA_RPC_ROUNDS").is_ok_and(|v| v == "1");
+         p
+     }
+ 
+@@ -131,7 +148,7 @@ impl GpuModel<'_> {
+     /// The rows of `toks`, which the first worker computed ahead as `e`, after the layers of all workers: from the second one if it
+     /// has them too, else through it and the ones behind it, as in a step without a guess.
+     pub(super) fn rpc_early_rows(&mut self, e: &rpc::Early, toks: &[u32]) -> anyhow::Result<Vec<f32>> {
+-        let len = self.m.cfg.hc_n.max(1) * self.m.cfg.n_embd;
++        let len = toks.len() * self.m.cfg.hc_n.max(1) * self.m.cfg.n_embd;
+         let since = std::time::Instant::now();
+         let (at, ticket) = match e.second {
+             rpc::Second::Asked { ticket, .. } => { self.rpc[0].forget(e.ticket); self.guess.twice += 1; (1, ticket) }
+@@ -154,8 +171,8 @@ impl GpuModel<'_> {
+     pub(super) fn rpc_pass_on(&mut self) {
+         if !self.guess.second || self.rpc.len() < 2 || self.endless.is_some() { return; }
+         let Some(e) = self.rpc_early.front_mut() else { return };
+-        if !e.guess || e.second != rpc::Second::No { return; }
+-        let head = rpc::Body::new().u32(e.slot as u32).u64(e.pos as u64).u32s(&[e.tok]).0;
++        if !e.guess || e.round || e.second != rpc::Second::No { return; }
++        let head = rpc::Body::new().u32(e.slot as u32).u64(e.pos as u64).u32s(&e.toks).0;
+         let (a, b) = self.rpc.split_at_mut(1);
+         a[0].pass_on(e.ticket, &b[0], head, rpc::Body::new().f32s(&e.pe).0);
+         e.second = rpc::Second::Passing;
+@@ -179,13 +196,13 @@ impl GpuModel<'_> {
+         let mut after = prev;
+         let pe = if self.ple_ring.is_some() { self.m.ple_batch(&mut after, &[tok]) } else { vec![] };
+         let ticket = self.rpc[0].ask_token(guess, self.cur, pos, tok, &pe)?;
+-        self.rpc_early.push_back(rpc::Early { slot: self.cur, pos, tok, ticket, pe, after, guess, second: rpc::Second::No });
++        self.rpc_early.push_back(rpc::Early { slot: self.cur, pos, toks: vec![tok], ticket, pe, after, guess, round: false, second: rpc::Second::No });
+         Ok(())
+     }
+ 
+     /// Whether the first worker has `toks` as the next step of the current slot already.
+     pub(super) fn rpc_early_is(&self, toks: &[u32]) -> bool {
+-        self.rpc_early.front().is_some_and(|e| toks == [e.tok] && (e.slot, e.pos) == (self.cur, self.pos))
++        self.rpc_early.front().is_some_and(|e| toks == e.toks && (e.slot, e.pos) == (self.cur, self.pos))
+     }
+ 
+     /// What the worker computes ahead is for nobody: it goes back to where this machine is. Before everything else that a worker is
+@@ -195,7 +212,7 @@ impl GpuModel<'_> {
+         while let Some(e) = self.rpc_early.pop_back() {
+             let back = rpc::Body::new().u32(e.slot as u32).u64(e.pos as u64).0;
+             self.rpc[0].forget(e.ticket);
+-            if e.guess { self.rpc[0].send(rpc::UNDO, &back)?; }
++            if e.guess { self.rpc[0].send(if e.round { rpc::UNDO_ROUND } else { rpc::UNDO }, &back)?; }
+             if let rpc::Second::Asked { ticket, guess } = e.second {
+                 self.rpc[1].forget(ticket);
+                 if guess { self.rpc[1].send(rpc::UNDO, &back)?; }
+@@ -204,6 +221,100 @@ impl GpuModel<'_> {
+         Ok(())
+     }
+ 
++    /// Whether the head is to draft the next round with this one of `k` drafts. `other`: drafts of another kind, which this does not
++    /// go with. The 2 `k` + 2 rows have to fit the window and leave the ring of the search keys (32 positions) what a rollback needs.
++    pub(super) fn round_wanted(&self, k: usize, other: bool) -> bool {
++        self.guess.rounds && self.guess.full && !other && self.rpc.first().is_some_and(|r| r.rounds) && k > 0 && 2 * (k + 1) <= 24 && self.slots() == 1
++            && self.endless.is_none() && !self.kv_window_on && (self.nsnap > k || !self.has_delta())
++            && self.kv_row(self.pos) + 2 * (k + 1) <= self.ctx && self.pos + 2 * (k + 1) <= self.limit()
++    }
++
++    /// Hand the first worker the round `toks`, which is checked next, and behind it the round `ahead`, which it can take back.
++    pub(super) fn rpc_round_ask(&mut self, toks: &[u32], ahead: &[u32]) -> anyhow::Result<()> {
++        self.rpc_unguess()?;
++        self.rpc_rope(self.cur, self.rope_offset)?;
++        let (mut at, mut prev) = (self.pos, self.ple_prev);
++        for (toks, round) in [(toks, false), (ahead, true)] {
++            let pe = if self.ple_ring.is_some() { self.m.ple_batch(&mut prev, toks) } else { vec![] };
++            let ticket = if round { self.rpc[0].ask_round(self.cur, at, toks, &pe)? } else { self.rpc[0].ask_rows(true, self.cur, at, toks, &[], &pe)?[0] };
++            self.rpc_early.push_back(rpc::Early { slot: self.cur, pos: at, toks: toks.to_vec(), ticket, pe, after: prev, guess: round, round, second: rpc::Second::No });
++            at += toks.len();
++        }
++        Ok(())
++    }
++
++    /// The round that the first worker computed ahead, if it is the one of this step: it begins with `t` here, and `row` drafts of
++    /// the head are still to be taken before it.
++    pub(super) fn rpc_round_ready(&self, t: u32, row: usize) -> Option<Vec<u32>> {
++        let e = self.rpc_early.front().filter(|e| e.round && (e.slot, e.pos) == (self.cur, self.pos) && e.toks[0] == t)?;
++        let h = self.tail().mtp.as_ref()?;
++        // `k` is less near the reply's token limit: a longer round would leave tokens behind it in the state.
++        (row == h.pend.len() && e.toks.len() <= self.k + 1).then(|| e.toks.clone())
++    }
++
++    /// `spec_step` for a round that the first worker has computed already: the head takes the tokens, and the round is checked.
++    pub(super) fn round_step(&mut self, toks: Vec<u32>, row: usize, smp: &mut Sampler) -> anyhow::Result<(Vec<u32>, u32, usize)> {
++        let h = self.tail_mut().mtp.as_mut().unwrap();
++        let mut first = std::mem::take(&mut h.pend);
++        first.push(toks[0]);
++        let hp = h.pos + first.len() - 1;
++        let hid = self.row_ptr(row + 1 - first.len());
++        self.mtp_run(&first, hid, false)?;
++        let (m, start) = (toks.len() - 1, self.pos);
++        let (n, next) = if smp.is_raw_greedy() {
++            self.verify_greedy(&toks, |am| (0..m).take_while(|&i| am[i] == toks[i + 1]).count())?
++        } else {
++            self.verify_spec_sampled(&toks, smp)?
++        };
++        self.drafts.0 += m;
++        self.drafts.1 += n;
++        if n < m { self.rollback(start, n + 1)?; }
++        self.guess.full = n == m;
++        self.guess.rounds_used += 1;
++        let h = self.tail_mut().mtp.as_mut().unwrap();
++        h.pos = hp + 1;
++        h.pend = toks[1..=n].to_vec();
++        h.adapt_window = ((h.adapt_window << 1) | u16::from(n > 0)) & 0x0FFF;
++        let mut toks = toks;
++        toks.truncate(n + 1);
++        Ok((toks, next, n))
++    }
++
++    /// The worker's side of a round that is computed ahead: its recurrent states and all rollback snapshots are copied, and with
++    /// `back` from the copy. The snapshots of the round before it are what a rollback of that one needs.
++    pub(super) fn round_state(&mut self, back: bool) -> anyhow::Result<()> {
++        self.round_open = false;
++        let g = &self.gpu;
++        let mut live = vec![];
++        for l in &self.layers {
++            if let Mixer::Delta { conv, s, snap, .. } = &l.mixer {
++                let Some((sc, ss, ys, bs, gs)) = snap else { anyhow::bail!("a round needs snapshots (--mtp)") };
++                live.extend([&conv[self.cur], &s[self.cur], sc, ss, ys, bs, gs]);
++            }
++        }
++        if self.round_kept.is_empty() {
++            anyhow::ensure!(!back, "no round to take back");
++            self.round_kept = live.iter().map(|b| g.alloc(b.len())).collect::<anyhow::Result<_>>()?;
++        }
++        g.batch(&mut || {
++            for (b, kept) in live.iter().zip(&self.round_kept) {
++                if back { g.dtod(kept, 0, b, 0, b.len())?; } else { g.dtod(b, 0, kept, 0, b.len())?; }
++            }
++            Ok(())
++        })?;
++        self.round_open = !back;
++        Ok(())
++    }
++
++    /// The worker takes back the round that begins at `pos`. Nothing to do if it never kept one (an error).
++    pub(super) fn round_undo(&mut self, pos: usize) -> anyhow::Result<()> {
++        if !self.round_open { return Ok(()); }
++        anyhow::ensure!(self.pos >= pos, "out of step (a round at position {pos}, the worker is at {})", self.pos);
++        self.round_state(true)?;
++        self.pos = pos;
++        Ok(())
++    }
++
+     /// The worker's side of a guess: the recurrent states are copied to the first snapshot, which a forward of one token leaves alone,
+     /// and with `back` from there. K/V rows and the rings are indexed by position: the next token there writes them again.
+     pub(super) fn guess_state(&self, back: bool) -> anyhow::Result<()> {
+diff --git a/src/gpu_model/rpc.rs b/src/gpu_model/rpc.rs
+index bfbadfc..38add18 100644
+--- a/src/gpu_model/rpc.rs
++++ b/src/gpu_model/rpc.rs
+@@ -26,6 +26,9 @@ use std::time::Duration;
+ /// Bumped when a frame changes: both machines must run the same protocol.
+ pub const VERSION: u32 = 11;
+ pub(crate) const MAGIC: &[u8] = b"STRATA-RPC";
++/// bun-engine: what a worker can do beyond VERSION, said at the end of HELLO_OK, which an older client does not read. Bit 0:
++/// GUESS_ROUND and UNDO_ROUND. Only a client that was asked for rounds sends them, so machines with and without them still work together.
++const CAN_ROUNDS: u32 = 1;
+ 
+ /// The shared key from `STRATA_RPC_KEY`, empty when unset. A worker with a key takes only clients that send the same.
+ pub fn key() -> Vec<u8> { std::env::var("STRATA_RPC_KEY").unwrap_or_default().into_bytes() }
+@@ -86,6 +89,10 @@ pub const STATE: u8 = 35;
+ /// bun-engine, `STRATA_RPC_TIMES` (`rpc_times.rs`): what the worker counted since it was asked last (answered with TIMES_OK).
+ pub const TIMES: u8 = 36;
+ pub const TIMES_OK: u8 = 37;
++/// bun-engine, `STRATA_RPC_ROUNDS` (`guess.rs`): a STEP of a round of drafts whose first token nobody has picked yet, answered with
++/// ROWS; the states and rollback snapshots before it are kept, and UNDO_ROUND (no answer) puts them back.
++pub const GUESS_ROUND: u8 = 38;
++pub const UNDO_ROUND: u8 = 39;
+ 
+ pub fn write_frame(w: &mut impl Write, op: u8, body: &[u8]) -> io::Result<()> {
+     if body.len() > MAX_FRAME { return Err(io::Error::new(io::ErrorKind::InvalidInput, format!("message of {} bytes", body.len()))); }
+@@ -261,13 +268,16 @@ pub(super) struct Front {
+ pub(super) struct Early {
+     pub(super) slot: usize,
+     pub(super) pos: usize,
+-    pub(super) tok: u32,
++    /// One token, or the tokens of a round of drafts (`STRATA_RPC_ROUNDS`).
++    pub(super) toks: Vec<u32>,
+     pub(super) ticket: Ticket,
+     /// Its PLE input row, which the layers of this machine take too, and the n-gram context after it.
+     pub(super) pe: Vec<f32>,
+     pub(super) after: [i64; 2],
+     /// The worker can still take it back.
+     pub(super) guess: bool,
++    /// It is a round of drafts, which the worker takes back with its snapshots.
++    pub(super) round: bool,
+     /// Its way on to the second worker (`STRATA_RPC_GUESS_SECOND`).
+     pub(super) second: Second,
+ }
+@@ -309,6 +319,8 @@ pub struct Remote {
+     startup_wait: Duration,
+     pub addr: String,
+     pub range: Range<usize>,
++    /// bun-engine: HELLO_OK said it can take a round of drafts back (`CAN_ROUNDS`).
++    pub rounds: bool,
+     /// The worker's prefill chunk (0: it has none, the prompt goes through its decode step).
+     chunk: usize,
+     /// Answers asked for and answers read so far.
+@@ -338,7 +350,7 @@ impl Remote {
+         socket2::SockRef::from(&s).set_tcp_keepalive(&socket2::TcpKeepalive::new()
+             .with_time(Duration::from_secs(30)).with_interval(Duration::from_secs(10)).with_retries(3))?;
+         let configured = std::env::var("STRATA_RPC_TIMEOUT").ok().and_then(|v| v.parse().ok());
+-        Ok(Remote { link: Link::new(s)?, wait: Duration::from_secs(configured.unwrap_or(120)), startup_wait: Duration::from_secs(configured.unwrap_or(600)),
++        Ok(Remote { rounds: false, link: Link::new(s)?, wait: Duration::from_secs(configured.unwrap_or(120)), startup_wait: Duration::from_secs(configured.unwrap_or(600)),
+             addr: addr.to_string(), range: 0..0, chunk: 0, asked: 0, read: 0, kept: Default::default(), dropped: Default::default() })
+     }
+ 
+@@ -463,7 +475,9 @@ impl Remote {
+         let mut r = Rd(&b);
+         let version = r.u32()?;
+         ensure!(version == VERSION, "worker speaks another protocol version ({version}, this machine {VERSION}): update RustingStrata on both");
+-        Ok(Hello { version, file_size: r.u64()?, header_hash: r.u64()?, n_layer: r.u32()?, free_vram: r.u64()?, backend: r.str()?, device: r.str()? })
++        let hello = Hello { version, file_size: r.u64()?, header_hash: r.u64()?, n_layer: r.u32()?, free_vram: r.u64()?, backend: r.str()?, device: r.str()? };
++        self.rounds = r.u32().is_ok_and(|can| can & CAN_ROUNDS != 0);
++        Ok(hello)
+     }
+ 
+     /// Load the layers `range` on the worker. Returns its rollback snapshots and draft length, which can be lower
+@@ -507,6 +521,11 @@ impl Remote {
+         self.ask(if guess { GUESS } else { STEP }, Self::rows_body(slot, pos, &[tok], &[], pe))
+     }
+ 
++    /// bun-engine: hand the worker the tokens `toks` as one step that UNDO_ROUND can take back.
++    pub(super) fn ask_round(&mut self, slot: usize, pos: usize, toks: &[u32], pe: &[f32]) -> anyhow::Result<Ticket> {
++        self.ask(GUESS_ROUND, Self::rows_body(slot, pos, toks, &[], pe))
++    }
++
+     /// bun-engine: rows of a picture, `ids.len()` of them from `pos` on, through the worker's layers, in its prefill chunks. `rows`: their
+     /// embeddings (the first worker repeats them per hyper-connection stream) or the hidden rows of the worker before; `at`: their
+     /// M-RoPE positions. Returns `len` values.
+@@ -709,7 +728,7 @@ fn serve_client<'a>(m: &'a Model<'a>, open: &dyn Fn() -> anyhow::Result<Box<dyn
+         };
+         // An error keeps the connection and the layers. One of a message without an answer waits for the next
+         // message that has one, which it answers instead, so main sees it and the two stay in step.
+-        let answered = matches!(op, HELLO | LOAD | STEP | GUESS | PREFILL | STEP_ROWS | IMAGE | SET_CVEC | ENDLESS);
++        let answered = matches!(op, HELLO | LOAD | STEP | GUESS | GUESS_ROUND | PREFILL | STEP_ROWS | IMAGE | SET_CVEC | ENDLESS);
+         let (r, old) = match pending.take() {
+             Some(e) if answered => (Err(anyhow::anyhow!(e)), true),
+             p => {
+@@ -756,7 +775,7 @@ fn handle<'a>(m: &'a Model<'a>, open: &dyn Fn() -> anyhow::Result<Box<dyn Backen
+             let free = match (gpu.as_ref(), g.as_ref()) { (Some(d), _) => d.mem_info()?.0, (None, Some(g)) => g.gpu.mem_info()?.0, _ => 0 };
+             let name = gpu.as_ref().map(|d| (d.name().to_string(), d.device())).or_else(|| g.as_ref().map(|g| (g.gpu.name().to_string(), g.gpu.device()))).unwrap_or_default();
+             let (size, hash) = m.w.g.header_hash_without_table();
+-            Some((HELLO_OK, Body::new().u32(VERSION).u64(size).u64(hash).u32(m.cfg.n_layer as u32).u64(free as u64).str(&name.0).str(&name.1).0))
++            Some((HELLO_OK, Body::new().u32(VERSION).u64(size).u64(hash).u32(m.cfg.n_layer as u32).u64(free as u64).str(&name.0).str(&name.1).u32(CAN_ROUNDS).0))
+         }
+         LOAD => {
+             let (a, e, ctx, chunk, k) = (r.u32()? as usize, r.u32()? as usize, r.u64()? as usize, r.u64()? as usize, r.u32()? as usize);
+@@ -777,13 +796,14 @@ fn handle<'a>(m: &'a Model<'a>, open: &dyn Fn() -> anyhow::Result<Box<dyn Backen
+             *g = Some(gm);
+             Some((LOADED, reply))
+         }
+-        STEP | GUESS | PREFILL => {
++        STEP | GUESS | GUESS_ROUND | PREFILL => {
+             let gm = slot(g, &mut r)?;
+             let (pos, toks, rows, pe) = (r.u64()? as usize, r.u32s()?, r.f32s()?, r.f32s()?);
+             if op == GUESS {
+                 ensure!(toks.len() == 1, "a guess of {} tokens", toks.len());
+                 gm.guess_state(false)?;
+             }
++            if op == GUESS_ROUND { gm.round_state(false)?; }
+             let out = if op != PREFILL { gm.rpc_step(pos, &toks, &rows, &pe)? } else { gm.rpc_prefill(pos, &toks, &rows, &pe)? };
+             Some((ROWS, Body::new().f32s(&out).0))
+         }
+@@ -809,6 +829,7 @@ fn handle<'a>(m: &'a Model<'a>, open: &dyn Fn() -> anyhow::Result<Box<dyn Backen
+             None
+         }
+         UNDO => { let gm = slot(g, &mut r)?; gm.guess_undo(r.u64()? as usize)?; None }
++        UNDO_ROUND => { let gm = slot(g, &mut r)?; gm.round_undo(r.u64()? as usize)?; None }
+         // The slot first: an assignment reads its right side before its left one.
+         ROPE => { let gm = slot(g, &mut r)?; gm.rope_offset = r.u32()? as i32; None }
+         IMAGE => {
+@@ -959,6 +980,7 @@ impl GpuModel<'_> {
+             p = q.next.as_deref_mut();
+         }
+         self.rpc = remotes.into_iter().map(|r| r.0).collect();
++        if self.guess.rounds && self.rpc.first().is_some_and(|r| !r.rounds) { crate::say!("STRATA_RPC_ROUNDS: the first worker is an older build: no rounds of drafts"); }
+         self.cap_k(k)
+     }
+ 
+diff --git a/tests/rpc.rs b/tests/rpc.rs
+index 2b2062b..b88898a 100644
+--- a/tests/rpc.rs
++++ b/tests/rpc.rs
+@@ -533,6 +533,84 @@ fn qwen4_guess(workers: usize, second: bool) {
+     for a in &addrs { park(a); }
+ }
+ 
++/// `STRATA_RPC_ROUNDS`: rounds of drafts that the first worker computes ahead, all right, with a wrong draft in either round and with
++/// a wrong token between them (prescribed drafts). The same rounds without the switch give the same tokens, and a step after them the
++/// same logits: the states and rollback snapshots that the worker puts back are those it had.
++#[test]
++fn qwen4_rpc_rounds() {
++    let gpu = common::gpu_lock();
++    let Some(p) = qwen4() else { return };
++    // Every round has all its drafts.
++    let _fixed = common::EnvVar::set(&gpu, "STRATA_MTP_ADAPT", "0");
++    let g = Gguf::open(&p).unwrap();
++    let m = Model::load(&g).unwrap();
++    let b = m.cfg.n_layer / 2;
++    let addr = worker(p.clone(), "cuda");
++    let gpus = |n: usize| (0..n).map(|_| open("cuda").unwrap()).collect::<Vec<_>>();
++    const K: usize = 3;
++    let prompt = draw(&mut 0x452821E638D01377u64.clone(), Q4_CHUNK + 7);
++    let mut local = GpuModel::load_split_auto(&m, gpus(2), Q4_CTX, Q4_CHUNK, &[MARGIN; 2], Some(&[b as f64, (m.cfg.n_layer - b) as f64]), 0, 1, None).unwrap();
++    let mut said = vec![ops::argmax(&local.prefill_cached(&prompt, 0, prompt.len() - 1).unwrap().0) as u32];
++    for _ in 0..100 { said.push(local.step_greedy(*said.last().unwrap()).unwrap()); }
++    drop(local);
++    // `checked`: the room and the drafts of every step, from the run with rounds, for the run without them.
++    let run = |checked: Option<&[(usize, Vec<u32>)]>| {
++        let mut gm = qwen4_rpc(&m, &addr, gpus(1), b, K, 1);
++        gm.guess = strata_guess::Pace::new(strata_guess::Mode::Off);
++        gm.guess.rounds = checked.is_none();
++        let mut smp = ops::Sampler::greedy();
++        let mut t = ops::argmax(&gm.prefill_cached(&prompt, 0, prompt.len() - 1).unwrap().0) as u32;
++        let (mut out, mut row, mut seen, mut next_round) = (vec![t], 0, vec![], vec![]);
++        // Which draft of which step is wrong: 0..K in this round, K the token between the rounds, above it the next round.
++        let wrong: [Option<usize>; 14] = [None, None, None, Some(4), None, None, Some(1), None, Some(3), None, None, None, None, None];
++        // The reply's token limit cuts the drafts: after the prescribed steps, once a round was used, the step after the next one has
++        // room for one draft only, while the first worker has a whole round in front of it.
++        let mut after_used = None;
++        for step in 0.. {
++            let (k, bad) = match checked {
++                Some(c) if step == c.len() => break,
++                Some(c) => (c[step].0, None),
++                None => (if after_used == Some(1) { 1 } else { K }, wrong.get(step).copied().flatten()),
++            };
++            assert!(step < 20, "no round was used");
++            let at = out.len();
++            // The true tokens that follow, as many as the head is asked for: 2 K + 1 when it drafts two rounds.
++            let script: Vec<u32> = (0..2 * K + 1).map(|i| if Some(i) == bad { (said[at + i] + 1) % 3000 } else { said[at + i] }).collect();
++            gm.guess.draft_script = match checked { Some(c) => c[step].1.clone().into(), None => script.clone().into() };
++            gm.k = k;
++            let used = gm.guess.rounds_used;
++            let (toks, next, r) = gm.spec_step(t, row, &mut smp).unwrap();
++            let used = gm.guess.rounds_used > used;
++            assert!(toks.len() <= k + 1, "step {step}: more tokens than the reply has room for");
++            seen.push((k, if used { next_round.clone() } else { script[..K].to_vec() }));
++            next_round = script[k + 1..2 * k + 1].to_vec();
++            out.extend(&toks[1..]);
++            out.push(next);
++            (t, row) = (next, r);
++            match after_used {
++                None => if checked.is_none() && step >= wrong.len() && used { after_used = Some(0) },
++                Some(2) => break,
++                Some(n) => after_used = Some(n + 1),
++            }
++        }
++        gm.guess.draft_script.clear();
++        gm.k = K;
++        // A plain step reads the states that the rounds left behind, here and on the worker.
++        let l = gm.step(t).unwrap();
++        let stats = (gm.guess.rounds_used, gm.drafts);
++        drop(gm);
++        (out, l, stats, seen)
++    };
++    let on = run(None);
++    let off = run(Some(&on.3));
++    assert_eq!(on.0[..], said[..on.0.len()], "with rounds");
++    assert!(on.2 .0 >= 3, "rounds that were computed ahead and used: {}", on.2 .0);
++    assert_eq!(off.2 .0, 0);
++    assert_eq!((&off.0, off.2 .1), (&on.0, on.2 .1), "without rounds");
++    assert!(on.1 == off.1, "the logits of the step after the rounds differ");
++    park(&addr);
++}
++
+ /// Three conversations at once (`--parallel 3`): prompts, steps that share a forward, a long prompt in one slot while
+ /// the others go on, and a slot that starts over. With `ahead`, the steps go to the worker before the step before them
+ /// is taken up, as `serve` does it with two or more chats; without, one after the other. Every token and logit, by slot.
