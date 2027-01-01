@@ -63,7 +63,8 @@ PORT 50052. Needs "build".""",
     "bench": """bun-engine bench [URL] [--fill N] [--runs N] [--german] [--json FILE]   tok/s of the running server; --fill: after a prompt
     of about N tokens
 bun-engine bench URL --users N     N requests at once: speed of each one and in total
-bun-engine bench URL --with URL2   each server alone, then both at once: how much they slow each other down""",
+bun-engine bench URL --with URL2   each server alone, then both at once: how much they slow each other down
+bun-engine bench --load [--model NAME]   the work of "cluster tune" to the running pool or server, and its three figures (docs/pools.md)""",
     "fpga": """build -DBUN_ENGINE_CUDA=ON: with an NVIDIA card in its pool (docs/gpu-pool.md). run needs the AitherZeal model and 32 GB of RAM (docs/server.md).
 Setting up a board, in this order: plan, rank (optional), pack, tune (scripts/launchers/board.py -h).""",
     "glimmer15": """First "nix-shell shell-glimmer.nix" (CUDA 13), then build, "download muse-glimmer15" and "start muse --glimmer15" (docs/muse.md).""",

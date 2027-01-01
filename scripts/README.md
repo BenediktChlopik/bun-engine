@@ -154,6 +154,7 @@ Several models behind one address.
 | [`pool_tune_rpc.py`](pool/pool_tune_rpc.py) | its part for one model over all PCs (`cluster pcs`): every try starts the whole cluster |
 | [`pool_tune_alone.py`](pool/pool_tune_alone.py) | its part: `cluster tune --compare`, each PC alone against all together |
 | [`pool_tune_load.py`](pool/pool_tune_load.py) | its part: the work that every try gives the pool |
+| [`pool_tune_bench.py`](pool/pool_tune_bench.py) | `bench --load`: that work against the server or pool that runs |
 | [`pool_tune_use.py`](pool/pool_tune_use.py) | its part: what each PC uses under that work (card, processor, RAM, disks, network) |
 | [`pool_tune_pc.py`](pool/pool_tune_pc.py) | its part on each PC: what it has, and its engine with its own settings |
 | [`talk.py`](pool/talk.py) | `pool talk`: two models of the pool talk with each other, and JEPA listens in between |

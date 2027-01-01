@@ -8,6 +8,7 @@ import sys
 import threading
 import time
 
+HOST, MODEL = "127.0.0.1", "all"  # "bench --load" (pool_tune_bench.py) names the running server and its model
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.append(ROOT + "/benchmarks")
 from bench_tps import lines  # noqa: E402
@@ -20,11 +21,11 @@ TURNS = 2  # further messages of a long chat
 QUESTIONS = ("Why is the sky blue?", "What does a lock keeper do?", "How does a kettle know that the water boils?", "Why do cats purr?")
 
 
-def ask(port, messages, tokens, model="all"):
+def ask(port, messages, tokens, model=None):
     """one streamed answer: {"start", "first", "end": by the clock, "tokens", "text"}"""
-    body = {"model": model, "messages": messages, "max_tokens": tokens, "temperature": 0, "stream": True, "chat_template_kwargs": {"enable_thinking": False}}
+    body = {"model": model or MODEL, "messages": messages, "max_tokens": tokens, "temperature": 0, "stream": True, "chat_template_kwargs": {"enable_thinking": False}}
     out = {"start": time.monotonic(), "first": None, "tokens": 0, "text": ""}
-    c = http.client.HTTPConnection("127.0.0.1", port, timeout=3600)
+    c = http.client.HTTPConnection(HOST, port, timeout=3600)
     try:
         c.request("POST", "/v1/chat/completions", json.dumps(body).encode(), {"Content-Type": "application/json"})
         r = c.getresponse()

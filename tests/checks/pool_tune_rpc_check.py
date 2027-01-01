@@ -215,7 +215,7 @@ def writing_alone(d, home, tune, env):
     code, out = tune("--fresh", TEST_ALONE="1", RUSTING_AVAIL_KB="3000000")
     state = json.loads(read(d + "/state/rpc-state.json") or "{}")
     found = json.loads(read(d + "/state/best.json") or "{}").get("settings") or {}
-    check("with too little RAM free there it is not measured, said so, and not counted as failed", code == 0 and "has too little RAM free for --hand-over" in out
+    check("with too little RAM free there it is not measured, said so, and not counted as failed", code == 0 and "has too little RAM free for --hand-over" in out and "would stay in its RAM, where 2.9 are free" in out
           and not found.get("handover") and not any("handover" in x for x in list(state.get("tries", {"handover": []})) + list(state.get("failed", {})) if state["tries"].get(x))
           and not left(d), out)
     open(env["LOG"], "w").close()
@@ -348,6 +348,54 @@ def lossy(d, tune, env):
           and "STRATA_SK=4" not in read(env["LOG"]) and "--lossy-set" not in plan(), "%s\n%s" % (out, entry()))
 
 
+def keep_all(d, tune):
+    """--keep-all: no try leaves a PC out, and an earlier result that did goes; without it the same tries are there"""
+    sys.path.insert(0, ROOT + "/scripts")
+    import script_folders  # noqa: F401
+    import pool_tune as P
+    import pool_tune_rpc as R
+    gone = {}
+    for kept in (False, True):
+        labels = []
+
+        class T:
+            a = type("A", (), {"keep_all": kept, "compare": True, "lossy": False})
+            helpers, best, pcs = ["one", "two"], dict(R.START), {"files": "three"}
+            go = lambda self, label, waits=False, **change: labels.append((label, change)) and False
+            names = lambda self, config: []
+            room = layers = lambda self, config: None
+        R.tries(T(), {"split"} if kept else {"split", "first"}, 4)
+        P.tries(type("C", (), {"a": T.a, "best": {"chats": {"x": 1, "y": 1}, "without": []}, "saved": type("S", (), {"data": {"speeds": {}}}),
+                               "go": T.go})(), [type("Pc", (), {"name": n, "to": None, "has": {"card": "c"}}) for n in "xy"], False)
+        gone[kept] = [x for x in labels if x[1].get("without")]
+    check("--keep-all: no try leaves a PC out, of one model or of copies", len(gone[False]) == 4 and not gone[True], gone)
+    pool_file(d, over_pcs={"pcs": ["me@laptop", "me@gaming"], "without": ["me@gaming"]})
+    code, out = tune("--fresh", "--keep-all", "--minutes", "0.0001")
+    cfg = json.loads(read(d + "/pools.json"))
+    check("... an earlier result that left one out goes, also after a slice", code == 0 and "over_pcs" not in cfg["pools"]["qwen"] and not left(d), "%s\n%s" % (out, cfg))
+
+
+def bench_load(d):
+    """bin/bun-engine bench --load: the tune's work against what runs, through the pool's own address"""
+    import pools
+    port = pools.users.free_port()
+    env = dict(os.environ, LOG=d + "/engine.log", TEST_FAST="400")
+    proc = subprocess.Popen([sys.executable, os.path.abspath(__file__), "--engine", "serve", "--addr", "127.0.0.1:%d" % port], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    door = pools.gate(("127.0.0.1", 0), {"qwen": port}, {"qwen": True}, True, ready={"qwen"}, among={"all": ["qwen"]})
+    door.RequestHandlerClass.desk.book.say = lambda *_, **__: None
+    threading.Thread(target=door.serve_forever, daemon=True).start()
+    try:
+        time.sleep(1)
+        r = subprocess.run([sys.executable, ROOT + "/bin/bun-engine", "bench", "--load", "http://127.0.0.1:%d/v1" % door.server_address[1], "--fill", "1200"],
+                           env=dict(os.environ, BUN_ENGINE_STATE=d + "/cli3", POOL_TUNE_PACE="0.025"), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=300)
+        check("bench --load: the same work against what runs, twice, with the three figures", r.returncode == 0 and "6 long chats" in r.stdout and '"all"' in r.stdout
+              and r.stdout.count("a short question waits") == 3 and "mean    :" in r.stdout, r.stdout)
+    finally:
+        door.shutdown()
+        door.server_close()
+        proc.kill()
+
+
 def the_job(d):
     """the web page's job while the cluster runs: the pool stops for it and starts again"""
     os.environ.update(BUN_ENGINE_STATE=d + "/cli2", BUN_ENGINE_POOLS=d + "/pools.json")
@@ -394,6 +442,7 @@ def main():
     with concurrent.futures.ThreadPoolExecutor(2) as pool:
         for done in [pool.submit(part, *steps) for steps in parts]:
             done.result()  # a part that broke off fails the check
+    part(lambda d, home, tune, env: keep_all(d, tune), lambda d, home, tune, env: bench_load(d))
     part(lambda d, home, tune, env: the_job(d))  # by itself: it changes the environment of this process
     print("%d failed" % len(failed))
     sys.exit(bool(failed))

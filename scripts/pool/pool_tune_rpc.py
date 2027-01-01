@@ -8,6 +8,7 @@ time, a step or a piece of a prompt going on from PC to PC while the others work
 names the same PCs. What was typed by hand ("chats", --split, --first, --chunk in "args") is not tried. A try in which a helper was left out is no measurement.
 A --hand-over try on which that PC has too little RAM free is no measurement either, and the same command tries it again.
 What was best without it is kept beside it, for a start on which the RAM is short.
+With --keep-all no try leaves out a helper, and an earlier result that did is not kept.
 With --compare also every PC alone is measured, and it says which way is the fastest (pool_tune_alone.py).
 With --lossy also the settings with which answers can differ, one after the other on all PCs (SPLIT_LOSSY in rusting_tune_tables.py); those kept stand
 in "over_pcs" as "lossy", and the result and every start say which they are. Without it none is tried, taken from a PC's own tuning, or kept from before.
@@ -131,8 +132,9 @@ class Cluster(P.Server):
                 log.write("\n".join(["== %s  %s" % (time.strftime("%Y-%m-%d %H:%M"), self.ran), *lines, ""]))
 
     def no_room(self):
-        """whether --hand-over was left off, because its PC cannot hold the model just now"""
-        return any(x.startswith(NO_ROOM) for x in self.said())
+        """what rusting_handover.py said if it left --hand-over off, because its PC cannot hold the model just now: how much stays in RAM and is free; else None"""
+        line = next((x for x in self.said() if x.startswith(NO_ROOM)), None)
+        return line and line.partition("cannot hold the model: ")[2].partition(". Writing goes")[0]
 
     def without_a_helper(self):
         """the line that says a helper does not take part, or None"""
@@ -199,8 +201,9 @@ class Tuner(P.Tuner):
             whole(cluster)
             if why:
                 return {"error": why}
-            if config.get("handover") and cluster.no_room():
-                return {"error": "%s has too little RAM free for --hand-over just now: not measured, the same command tries it again" % self.pcs["files"], "later": True}
+            why = config.get("handover") and cluster.no_room()
+            if why:
+                return {"error": "%s has too little RAM free for --hand-over just now: not measured, the same command tries it again (%s)" % (self.pcs["files"], why), "later": True}
             self.heard(cluster, config)
             got = self.work(cluster, job, config)
             if "error" in got:
@@ -350,10 +353,10 @@ class Tuner(P.Tuner):
 def tries(t, may, chats):
     """one setting after the other, on top of what was kept. may: what may be tried; chats: how many the pool answers at once now"""
     if "split" in may:
-        for pc in t.helpers:
+        for pc in [] if t.a.keep_all else t.helpers:
             if pc not in t.best["without"]:
                 t.go("without %s: it may hold up more than it helps" % pc, without=sorted(t.best["without"] + [pc]), split=None)
-        if t.a.compare and len(t.helpers) > 1:  # also when leaving out one of them alone was no gain
+        if t.a.compare and len(t.helpers) > 1 and not t.a.keep_all:  # also when leaving out one of them alone was no gain
             t.go("only this PC and %s, without any helper" % t.pcs["files"], without=sorted(t.helpers), split=None)
         t.go("layers by the speed and memory of the cards: the first PC computes while all others do", split="lanes")
         t.go("layers by the speed of the cards, none more than it holds with their experts", split="memory")
@@ -498,7 +501,8 @@ def write(a, name, pcs, best, done):
     if entry is None or cfg.get("pcs") != pcs:
         return P.say("note    : the pool file changed meanwhile: nothing written into it. The result is in %s/best.json" % P.STATE)
     new = entry_with(pcs, entry, best)
-    if new == entry or not done and not any(best.values()):
+    dropped = a.keep_all and entry.get("over_pcs", {}).get("without")  # an earlier result that left a PC out goes, also when cut short
+    if new == entry or not done and not any(best.values()) and not dropped:
         return P.say("written : nothing, %s stays as it is" % a.file)
     cfg["pools"][name] = new
     pools.plan(cfg, *pools.this_pc())  # dies if it does not fit, before anything is written
@@ -554,7 +558,7 @@ def run(a, cfg, name):
     """ "cluster tune" for the split model NAME of the pool file CFG"""
     t, may, job = prepared(a, cfg, name)
     if a.dry_run:
-        what = [x for k, x in (("split", "without each helper" if t.helpers else ""), ("split", "the layers by speed and memory of the cards"),
+        what = [x for k, x in (("split", "without each helper" if t.helpers and not a.keep_all else ""), ("split", "the layers by speed and memory of the cards"),
                                ("first", "each helper as the first PC" if t.helpers else ""),
                                ("handover", "the PC with the files writing alone (--hand-over)"), ("chats", "chats at once, up to %d" % MOST_CHATS),
                                ("chunk", "pieces of a prompt"), ("split", "the layers by the experts each card was seen to hold"), ("split", "moving layers from PC to PC"), ("threads", "the CPU threads of each PC"),

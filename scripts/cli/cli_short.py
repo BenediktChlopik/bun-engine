@@ -62,13 +62,14 @@ def get(args):
 
 
 def bench(args):
-    """tok/s of a running server; --report: all measuring steps; --tune: keep the fastest settings; --check: same answers as before tuning?"""
-    report, tune, answers = "--report" in args, "--tune" in args, "--check" in args
-    args = [a for a in args if a not in ("--report", "--tune", "--check")]
+    """tok/s of a running server; --report: all measuring steps; --tune: keep the fastest settings; --check: same answers as before tuning?
+    --load: the work of "cluster tune" and its three figures (pool_tune_bench.py)"""
+    report, tune, answers, work = "--report" in args, "--tune" in args, "--check" in args, "--load" in args
+    args = [a for a in args if a not in ("--report", "--tune", "--check", "--load")]
     name = ALIASES.get(args[0], args[0]) if args and args[0] in [*SERVERS, *ALIASES] else None
     more = args[1:] if name else args
-    if report + tune + answers > 1:
-        die("one of --report, --tune and --check")
+    if report + tune + answers + work > 1:
+        die("one of --report, --tune, --check and --load")
     if answers:
         if name not in (None, "qwen", "rusting"):
             die("bench --check is for qwen and rusting")
@@ -89,7 +90,7 @@ def bench(args):
             die("%s is not running: bun-engine start %s" % (name, name))
         if chat:
             more = [load(chat[0])["url"]] + more
-    python("bench_tps.py", more)
+    python("pool_tune_bench.py" if work else "bench_tps.py", more)
 
 
 def option(args, flag):
@@ -298,4 +299,4 @@ def six(argv, typed=False):
 
 
 terminal("get", "download and prepare a model: [MODEL], or a LINK of Hugging Face [--file BUILD] [--new: also in place of an earlier version]; without it the list", get)
-terminal("bench", "tok/s of a running server: [MODEL] [--report | --tune | --check]", bench)
+terminal("bench", "tok/s of a running server: [MODEL] [--report | --tune | --check | --load]", bench)

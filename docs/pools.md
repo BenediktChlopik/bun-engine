@@ -60,6 +60,7 @@ takes the same ones. llama.cpp: `--llama`, or one of its own options (`--mtp`, `
 - **A game on a helper:** the model starts anew without that PC, and takes it back later. A request waits meanwhile and is computed again, or goes on where it stopped; that takes as long as a start.
 - **Copies** (each PC its own whole model: `--url`, `--among`, `cluster remote`, [`cluster tune --copies`](#tune-copies)) work as before. They keep answering when a PC is off; one model over all PCs has to start anew then.
 - **Faster settings:** [`cluster tune`](#tune-one-model) tries them on the real PCs.
+- **Which card is which in the log:** lines with `[here]` come from the worker on the PC that runs the cluster, `[USER@PC]` from a helper's. Lines without a name are the engine's on the PC with the model files: there `on this machine` means that PC, not the one whose log you read. `bin/bun-engine status` names each PC's card and its share of the layers.
 
 <a id="three-copies"></a>
 ### Three whole copies instead of one model
@@ -526,6 +527,8 @@ neither the answers nor the window of a chat:
 | each PC with all its logical CPUs, and with one less than half of them (by itself: one thread for each physical core) | the CPU computes the experts that do not fit on the card |
 | each PC with 256 instead of 512 MB of its card kept free | more experts stay on the card; if a long prompt then does not fit, the try fails and nothing is kept |
 
+- <a id="tune-keep-all"></a>**Use every PC:** `bin/bun-engine cluster tune --keep-all` never tries to leave a PC or its card out, also where that would be faster; an earlier result that left one out is dropped. The web page's button is "Keep every PC". With `--hand-over` (tried too) all PCs hold layers and read long prompts, but one writes alone.
+  For copies it leaves out the try without the slowest PC (a PC that an earlier tune took out of `among` stays out). The night shift tunes without this option and can leave a PC out again.
 - <a id="tune-compare"></a>**Is one card alone faster?** `bin/bun-engine cluster tune --compare` (off by default) also runs the whole model on each PC that has the model's files, by itself, with what its `rusting tune` found and the same work, with 1 chat at once and with the cluster's number.
   At the end the line `advice  :` says which way is the fastest, also if that leaves PCs out, and what [copies](#three-copies) would write at most (the figures alone added up, not measured together). A PC without the files is not measured alone (`note    :` says so). With three PCs or more it also tries the PC with the files and this one without any helper;
   two helpers without this PC, or a helper without the model files' PC, cannot run from here and are not tried. About 2 starts a PC more (not measured). The pool file keeps the best of the PCs together; switching to one PC or to copies is your step. **Never run on real PCs.**
@@ -539,6 +542,21 @@ neither the answers nor the window of a chat:
 - **The web page's** "Tune several PCs together" stops a running cluster for it and starts it again.
 - A setting that does not start is tried once more in the next run, then no more. `--fresh` forgets everything measured.
 - `runs/pool-tune/best.json` says the best so far, and `"finished": true` once everything is tried. The last start's output: `runs/pool-tune/rpc.log`.
+
+<a id="bench-load"></a>
+### Pool mode against the cluster, with the same work
+
+`bin/bun-engine bench --load` sends the work of a `cluster tune` try (6 long chats, 4 short questions in between) to what runs, twice, and says the same three figures: how long an answer takes, tok/s of the long chats together, and how long a short question waits. It changes nothing.
+
+```bash
+bin/bun-engine start cluster                          # one model over all PCs
+bin/bun-engine bench --load
+bin/bun-engine stop                                   # then the pool file with one model per card
+bin/bun-engine start pool
+bin/bun-engine bench --load                           # goes to "all"; another name for all of them: --model NAME
+```
+
+`--people N` (6) and `--fill N` (6000 tokens) have to be the same both times. `cluster tune` with a number of chats typed by hand, or with more than three helpers, uses another number of chats (its `--dry-run` says which): give that as `--people`. `--runs N` (2). **Tried with a stand-in server only.**
 
 <a id="tune-copies"></a>
 ### Copies, each PC with its own model

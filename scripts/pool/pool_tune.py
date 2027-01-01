@@ -2,8 +2,9 @@
 """Finds the fastest settings for a cluster.
 
 With "pcs" in the pool file ("cluster pcs": one model that all PCs compute together) "cluster tune" without a PC tunes that model:
-       bin/bun-engine cluster tune [--compare] [--minutes N] [--people N] [--fill N] [--fresh] [--dry-run]
+       bin/bun-engine cluster tune [--keep-all] [--compare] [--minutes N] [--people N] [--fill N] [--fresh] [--dry-run]
 With --compare also every PC that has the model runs it alone for the same work, and it says which way is the fastest, also if that leaves PCs out.
+With --keep-all no PC or card is left out, also where that would be faster.
 Every try starts the model on all PCs, gives it the same work and stops it. Tried, without changing answers or a chat's window: chats at once, without a
 helper, the pieces of a prompt, the division of the layers. The best goes into the model's entry of runs/pools.json ("over_pcs"; before: .bak). Stop the
 cluster first; the other PCs need no model server.
@@ -16,6 +17,7 @@ usage: bin/bun-engine cluster tune [NAME=[USER@]PC ...] [--copies] [options]
          --no-alone    does not tune the single PCs first                            --minutes N   no new try after so many minutes
          --cluster     also tries this PC and one other as one model ("cluster --rusting"; needs sshfs, reads the model over the network)
          --repo DIR    this repository on the other PCs, from the home folder on (bun-engine)
+         --keep-all    never tries to leave out a PC
          --not-here    this PC only measures                                         --fresh   forgets what an earlier run measured
          --docker USER@PC=CONTAINER:/REPO   that PC runs the engine in a Docker container (such as me@192.168.1.20=engine:/work/repo); every step there is
                        "docker exec" in it, and the port of an engine goes to the container's address. Remembered like the PCs; several: with commas, or POOL_TUNE_DOCKER
@@ -382,7 +384,7 @@ def tries(t, pcs, cluster):
             t.go("%s takes 4 chats at once" % p.name, chats=dict(t.best["chats"], **{p.name: 4}))
     if any(more.values()) and not rule:
         t.go(left + ", now with several chats at once", rule="left")
-    if len(pcs) > 1:
+    if len(pcs) > 1 and not t.a.keep_all:
         t.go("without %s, the slowest: it may hold up more than it helps" % pcs[-1].name, without=[pcs[-1].name])
     used = [p for p in pcs if p.name not in t.best["without"]]
     if len(used) > 1:
@@ -543,7 +545,7 @@ def options(argv):
     ap.add_argument("--repo", default="bun-engine")
     ap.add_argument("--docker", action="append", default=[], metavar="USER@PC=CONTAINER:/REPO")
     ap.add_argument("--free-mib", action="append", default=[], metavar="PC=MIB")
-    for flag in ("--copies", "--no-alone", "--cluster", "--compare", "--not-here", "--fresh", "--dry-run", "--lossy"):
+    for flag in ("--copies", "--no-alone", "--cluster", "--compare", "--keep-all", "--not-here", "--fresh", "--dry-run", "--lossy"):
         ap.add_argument(flag, action="store_true")
     ap.add_argument("--file", default=ROOT + "/runs/pools.json", help=argparse.SUPPRESS)
     ap.add_argument("--speeds", help=argparse.SUPPRESS)
