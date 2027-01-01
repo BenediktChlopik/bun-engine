@@ -75,6 +75,19 @@ def kernels_compiled_once():
           and "CUBIN" not in lines.get("env", "") and "CUBIN" not in lines.get("there", ""), out.getvalue())
 
 
+def asked_where_the_start_is_known():
+    spread = pools_server.Spread()
+    chat = [{"role": "user", "content": "a long shift report " * 400}]
+    first = spread.marks({"messages": chat})
+    spread.note("second", first)
+    later = spread.marks({"messages": chat + [{"role": "assistant", "content": "noted"}, {"role": "user", "content": "go on"}]})
+    check("pool: a chat goes to the model that has read its start, not to the first of the list", spread.order(["first", "second"], later) == ["second", "first"],
+          spread.words(["first", "second"], later))
+    spread.forget("second")
+    check("... not any more once that engine has started anew", spread.order(["first", "second"], later) == ["first", "second"] and not spread.known("second", later))
+
+
 ready_only_when_loaded()
 kernels_compiled_once()
+asked_where_the_start_is_known()
 sys.exit(1 if failed else 0)

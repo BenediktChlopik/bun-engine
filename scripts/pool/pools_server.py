@@ -156,6 +156,11 @@ class Spread:
             while len(seen) > 5000:
                 seen.popitem(last=False)
 
+    def forget(self, name):
+        """its engine starts anew: what it had read is gone with it, and no chat is sent there for it"""
+        with self.lock:
+            self.seen.pop(name, None)
+
     def end(self, name, end=None):
         with self.lock:
             self.busy[name] -= 1

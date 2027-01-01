@@ -255,6 +255,7 @@ class Running:
         self.desk.places.follow(name, job["chats"], pools_chats.window(job["cmd"]))
         (self.desk.split.add if job.get("split") else self.desk.split.discard)(name)
         self.desk.native[name] = remote.goes_on(job)
+        self.desk.spread.forget(name)
         self.models[name] = {"job": job, "proc": proc, "start": int(proc_stat(proc.pid)[19])}
         self.ready.discard(name)
         self.publish()
@@ -372,6 +373,7 @@ class Running:
                 print("pools: %s ended (exit code %d); the others keep running" % (name, m["proc"].returncode), flush=True)
             elif self.alive[name] and name in self.ready and m["job"].get("split") and not listens(self.ports[name]):
                 self.ready.discard(name)  # a game took one of its PCs, or gave it back
+                self.desk.spread.forget(name)
                 print("again   : %s is starting anew" % name, flush=True)
             elif self.alive[name] and name not in self.ready and dual.healthy(self.ports[name]):
                 self.demand.used(name)  # those who waited for it have a moment to begin
