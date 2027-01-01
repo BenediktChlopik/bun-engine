@@ -1,5 +1,6 @@
 # The checks of tests/checks/ that need no model, GPU or board (tests/run_checks.py). On every push to main the quick ones; all of them
-# with "Run workflow" and before every release. Nothing here touches the PCs that run bun-engine.
+# with "Run workflow" and before every release. In parts, one machine each (PARTS in tests/run_checks.py): all on one took longer than the time limit.
+# Nothing here touches the PCs that run bun-engine.
 name: checks
 
 on:
@@ -19,6 +20,10 @@ jobs:
   checks:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    strategy:
+      fail-fast: false  # each part says what fails in it
+      matrix:  # a push has no "slow" part: --quick leaves all of it out
+        part: ${{ fromJSON(github.event_name == 'push' && github.workflow == 'checks' && '["rest","cluster-tune","rusting"]' || '["rest","cluster-tune","rusting","slow"]') }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
         with:
@@ -42,4 +47,4 @@ jobs:
           SH
           chmod +x "$RUNNER_TEMP/bin/lscpu"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
-      - run: python3 tests/run_checks.py ${{ github.event_name == 'push' && github.workflow == 'checks' && '--quick' || '' }}
+      - run: python3 tests/run_checks.py --part ${{ matrix.part }} ${{ github.event_name == 'push' && github.workflow == 'checks' && '--quick' || '' }}
