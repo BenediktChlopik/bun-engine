@@ -77,7 +77,7 @@ main { display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr); align-co
 body[data-at=start] main > [data-page]:not([data-page~=start]), body[data-at=models] main > [data-page]:not([data-page~=models]), body[data-at=settings] main > [data-page]:not([data-page~=settings]),
 body[data-at=tasks] main > [data-page]:not([data-page~=tasks]), body[data-at=tools] main > [data-page]:not([data-page~=tools]), body[data-at=pool] main > [data-page]:not([data-page~=pool]),
 body[data-at=agents] main > [data-page]:not([data-page~=agents]), body[data-at=voice] main > [data-page]:not([data-page~=voice]),
-body[data-at=embeddings] main > [data-page]:not([data-page~=embeddings]), body[data-at=freellm] main > [data-page]:not([data-page~=freellm]) { display: none !important; }
+body[data-at=embeddings] main > [data-page]:not([data-page~=embeddings]), body[data-at=freellm] main > [data-page]:not([data-page~=freellm]), body[data-at=claude] main > [data-page]:not([data-page~=claude]) { display: none !important; }
 .note { color: var(--dim); font-size: .87rem; }
 .note:empty { display: none; }
 
@@ -211,6 +211,7 @@ details.group[open] > summary::after { transform: rotate(-135deg) translate(-2px
 #whatruns > div { display: grid; gap: 8px; padding: 8px 0 0; }
 #whatruns > summary { color: var(--blue); min-height: 26px; }
 
+#claudesettings:empty, #claudeusage:empty, #claudeanswers:empty, #claudechecks:empty { display: none; }
 .text { display: grid; gap: 10px; padding: 2px 0 14px; overflow-wrap: anywhere; }
 .text ul, .text ol { padding-left: 1.3em; display: grid; gap: 5px; }
 .text ul.tasks { list-style: none; padding: 0; }

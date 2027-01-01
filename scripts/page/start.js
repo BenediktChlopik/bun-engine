@@ -10,6 +10,7 @@ function paint() {
   paintOverview();
   paintPcs();
   paintQwen();
+  paintClaude();
   paintVectors();
   paintEmbeddings();
   paintChats();

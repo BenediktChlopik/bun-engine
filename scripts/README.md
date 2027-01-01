@@ -44,6 +44,7 @@ The code of [`../bin/bun-engine`](../bin/bun-engine), in the order in which the 
 | [`cli_qwen4_rules.py`](cli/cli_qwen4_rules.py) | its part: what the page takes from the launcher itself: options without words of their own, and what does not go together |
 | [`cli_qwen4_switches.py`](cli/cli_qwen4_switches.py) | its part: what a feature of that table is made of, and its pages "Our switches": every switch of our patches without an option of its own, with what it does |
 | [`cli_jepa.py`](cli/cli_jepa.py) | everything about JEPA here: `jepa` and the page's section; reads its chapters from the documents |
+| [`cli_judge.py`](cli/cli_judge.py) | Claude Confidence: what `cluster judge` and the web page "Claude" show and set |
 | [`cli_voice.py`](cli/cli_voice.py) | the voice assistant's settings (the page "Voice" and `voice save`), their file, and which parts are on this PC |
 | [`cli_table.py`](cli/cli_table.py) | the table of commands (`@command`), the parser, `help --json` for the web page |
 | [`cli_start.py`](cli/cli_start.py) | a server in the background, waiting until it answers; the web page's own start |
@@ -156,6 +157,9 @@ Several models behind one address.
 | [`pools_context.py`](pool/pools_context.py) | its part: "diet", "sources", "jepa", "trim", "recall", "memory", "rerank" and "math" as settings of an agent |
 | [`pools_loop.py`](pool/pools_loop.py) | its part: the replies that the pool makes itself, for "recall", "math" and "tool_repair" |
 | [`pools_log.py`](pool/pools_log.py) | its part: the log of the requests (tokens, speeds, times) and `/v1/cluster`, what each server does now |
+| [`pools_judge.py`](pool/pools_judge.py) | Claude Confidence (`cluster judge`): settings, who may be sent where, excerpt, limits, ledger |
+| [`pools_judge_call.py`](pool/pools_judge_call.py) | its part: asks Claude, by your own `claude -p` or by the API |
+| [`pools_judge_capture.py`](pool/pools_judge_capture.py) | its part: takes the pool's finished answers, automatic samples |
 | [`remote.py`](pool/remote.py) | the pool's side of it: requests go to the other PC while its card is free, else to the model here |
 | [`pool_tune.py`](pool/pool_tune.py) | `pool tune`: tries settings for several PCs together and keeps what is faster in total (copies: each PC its own model) |
 | [`pool_tune_rpc.py`](pool/pool_tune_rpc.py) | its part for one model over all PCs (`cluster pcs`): every try starts the whole cluster |

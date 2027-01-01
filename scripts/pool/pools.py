@@ -80,6 +80,7 @@ import dual
 import kept_logs
 import pools_agents
 import pools_chats
+import pools_judge_capture
 import pools_log
 import remote
 import users
@@ -404,6 +405,7 @@ def up(cfg, jobs, path, llama=False):
     run.desk.agents = pools_agents.of(cfg)
     run.desk.no_jlens = {n: no_jlens(run.cfg, n) for n in run.cfg["pools"]}
     pools_log.follow(run.desk.book)
+    run.desk.judge = pools_judge_capture.Judge(run.desk.book.note)
 
     def interrupted(*_):
         raise KeyboardInterrupt

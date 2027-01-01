@@ -6,6 +6,7 @@ import shutil
 import sys
 
 from cli_base import alive, before_dashes, die, engine_choice, load, ON_GPU, path, POOLS, pools_module, rel, ROOT, RUSTING, say, server_runs
+import cli_judge
 from cli_build import become, env
 from cli_fetch import models
 from cli_table import arg, command, NO_WAIT, opt
@@ -528,6 +529,17 @@ def talk_sides(names):
     ear = next((n for n, m in cfg["pools"].items() if m.get("engine") == "embed" and not m.get("off")), None)
     ear = (url, ear) if ear else (load("embed")["url"] + "/v1", "embed") if server_runs("embed") else None
     return sides, ear, "one model speaks for both" if len(two) < 2 else ""
+
+
+@command("pool judge", "Claude Confidence: Claude checks answers of the local models. on, off, auto, route abo|api, owner, set, preview, check, answer, show, usage, resume",
+         args=[arg("ACTION", required=False), arg("VALUE", required=False, many=True)], own=True)
+def pool_judge(names, got, extra):
+    cli_judge.act(names)
+
+
+@command("pool judge-status", "Claude Confidence: settings, checks and the tokens they took", options=[opt("json", label="as JSON")], reads=True, own=True)
+def pool_judge_status(names, got, extra):
+    cli_judge.overview("json" in got)
 
 
 @command("pool talk", "two models of the pool talk with each other in vectors (RustingStrata), JEPA listens in between; an empty pool gets two Qwen4 names",

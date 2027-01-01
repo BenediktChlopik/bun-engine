@@ -45,6 +45,8 @@ JOBS = {
     "jlensconvert": {"lane": "work", "title": "Converting the lens {0}", "words": ["jspace", "convert", "{name}"], "name": True},
     "jlensread": {"lane": "work", "title": "Reading a reply with the J-Lens", "words": ["jspace", "read", "{name}"], "name": True, "needs": "server"},
     "talk": {"lane": "talk", "title": "Two models talk: {0}", "words": ["pool", "talk", "{name}"], "name": True, "options": True},
+    "judgecheck": {"lane": "talk", "title": "Claude checks an answer", "words": ["pool", "judge", "check", "{name}"], "name": True},
+    "judgeanswer": {"lane": "talk", "title": "Claude answers", "words": ["pool", "judge", "answer", "{name}"], "name": True},
     "talkcheck": {"lane": "talk", "title": "Checking whether the vectors are understood", "words": ["pool", "talk", "--check"]},
     "night": {"lane": "night", "title": "Tuning and testing while nobody asks", "words": ["night", "--tests", "--server", "{server}", "--door", "http://127.0.0.1:{door}"], "needs": "door"},
     "later": {"lane": "later", "title": "Doing the tasks for later", "words": ["later", "run", "--stay"], "needs": "door"},

@@ -41,3 +41,6 @@ your keys while it runs. Its code was read for configuration, keys, access, logs
 | Answers are a stranger's text | not dealt with: a tool call in an answer is run by your program as from any model |
 | A provider's error text in the log | can hold 200 characters, maybe a part of your prompt; `telemetry` does not send this log |
 
+
+**Claude Confidence** (1 January 2027, off unless switched on; not part of the review above). [`cluster judge`](pools.md#claude-confidence) is the first thing here that sends the text of chats to a service of others (Anthropic): on the
+subscription only the owner's requests, with an API key everybody's who uses the pool. The sent text is data: `claude` gets no tools, and a verdict is only shown. Whoever has the key of the web page can switch the way and read the sent excerpts.

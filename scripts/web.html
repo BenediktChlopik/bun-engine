@@ -23,6 +23,7 @@
   <a href="#/agents" data-to="agents"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7 9a3 3 0 100-6 3 3 0 000 6zM1.500 17c0-3 2.500-5 5.500-5s5.500 2 5.500 5M13 3.300a3 3 0 010 5.400M15 12.300c2 .600 3.500 2.300 3.500 4.700"/></svg><span>Agents</span></a>
   <a href="#/embeddings" data-to="embeddings"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 5c0-1.700 2.700-3 6-3s6 1.300 6 3-2.700 3-6 3-6-1.300-6-3zM4 5v10c0 1.700 2.700 3 6 3s6-1.300 6-3V5M4 10c0 1.700 2.700 3 6 3s6-1.300 6-3"/></svg><span>Embeddings</span></a>
   <a href="#/freellm" data-to="freellm"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2a8 8 0 100 16 8 8 0 000-16zM2 10h16M10 2c-5 5-5 11 0 16M10 2c5 5 5 11 0 16"/></svg><span>FreeLLM</span></a>
+  <a href="#/claude" data-to="claude"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2l6 3v5c0 4-2.5 6.5-6 8-3.500-1.500-6-4-6-8V5zM7 10l2 2 4-4"/></svg><span>Claude</span></a>
   <label class="toggle theme"><input type="checkbox" role="switch" id="light"><span>Light colors</span></label>
   <a id="sidestate" href="#/start"></a>
 </nav>
@@ -299,6 +300,13 @@
     <div id="embedusers"></div>
   </section>
 
+  <section id="claude" data-page="claude">
+    <p id="claudeshort" class="dim">Claude looks now and then at what the local models answer. Off unless switched on.</p>
+    <div id="claudesettings" class="rows card"></div>
+    <div id="claudeusage" class="rows card"></div>
+    <div id="claudeanswers" class="rows card"></div>
+    <div id="claudechecks" class="rows card"></div>
+  </section>
 </main>
 
 <div id="foot">
@@ -324,6 +332,7 @@
 /* file: voice.js */
 /* file: terminal.js */
 /* file: nav.js */
+/* file: claude.js */
 /* file: vectors.js */
 /* file: embeddings.js */
 /* file: extras.js */

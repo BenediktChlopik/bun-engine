@@ -24,6 +24,8 @@ from cli_table import arg, command, NO_WAIT, opt, version
 from cli_start import free_to_start, launch_command, PICKED, pool_differs, settle, spawn, start_web, TYPED, url_of_server, wait, web_link, web_ready
 import cli_cards
 import cli_times
+import cli_judge
+from pools_judge import config as judge_config
 from cli_pool import engine_lines, gpu_cards, note_missing, pool_info, service_info, since, start_pool
 from cli_chats import chats_now, with_games
 from cli_cluster import cluster_info, cluster_words, other_pcs
@@ -216,6 +218,8 @@ def status(names, got, extra):
         say("nothing is running")
     for info in job_info().values():
         say("job     : " + job_words(info))
+    if judge_config()["on"]:
+        say("claude  : " + cli_judge.words())
     for port in foreign:
         if cluster["state"] == "off" or not cluster["url"].endswith(":%d/v1" % port):
             say("note   : a server on port %d answers that was not started with bun-engine: %s" % (port, port_words(port)))

@@ -348,6 +348,7 @@ class Desk:
     def __init__(self, ports, alive, off, like, far, ready, running, among, speeds, spread=None, demand=None):
         self.demand = demand  # models on request (pools_demand.py), or None
         self.away = {}  # {server on another PC: why it does not answer}
+        self.judge = None  # Claude Confidence (pools_judge_capture.py): only the pool that "up" starts has it
         self.agents = {}  # {name: settings}: names that answer with settings of their own (pools_agents.py)
         self.no_jlens = {}  # {model: why no J-Lens can read its replies, "" if one can} (pools_plan.no_jlens)
         self.urgent = collections.Counter()  # requests of agents with "priority" that wait for a place, by model
@@ -534,6 +535,7 @@ class Handler(BaseHTTPRequestHandler):
     agent = None  # (name, settings) of the agent that the request is for
     loop = None  # {name of a tool that the pool answers itself for this request: what answers it} (pools_loop.py)
     deadline = None  # when its answer has to be complete ("max_seconds")
+    sent = b""  # the request as the program sent it, before an agent's settings
     protocol_version = "HTTP/1.0"  # the answer ends with the connection, so a stream needs no chunk framing
     timeout = 600
 
@@ -656,13 +658,22 @@ class Handler(BaseHTTPRequestHandler):
             name = self.only or model.split(":")[0]  # "name:high" keeps its suffix for the engine
         except (ValueError, AttributeError):
             return self.refuse(400, "not a JSON object")
+        self.sent = data
         return self.with_agent(name, body, data)
 
     def do_POST(self):
         got = self.read_body()
         if not got:
             return
-        name, body, data = got
+        judge = None if self.only else self.desk.judge
+        seen = judge.watch(self, self.sent) if judge else None
+        try:
+            self.answer_post(*got)
+        finally:
+            if seen:
+                judge.done(self, seen)
+
+    def answer_post(self, name, body, data):
         self.record = self.desk.book.request(name, self.path.split("?")[0], body, len(data), self.person)
         if self.agent and "jlens" in self.agent[1] and body.get("jlens"):
             self.record.lens = self.agent[0]

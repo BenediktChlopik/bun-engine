@@ -684,3 +684,34 @@ The list is `runs/pools.json`; `bin/bun-engine cluster up` runs the same file in
 ```
 
 [All settings and commands](#hardware-pools-several-models)
+
+## Claude Confidence
+
+Claude looks now and then at what the local models of the cluster answer and gives a verdict (issue #138). **Off unless switched on**; the local answer is not changed and does not wait.
+On the web page: the page **Claude**. In a terminal: `bin/bun-engine cluster judge on`, then `cluster judge` (overview), `cluster judge check`, `preview` (what would be sent, without sending), `answer`, `show`, `off`.
+**Only tried with stand-ins: no call to Claude, by either way, was ever made.**
+
+Two ways, and only you switch between them (`cluster judge route abo|api`); nothing falls back from one to the other:
+
+| | `abo` (usual): your subscription | `api`: your API key |
+|---|---|---|
+| How | the official `claude -p`, which you log in yourself; no tools, MCP servers or settings | the Messages API; key in `ANTHROPIC_API_KEY` or `runs/judge/api-key` (`chmod 600`) |
+| Whose requests | only yours (below) | everybody's who uses the pool, **also other people's**: you need the right to pass their text on (Anthropic's Commercial Terms) |
+| Automatic checks | none | off unless `cluster judge auto on`: every 50th answer |
+| Limits | 20 calls a day; 1 % of a usage window a day (below) | 20 calls a day; 1 $ a month (`cluster judge set usd_month X`) |
+
+Check: `claude-haiku-5-5`, at most 150 tokens of reply. "Claude's answer" (a button on a check): `claude-sonnet-5-6` (`set answer_model claude-haiku-5-5`).
+Tokens per day and month can be limited too (`set day_tokens N`, `set month_tokens N`; no limit unless set). Dollars are computed from the list prices of 2027-01-01
+(Haiku 5.5: $0.10 in, $0.50 out per million), not read from a bill.
+
+**Who "you" are, for the subscription.** A request counts as yours only if a program on this PC sent it (connection, forwarding addresses and Host all local) and, if the pool has keys,
+it brought the key that you named (`cluster judge owner NAME`). Without keys, every program on this PC counts. Anything unclear is not sent. Not told apart: another user of this PC, or a tunnel that
+looks like this PC.
+
+**The 1 %.** `claude -p /usage` shows whole percents of the whole account, so what one check takes cannot be measured reliably. Hence no automatic checks on the subscription. The usage is read before and
+after each call; once a window was seen to move by 1 % during the day's calls, no further call is made, and if it cannot be read, nothing is sent. Other use of your account in those seconds counts too.
+This is a coarse guard, not a guarantee. With usage credits switched on in your account, use over the limit can cost money.
+
+**What is sent and kept.** The last question of the user, the tool calls and results since, and the answer; no system prompt, history or thinking; cut to about 2,000 tokens; known patterns of keys, passwords and
+addresses are masked, which does not protect surely. The pool keeps the last 10 answers for the button, and each sent text with what came back, in `runs/judge/` (0600); older than 7 days is deleted when the pool or
+the command next runs. The book of tokens (`ledger.jsonl`) holds no text of a chat. The verdict judges the excerpt only, and is no training data for the local models.

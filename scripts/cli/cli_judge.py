@@ -1,0 +1,175 @@
+"""bin/bun-engine: "cluster judge", Claude Confidence (scripts/pool/pools_judge.py, issue #138): what the command line and the web page's page "Claude" show and set.
+The pool itself takes the answers; a check or an answer asked for here is made by this process."""
+
+import json
+import os
+import time
+
+import pools_judge as judge
+import pools_judge_call as ask
+import pools_judge_capture as capture
+import users
+from cli_base import die, say
+
+DOC = "https://github.com/BenediktChlopik/bun-engine/blob/main/docs/pools.md#claude-confidence"
+WAYS = {"abo": "your Claude subscription, through your own \"claude -p\"; only your own requests",
+        "api": "the Anthropic API with your key, paid per token; requests of ALL people who use the pool"}
+SENDS = {"abo": "Sent to Anthropic: an excerpt of one of YOUR requests and its answer (your question, tool calls and results, the answer; no system prompt, no history). "
+                "With usage credits switched on in your account, use over the limit can cost money.",
+         "api": "Sent to Anthropic: excerpts of requests and answers of EVERYBODY who uses this pool, also of other people. Use this only if you may pass their text on "
+                "(API terms: you need the rights to what you submit). Costs money."}
+SHARE_NOTE = ("At most 1 % of a usage window a day. \"claude -p /usage\" shows whole percents of the whole account, so a single check cannot be measured reliably: "
+              "no automatic checks, and the button stops once a window was seen to move during our calls. A coarse guard, not a guarantee.")
+NUMBERS = ("every", "per_day", "usd_month", "day_tokens", "month_tokens")
+
+
+def info():
+    """for the page and "status": settings, what can be checked, what was checked and what it took. The key itself is never in it"""
+    judge.purge()
+    cfg, keys, calls = judge.config(), users.load_keys(), judge.ledger()
+    try:
+        key = bool(ask.api_key())
+    except ask.Failed:
+        key = False
+    mine = lambda c: {"id": c["id"], "at": c.get("at"), "request": c.get("request"), "model_local": c.get("model_local"), "question": c["parts"]["question"][:100],
+                      "refused": judge.may_send(c, cfg, keys)}
+    return {"config": cfg, "way": WAYS[cfg["route"]], "sends": SENDS[cfg["route"]], "key": key, "key_file": judge.home() + "/api-key", "claude": bool(ask.claude_program()),
+            "people": sorted(keys.values()), "share_note": SHARE_NOTE, "usage": judge.state().get("usage"), "taken": judge.share_taken(calls),
+            "paused": judge.over(cfg, calls, 0), "sums": judge.sums(calls), "prices_of": judge.PRICES_OF, "candidates": [mine(c) for c in judge.kept("candidates")],
+            "checks": [dict({k: c.get(k) for k in ("id", "at", "kind", "why", "route", "model", "cli", "request", "state", "tokens", "usd", "verdict", "reply", "sent", "error")},
+                            refused=judge.may_send(c, cfg, keys)) for c in judge.kept("checks")[:20]],
+            "url": DOC}
+
+
+def words():
+    """one line for "status" and the top of the list"""
+    cfg = judge.config()
+    if not cfg["on"]:
+        return "off"
+    got = judge.sums()["today"]
+    return "on, way %s, automatic %s; today %d calls, %d tokens" % (cfg["route"], "every %d" % cfg["every"] if cfg["auto"] else "off", got["calls"],
+                                                                     got["input"] + got["cache_write"] + got["cache_read"] + got["output"])
+
+
+def tokens_words(s):
+    return "%d calls (%d failed, %d with unknown tokens): in %d, cache write %d, cache read %d, out %d%s" % (
+        s["calls"], s["failed"], s["unknown"], s["input"], s["cache_write"], s["cache_read"], s["output"], ", %.6f $ by list price" % s["usd"] if s["usd"] else "")
+
+
+def overview(as_json=False):
+    got = info()
+    if as_json:
+        return say(json.dumps(got))
+    cfg = got["config"]
+    say("Claude Confidence: %s" % words())
+    say("way     : %s: %s" % (cfg["route"], got["way"]))
+    say("limits  : %d calls a day; %.2f $ a month (API); tokens a day %s, a month %s" % (cfg["per_day"], cfg["usd_month"], cfg["day_tokens"] or "no limit", cfg["month_tokens"] or "no limit"))
+    if cfg["route"] == "abo":
+        say("          %s" % SHARE_NOTE)
+        if got["usage"]:
+            say("usage   : %s (read %s)" % (", ".join("%s %d %%" % x for x in got["usage"]["windows"].items()), time.strftime("%Y-%m-%d %H:%M", time.localtime(got["usage"]["at"]))))
+    if got["paused"]:
+        say("stopped : %s" % got["paused"])
+    for span in ("today", "month"):
+        say("%-8s: %s" % (span, tokens_words(got["sums"][span])))
+    for group in ("by_model", "by_route", "by_why", "by_agent"):
+        for name, s in got["sums"][group].items():
+            say("  %s %s: %s" % (group[3:], name, tokens_words(s)))
+    for c in got["candidates"]:
+        say("answer  : %s  #%s %s: %s" % (c["id"], c["request"], c["model_local"], " ".join(shown(c["question"]).split())))
+    for c in judge.kept("checks")[:10]:
+        say("check   : %s  #%s %s" % (c["id"], c.get("request"), capture.line(c, c.get("error"))))
+
+
+def shown(text):
+    """text of a chat or of a model for the terminal: without control characters"""
+    return "".join(c if c == "\n" or c.isprintable() else " " for c in str(text))
+
+
+def switch(on):
+    judge.save_config(on=on)
+    if not on:
+        judge.drop("candidates")
+        return say("off     : nothing is kept or sent; what was sent before stays readable until it is %d days old" % judge.KEEP_DAYS)
+    cfg = judge.config()
+    say("on      : way %s: %s\n%s" % (cfg["route"], WAYS[cfg["route"]], SENDS[cfg["route"]]))
+    say("The pool keeps its last %d answers of this kind on this PC for the button (a running pool takes them from now on)." % judge.CANDIDATES)
+
+
+def set_value(action, values):
+    value = values[0] if values else ""
+    if action == "auto" and value in ("on", "off"):
+        if value == "on" and judge.config()["route"] != "api":
+            die(judge.NO_AUTO)
+        judge.save_config(auto=value == "on")
+    elif action == "route" and value in judge.ROUTES:
+        judge.save_config(route=value, auto=False)  # a new way starts without automatic checks
+        judge.drop("candidates")
+        say("way     : %s: %s\n%s" % (value, WAYS[value], SENDS[value]))
+    elif action == "owner" and (not value or value in users.load_keys().values()):
+        judge.save_config(owner=value)
+    elif action == "set" and len(values) == 2 and values[0] in NUMBERS:
+        try:
+            number = float(values[1]) if values[0] == "usd_month" else int(values[1])
+        except ValueError:
+            die("%s needs a number" % values[0])
+        if not 0 <= number < 10**12:
+            die("%s needs a number from 0 on" % values[0])
+        judge.save_config(**{values[0]: number})
+    elif action == "set" and len(values) == 2 and values[0] == "answer_model" and values[1] in judge.PRICES:
+        judge.save_config(answer_model=values[1])
+    else:
+        die("cluster judge auto on|off | route abo|api | owner [NAME of a key] | set %s NUMBER | set answer_model %s" % ("|".join(NUMBERS), "|".join(judge.PRICES)))
+    say("saved")
+
+
+def run_call(kind, ident):
+    item = judge.load("candidates" if kind == "check" else "checks", ident)
+    if not item:
+        die("there is no such %s. See: bun-engine cluster judge" % ("answer to check" if kind == "check" else "check"))
+    record, why = ask.call(kind, item, "button")
+    if not record:
+        die("not sent: %s" % why)
+    say(capture.line(record, why))
+    if record.get("error"):
+        die(shown(record["error"]))
+    got = record.get("verdict")
+    say(shown("reason  : %s" % got["grund"] if got else record.get("reply", "")))
+
+
+def preview(ident):
+    """what a check of this answer would send, without sending it"""
+    item = judge.load("candidates", ident)
+    if not item:
+        die("there is no such answer")
+    say("refused : %s" % judge.may_send(item, judge.config(), users.load_keys()) if judge.may_send(item, judge.config(), users.load_keys()) else "would send:")
+    say(shown(ask.prompt("check", judge.excerpt(item["parts"], users.load_keys()))))
+
+
+def act(words_given):
+    action, values = (words_given[0], words_given[1:]) if words_given else ("status", [])
+    ident = values[0] if values else "latest"
+    judge.purge()
+    if action == "status":
+        overview()
+    elif action in ("on", "off"):
+        switch(action == "on")
+    elif action in ("auto", "route", "owner", "set"):
+        set_value(action, values)
+    elif action in ("check", "answer"):
+        run_call(action, ident)
+    elif action == "preview":
+        preview(ident)
+    elif action == "show":
+        item = judge.load("checks", ident)
+        say(shown("sent:\n%s\n\nanswer:\n%s" % (item["sent"], item.get("reply") or json.dumps(item.get("verdict"), ensure_ascii=False))) if item else "there is no such check")
+    elif action == "usage":
+        try:
+            say("usage   : %s" % ", ".join("%s %d %%" % x for x in ask.usage_windows().items()))
+        except ask.Failed as e:
+            die(str(e))
+    elif action == "resume":
+        judge.save_state(paused_until=0)
+        say("the pause is ended; the limits stay")
+    else:
+        die("cluster judge on|off|status|auto|route|owner|set|preview|check|answer|show|usage|resume")
