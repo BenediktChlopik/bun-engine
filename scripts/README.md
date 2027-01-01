@@ -122,6 +122,7 @@ What stands in front of an engine or beside it.
 | [`kv_store.py`](servers/kv_store.py) | chats put aside in the video memory and RAM of another PC (`cluster --rusting --kv-store`): frees the card when a game starts and goes on from RAM |
 | [`speak.py`](servers/speak.py) | text to speech with NeuTTS Mini 1 on the CPU, an OpenAI-compatible server on this PC ([guide](../docs/extras.md#speech-text-to-speech)) |
 | [`live.py`](servers/live.py) | what an engine does right now: reading, writing, speed, window; for `status` and the web page |
+| [`status_helper.py`](servers/status_helper.py) | the web page's process that answers `status --json` |
 | [`web_service.py`](servers/web_service.py) | the page as a service of the user (`web install`) |
 
 ## pool

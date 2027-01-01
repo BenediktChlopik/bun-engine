@@ -30,6 +30,7 @@ from urllib.parse import urlsplit
 
 import script_folders  # noqa: E402,F401  every folder of scripts/ is on the import path from here on (scripts/script_folders.py)
 import ports  # noqa: E402  every standard port, in one place
+import status_helper  # noqa: E402
 
 SELF = os.path.abspath(__file__)
 ROOT = os.path.dirname(os.path.dirname(SELF))
@@ -40,6 +41,7 @@ STATE = os.environ.get("BUN_ENGINE_STATE") or ROOT + "/runs/cli"  # where the to
 ONE_AT_A_TIME = threading.Lock()  # two commands must not write the pool file at once
 TABLE_LOCK = threading.Lock()
 table_read = {"stamp": None, "table": None}
+STATUS = status_helper.Helper()  # "status --json" without a new Python every 2 s
 
 
 NAME = socket.gethostname().split(".")[0].lower()
@@ -319,7 +321,7 @@ class Handler(BaseHTTPRequestHandler):
             except (OSError, RuntimeError, ValueError) as e:
                 return self.refuse(500, str(e))
         if url.path == "/api/state":
-            code, out = cli(["status", "--json"])
+            code, out = STATUS.status() or cli(["status", "--json"])
             if code:
                 return self.refuse(500, out)
             return self.send(200, "application/json", out.encode())
@@ -401,6 +403,7 @@ def follow_updates(stamp):
             continue  # half written or broken: keep running as before
         with ONE_AT_A_TIME:  # not in the middle of a command
             print("web: scripts/web.py has changed, starting again", flush=True)
+            STATUS.stop()
             os.execv(sys.executable, [sys.executable] + sys.argv)
 
 
