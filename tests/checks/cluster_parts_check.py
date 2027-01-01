@@ -2,9 +2,11 @@
 """Parts of the cluster (one model over several PCs, and the pool in front of it; issue #127) by calling their functions: no server, no engine, no SSH.
 
 usage: python3 tests/checks/cluster_parts_check.py"""
+import contextlib
 import io
 import os
 import sys
+import tempfile
 import urllib.error
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -53,5 +55,26 @@ def ready_only_when_loaded():
     check("... and once the engine said so, it is ready", desk.loaded()["split"] and desk.loaded()["copy"] and desk.loaded()["big"])
 
 
+def kernels_compiled_once():
+    real = C.rusting.cards, C.DOCKER_FILE, dict(C.DOCKER)
+    out = io.StringIO()
+    with tempfile.TemporaryDirectory() as d:
+        C.rusting.cards, C.DOCKER_FILE = (lambda: [(0, "NVIDIA GeForce GTX 1660", 6144)]), d + "/docker.json"
+        C.DOCKER.clear()
+        try:
+            with contextlib.redirect_stdout(out):  # --dry-run: only says the commands, asks no PC and starts nothing
+                C.cluster(["me@laptop", "--helper", "root@tower", "--docker", "root@tower=box:/work/repo", "--kv", "q4", "--dry-run"])
+        finally:
+            C.rusting.cards, C.DOCKER_FILE = real[:2]
+            C.DOCKER.clear()
+            C.DOCKER.update(real[2])
+    lines = {x.split(":")[0].strip(): x for x in out.getvalue().splitlines() if ":" in x}
+    check("cluster: each worker compiles the kernels for the window it will be asked for", "STRATA_KV=q4" in lines.get("env", "")
+          and "STRATA_KV=q4" in lines.get("helper", ""), out.getvalue())
+    check("... in a Docker container they are kept in the repository", "STRATA_CUBIN_CACHE_DIR=/work/repo/runs/rusting/cubins" in lines.get("helper", "")
+          and "CUBIN" not in lines.get("env", "") and "CUBIN" not in lines.get("there", ""), out.getvalue())
+
+
 ready_only_when_loaded()
+kernels_compiled_once()
 sys.exit(1 if failed else 0)

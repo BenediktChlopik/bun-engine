@@ -569,6 +569,16 @@ def engine_words(a, order, flags, split, taken):
     return run
 
 
+def kernel_env(flags, pc=None):
+    """what keeps the CUDA kernels of a PC's engine from being compiled more often than needed. A worker compiles them when it starts, before it has
+    taken its "--kv", and again when the other PC connects: with STRATA_KV (of FLAGS) the first are already those of the second, one compile instead of
+    two. PC in a Docker container: the cache goes into the repository there, which stays when the container is made anew (its ~/.cache does not)"""
+    env = {"STRATA_KV": dict(flags)["--kv"]} if "--kv" in dict(flags) else {}
+    if pc in DOCKER:
+        env["STRATA_CUBIN_CACHE_DIR"] = DOCKER[pc][1].rstrip("/") + "/runs/rusting/cubins"
+    return env
+
+
 def qwen(a, use):
     """the plan for Qwen4: {"mount", "here", "file", "worker", "env", "ssh"}"""
     if a.users is not None and a.users < 1 or a.chunk < 64:
@@ -620,12 +630,12 @@ def qwen(a, use):
     if not a.dry_run:
         placed([names[i] for i in order], [cards[i] for i in order], split)
     tuned, differ = rusting_tuned.settle(a, names, cards[0], theirs + [said])
-    env = {k: v for k, v in dict(switches, **rusting_tuned.switches(tuned[0])).items() if k not in os.environ}
+    env = {k: v for k, v in dict(switches, **rusting_tuned.switches(tuned[0]), **kernel_env(flags)).items() if k not in os.environ}
     window = [x for flag, value in flags if flag != "--chunk" for x in (flag, value)]
     helpers = []
     for i, (x, t) in enumerate(zip(others, theirs)):  # each worker has the switches for its own card; yours of this PC count there too
         set_there = settings(a.ctx * a.users, size, ram, a.chunk, [t.get("card", "")], t.get("mib", 0))[1]
-        set_there.update(rusting_tuned.switches(tuned[1 + i]))
+        set_there.update(rusting_tuned.switches(tuned[1 + i]), **kernel_env(flags, x.other))
         helpers.append(helper_tunnel(a, x, i, ["env", *("%s=%s" % (k, os.environ.get(k, v)) for k, v in set_there.items()),
                                                "python3", "scripts/launchers/rusting_cluster.py", "--worker", rusting_stream.MARK + name if x.other in lacking else t.get("model") or "<its model file>",
                                                *on(a, x.other, window)]))
@@ -639,6 +649,7 @@ def qwen(a, use):
     over = ["STRATA_RPC_HANDOVER=" + os.environ.get("STRATA_RPC_HANDOVER", "1")] if a.hand_over else []
     over += ["STRATA_RPC_STAGES=1"] if a.stages else []
     over += rusting_tuned.told(differ)
+    over += ["%s=%s" % x for x in kernel_env([], a.other).items() if x[0] not in os.environ]
     store = with_store(a, [a] + others, over)  # asked last: by now every PC has the engine it starts with
     if a.hand_over:
         print("hand-over: long prompts are read by all PCs, answers are written on %s alone" % a.other, flush=True)
