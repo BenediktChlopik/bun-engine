@@ -254,6 +254,8 @@ def work(p, a, name):
 def begin(p, a, name):
     with open(LOG, "a") as log:
         env = dict(os.environ, PYTHONUNBUFFERED="1", **p["env"], **{night_guard.RUN: str(os.getpid())})
+        if work(p, a, name)[0] == "cluster":  # at night also where the time of a token goes (patch 71, runs/pool-tune/rpc-times.log)
+            env.setdefault("STRATA_RPC_TIMES", "1")
         return subprocess.Popen(TUNE + work(p, a, name), env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True)
 
 

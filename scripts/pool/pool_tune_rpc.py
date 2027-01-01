@@ -18,6 +18,7 @@ import itertools
 import json
 import os
 import re
+import shlex
 import shutil
 import signal
 import subprocess
@@ -103,7 +104,7 @@ class Cluster(P.Server):
 
     def __init__(self, job):
         self.port, self.file, self.stop_with = pools.users.free_port(), P.STATE + "/rpc.log", signal.SIGINT  # SIGINT: all PCs end in order
-        fill = str(self.port)
+        fill, self.ran = str(self.port), shlex.join(job["cmd"])
         env = dict(os.environ, **{k: v.replace("{port}", fill) for k, v in job["env"].items()})
         cmd = ["taskset", "-c", job["cpus"]] + [x.replace("{port}", fill) for x in job["cmd"]]
 
@@ -114,9 +115,20 @@ class Cluster(P.Server):
         with open(self.file, "w") as log:
             self.proc = subprocess.Popen(cmd, cwd=P.ROOT, env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True, preexec_fn=first)
 
+    def stop(self):
+        super().stop()
+        self.keep_times()
+
     def said(self):
         with open(self.file, errors="replace") as f:
             return f.read().splitlines()
+
+    def keep_times(self):
+        """the engine's "rpc-times:" lines (patch 71, STRATA_RPC_TIMES) stay: rpc.log is written anew at every try"""
+        lines = [x for x in self.said() if "rpc-times:" in x]
+        if lines:
+            with open(P.STATE + "/rpc-times.log", "a") as log:
+                log.write("\n".join(["== %s  %s" % (time.strftime("%Y-%m-%d %H:%M"), self.ran), *lines, ""]))
 
     def no_room(self):
         """whether --hand-over was left off, because its PC cannot hold the model just now"""
