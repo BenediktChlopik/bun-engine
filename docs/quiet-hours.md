@@ -125,6 +125,45 @@ bin/bun-engine cardtest --only LL-BATCH   # one test now; stop your server first
 
 The tests `AB-...` measure [switches that were built and never measured](benchmarking.md#switches-never-measured), without and with, three runs each. They take many hours on their own, so they are off: `cardtest --switches on` adds them after the others, also in the night shift, until `--switches off`; `cardtest --only AB-DRAFTS` runs one group without it.
 
+<a id="new-switches"></a>**The switches that the night measures by itself** (`NEW-...`, [`benchmarks/night_switches.py`](../benchmarks/night_switches.py)): what only a real card,
+PC or model can say about a new switch. Each is measured without and with it, two runs each, behind the tuned settings; nothing is set for you.
+
+| Test | Switch | Needs | For (#141) |
+|---|---|---|---|
+| `NEW-GUESS-FIRST` | `STRATA_RPC_GUESS_FIRST=1` (patch 74) | three PCs (`cluster pcs` with a helper) | 1 |
+| `NEW-GUESS-SECOND` | `STRATA_RPC_GUESS_SECOND=1` with `STRATA_RPC_GUESS_FIRST=1` (90) | three PCs | 1 |
+| `NEW-DRAFT-ROUNDS` | `STRATA_RPC_ROUNDS=1` (92) | two PCs (`cluster pcs`) | 2 |
+| `NEW-DRAFT-MISSES`, `NEW-DRAFT-CUT` | `STRATA_DRAFT_MISSES`, `STRATA_DRAFT_CUT` (80, 81) | one card | 4 |
+| `NEW-DRAFT-EXPERTS`, `NEW-DRAFT-PRELOAD` | `STRATA_DRAFT_EXPERTS`, `STRATA_DRAFT_PRELOAD` (82, 83) | one card | 5 |
+| `NEW-PF-IDLE`, `NEW-APTO` | `STRATA_PF_IDLE`, `STRATA_APTO` with `--prefill-cpu` (78, 79) | one card | 6 |
+| `NEW-IQ3S-WORDS` | `STRATA_IQ3S_WORDS=1` (75) | one card, a CPU without AVX-512, a model file with IQ3_S experts | 7 |
+| `NEW-STAGE-PREDICT`, `NEW-COPY-READY` | `STRATA_STAGE_PREDICT=1`, `STRATA_COPY_READY=1` (76) | one card | 8 |
+| `NEW-STAGE-256`, `NEW-PF-STATS` | `STRATA_STAGE_EARLY=256` with `STRATA_STAGE_MIN=512` (77), `STRATA_PF_STATS` | one card | 9, 16 |
+| `NEW-TURING-I8` | `STRATA_TURING_I8=1` (06) | an RTX 20 | 10, 21 |
+| `NEW-VERIFY-TIMES`, `NEW-PLACES-COUNT` | `STRATA_VERIFY_TIMES=1`, `STRATA_PLACES_COUNT=1` (99-100, 99-101) | one card | 11, 13 |
+
+A switch whose patch is not on main and built yet is `skipped`.
+
+- **Drafts:** the tests of several PCs load the draft head for both sides (`--mtp`). The two `GUESS` ones also set `STRATA_RPC_GUESS=1` for both, and `DRAFT-ROUNDS` sets it to `0`: left to `auto`, the engine could take
+  the other way and the switch would do nothing.
+- **A night's minutes:** these tests run after all others of `cardtest` and get 120 minutes from noon to noon. `bin/bun-engine cardtest --new-minutes N` notes another number and starts nothing; `0` leaves them out.
+  What does not fit stays `open`, and a running night shift calls `cardtest` again in the next night; the server answers meanwhile. The first test of a night runs even if it is longer than the minutes; a later one
+  that reaches their end is stopped and stays `open`. `--only` goes past them.
+- **Measured once:** tests whose side without the switch is the same (one card: most of them) measure it once a night and share it. The result names whose runs it took. Those runs did not take turns with the
+  runs with the switch, so a card that got warmer in between can tilt a close result.
+
+- **Answers:** four or five questions, one of them a prompt of about 10,000 tokens, have to be word for word those without the switch, else the test is `failed`. Where they differ, three more starts look again with
+  the experts held still: a PC that does not repeat its own answers says nothing about the switch. Where an entry says that answers may differ (`DRAFT-CUT`, `DRAFT-ROUNDS`, `APTO`), it is only told.
+  Of a switch that only measures (hit rates, waiting times) the engine's last line stands in the result.
+- **Not here:** `STRATA_DRAFT_RPC` (a draft model and its worker on another PC, started by hand), `STRATA_FORCED_COUNT` (needs requests with a grammar) and `STRATA_CKPT_KEEP` (a next turn's reading).
+- **Speed:** "faster" only where both runs with it beat both without by 2 % or more; with swap in use there is no verdict. Two runs are little: `switchbench --only NAME` takes three.
+- **Left out, as `skipped`:** a switch that the built engine does not know (not on main yet, or built before it), no RTX 20, no model here, too few PCs, a game on one of them. Nothing is downloaded or built.
+- **Kept:** one line for every measurement in `runs/cardtest/switches.jsonl`, the runs with their commands in `runs/cardtest/NEW-.../0/`. A result counts over updates until the built engine, the card,
+  the model, the options or the tuned settings change, so it costs the night once.
+- **Time** (a guess, nothing was run on a card): about 20 minutes for the first test on one card and about 12 for each that shares its side without, more over several PCs; up to 3 starts more where answers
+  differ. With all patches built that is four hours or so on one card and an hour or two over three PCs, for each build: two to four nights of 120 minutes. Today, before the patches are on main, it is only `NEW-TURING-I8` on an RTX 20.
+- **A new switch** is one line in `night_switches.py`. The tuning takes over only what stands in [its own lists](rustingstrata.md#tune-lossy): a switch that changes answers does not belong there.
+
 Two of the tests are for the [GPU unlock](speed.md#gpu-unlock) and only read and measure: `UNLOCK-CARDS` notes every card's PCI device ID and VBIOS, `UNLOCK-READ`
 measures on an RTX 20 or RTX 3060 how much of reading goes to FP16/BF16 on the tensor cores (on any other card it is `skipped`). The second is not measured again after an update that left
 the built engine, its patches, the card, the model file, the options and the `STRATA_` switches as they were; `cardtest --only UNLOCK-READ` does. Both end up in `runs/cardtest/REPORT.md` with the other
@@ -150,7 +189,8 @@ bin/bun-engine night --tests --dry-run    # what it would do here
 
 1. [`idletest cluster`](benchmarking.md#what-stays-unused) watches every PC for 10 minutes, while the cluster runs.
 2. After 30 quiet minutes: the cluster stops, `cluster tune --minutes 20` runs, the cluster starts again. Until `cluster tune` has tried everything (`"finished": true` in `runs/pool-tune/best.json`).
-3. `fieldtest`, `featuretest` and `cardtest` need the model file on this PC. Without it, as on a server with no room for it, they are left out.
+3. `fieldtest`, `featuretest` and `cardtest` need the model file on this PC. Without it, as on a server with no room for it, they are left out. Only where a [new switch](#new-switches) over several PCs is built and enough PCs are set up,
+   `cardtest --cluster` runs then: the tests that need the other PCs and no model here.
 
 - While the cluster is stopped a request waits at the door; while the model starts anew it waits at the cluster. That start takes as long as any start of it.
 - **A helper that is away is waited for:** while the cluster goes without a PC (a game on it, no answer), the tuning does not stop it.

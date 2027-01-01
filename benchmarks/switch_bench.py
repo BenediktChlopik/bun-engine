@@ -10,26 +10,35 @@ A run during which swap was in use does not count: no verdict then, only what it
 --only    these, measured again also if there is a result
 --fresh   all from the start. Otherwise the same command goes on where it was stopped
 --runs N  of each side (3; at least 2)
+--share   for "cardtest": a switch of night_switches.py takes the runs without from another one of this night whose side without is the same
 
 About half an hour a switch (a guess), every one loads the model 7 times. Stop your servers first; close what else uses the card or much RAM.
 The report is runs/switch-bench/REPORT.md. Nothing is downloaded or built, no default and no tuning file is written. The night shift runs the same
-through "cardtest" (AB-...). The measuring itself is that of "measure". Never run on a card."""
+through "cardtest" (AB-..., and by itself NEW-... for the switches of night_switches.py). The measuring itself is that of "measure". Never run on a card.
+
+The switches of night_switches.py also get a long question, and their answers have to be the same where their entry says so: exit 1 if not."""
 import argparse
+import glob
 import json
 import os
 import re
 import statistics
 import sys
+import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import cardtest  # noqa: E402  what a PC lacks for a test
 import fieldtest  # noqa: E402  which servers run, the commit, masking
 import measure  # noqa: E402  starting, measuring, stopping (it also puts the folders of scripts/ on the import path)
+import night_switches  # noqa: E402  the switches that the night measures by itself
+from bench_tps import lines  # noqa: E402
 
 ROOT = measure.ROOT
 OUT = os.environ.get("MEASURE_DIR") or ROOT + "/runs/switch-bench"  # cardtest sets MEASURE_DIR
-FILL, LONG_FILL, LLAMA_FILL, CTX = 22500, 90000, 32000, 262144
+FILL, LONG_FILL, LLAMA_FILL, CTX, CLUSTER_CTX = 22500, 90000, 32000, 262144, 65536
+# beside measure's short questions, for the switches of the night: a prompt that is read in pieces, the same text at every start
+LONG_QUESTION = "Log of today.\n" + lines(600) + "Which station reports in line 431, and with how much wind? Then sum up lines 0 to 4."
 GAIN = 0.02  # a smaller difference of the middle values is none, whatever the runs say
 SWAP_USED, SWAP_GREW, SWAPPED_IN = 0.5, 0.25, 0.1  # GiB: in use before a start; more at the worst moment; brought back while it ran
 METRICS = (("gen", "writes", "%.1f"), ("filled", "writes behind the long prompt", "%.1f"), ("read", "reads the long prompt", "%.0f"))
@@ -68,7 +77,6 @@ SWITCHES = (
     engine("coprune", "07", "LuckySpec: weak experts left out in a check", "STRATA_COPRUNE", changes=True),
     engine("route-near", "08", "CECAR, PSR: experts on the card preferred", "STRATA_ROUTE_NEAR", "1.5", changes=True),
     row("loops2", "27", "the middle layers twice (slower by design: how much)", ("--loops", "2"), needs="rusting model path:models/loops", changes=True),
-    engine("turing-i8", "06", "prompts on the int8 tensor cores", "STRATA_TURING_I8", needs=RTX20),
     engine("qsa-tc", "32", "the window search on the tensor cores", "STRATA_QSA_TC", needs=RTX20),
     engine("gemm-fma", "-", "prompts in integers without tensor cores", "STRATA_GEMM_FMA", needs=RTX20),
     row("strata-gemm-fma", "-", "Strata: STRATA_GEMM_FMA", kind="strata", needs="rtx20 strata model", env={"STRATA_GEMM_FMA": "1"}),
@@ -78,6 +86,17 @@ SWITCHES = (
     row("llama-batch", "-", "llama.cpp with -b 4096 -ub 4096", kind="llama", needs="llama model", extra=("--", "-b", "4096", "-ub", "4096"), fill=LLAMA_FILL),
     row("draft-alpha", "05 (llama.cpp)", "LibraSpec: Muse drafts while sure", ("--draft-alpha", "2.2"), kind="muse", needs="llama", fill=0),
 )
+
+
+def night_row(entry):
+    """a row out of an entry of night_switches.py"""
+    patch = re.search(r"patch ([\d-]+)", entry["source"])
+    got = row(entry["name"], patch[1] if patch else "-", entry["what"], night_switches.words(entry), kind="cluster" if night_switches.over_pcs(entry) else "rusting",
+              needs=night_switches.needs(entry), both=entry["both"], changes=entry["answers"] == "changes")
+    return dict(got, night=entry)
+
+
+SWITCHES += tuple(map(night_row, night_switches.SWITCHES))
 BY_NAME = {s["name"]: s for s in SWITCHES}
 # built, but nothing that two runs of this kind could tell
 NOT_HERE = ("patches 19, 21, 22, 24, 33 (several chats at once): \"rusting tune\" measures them with --users by itself",
@@ -118,6 +137,11 @@ def sides(switch, ctx, tuned, extra=(), card=()):
     """((what of measure, words, variables, engine options) without the switch, the same with it). tuned: the options of "rusting tune"; extra: the words
     behind "--" of switchbench, for rusting only; card: those of card_of()"""
     kind = switch["kind"]
+    if kind == "cluster":  # each PC takes its own tuned settings; the switch goes behind "--" to the PCs' "rusting run"
+        pcs = cardtest.cluster_pcs(int(switch["night"]["where"][0]))[0] or ["PC"]
+        base = ["cluster", "--rusting", pcs[0], *(w for pc in pcs[1:] for w in ("--helper", pc)), "--users", "1", "--ctx", str(CLUSTER_CTX)]
+        both = switch["both"]  # words of "rusting run": they go behind "--" too
+        return ("cluster", base, {}, ["--", *both] if both else []), ("cluster", base, {}, ["--", *both, *switch["on"]])
     if kind == "rusting":
         extra = list(card) + list(extra)
         base = without(tuned, own_flags(switch["on"] + switch["both"]) + ["--ctx"]) + ["--ctx", str(ctx)] + switch["both"]
@@ -155,16 +179,29 @@ def lacks(switch, found):
 def one_run(switch, side, label, ask):
     """one start, measured: what "measure" gives"""
     what, words, env, extra = side
-    return measure.measure(what, ("%s %s" % (switch["name"], label), list(words), dict(env), switch["fill"], {}, 0), list(extra), ask)
+    night = switch.get("night")
+    r = measure.measure(what, ("%s %s" % (switch["name"], label), list(words), dict(env), switch["fill"], {}, 0), list(extra), ask, [LONG_QUESTION] if night else [])
+    if night:
+        try:
+            with open(os.path.join(ROOT, r["log"]), errors="replace") as f:
+                text = f.read().splitlines()
+        except OSError:
+            text = []
+        if night["log"]:
+            r["kept"] = [x.strip()[:300] for x in text if night["log"] in x][-5:]
+        if gone := next((x.strip() for x in text if x.startswith(("warning : without ", "game    : "))), None):
+            return {"error": "a PC was left out: " + gone[:200], "away": True}
+    return r
 
 
 def figures(r):
     """what of a run is compared, and whether the swap was in use"""
     before = r.get("before", (0, 0))[1]
     grew = r.get("swap", before) - before
-    return {"gen": r.get("gen"), "filled": r.get("filled"), "read": r["long_read"][1] if r.get("long_read") else None,
-            "swapped": before > SWAP_USED or grew > SWAP_GREW or r.get("swapped", 0) > SWAPPED_IN, "swap_before": round(before, 2),
-            "answers": [a["whole"] for a in r.get("answers", [])]}
+    got = {"gen": r.get("gen"), "filled": r.get("filled"), "read": r["long_read"][1] if r.get("long_read") else None,
+           "swapped": before > SWAP_USED or grew > SWAP_GREW or r.get("swapped", 0) > SWAPPED_IN, "swap_before": round(before, 2),
+           "answers": [a["whole"] for a in r.get("answers", [])]}
+    return dict(got, **{k: r[k] for k in ("command", "kept") if r.get(k)})
 
 
 def judge(a, b):
@@ -179,8 +216,8 @@ def judge(a, b):
     return "same", 100 * change
 
 
-def verdict(runs, changes):
-    """one line out of {"without": [figures], "with": [figures]}; it begins with "faster", "no gain" or "no verdict" """
+def verdict(runs, changes, answers=True):
+    """one line out of {"without": [figures], "with": [figures]}; it begins with "faster", "no gain" or "no verdict". answers False: nothing about them"""
     got = {}
     for key, label, _ in METRICS:
         values = [[x[key] for x in runs[side] if x.get(key)] for side in ("without", "with")]
@@ -201,6 +238,8 @@ def verdict(runs, changes):
     if swapped:
         return "no verdict, swap was in use in %d of %d runs; empty it and measure again (it would have been %s)" % (swapped, sum(map(len, runs.values())), text)
     first = [runs[side][0].get("answers") or [] for side in ("without", "with")]
+    if not answers:
+        return text
     if changes:
         return text + "; answers can differ: check them with \"bin/bun-engine quality\""
     if differ := sum(x != y for x, y in zip(*first)):
@@ -208,24 +247,76 @@ def verdict(runs, changes):
     return text
 
 
-def compare(switch, both, n, run=one_run, say=measure.say):
+def alike(a, b):
+    """two lists of answers, every request answered, word for word the same"""
+    return bool(a) and None not in a and a == b
+
+
+def held_still(side):
+    """a side as "rusting check" starts it, so that two starts round alike: no CPU share of a prompt, the experts held in place. With several PCs: as it is"""
+    what, words, env, extra = side
+    if what != "rusting":
+        return side
+    flags = ["--no-prefill-cpu", "--prefill-cpu", "STRATA_FIXED_EXPERTS", "STRATA_EXPERT_MB"]
+    cut = extra.index("--") if "--" in extra else len(extra)
+    return what, without(words, flags) + ["--no-prefill-cpu", "--set", "STRATA_FIXED_EXPERTS=1", "--set", "STRATA_EXPERT_MB=512"], env, without(extra[:cut], flags) + extra[cut:]
+
+
+def answers_of(switch, both, runs, run, say):
+    """("same" | "differ" | "unknown" | "told", the words for it). The speed runs answered already; only where they differ, three more starts tell
+    the switch from a PC that does not repeat its own answers"""
+    entry = switch["night"]
+    off, on = (runs[side][0]["answers"] for side in ("without", "with"))
+    if alike(off, on):
+        return "same", "answers: the same (%d of %d)" % (len(on), len(off))
+    count = "%d of %d" % (sum(x != y for x, y in zip(off, on)), len(off))
+    if entry["answers"] != "same":
+        return "told", "answers: %s differ (%s)" % (count, "changed by design: bin/bun-engine quality" if switch["changes"] else "allowed with this switch")
+    say("  %s: %s answers differ; three more starts to tell why" % (switch["name"], count))
+    base, with_ = both if entry["cpu"] else map(held_still, both)
+    got = []
+    for label, side in (("check without", base), ("check without again", base), ("check with", with_)):
+        r = run(switch, side, label, True)
+        if "error" in r:
+            if label == "check with" and not r.get("away"):
+                return "differ", "answers: none with the switch: %s" % r["error"]
+            return "unknown", "answers: not compared, %s" % r["error"]
+        got.append(figures(r)["answers"])
+    if not alike(got[0], got[1]):
+        return "unknown", "answers: cannot tell, this PC does not repeat its answers even without the switch"
+    if alike(got[0], got[2]):
+        return "same", "answers: the same with the experts held still (%s differed while measuring)" % count
+    return "differ", "answers: DIFFERENT, %d of %d" % (sum(x != y for x, y in zip(got[0], got[2])), len(got[0]))
+
+
+def compare(switch, both, n, run=one_run, say=measure.say, base=None):
     """{"runs": {"without": [...], "with": [...]}, "verdict"} of one switch: one start that does not count, then n of each side in turn, who goes first
-    changing every time. "error": the side without does not start"""
+    changing every time. "error": the side without does not start. base: {"of", "runs"} of the same side without, measured for another switch"""
+    night = switch.get("night")
     say("  %s: a first start that does not count (it fills the file cache)" % switch["name"])
     r = run(switch, both[0], "warm", False)
     if "error" in r:
-        return {"error": True, "runs": {}, "verdict": "no verdict: it does not start even without the switch: %s" % r["error"]}
-    runs = {"without": [], "with": []}
+        return {"error": True, "runs": {}, "away": r.get("away"), "verdict": "no verdict: it does not start even without the switch: %s" % r["error"]}
+    runs = {"without": list(base["runs"]) if base else [], "with": []}
     for i in range(n):
-        for which in (("without", "with") if i % 2 == 0 else ("with", "without")):
+        for which in (("with",) if base else ("without", "with") if i % 2 == 0 else ("with", "without")):
             r = run(switch, both[which == "with"], "%s %d" % (which, i + 1), i == 0)
-            if "error" in r:
-                return {"error": which == "without", "runs": runs, "verdict": "no verdict: %s the switch it does not run: %s" % (which, r["error"])}
+            if "error" in r:  # a switch of the night that does not run is a fault to see, one that was only tried out is not
+                return {"error": which == "without" or bool(night), "runs": runs, "away": r.get("away"), "verdict": "no verdict: %s the switch it does not run: %s" % (which, r["error"])}
             f = figures(r)
             runs[which].append(f)
             say("  %s: %-7s %d: writes %.1f%s%s" % (switch["name"], which, i + 1, f["gen"], ", reads %.0f" % f["read"] if f["read"] else "",
                                                    "   SWAP IN USE" if f["swapped"] else ""))
-    return {"runs": runs, "verdict": verdict(runs, switch["changes"])}
+    if not night:
+        return {"runs": runs, "verdict": verdict(runs, switch["changes"])}
+    state, words = answers_of(switch, both, runs, run, say)
+    seen = [x for r in runs["with"] for x in r.get("kept", [])]
+    logged = bool(seen) or not night["log"]
+    if night["log"]:
+        words += "; log: %s" % (seen[-1] if seen else "no line with \"%s\"" % night["log"])
+    if base:
+        words += "; without: the runs of %s" % base["of"]
+    return {"runs": runs, "answers": state, "logged": logged, "error": state == "differ", "verdict": "%s; %s" % (verdict(runs, switch["changes"], False), words)}
 
 
 def read(name):
@@ -240,6 +331,82 @@ def kept(name, stamp):
     """the result of an earlier run that still counts: same commit and options, and a verdict of faster or no gain"""
     old = read(name)
     return old if old and old.get("stamp") == stamp and old.get("verdict", "").startswith(("faster", "no gain")) else None
+
+
+def measured_for(switch, ctx, runs, extra, found):
+    """what a result of the night holds for: the built engine, the cards, the model, the switch, the options, the tuned settings and STRATA_ variables.
+    Not the commit: an update that changed none of these does not measure it again"""
+    import binaries
+    import rusting_files
+    built = binaries.sha(rusting_files.BIN) if os.path.isfile(rusting_files.BIN) else None
+    model = rusting_files.model()
+    pcs = (cardtest.read(cardtest.POOLS) or {}).get("pcs") if switch["kind"] == "cluster" else None  # as set up; they are not asked here
+    return json.loads(json.dumps([
+        built, [list(x) for x in found], model, os.path.getsize(model) if os.path.isfile(model) else 0, switch["night"], ctx, runs,
+        list(extra) if switch["kind"] == "rusting" else [], measure.rusting_tuned(), pcs,
+        sorted("%s=%s" % (k, v) for k, v in os.environ.items() if k.startswith("STRATA_") and not k.endswith("_DIR") and k != "STRATA_RPC_TIMES")]))
+
+
+def window(asked=None):
+    return asked or measure.rusting_window() or CTX
+
+
+def held(folder, name, options):
+    """("measured", reason) for "cardtest" if a result under its folder still holds, else None: then it is measured again. The PCs of a cluster are not
+    asked: what was measured over them counts while they, and engine, card and settings here, are the same"""
+    switch = BY_NAME.get(name)
+    if not switch:
+        return None
+    extra = options[options.index("--") + 1:] if "--" in options else []
+    now = measured_for(switch, window(), night_switches.RUNS, extra, cardtest.cards())
+    for file in glob.glob(glob.escape(folder) + "/*/%s.json" % name):
+        try:
+            with open(file) as f:
+                old = json.load(f)
+        except (OSError, ValueError):
+            continue
+        if old.get("for") == now and old.get("logged") and old.get("answers") in ("same", "told") and old.get("verdict", "").startswith(("faster", "no gain")):
+            return "measured", "not measured again, same engine, card, model and settings. %s: %s" % (name, old["verdict"])
+    return None
+
+
+def shared(switch, both, ctx, runs, extra, found):
+    """(key, the kept runs of this side without a switch from this night, or None): many switches are compared with the very same"""
+    key = json.dumps([measured_for(dict(switch, night=None), ctx, runs, extra, found), both[0]])
+    old = (cardtest.read(cardtest.OUT + "/base.json") or {}).get(key)
+    return key, old if old and old["night"] == cardtest.night() else None
+
+
+def share(key, name, got):
+    """keeps the runs without for the other switches, unless swap was in use"""
+    if len(got) < 2 or any(x["swapped"] for x in got):
+        return
+    os.makedirs(cardtest.OUT, exist_ok=True)
+    old = {k: v for k, v in (cardtest.read(cardtest.OUT + "/base.json") or {}).items() if v["night"] == cardtest.night()}
+    old[key] = {"night": cardtest.night(), "of": name, "runs": got}
+    with open(cardtest.OUT + "/base.json", "w") as f:
+        json.dump(old, f)
+
+
+def measured(switch, both, a, ctx, extra, found, run):
+    """compare(); with --share a switch of the night takes the runs without from an earlier one of the same side without"""
+    if not (a.share and switch.get("night")):
+        return compare(switch, both, a.runs, run)
+    key, base = shared(switch, both, ctx, a.runs, extra, found)
+    result = compare(switch, both, a.runs, run, base=base)
+    if not base and not result.get("error") and not result.get("away"):
+        share(key, switch["name"], result["runs"]["without"])
+    return result
+
+
+def history(switch, result, stamp):
+    """one line for every measurement of the night, which no later one overwrites: runs/cardtest/switches.jsonl"""
+    os.makedirs(cardtest.OUT, exist_ok=True)
+    line = {"time": time.strftime("%Y-%m-%d %H:%M"), "commit": stamp["commit"], "switch": switch["name"], "sets": switch["night"]["sets"],
+            "source": switch["night"]["source"], "answers": result.get("answers"), "verdict": result["verdict"], "for": result.get("for"),
+            "runs": {side: [{k: x.get(k) for k in ("gen", "filled", "read", "swapped", "kept") if x.get(k) is not None} for x in got] for side, got in result["runs"].items()}}
+    with open(cardtest.OUT + "/switches.jsonl", "a") as f:
+        f.write(fieldtest.mask(json.dumps(line)) + "\n")
 
 
 def middle(runs, side, key, form):
@@ -285,6 +452,7 @@ def arguments(argv):
     ap.add_argument("--runs", type=int, default=3)
     ap.add_argument("--ctx", type=int)
     ap.add_argument("--fresh", action="store_true")
+    ap.add_argument("--share", action="store_true")  # "cardtest": see shared()
     a = ap.parse_args(argv)
     if unknown := set(a.only) - set(BY_NAME):
         ap.error("no switch %s; --list names them" % ", ".join(sorted(unknown)))
@@ -313,23 +481,31 @@ def main(argv, run=one_run):
         sys.exit("switchbench: %s runs and holds the card: stop it first" % " and ".join(busy))
     os.makedirs(OUT, exist_ok=True)
     measure.OUT = OUT
-    ctx, tuned = a.ctx or measure.rusting_window() or CTX, measure.rusting_tuned()
+    ctx, tuned = window(a.ctx), measure.rusting_tuned()
     stamp = {"commit": fieldtest.commit(), "extra": extra, "runs": a.runs, "ctx": ctx, "tuned": tuned,
              "cards": [name for name, _ in found], "model": [os.environ.get(x) for x in ("QUANT_NAME", "RUSTING_MODEL")]}
     swap_warning()
-    failed = []
+    failed, away = [], []
     for s in ready:
         old = None if a.fresh or a.only else kept(s["name"], stamp)  # stamp: another card or model is measured anew
-        result = old or compare(s, sides(s, ctx, tuned, extra, card_of(s, found, extra)), a.runs, run)
+        result = old or measured(s, sides(s, ctx, tuned, extra, card_of(s, found, extra)), a, ctx, extra, found, run)
+        if result.get("away"):  # a game on one of the PCs, or it did not answer: nothing was measured, nothing is wrong with the switch
+            away.append("%s: %s" % (s["name"], result["verdict"]))
+            continue
         if not old:
+            if s.get("night"):
+                result["for"] = measured_for(s, ctx, a.runs, extra, found)
+                history(s, result, stamp)
             save(s, result, stamp)
         measure.say("%-17s %s" % (s["name"], result["verdict"]))
         if result.get("error"):
-            failed.append(s["name"])
+            failed.append("%s (%s)" % (s["name"], result["verdict"]) if s.get("night") else s["name"])
     report()
     measure.say("report  : %s/REPORT.md" % os.path.relpath(OUT, ROOT))
     if failed:
         sys.exit("switchbench: FAILED: %s" % ", ".join(failed))
+    if away:
+        sys.exit("switchbench: nothing to do: %s" % "; ".join(away))
 
 
 if __name__ == "__main__":

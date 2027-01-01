@@ -31,7 +31,7 @@ d = tmp.name
 os.makedirs(d + "/rusting")
 port, front = Engine().port, Engine().port  # two free ones
 env = dict({k: v for k, v in os.environ.items() if k not in ("QUANT_NAME", "RUSTING_BIN", "RUSTING_MODEL", "Q4_MODELS")}, BUN_ENGINE_STATE=d + "/state", RUSTING_DIR=d + "/rusting", STANDIN=d,
-           NIGHT_MINUTE="1", USERS_FILE=d + "/none", SHARE_DIR=d + "/share", BUN_ENGINE_POOLS=d + "/pools.json", POOL_TUNE_DIR=d + "/pool-tune",
+           NIGHT_MINUTE="1", USERS_FILE=d + "/none", SHARE_DIR=d + "/share", BUN_ENGINE_POOLS=d + "/pools.json", POOL_TUNE_DIR=d + "/pool-tune", CARDTEST_DIR=d + "/cardtest",
            BUN_ENGINE_LAUNCH=shlex.join([sys.executable, ROOT + "/tests/checks/quiet_standin.py"]))
 TOOL = [sys.executable, ROOT + "/bin/bun-engine"]
 
@@ -205,9 +205,17 @@ def the_cluster_tests():
     check("--tests with the cluster: idletest pool, the cluster stops, cluster tune, the cluster starts again; no fieldtest without the model",
           code == 0 and ran == [["idletest", "pool", "--url", "http://127.0.0.1:%d" % port], ["cluster", "tune", "--minutes", "20", "--lossy"]] and starts() == n + 1 and cluster_up()
           and "tuning and tests are through" in out and "REPORT-pool.md" in out and os.path.exists(d + "/state/nightshift.tried"), (ran, out))
+    with open(d + "/rustingstrata", "w") as f:  # a build that knows a switch over three PCs (benchmarks/night_switches.py)
+        f.write("STRATA_RPC_GUESS_FIRST")
+    env["RUSTING_BIN"] = d + "/rustingstrata"
+    code, out, ran = night_to_the_end("--tests")
+    del env["RUSTING_BIN"]
+    check("... with a build that knows a switch over these PCs, cardtest runs what needs no model here", code == 0 and [x[0] for x in ran] == ["idletest", "cluster", "cardtest"]
+          and ran[-1] == ["cardtest", "--cluster"] and cluster_up() and "cardtest --cluster" in out, (ran, out))
     open(d + "/model.gguf", "w").close()
     code, out, ran = night_to_the_end("--tests")
-    check("... with the model on this PC fieldtest, featuretest and cardtest run too", code == 0 and [x[0] for x in ran] == ["idletest", "cluster", "fieldtest", "featuretest", "cardtest"] and cluster_up() and "are left out" not in out, (ran, out))
+    check("... with the model on this PC fieldtest, featuretest and all of cardtest run too", code == 0 and [x[0] for x in ran] == ["idletest", "cluster", "fieldtest", "featuretest", "cardtest"] and ran[-1] == ["cardtest"]
+          and cluster_up() and "are left out" not in out, (ran, out))
     os.remove(d + "/model.gguf")
 
 
@@ -283,6 +291,29 @@ def the_cluster_switch():
     check("... and off, the cluster runs", job().get("state") != "running" and until(cluster_up, 60), job())
     r = tool("stop", "cluster")
     check("(the cluster stops)", r.returncode == 0 and not up() and until(lambda: not any(runs(c["pid"]) for c in calls("--rusting")), 30), r.stdout + r.stderr)
+
+
+def new_switches_left():
+    """"cardtest" used up its minutes for the new switches (benchmarks/cardtest.py): the night waits and calls it again in the next one"""
+    os.makedirs(d + "/cardtest", exist_ok=True)
+
+    def noted(night_of):
+        with open(d + "/cardtest/new-budget.json", "w") as f:
+            json.dump({"night": night_of, "spent": 130, "open": True, "took": {}}, f)
+
+    tune("done")
+    noted(time.strftime("%Y-%m-%d", time.localtime(time.time() - 12 * 3600)))
+    n = len(calls("cardtest"))
+    p = night("--tests", "--quiet", "0.5")
+    until(lambda: len(calls("cardtest")) > n and up(), 60)
+    time.sleep(8)  # many quiet times of half a second
+    check("new switches left for the next night: the night goes on, the server runs, cardtest is not called again in this one",
+          p.poll() is None and len(calls("cardtest")) == n + 1 and up(), calls("cardtest")[n:])
+    noted("2000-01-01")  # what is noted is from an earlier night: the next one has begun
+    until(lambda: len(calls("cardtest")) > n + 1, 30)
+    out = p.communicate(timeout=60)[0]
+    check("... and in the next night it is, and then the night ends", p.returncode == 0 and len(calls("cardtest")) == n + 2 and "left for the next night" in out and up(), out)
+    os.remove(d + "/cardtest/new-budget.json")
 
 
 def during_a_test():
@@ -435,6 +466,7 @@ try:
     check("--tests: first the tuning, then idletest and the experiments beside the running server, then fieldtest, featuretest and cardtest, then the server comes back and the night ends",
           ran(n) == [["rusting", "tune", "--minutes", "20", "--lossy"], ["idletest", "--url", url], *asked, ["fieldtest"], ["featuretest"], ["cardtest"]] and "tuning and tests are through" in out and up()
           and calls("run")[-1]["argv"] == first["argv"], (ran(n), out))
+    new_switches_left()
     tune("findings")
     out = night("--tests", "--quiet", "0.5").communicate(timeout=60)[0]
     check("a test that ends with failed cases is through, the next one runs", out.count("with problems that its report names") == 3 and "tuning and tests are through" in out and up(), out)

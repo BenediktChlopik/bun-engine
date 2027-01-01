@@ -5,13 +5,17 @@ One row per measurement, so points that ask for the same figure share it. "point
 needs    checked before anything is started; a test that lacks one is "skipped" with the reason. Every test needs a card. Also: model (Qwen4 UD-IQ3_XXS),
          rtx20 (an RTX 2060 to 2080),
          rusting (built), strata (set up), strata-own ("strata build"), llama (built), tuned ("rusting tune" was through), strata-tuned (after ST-TUNE),
-         cards:N, vram:MiB, ram:GB, pc (a second PC of the pool file, or --pc), path:FILE (below the repository)
+         cards:N, vram:MiB, ram:GB, pc (a second PC of the pool file, or --pc), pcs:N (a model over N PCs, as "cluster pcs" names them),
+         built:NAME (the built engine knows this variable or "rusting run" this option), path:FILE (below the repository)
 commands words behind "bin/bun-engine", in this order; "NAME.py ...": a script of benchmarks/. In front NAME=VALUE: environment. "&": runs beside the next command. {port} {url}: a free port for
          a server of the test's own, which is stopped afterwards. {run} {engine}: what stands behind "--" of cardtest (options of "rusting run")
 adopt    the result of a step that the night shift ran before for this commit: ("tune",) ("clustertune",) ("idletest",) ("fieldtest", STEP)
-         ("featuretest", CASE...) ("unlock",): its report of an earlier commit, while engine, patches, card, model, options and STRATA_ switches are the same. Without one the commands run; a test without commands is then "skipped"
+         ("featuretest", CASE...) ("switch", NAME): its own earlier result ("unlock",): its report of an earlier commit, while engine, patches, card, model, options and STRATA_ switches are the same. Without one the commands run; a test without commands is then "skipped"
 check    True: "passed" or "failed". Otherwise "measured" or "failed"
+
+The tests NEW-... are made from benchmarks/night_switches.py, one for each entry: a new switch is added there.
 """
+import night_switches
 
 
 def case(name, what, points, needs="", minutes=30, *commands, adopt=None, check=False):
@@ -27,6 +31,13 @@ def switches(name, what, needs, *names, tail=TAIL):
     """switches without and with, three runs each: one command a switch, so that a stopped night goes on at the next one. They take many hours, so
     they run only when asked for: "cardtest --switches on", or --only"""
     return dict(case(name, what, "", needs, 45 * len(names), *("switch_bench.py --only %s%s" % (n, tail) for n in names)), asked=True)
+
+def new(entry):
+    """a switch of night_switches.py without and with, two runs each: answers and speed"""
+    pcs = night_switches.over_pcs(entry)
+    return case("NEW-" + entry["name"].upper(), "without and with %s: %s" % (entry["sets"], entry["what"]), "", night_switches.needs(entry), 240 if pcs else 120,
+                "switch_bench.py --only %s --runs %d --share%s" % (entry["name"], night_switches.RUNS, "" if pcs else TAIL), adopt=("switch", entry["name"]))
+
 
 PLAIN = "measure rusting --only =plain --fill 22500"
 STRATA = "measure qwen --only =strata --fill 22500"
@@ -130,8 +141,10 @@ CASES = (
     switches("AB-EXPERTS", "built, never measured: where the experts are and how they are read", RS, "tiering", "block-cache", "lend", "ssd-reader", "ple", "swap-defer", "short-cpu"),
     switches("AB-READING", "built, never measured: reading a long prompt and a long window", RS, "layered", "index-fuse"),
     switches("AB-CHANGES", "built, never measured, answers can differ", RS, "coprune", "route-near", "loops2"),
-    switches("AB-RTX20", "built, never measured: an RTX 20's settings", "rtx20 " + RS, "turing-i8", "qsa-tc", "gemm-fma"),
+    switches("AB-RTX20", "built, never measured: an RTX 20's settings", "rtx20 " + RS, "qsa-tc", "gemm-fma"),
     switches("AB-STRATA", "built, never measured: Strata's settings and kernels", "strata model", "strata-gemm-fma", "strata-cpu-share", "strata-kernels", tail=""),
     switches("AB-LLAMA", "built, never measured: llama.cpp with larger batches, three runs each", "llama model", "llama-batch", tail=""),
     switches("AB-MUSE", "built, never measured: LibraSpec's drafts for Muse", "llama", "draft-alpha", tail=""),
+    # last: they are many, and the night gives them only so many minutes ("cardtest --new-minutes")
+    *map(new, night_switches.SWITCHES),
 )

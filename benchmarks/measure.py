@@ -289,7 +289,7 @@ def answers(url, questions=QUESTIONS):
     return out
 
 
-def measure(what, setting, extra, ask_questions):
+def measure(what, setting, extra, ask_questions, more_questions=()):
     name, args, env, fill, _, users = setting
     log = "%s/%s-%s.log" % (OUT, what, "".join(c if c.isalnum() else "-" for c in name).strip("-"))
     port, runs = free_port(), []
@@ -310,7 +310,7 @@ def measure(what, setting, extra, ask_questions):
                 crowd(url, users)
             got["together"] = text.getvalue().strip().splitlines()[-1]
         if ask_questions:
-            got["answers"] = answers(url, QUESTIONS + (EDIT,) if what == "rusting" else QUESTIONS)
+            got["answers"] = answers(url, (QUESTIONS + (EDIT,) if what == "rusting" else QUESTIONS) + tuple(more_questions))
         return got
 
     memory = {}

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""bin/bun-engine cardtest [--list] [--only ID,ID] [--fresh] [--pc me@laptop] [--switches on|off] [-- options of "rusting run"]
+"""bin/bun-engine cardtest [--list] [--only ID,ID] [--fresh] [--pc me@laptop] [--switches on|off] [--cluster] [--new-minutes N] [-- options of "rusting run"]
 
 The open points of this project that need a real graphics card, as tests: what each needs, its commands, a time limit and a result that is "passed",
 "failed", "measured" or "skipped" with the reason. The night shift runs them after "featuretest", 30 minutes after the last request.
@@ -10,6 +10,13 @@ The open points of this project that need a real graphics card, as tests: what e
 --pc PC    the second PC (without it the first one of the pool file, "cluster pcs"). A test is skipped while a game runs there
 --switches on|off   the tests AB-..., which measure switches that were never measured and take many hours: off unless you say on. "on" stays, also
            for the night shift, until "off"; it only notes it and starts nothing. --only AB-... runs one without it
+--cluster  only the tests over several PCs that need no model on this one: what the night shift runs on a server that has none
+
+The tests NEW-... measure the switches of benchmarks/night_switches.py without and with: are the answers the same ("failed" if they have to be and
+are not), and is it faster. Such a result is kept over updates while the built engine, the card, the model, the options and the tuned settings are the
+same, and every measurement is a line in runs/cardtest/switches.jsonl. They run last and get 120 minutes a night (noon to noon; "--new-minutes N"
+notes another number and starts nothing, 0 leaves them out): the rest stays "open" for the next night, which a running night shift waits for.
+--only goes past that. Tests with the same side without the switch measure it once a night.
 
 A stopped run goes on where it was: the command that ran begins anew. What has a result is not repeated before the repository changes; "skipped" is looked
 at again each time. A result that "fieldtest", "featuretest" or the night's tuning found for this commit is taken over instead of measured twice; that of UNLOCK-READ
@@ -21,6 +28,7 @@ the points: benchmarks/cardtest_points.md. Never tried with an engine or a card.
 import argparse
 import glob
 import json
+import mmap
 import os
 import re
 import shlex
@@ -46,6 +54,8 @@ POOLTUNE = os.environ.get("POOL_TUNE_DIR") or ROOT + "/runs/pool-tune"
 POOLS = os.path.abspath(os.environ.get("BUN_ENGINE_POOLS") or ROOT + "/runs/pools.json")
 MINUTE = float(os.environ.get("CARDTEST_MINUTE", 60))  # seconds; the tests take less
 MARK = "BUN_ENGINE_CARDTEST"
+NEW_MINUTES = 120  # for the tests NEW-... from noon to noon, unless "--new-minutes" noted another number
+GUESSED = {False: 25, True: 45}  # minutes of a test NEW-... that never ran here, on this PC / over several (guesses)
 # what a command says when something is not there. That is "skipped", not "failed"
 LACKS = re.compile(r"nothing to do:|no setting has that name|model not found|llama\.cpp is not built|is not built|is not set up|not set up for|no draft model|not there:|no start-tuned")
 NEEDS = {"model": "the Qwen4 file UD-IQ3_XXS is not here", "rusting": "RustingStrata is not built (bin/bun-engine rusting build)",
@@ -68,6 +78,71 @@ def cards():
         return [(x.rsplit(",", 1)[0].strip(), int(x.rsplit(",", 1)[1])) for x in r.stdout.splitlines() if x.strip()] if r.returncode == 0 else []
     except (OSError, ValueError, IndexError, subprocess.SubprocessError):
         return []
+
+
+def cluster_pcs(count):
+    """(the PCs beside this one for a model over `count` PCs, None), or (None, why not now): the one with the model files, then the helpers of "cluster pcs" """
+    pcs = (read(POOLS) or {}).get("pcs") or {}
+    first, helpers = pcs.get("files"), pcs.get("helpers") or []
+    if not first or count > 2 and len(helpers) < count - 2:
+        return None, "needs %d PCs: \"bin/bun-engine cluster pcs\" with the PC that has the model%s" % (count, " and a helper" if count > 2 else "")
+    others = [first] + (helpers if count > 2 else [])
+    for pc in others:
+        why = second_pc(pc)[1]
+        if why:
+            return None, "%s (%s)" % (why, pc)
+    return others, None
+
+
+def knows_engine(name):
+    """does what is built here know this switch? A variable stands as text in the program; an option is one of "rusting run" """
+    import rusting_files
+    if name.startswith("--"):
+        import rusting
+        return any(name in a.option_strings for a in rusting.run_parser("run")._actions)
+    try:
+        with open(rusting_files.BIN, "rb") as f, mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as built:
+            return built.find(name.encode()) >= 0
+    except (OSError, ValueError):
+        return False
+
+
+def has_experts(kind):
+    """has the model file experts of this type? By its headers"""
+    import launchlib
+    import rusting_files
+    try:
+        files = glob.glob(glob.escape(rusting_files.model()).replace("-00001-of-", "-*-of-"))
+        return any("_exps" in name and t == {"IQ3_S": 21}[kind] for f in files for name, _, t in launchlib.read_gguf(f)[1])
+    except (Exception, SystemExit):  # no GGUF file, or a broken one
+        return False
+
+
+def night():
+    """the date of the night, which lasts from noon to noon"""
+    return time.strftime("%Y-%m-%d", time.localtime(time.time() - 12 * 3600))
+
+
+def new_minutes():
+    got = read(OUT + "/new-minutes.json")
+    return got if isinstance(got, int) else NEW_MINUTES
+
+
+def budget():
+    """{"night", "spent": minutes of NEW-... in it, "open": one was left for the next, "took": {test: minutes it ran}}"""
+    old = read(OUT + "/new-budget.json") or {}
+    return old if old.get("night") == night() else {"night": night(), "spent": 0, "open": False, "took": old.get("took", {})}
+
+
+def keep_budget(b):
+    os.makedirs(OUT, exist_ok=True)
+    with open(OUT + "/new-budget.json", "w") as f:
+        json.dump(b, f)
+
+
+def budget_waits():
+    """True: tests NEW-... are left for the next night, and that has not begun. The night shift asks"""
+    return new_minutes() > 0 and budget()["open"]
 
 
 def present(need):
@@ -135,6 +210,16 @@ def missing(test, found, pc):
             return "not here: %s" % value
         if kind == "pc" and (why := second_pc(pc)[1]):
             return why
+        if kind == "pcs" and (why := cluster_pcs(int(value))[1]):
+            return why
+        if kind == "noavx512":
+            import binaries
+            if "avx512bw" in binaries.cpu():
+                return "this CPU has AVX-512: the switch changes nothing here"
+        if kind == "experts" and not has_experts(value):
+            return "the model file has no %s experts" % value
+        if kind == "built" and not knows_engine(value):
+            return "the built engine does not know %s: update the repository, then bin/bun-engine rusting build" % value
         if need in NEEDS and not present(need):
             return NEEDS[need]
     return None
@@ -143,6 +228,9 @@ def missing(test, found, pc):
 def adopted(test, commit, options=()):
     """(result, reason) out of what the night shift ran before this, or None"""
     kind, *names = test["adopt"] or ("",)
+    if kind == "switch":
+        import switch_bench  # like the next one, its result outlasts a commit that changed neither engine nor model nor settings
+        return switch_bench.held("%s/%s" % (OUT, test["id"]), names[0], list(options))
     if kind == "unlock":
         import unlock_gain  # its report outlasts a commit that changed neither engine nor patches
         return unlock_gain.kept(OUT + "/unlock", list(options))
@@ -352,6 +440,8 @@ def arguments(argv):
     ap.add_argument("--only", type=lambda x: x.split(","), default=[])
     ap.add_argument("--pc")
     ap.add_argument("--switches", choices=("on", "off"))
+    ap.add_argument("--cluster", action="store_true")
+    ap.add_argument("--new-minutes", type=int, metavar="N")
     a = ap.parse_args(argv)
     unknown = set(a.only) - {c["id"] for c in CASES}
     if unknown:
@@ -359,6 +449,12 @@ def arguments(argv):
     if a.pc and a.pc.startswith("-"):
         ap.error("--pc is [USER@]PC")
     return a, extra
+
+
+def over_pcs(test):
+    """a test over several PCs that needs no model on this one: what "--cluster" runs"""
+    needs = test["needs"]
+    return "model" not in needs and any(n == "pc" or n.startswith("pcs:") for n in needs)
 
 
 def load(a, extra):
@@ -381,19 +477,54 @@ def one(test, state, found, a, save):
     else:
         cut = state["options"].index("--") if "--" in state["options"] else len(state["options"])
         pc = second_pc(a.pc)[0] if "pc" in test["needs"] else a.pc
-        attempt(test, entry, {"run": state["options"][:cut], "engine": state["options"][cut + 1:], "pc": pc}, save)
+        values = {"run": state["options"][:cut], "engine": state["options"][cut + 1:], "pc": pc}
+        if (test["adopt"] or ("",))[0] != "switch" or a.only:
+            attempt(test, entry, values, save)
+        elif not in_budget(test, entry, values, save):
+            del state["tests"][test["id"]]
+            print("%-13s open     not in this night: %d minutes for the tests NEW-... (cardtest --new-minutes)" % (test["id"], new_minutes()), flush=True)
+            return
     print("%-13s %-8s %s" % (test["id"], entry["result"], entry["reason"][:150]), flush=True)
+
+
+def in_budget(test, entry, values, save):
+    """runs a test NEW-... if the night's minutes allow it; False: it stays open. The first one of a night always runs, as long as its own limit says:
+    one that is longer than all the minutes would else never run. A later one is ended when they are used up"""
+    most, b = new_minutes(), budget()
+    first, left = b["spent"] < 1, most - b["spent"]
+    if most <= 0 or not first and b["took"].get(test["id"], GUESSED[any(n.startswith("pcs:") for n in test["needs"])]) > left:
+        keep_budget(dict(b, open=most > 0))
+        return False
+    cut = not first and left < test["minutes"]
+    began = time.monotonic()
+    try:
+        attempt(dict(test, minutes=left) if cut else test, entry, values, save)
+    finally:  # also what a request stopped has used the card
+        took = (time.monotonic() - began) / MINUTE
+        keep_budget(dict(b, spent=round(b["spent"] + took, 2)))
+    b = budget()
+    if cut and entry["result"] == "failed" and "over its time limit" in entry["reason"]:  # the night's end, no fault of the switch
+        keep_budget(dict(b, open=True, took=dict(b["took"], **{test["id"]: test["minutes"]})))
+        entry.clear()
+        return False
+    keep_budget(dict(b, took=dict(b["took"], **{test["id"]: round(took, 1)})))
+    return True
 
 
 def main(argv):
     a, extra = arguments(argv)
     if a.switches:
         return switch(a.switches)
+    if a.new_minutes is not None:
+        os.makedirs(OUT, exist_ok=True)
+        with open(OUT + "/new-minutes.json", "w") as f:
+            json.dump(max(a.new_minutes, 0), f)
+        return print("cardtest: the tests NEW-... get %d minutes a night, from noon to noon%s" % (max(a.new_minutes, 0), "" if a.new_minutes > 0 else ": they are left out"))
     state, found = load(a, extra), cards()
     if a.list:
         for t in CASES:
             got = state["tests"].get(t["id"], {}).get("result")
-            why = missing(dict(t, needs=[n for n in t["needs"] if n != "pc"]), found, a.pc) or "ready"
+            why = missing(dict(t, needs=[n for n in t["needs"] if n != "pc" and not n.startswith("pcs:")]), found, a.pc) or "ready"
             if not wanted(t):
                 why = "off: cardtest --switches on; " + why
             print("%-13s %-8s %s%s" % (t["id"], got or "open", t["what"], "" if got else "   [%s]" % why))
@@ -410,10 +541,13 @@ def main(argv):
 
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGINT, stop)
+    keep_budget(dict(budget(), open=False))
+    if (a.fresh or a.only) and os.path.exists(OUT + "/base.json"):  # asked to measure again: also the side without
+        os.remove(OUT + "/base.json")
     try:
         holds_card()
         for t in CASES:
-            if (t["id"] in a.only) if a.only else wanted(t) and state["tests"].get(t["id"], {}).get("result") in (None, "skipped"):
+            if (t["id"] in a.only) if a.only else wanted(t) and (over_pcs(t) or not a.cluster) and state["tests"].get(t["id"], {}).get("result") in (None, "skipped"):
                 one(t, state, found, a, save)
                 save()
                 report(state, found)

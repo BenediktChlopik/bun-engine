@@ -73,7 +73,7 @@ bin/bun-engine switchbench --only specfit,tiering --runs 5
 - Each switch: one start that does not count, then three without and three with, in turn. Without means the settings of `rusting tune`, if it has run.
 - **faster:** every run with the switch beat every run without it, by 2 % or more in the middle. Else **no gain**. Writing, writing behind a long prompt and reading that prompt are judged.
 - **Swap:** a run with more than 0.5 GiB of swap in use before it, or with swap filling while it ran, does not count. Then there is no verdict. Empty the swap and measure again.
-- About half an hour a switch (a guess), so all of them take many hours. The night shift does the same as part of [`cardtest`](quiet-hours.md#tests-that-need-a-graphics-card), but only after `bin/bun-engine cardtest --switches on`.
+- About half an hour a switch (a guess), so all of them take many hours. The night shift does the same as part of [`cardtest`](quiet-hours.md#tests-that-need-a-graphics-card), but only after `bin/bun-engine cardtest --switches on`. The [newest switches](quiet-hours.md#new-switches) the night measures without being asked, and it compares their answers.
 - The report is `runs/switch-bench/REPORT.md` (at night: in `runs/cardtest/REPORT.md`). Where answers can differ, `bin/bun-engine quality` is the other half.
 - Not measured this way: the switches for several chats (`rusting tune` does those), chats on the SSD, `pool talk`, the loop guard and build options. `--list` says so too.
 

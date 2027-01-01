@@ -30,7 +30,8 @@ command waits until the server is back. While one of these holds the card no run
 The cluster ("start cluster") with a model over several PCs ("cluster pcs") works the same way, with these differences. The door has to lead to the cluster's port,
 8000: "start door" does that by itself while the cluster runs or is set up. With --tests "idletest pool" watches every PC first, while the cluster runs. The
 slices are "cluster tune --minutes 20" (its options, if any, behind "--"; it leaves no PC out, #134), until runs/pool-tune/best.json says "finished". "fieldtest", "featuretest" and "cardtest" need the
-model file on this PC and are left out without it. While the cluster goes without a helper (a game, no answer), no slice begins and the cluster is not stopped. A slice that a game spoiled is no failure and is tried again later; so is one other slice that does not work,
+model file on this PC and are left out without it; only where a switch of benchmarks/night_switches.py is over several PCs, "cardtest --cluster" runs then.
+While the cluster goes without a helper (a game, no answer), no slice begins and the cluster is not stopped. A slice that a game spoiled is no failure and is tried again later; so is one other slice that does not work,
 the second one in a row ends the night. Starting the cluster again takes as long as any start of it; requests wait meanwhile.
 
 A cluster that a systemd service of your own runs ("pool up" in it) counts too: the night shift stops that service for a slice and starts it again with
@@ -257,7 +258,8 @@ def work(p, a, name):
     if name == "clustertune":  # beside Qwen4 alone: the options behind "--" are those of this PC's tuning, not of this one
         return ["cluster", "tune", "--minutes", "%g" % a.minutes] + lossy
     if name != "tune":
-        return [name] + (["--"] + a.tune if a.tune else [])
+        only = ["--cluster"] if name == "cardtest" and getattr(a, "no_model", False) else []  # tests_for()
+        return [name] + only + (["--"] + a.tune if a.tune else [])
     return ["cluster" if p["server"] == "pool" else "rusting", "tune", "--minutes", "%g" % a.minutes] + lossy + a.tune
 
 
@@ -548,6 +550,23 @@ def experiments():
     return steps, why
 
 
+def cluster_switches():
+    """is there a switch of benchmarks/night_switches.py over several PCs that what is built here knows, and enough PCs are set up for it?"""
+    sys.path.append(ROOT + "/benchmarks")
+    import cardtest
+    import night_switches
+    pcs = (read(POOLS) or {}).get("pcs") or {}
+    count = 1 + bool(pcs.get("files")) * (1 + len(pcs.get("helpers") or []))
+    return any(night_switches.over_pcs(e) and count >= int(e["where"][0]) and cardtest.knows_engine(night_switches.name_of(e)) for e in night_switches.SWITCHES)
+
+
+def switches_wait():
+    """True: "cardtest" left new switches for the next night (its --new-minutes), and that has not begun"""
+    sys.path.append(ROOT + "/benchmarks")
+    import cardtest
+    return cardtest.budget_waits()
+
+
 def tests_for(p, a):
     """(what "--tests" does here, in this order; what it leaves out and why)"""
     own, why = experiments()
@@ -556,8 +575,12 @@ def tests_for(p, a):
     file, there = model_file(p, a)
     if there:
         return ["idletest", "tune", "fieldtest", "featuretest", "cardtest"] + own, "; ".join(why)
-    return ["idletest", "tune"] + own, "; ".join(["\"fieldtest\", \"featuretest\" and \"cardtest\" are left out: they need the model on this PC, and with the cluster it has none (%s is not here)"
-                                                % (file or "the model file")] + why)
+    without = "with the cluster it has none (%s is not here)" % (file or "the model file")
+    if not cluster_switches():  # the cluster is not stopped for nothing
+        return ["idletest", "tune"] + own, "; ".join(["\"fieldtest\", \"featuretest\" and \"cardtest\" are left out: they need the model on this PC, and " + without] + why)
+    a.no_model = True  # of "cardtest" what needs only the other PCs runs
+    return ["idletest", "tune", "cardtest"] + own, "; ".join(["\"fieldtest\", \"featuretest\" and the tests of \"cardtest\" that need the model are left out: " + without +
+                                                          ". \"cardtest --cluster\" runs those over several PCs"] + why)
 
 
 def announce(p, a, todo):
@@ -569,7 +592,8 @@ def announce(p, a, todo):
         together = '; then "cluster tune" with the other PCs' if "clustertune" in todo else ""
         tests = ', each time until everything is tried%s; then "idletest" while the server runs, then "fieldtest", then "featuretest", then "cardtest"' % together if todo else ""
         return say("after %g quiet minutes: stop %s, \"%s\"%s, then %s" % (a.quiet, p["server"], shlex.join(work(p, a, "tune")), tests + own, start_it))
-    tests = ", each time until everything is tried" + (', then "fieldtest", then "featuretest", then "cardtest"' if "fieldtest" in todo else "") if todo else ""
+    rest = ', then "fieldtest", then "featuretest", then "cardtest"' if "fieldtest" in todo else ', then "cardtest --cluster"' if "cardtest" in todo else ""
+    tests = ", each time until everything is tried" + rest if todo else ""
     say("%safter %g quiet minutes: stop the cluster, \"%s\"%s, then %s" % ('first "idletest pool" while the cluster runs; then ' if todo else "", a.quiet,
                                                                        shlex.join(work(p, a, "tune")), tests + own, start_it))
 
@@ -630,10 +654,20 @@ def cluster_tuned(what, said, todo):
     todo.pop(0)
 
 
+def once_more(cards, todo):
+    """True: "cardtest" was just through and left new switches for the next night, so it is on the list again"""
+    if not (cards and "cardtest" not in todo and switches_wait()):
+        return False
+    say("%s: new switches are left for the next night (runs/cardtest/REPORT.md, cardtest --new-minutes)" % time.strftime("%H:%M"))
+    todo.append("cardtest")
+    return True
+
+
 def nights(p, a, quiet, todo):
     """slice after slice, then the tests, until everything is through"""
     since, failed = time.monotonic() - 10 ** 9, 0  # when the last slice ended; slices that did not work, one after the other
     waits = None  # why the tuning of the cluster is put off, as last said
+    again = False  # "cardtest" comes once more, in the next night
     others, held = games(), None
     while True:
         if todo[:1] == ["idletest"]:
@@ -657,6 +691,10 @@ def nights(p, a, quiet, todo):
         if todo[:1] == ["measure"]:
             measure(p, todo)
             continue
+        if again and todo == ["cardtest"] and switches_wait():  # the server keeps running until then
+            time.sleep(LOOK)
+            continue
+        cards = "cardtest" in todo
         tuning, together = todo[:1] in ([], ["tune"]), todo[:1] == ["clustertune"]
         why = left_out(p) if tuning else None
         if why:  # "cluster tune" measures nothing without that PC, and stopping the cluster for it would only make requests wait
@@ -694,6 +732,7 @@ def nights(p, a, quiet, todo):
                 return
             todo.pop(0)
             since = time.monotonic() - 10 ** 9  # the quiet time has been waited for; what follows stops the server only if it lasts
+        again = once_more(cards, todo) or again
         if a.tests and not todo:
             tried()
             report = "runs/idletest/REPORT%s.md" % ("-pool" if p["server"] == "pool" else "")

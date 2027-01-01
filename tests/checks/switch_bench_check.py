@@ -117,7 +117,7 @@ except SystemExit as e:
 
 # ---- the night's tests
 cases = [c for c in cardtest_cases.CASES if c["id"].startswith("AB-")]
-named = [shlex.split(x)[2] for c in cases for x in c["commands"]]
+named = [shlex.split(x)[2] for c in cardtest_cases.CASES if c["id"].startswith(("AB-", "NEW-")) for x in c["commands"]]
 check("every switch is in exactly one test of cardtest", sorted(named) == sorted(S.BY_NAME), set(named) ^ set(S.BY_NAME))
 env, words, _ = cardtest.expand(cases[0]["commands"][0], {"run": ["--main", "1"], "engine": [], "port": "1", "url": "", "pc": ""})
 check("a command of theirs is one that switchbench reads", words[0] == "switch_bench.py" and S.arguments(words[1:])[1] == ["--main", "1"], words)
