@@ -540,42 +540,47 @@ With [`cluster pcs`](#one-model-over-all-pcs-rpc) set, only the first PC has the
 ```bash
 bin/bun-engine stop                        # on the PC that runs the cluster; on the others no model server
 bin/bun-engine cluster tune --dry-run      # check: the three PCs, and what would be tried
-bin/bun-engine cluster tune                # one to two hours (not measured); "--minutes 30": a part of it, the next call goes on
+bin/bun-engine cluster tune                # several hours (not measured); "--minutes 30": a part of it, the next call goes on
 bin/bun-engine start cluster
 ```
 
-Every try starts the model on all PCs as the pool would, gives it long chats (6, or one more than there are PCs if that is more; with a number of chats typed by hand, so many) and short questions in between, and stops it. Tried, one after the other, is only what changes
+Every try starts the model on all PCs as the pool would, gives it long chats (6, or one more than there are PCs if that is more; with a number of chats typed by hand, so many) and short questions in between, and stops it. **No PC is left out** ([below](#tune-keep-all)). Tried, one after the other, is only what changes
 neither the answers nor the window of a chat:
 
 | It tries | Because |
 |---|---|
-| the cluster without each helper | a third PC computes in turn with the second and can make it slower |
+| with three PCs, first of all: 6 chats, layers 28,33,39, three stages | the fastest so far on an RTX 2060, a GTX 1660 and an RTX 3060 ([#129](https://github.com/BenediktChlopik/bun-engine/issues/129)) |
+| three stages (`--stages`), also with `STRATA_RPC_STAGES=2` (patch 73), with at least 3 chats | every PC computes chats of its own, so none waits |
 | the layers by speed and memory of the cards (`--split lanes`) | only the first PC computes while the others do; by speed alone it gets fewer layers than it has time for |
 | the layers by speed, none more than its card holds (`--split memory`) | experts that do not fit on a card are computed by the CPU, which is slower, while another card has room |
 | each helper as the first PC (`--first`) | the fastest card with the most memory gains the most in that place |
 | 1, 2, 3, 5, 6 and 8 chats at once (by itself: 4) | one chat alone drafts; more keep all cards busy, and each takes room from the experts |
 | pieces of 1024, 2048 or 256 tokens of a prompt (by itself: 512) | larger ones read faster and need more room on the cards |
 | the layers by how many experts each card was seen to hold: by speed as far as they fit, and every card equally full | the engines say it as they load; `--split memory` only calculates it from the size of the card |
-| three stages (`--stages`), with 3, 4, 6 and 8 chats; then the layers again | every PC computes chats of its own, so none waits |
+| three stages again, if they were not kept at the start; then 4, 6 and 8 chats and the layers again | what is kept meanwhile can change what they bring |
 | 8 % of the layers moved from one PC to another | the network and the real cards are in no formula |
 | each PC with all its logical CPUs, and with one less than half of them (by itself: one thread for each physical core) | the CPU computes the experts that do not fit on the card |
 | each PC with 256 instead of 512 MB of its card kept free | more experts stay on the card; if a long prompt then does not fit, the try fails and nothing is kept |
 | with one chat at a time: no drafts, up to 1, 2 or 3 MTP drafts, drafts from the text alone with up to 3 or 6 | with more chats the engine does not draft over several PCs, so nothing is tried then |
 
-- <a id="tune-keep-all"></a>**Use every PC:** `bin/bun-engine cluster tune --keep-all` never tries to leave a PC or its card out, also where that would be faster; an earlier result that left one out is dropped. The web page's button is "Keep every PC". With `--hand-over` (tried too) all PCs hold layers and read long prompts, but one writes alone.
-  For copies it leaves out the try without the slowest PC (a PC that an earlier tune took out of `among` stays out). The night shift tunes without this option and can leave a PC out again.
+- <a id="tune-keep-all"></a>**Every PC stays** ([#134](https://github.com/BenediktChlopik/bun-engine/issues/134)): `cluster tune`, also at night, never tries to leave a PC or its card out. An earlier result that left one out is taken out of the pool file before anything is measured, and the pool does not use it. `--keep-all` (the former switch for this) is still taken and changes nothing.
+  `--allow-drop` (web page: "Also measure without a PC") also measures the PCs together without each helper, and for copies without the slowest PC. That is only said (`advice  :`, `best.json`): a result that leaves a PC out never goes into `pools.json`. With `--hand-over` (tried too) all PCs hold layers and read long prompts, but one writes alone.
+  For copies, a PC that an earlier tune took out of `among` stays out; put it back by hand.
 - <a id="tune-compare"></a>**Is one card alone faster?** `bin/bun-engine cluster tune --compare` (off by default) also runs the whole model on each PC that has the model's files, by itself, with what its `rusting tune` found and the same work, with 1 chat at once and with the cluster's number.
-  At the end the line `advice  :` says which way is the fastest, also if that leaves PCs out, and what [copies](#three-copies) would write at most (the figures alone added up, not measured together). A PC without the files is not measured alone (`note    :` says so). With three PCs or more it also tries the PC with the files and this one without any helper;
-  two helpers without this PC, or a helper without the model files' PC, cannot run from here and are not tried. About 2 starts a PC more (not measured). The pool file keeps the best of the PCs together; switching to one PC or to copies is your step. **Never run on real PCs.**
+  At the end the line `advice  :` says which way is the fastest, also if that leaves PCs out, and what [copies](#three-copies) would write at most (the figures alone added up, not measured together). A PC without the files is not measured alone (`note    :` says so). With `--allow-drop` and three PCs or more it also tries the PC with the files and this one without any helper;
+  two helpers without this PC, or a helper without the model files' PC, cannot run from here and are not tried. About 6 starts a PC more (not measured). The pool file keeps the best of the PCs together; switching to one PC or to copies is your step. **Never run on real PCs.**
 - <a id="tune-for-4"></a>**For 4 chats at once:** the model is started for 4 without any setting (3 or 2 where by an estimate the memory does not suffice: the log says `chats   :`). `bin/bun-engine cluster chats 4` before `cluster tune` also gives every try exactly 4 chats at work.
   Each chat takes room on the cards from the experts (calculated for a 256K window: about 0.4 GB a chat, all cards together), so one chat alone may get slower. **Not measured.**
-- **Each try also says** how fast one chat writes alone and how many watts each PC's card drew under the load. Watts, not the 100 % of `nvidia-smi`, show which card waits. Neither is part of the verdict. The same try says for each PC how busy the card, the processor and its busiest core were, how much RAM and swap were in use, and how many MB/s went to or from the disks and the network: this shows what holds a PC back (`pool tune` says it too). The other PCs need no repository for it, only the SSH login.
+- **Each try also says** how fast one chat writes alone, with and without drafting, and how many watts each PC's card drew under the load. Watts, not the 100 % of `nvidia-smi`, show which card waits. Neither is part of the verdict. The same try says for each PC how busy the card, the processor and its busiest core were, the card's clock (mean and lowest), temperature and power state (`P0` is full speed), how much RAM and swap were in use, and how many MB/s went to or from the disks and the network: this shows what holds a PC back (`pool tune` says it too). The other PCs need no repository for it, only the SSH login.
+- **What counts** ([#135](https://github.com/BenediktChlopik/bun-engine/issues/135): the same try wrote 7.0 and then 18.6 tok/s): every setting is measured 3 times, each after a new start and a short request that warms it up, with the same prompts (with `--shelf` or `--smooth` new ones, or the later run would find the earlier one's chats). The log says the median and the lowest and highest of the three.
+  A setting is kept only if for the time of an answer or for the tok/s all its runs are better than all runs of the best so far, the medians differ by 4 % or more, and by the medians nothing gets notably worse. Every 5 tries and at the end the start is measured once more (`again   :`), to show whether the PCs have drifted.
+  `POOL_TUNE_RUNS=5` takes 5 runs. **Whether two equal runs of the whole tuning now end with the same result has not been tried on real PCs.**
 - **What counts, and a second run:** as for [copies](#tune-copies).
 - **The result** goes into the model's entry of `runs/pools.json` as `"over_pcs"` (the file before: `.bak`) and holds while `cluster pcs` names the same PCs. Undo: remove `"over_pcs"`. What you typed yourself (`"chats"`, `--split`,
   `--first`, `--chunk`, `--threads`, `--vram-margin` in `"args"`) is not tried and wins.
 - **A game on a helper** (or one that does not answer): that try is no measurement, and the run ends with a message. The same command goes on once all PCs are free.
 - **The web page's** "Tune several PCs together" stops a running cluster for it and starts it again.
-- A setting that does not start is tried once more in the next run, then no more. `--fresh` forgets everything measured.
+- A setting that does not start is tried once more in the next run, then no more. Its log is kept (`runs/pool-tune/rpc-failed-*.log`, the newest 10); the failure line names it. `--fresh` forgets everything measured.
 - `runs/pool-tune/best.json` says the best so far, and `"finished": true` once everything is tried. The last start's output: `runs/pool-tune/rpc.log`.
 
 <a id="bench-load"></a>
@@ -607,6 +612,7 @@ bin/bun-engine start pool                                                   # an
 ```
 
 The names are those of the pool file ([`pool add laptop --url ...`](two-pcs.md#rusting-three-pcs)); this PC takes part by itself.
+`--dry-run` starts nothing and needs no stop: a PC whose card is busy (often by the running pool or cluster) is named with what holds it, and the tune itself would leave it out. Every `LEFT OUT` line gives its reason.
 
 1. **Each PC alone,** all at the same time: `rusting tune --quick`, but only where nothing was tuned yet or patches are newer.
 2. **All together.** Every try gives the pool the same work: long chats, one more than there are PCs, and short questions in between. Meanwhile it changes one thing after the other:
@@ -615,7 +621,7 @@ The names are those of the pool file ([`pool add laptop --url ...`](two-pcs.md#r
 |---|---|
 | requests by what each PC still has to do | the usual rule counts a long prompt that a PC is reading as one ordinary reply |
 | 2, then 4 chats at once, for each PC by itself | a card with room gains from it, a full one only gets slower |
-| the pool without its slowest PC | a chat that lands there may take longer than waiting for a fast one |
+| with `--allow-drop`: the pool without its slowest PC | a chat that lands there may take longer than waiting for a fast one; only said, not written |
 | its slowest PC kept free for short questions (`"short"` in `"spread"`) | a short question waits behind long prompts otherwise; kept also if only that wait halves and the rest is not notably worse |
 | with `--cluster`: this PC and another as [one model](two-pcs.md#qwen4-as-one-model-on-two-pcs) | nobody has measured which way two PCs help more |
 

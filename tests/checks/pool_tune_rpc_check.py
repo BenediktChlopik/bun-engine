@@ -2,8 +2,11 @@
 """bin/bun-engine cluster tune for one model over all PCs ("cluster pcs"): the real "cluster --rusting" with stand-ins for ssh, sshfs, nvidia-smi and the engine.
 The engine only waits, and is faster with 3 chats, pieces of 1024 tokens and more layers on the third PC (with TEST_FIRST: with the third PC first), so it is
 known what has to come out. No GPU, no model, no network.
-It takes some 180 starts of the cluster: the parts that do not build on each other run two at once, each in a folder of its own."""
+It takes some 180 starts of the cluster: the parts that do not build on each other run two at once, each in a folder of its own. Each setting is measured
+once here (POOL_TUNE_RUNS) and the start again only at the end (POOL_TUNE_AGAIN), or it would take longer than a check may: several runs, their median and
+spread, and the start between the tries are in pool_tune_runs_check.py."""
 import concurrent.futures
+import glob
 import json
 import os
 import signal
@@ -18,6 +21,9 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 QWEN = "Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf"
 CHATS = {1: 1.0, 2: 1.4, 3: 2.1, 4: 1.1, 5: 1.1, 6: 1.1, 7: 1.1, 8: 1.1}  # what so many write together, against one alone
 PIECES = {256: 0.6, 512: 1.0, 1024: 1.6, 2048: 1.6}  # how fast a prompt is read, against pieces of 512 tokens
+TIMES = ("[12:00:00] rpc-times: 64 tokens written, 100.0 ms each (10.0 tok/s). Per token:\n"
+         "[12:00:00] rpc-times:   this PC: 12.0 ms without waiting for a worker; CPU experts 3.0 ms; drive: 0.0 ms stalled, 0.00 MB read; 0 pages swapped in\n"
+         "[12:00:00] rpc-times:   worker 127.0.0.1:50052: computes 20.0 ms, network 5.0 ms, does nothing for 80.0 ms; CPU experts 1.0 ms; drive: 0.0 ms stalled, 0.00 MB read; 2 pages swapped in")
 failed, said = [], threading.Lock()
 
 
@@ -37,7 +43,7 @@ def script(path, text):
 def engine(args):
     """the stand-in for RustingStrata, both its server and its worker"""
     flag = lambda name, usual: args[args.index(name) + 1] if name in args else usual
-    stages = ["STRATA_RPC_STAGES=1"] if os.environ.get("STRATA_RPC_STAGES") == "1" else []
+    stages = ["STRATA_RPC_STAGES=%s" % os.environ["STRATA_RPC_STAGES"]] if os.environ.get("STRATA_RPC_STAGES") else []
     stages += ["STRATA_SK=4"] if os.environ.get("STRATA_SK") == "4" else []  # "cluster tune --lossy"
     print(" ".join(args + stages), file=open(os.environ["LOG"], "a"), flush=True)
     on, of = {"gaming": (1500, 1500), "laptop": (1800, 2500)}.get(os.environ.get("THERE"), (1200, 2000))  # experts on the card, of its layers
@@ -83,6 +89,8 @@ def engine(args):
                     self.wfile.flush()
                 with lock:
                     at_work.pop()
+            if os.environ.get("STRATA_RPC_TIMES"):  # patch 71: as the engine that writes says it, while it writes
+                print(TIMES, flush=True)
             self.wfile.write(b"data: %s\n\ndata: [DONE]\n\n" % json.dumps({"choices": [{"delta": {}, "finish_reason": "length"}], "timings": {"predicted_n": n}}).encode())
 
     host, port = flag("--addr", "").split(":")
@@ -105,7 +113,7 @@ def stand_ins(d):
         open(home + "/q4/" + name, "w").close()
     script(d + "/engine", 'exec "%s" "%s" --engine "$@"\n' % (sys.executable, os.path.abspath(__file__)))
     # sleep: the tuner looks at what each PC uses every 0.05 s here (POOL_TUNE_PACE), which alone would keep a processor core busy
-    script(d + "/bin/nvidia-smi", "case \"$*\" in *power.draw*) sleep 0.2; case \"$THERE\" in gaming) echo '150, 90, 9000, 12288';; laptop) echo '60, 90, 5900, 6144';; *) echo '80, 90, 5900, 6144';; esac; exit;; esac\n"
+    script(d + "/bin/nvidia-smi", "case \"$*\" in *compute-apps*) exit;; *power.draw*) sleep 0.2; case \"$THERE\" in gaming) echo '150, 90, 9000, 12288, 1500, 70, P2';; laptop) echo '60, 90, 5900, 6144, 1500, 70, P2';; *) echo '80, 90, 5900, 6144, 1500, 70, P2';; esac; exit;; esac\n"
            "case \"$THERE\" in gaming) name='NVIDIA GeForce RTX 3060'; mib=12288;; laptop) name='NVIDIA GeForce RTX 2060'; mib=6144;; *) name='NVIDIA GeForce GTX 1660'; mib=6144;; esac\n"
            'case "$*" in *index,name*) echo "0, $name, $mib";; *index,memory.total*) echo "0, $mib";; *index,memory.free*) echo "0, 6000";; *index,memory.used*) echo "0, 100";; '
            '*index*) echo "0, $name, $mib";; *) echo "$name, $mib";; esac\n')
@@ -132,7 +140,7 @@ def read(file):
 def environment(d, home):
     env = dict(os.environ, PATH=d + "/bin:" + os.environ["PATH"], HOME=home, RUSTING_DIR=d + "/rusting", RUSTING_BIN=d + "/engine", LOG=d + "/engine.log", IN_NIX_SHELL="1",
                BUN_ENGINE_FREE_GIB="60", POOL_PCS=d + "/pcs.json", RUSTING_MODEL=home + "/q4/" + QWEN, RUSTING_RAM_GIB="16", POOLS_RAM_GIB="16", POOL_TUNE_DIR=d + "/state",
-               BUN_ENGINE_STATE=d + "/cli", BUN_ENGINE_POOLS=d + "/pools.json", XDG_CACHE_HOME=d + "/cache", POOL_TUNE_PACE="0.025", BUN_ENGINE_WAIT="60", PYTHONDONTWRITEBYTECODE="1")
+               BUN_ENGINE_STATE=d + "/cli", BUN_ENGINE_POOLS=d + "/pools.json", XDG_CACHE_HOME=d + "/cache", POOL_TUNE_PACE="0.025", POOL_TUNE_RUNS="1", POOL_TUNE_AGAIN="1000", BUN_ENGINE_WAIT="60", PYTHONDONTWRITEBYTECODE="1")
     for name in ("QUANT_NAME", "THERE", "SHARE_DIR", "Q4_HOST"):
         env.pop(name, None)
     return env
@@ -153,29 +161,34 @@ def whole_search(d, tune):
     check("--dry-run: says over which PCs and what would be tried, and starts nothing", code == 0 and "me@gaming (helper)" in out and "me@laptop (model files)" in out
           and "chats at once" in out and "cluster --rusting me@laptop --helper me@gaming" in out and not log() and not os.path.exists(d + "/state/best.json"), out)
     code, out = tune("--minutes", "0.0001")
-    check("a slice of --minutes: the start is measured twice, nothing more is tried, and it says so", code == 0 and len(servers()) == 2 and "minutes are used up" in out
+    check("a slice of --minutes: the start is measured, nothing more is tried, and it says so", code == 0 and len(servers()) == 1 and "minutes are used up" in out
           and best().get("finished") is False and read(d + "/pools.json") == before, out + read(d + "/state/rpc.log"))
     check("... and no engine is left, on any PC", not left(d), left(d))
-    code, out = tune(TEST_NO_2048="1")
+    code, out = tune(TEST_NO_2048="1", STRATA_RPC_TIMES="1")
     found = best()
     want = found.get("settings") or {}
+    check("right after the start: what worked with three PCs, then three stages, also with STRATA_RPC_STAGES=2", "--split 28,33,39" in servers()[1] and "--parallel 6" in servers()[1]
+          and "STRATA_RPC_STAGES=1" in servers()[1] and "STRATA_RPC_STAGES=1" in servers()[2] and "STRATA_RPC_STAGES=2" in servers()[3], servers()[:5])
+    check("... where the time of a token goes is said in one line for each PC", "per token: 100.0 ms" in out and "me@laptop  itself 12.0" in out
+          and "this PC    computes 20.0, does nothing 80.0, network 5.0" in out, out)
+    check("... one chat alone also without drafting, with the card's clock and state", "without drafting" in out and "1500 MHz (lowest 1500), 70 C, P2" in out, out)
     check("the next slice goes on and tries everything", code == 0 and found.get("finished") is True and len(servers()) > 10, out)
     check("... and keeps what is faster: 3 chats, pieces of 1024 tokens, 49 % of the layers on the third PC", want.get("users") == 3 and want.get("chunk") == 1024
           and want.get("without") == [] and (want.get("split") or ",,").split(",")[1] == "49", "%s\n%s" % (found, out))
-    check("... the start was not measured a third time", servers()[2] != servers()[0], servers()[:4])
-    check("... the cluster without the third PC was tried", any("--rpc 127.0.0.1:50052 " in x for x in servers()), servers())
+    check("... no PC was left out in any try", all("--rpc 127.0.0.1:50052 " not in x for x in servers()) and "without me@" not in out, servers())
     check("... the third PC as the first one was tried, and the layers by speed and memory: the first PC gets what it computes while both others do",
           any("--rpc 127.0.0.1:50053,127.0.0.1:50052 " in x for x in servers()) and any("--split 28,68,4" in x for x in servers())
           and any("--split 58,15,27" in x for x in servers()), servers())
     check("... the layers by what each card holds are said and tried: by speed within the room, and every card equally full",
           "room for experts on the cards: this PC 1200, me@gaming 4276, me@laptop 1800; the model has 6000" in out
           and any("--split 20,50,30" in x for x in servers()) and any("--split 16,59,25" in x for x in servers()), "%s\n%s" % (out, servers()))
-    check("... three stages were tried too, on top of what was kept",
-          any("STRATA_RPC_STAGES=1" in x and "--parallel 3" in x for x in servers()) and not any("STRATA_RPC_STAGES=1" in x for x in servers()[:2]), servers()[-6:])
+    check("... the start is measured once more at the end, to see drift", "again   : the start once more" in out and found.get("again"), out[-3000:])
     check("... up to 8 chats were tried", all(any("--parallel %d" % n in x for x in servers()) for n in (3, 4, 6, 8)), servers())
     check("... each try says how fast one chat writes alone and what each card drew", "one chat alone writes" in out
           and "watts under load: this PC 80, me@gaming 150, me@laptop 60" in out and "experts on its card: 1800 of 2500" in out, out)
-    check("... a setting that does not start is said, and the search goes on", "failed:" in out and "out of memory" in out, out)
+    kept = glob.glob(d + "/state/rpc-failed-*.log")
+    check("... a setting that does not start is said, its log is kept, and the search goes on", "failed:" in out and "out of memory" in out and "log of this try" in out
+          and any("out of memory" in read(x) for x in kept), "%s\n%s" % (kept, out))
     cfg = json.loads(read(d + "/pools.json"))
     check("the result is in the model's entry of the pool file, the one before is kept", cfg["pools"]["qwen"].get("over_pcs") == dict({k: v for k, v in want.items() if v}, pcs=["me@laptop", "me@gaming"])
           and json.loads(read(d + "/pools.json.bak")) == json.loads(before), cfg)
@@ -194,8 +207,10 @@ def first_wins(d, tune, env):
     found = json.loads(read(d + "/state/best.json") or "{}").get("settings") or {}
     entry = json.loads(read(d + "/pools.json"))["pools"]["qwen"].get("over_pcs", {})
     r = subprocess.run([sys.executable, ROOT + "/bin/bun-engine", "cluster", "plan", d + "/pools.json"], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=120)
-    check("the third PC first is kept when it is faster, with its layers", code == 0 and found.get("first") == "me@gaming" and found.get("split") == "lanes"
-          and entry.get("first") == "me@gaming" and "--first me@gaming" in r.stdout and "--split lanes" in r.stdout and not left(d), "%s\n%s\n%s" % (out, entry, r.stdout))
+    # the stand-in is as fast with every division that gives the first PC its 58 % ("lanes"); with one run each, chance may keep another one of them
+    split = str(found.get("split"))
+    check("the third PC first is kept when it is faster, with its layers", code == 0 and found.get("first") == "me@gaming" and (split == "lanes" or split.startswith("58,"))
+          and entry.get("first") == "me@gaming" and "--first me@gaming" in r.stdout and "--split %s" % split in r.stdout and not left(d), "%s\n%s\n%s" % (out, entry, r.stdout))
 
 
 def writing_alone(d, home, tune, env):
@@ -298,7 +313,16 @@ def by_hand(d, tune, env):
     check("the pool starts the model with what was found", code == 0 and all(x in out for x in ("--helper me@gaming", "--split 14,49,37", "--chunk 1024", "--users 3", "up to 3 chats")), out)
     pool_file(d, over_pcs=dict(found, split="40,60", without=["me@gaming"]))
     code, out = plan()
-    check("... also without a helper", code == 0 and "--helper" not in out and "--split 40,60" in out, out)
+    check("a result that leaves a PC out does not count: every PC computes, and it is said", code == 0 and "--helper me@gaming" in out and "--split 40,60" not in out
+          and "leaves a PC out and is not used" in out, out)
+    code, out = tune("--dry-run")
+    check("... --dry-run says that a run would take it out, and changes nothing", code == 0 and "takes it out" in out and "over_pcs" in read(d + "/pools.json"), out)
+    pool_file(d, over_pcs=dict(found, stages=2))
+    code, out = plan()
+    check("a result with STRATA_RPC_STAGES=2 starts so", code == 0 and "--stages" in out and "--set STRATA_RPC_STAGES=2" in out, out)
+    r = subprocess.run([sys.executable, ROOT + "/bin/bun-engine", "cluster", "--rusting", "me@laptop", "--helper", "me@gaming", "--dry-run"], env=dict(env, STRATA_RPC_TIMES="1"),
+                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=120)
+    check("STRATA_RPC_TIMES reaches the PC that writes, which ssh gives no variable", r.returncode == 0 and "STRATA_RPC_TIMES=1 bin/bun-engine rusting run" in r.stdout.replace("\'", ""), r.stdout)
     pool_file(d, over_pcs=dict(found, pcs=["me@laptop"]))
     code, out = plan()
     check("a result found with other PCs does not count", code == 0 and "--users" not in out and "up to 4 chats" in out and "--split" not in out and "--helper me@gaming" in out, out)
@@ -339,7 +363,7 @@ def lossy(d, tune, env):
     entry = lambda: json.loads(read(d + "/pools.json"))["pools"]["qwen"].get("over_pcs", {})
     plan = lambda: subprocess.run([sys.executable, ROOT + "/bin/bun-engine", "cluster", "plan", d + "/pools.json"], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=120).stdout
     said = plan()
-    check("--lossy: the faster switch that changes answers is kept, on every PC, and the result says so", code == 0 and entry().get("lossy") == {"STRATA_SK": "4"}
+    check("--lossy: the faster switch that changes answers is kept, on every PC, and the result says so", code == 0 and entry().get("lossy", {}).get("STRATA_SK") == "4"
           and "answers can differ from the usual ones with: STRATA_SK=4" in out and "STRATA_SK=4" in read(env["LOG"]) and not left(d), "%s\n%s" % (out, entry()))
     check("... and the pool starts the model with it and warns", "--lossy-set STRATA_SK=4" in said and "warning : qwen: answers can differ" in said, said)
     open(env["LOG"], "w").close()
@@ -348,31 +372,41 @@ def lossy(d, tune, env):
           and "STRATA_SK=4" not in read(env["LOG"]) and "--lossy-set" not in plan(), "%s\n%s" % (out, entry()))
 
 
-def keep_all(d, tune):
-    """--keep-all: no try leaves a PC out, and an earlier result that did goes; without it the same tries are there"""
+def no_drop(d, tune):
+    """no try leaves a PC out; --allow-drop measures without one and only says it; an earlier result that left one out goes (#134)"""
     sys.path.insert(0, ROOT + "/scripts")
     import script_folders  # noqa: F401
     import pool_tune as P
     import pool_tune_rpc as R
     gone = {}
-    for kept in (False, True):
+    for allowed in (False, True):
         labels = []
 
         class T:
-            a = type("A", (), {"keep_all": kept, "compare": True, "lossy": False})
-            helpers, best, pcs = ["one", "two"], dict(R.START), {"files": "three"}
+            a = type("A", (), {"allow_drop": allowed, "compare": True, "lossy": False, "dry_run": False})
+            helpers, best, pcs, extra, kept = ["one", "two"], dict(R.START), {"files": "three"}, {}, []
             go = lambda self, label, waits=False, **change: labels.append((label, change)) and False
+            measure = lambda self, label, config: labels.append((label, config)) and None
             names = lambda self, config: []
             room = layers = lambda self, config: None
-        R.tries(T(), {"split"} if kept else {"split", "first"}, 4)
-        P.tries(type("C", (), {"a": T.a, "best": {"chats": {"x": 1, "y": 1}, "without": []}, "saved": type("S", (), {"data": {"speeds": {}}}),
-                               "go": T.go})(), [type("Pc", (), {"name": n, "to": None, "has": {"card": "c"}}) for n in "xy"], False)
-        gone[kept] = [x for x in labels if x[1].get("without")]
-    check("--keep-all: no try leaves a PC out, of one model or of copies", len(gone[False]) == 4 and not gone[True], gone)
-    pool_file(d, over_pcs={"pcs": ["me@laptop", "me@gaming"], "without": ["me@gaming"]})
-    code, out = tune("--fresh", "--keep-all", "--minutes", "0.0001")
+        R.tries(T(), {"split"} if not allowed else {"split", "first"}, 4)
+        gone[allowed] = [x for x in labels if x[1].get("without")]
+    check("no try leaves a PC out; --allow-drop measures without each and without all helpers", not gone[False] and len(gone[True]) == 3, gone)
+    old = {"pcs": ["me@laptop", "me@gaming"], "without": ["me@gaming"]}
+    pool_file(d, over_pcs=old)
+    code, out = tune("--fresh", "--minutes", "0.0001")
     cfg = json.loads(read(d + "/pools.json"))
-    check("... an earlier result that left one out goes, also after a slice", code == 0 and "over_pcs" not in cfg["pools"]["qwen"] and not left(d), "%s\n%s" % (out, cfg))
+    check("... an earlier result that left one out goes before anything is measured, the file before is kept", code == 0 and "over_pcs" not in cfg["pools"]["qwen"]
+          and "left out me@gaming" in out and json.loads(read(d + "/pools.json.bak"))["pools"]["qwen"]["over_pcs"] == old and not left(d), "%s\n%s" % (out, cfg))
+    open(d + "/engine.log", "w").close()
+    code, out = tune("--fresh", "--allow-drop")
+    best = json.loads(read(d + "/state/best.json") or "{}")
+    check("--allow-drop: measured without the helper and said; neither best.json's settings nor the pool file leave it out", code == 0 and "advice  : without me@gaming" in out
+          and any("--rpc 127.0.0.1:50052 " in x for x in read(d + "/engine.log").splitlines()) and best["settings"].get("without") == [] and "me@gaming" in best.get("dropped", {})
+          and "without" not in read(d + "/pools.json") and not left(d), "%s\n%s" % (out[-4000:], best))
+    code, out = tune("--keep-all", "--dry-run")
+    code2, out2 = tune("--keep-all", "--allow-drop", "--dry-run")
+    check("--keep-all is still taken, also beside --allow-drop", code == 0 == code2 and "without each helper" not in out and "without each helper" in out2, out + out2)
 
 
 def bench_load(d):
@@ -442,7 +476,7 @@ def main():
     with concurrent.futures.ThreadPoolExecutor(2) as pool:
         for done in [pool.submit(part, *steps) for steps in parts]:
             done.result()  # a part that broke off fails the check
-    part(lambda d, home, tune, env: keep_all(d, tune), lambda d, home, tune, env: bench_load(d))
+    part(lambda d, home, tune, env: no_drop(d, tune), lambda d, home, tune, env: bench_load(d))
     part(lambda d, home, tune, env: the_job(d))  # by itself: it changes the environment of this process
     print("%d failed" % len(failed))
     sys.exit(bool(failed))

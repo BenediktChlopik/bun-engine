@@ -1,14 +1,17 @@
 """The fastest settings for one model that all PCs compute together (RPC, "cluster pcs"). A part of pool_tune.py: "bin/bun-engine cluster tune" without PCs.
 
 Every try starts the cluster as the pool would (pools_plan.py), gives it the work of pool_tune_load.py through an address of its own and stops it again, which
-ends the engines on all PCs. Tried are settings that change neither the answers nor the window of a chat: the cluster without a helper, which PC computes the
-first layers (only that one computes while the others do), the layers by the speed and memory of the cards, how many chats at once (up to 8), how many tokens of
-a prompt are read at once, the layers by how many experts each card was seen to hold (the engines say it as they load), moving layers from one PC to another, and then, against idle
-time, a step or a piece of a prompt going on from PC to PC while the others work on others ("--stages", three PCs). The best stand in the model's entry of the pool file as "over_pcs" and hold while "pcs"
-names the same PCs. What was typed by hand ("chats", --split, --first, --chunk in "args") is not tried. A try in which a helper was left out is no measurement.
+ends the engines on all PCs. Tried are settings that change neither the answers nor the window of a chat: first, right after the start, what worked with three
+PCs (KNOWN) and three stages ("--stages": a step or a piece of a prompt goes on from PC to PC while the others work on others), also with STRATA_RPC_STAGES=2;
+then which PC computes the first layers (only that one computes while the others do), the layers by the speed and memory of the cards, how many chats at once
+(up to 8), how many tokens of a prompt are read at once, the layers by how many experts each card was seen to hold (the engines say it as they load) and moving
+layers from one PC to another. Each is measured several times and taken only if its runs do not overlap those of the best so far (pool_tune_runs.py). The best
+stand in the model's entry of the pool file as "over_pcs" and hold while "pcs" names the same PCs. What was typed by hand ("chats", --split, --first, --chunk
+in "args") is not tried. A try in which a helper was left out is no measurement.
 A --hand-over try on which that PC has too little RAM free is no measurement either, and the same command tries it again.
 What was best without it is kept beside it, for a start on which the RAM is short.
-With --keep-all no try leaves out a helper, and an earlier result that did is not kept.
+No PC is left out (#134). With --allow-drop it is also measured without one, and said; a result that leaves a PC out never goes into the pool file, and one
+that stands there is taken out.
 With --compare also every PC alone is measured, and it says which way is the fastest (pool_tune_alone.py).
 With --lossy also the settings with which answers can differ, one after the other on all PCs (SPLIT_LOSSY in rusting_tune_tables.py); those kept stand
 in "over_pcs" as "lossy", and the result and every start say which they are. Without it none is tried, taken from a PC's own tuning, or kept from before.
@@ -30,12 +33,14 @@ import time
 import pool_tune as P
 import pool_tune_alone
 import pool_tune_load as load
+import pool_tune_runs as stat
 import pool_tune_use
 import pools
 import pools_chats
 import pools_plan
 import rusting_handover
 import share
+from rusting_cluster import PORT
 from rusting_options import CLUSTER_CHATS, RPC_CHUNK
 from rusting_tune_tables import SPLIT_LOSSY
 from rusting_tune_tries import newest_patch
@@ -43,6 +48,7 @@ from rusting_tuned import SAME, written
 
 START = {"users": None, "split": None, "chunk": None, "without": [], "first": None}  # None: as the pool does it by itself
 STAGE_CHATS = 3  # with "stages" every PC has its own chats: one for each at least
+KNOWN = {"users": 6, "split": "28,33,39", "stages": True}  # 25.1 tok/s with an RTX 2060, a GTX 1660 and an RTX 3060 in this order (#129): where three PCs begin
 STEP = 8  # percent of the layers that one try moves from one PC to another
 LEAST_SHARE = 5  # no PC is left with fewer
 PAUSE = 10  # seconds between two tries: the other PCs have to let go of their cards and ports
@@ -93,7 +99,7 @@ def may_try(cfg, name):
 
 def entry_with(pcs, entry, config):
     """the model's entry with these settings as "over_pcs"; without any of them: without it"""
-    found = {k: v for k, v in config.items() if v}
+    found = {k: v for k, v in config.items() if v and k != "without"}  # a PC less is only ever measured, never written down
     out = {k: v for k, v in entry.items() if k != "over_pcs"}
     if found:
         out["over_pcs"] = dict(pcs=[pcs["files"], *pcs.get("helpers", [])], **found)
@@ -182,6 +188,7 @@ class Tuner(P.Tuner):
         self.helpers = self.pcs.get("helpers", [])
         self.extra = {"model": name}  # beside the rest in best.json
         self.cut, self.first, self.warned = False, None, set()
+        self.kept, self.prompts = None, "tune"  # the runs of the best setting so far
 
     def used(self, config):
         """{name: (SSH address, card)} of the PCs that take part with these settings"""
@@ -189,8 +196,9 @@ class Tuner(P.Tuner):
         return dict({"this PC": (None, self.cfg["pools"][self.name]["gpus"][0])}, **{pc: (pc, 0) for pc in others})
 
     def job(self, config):
-        """the model's server with these settings, as the pool would start it"""
-        cfg = dict(self.cfg, pools=dict(self.cfg["pools"], **{self.name: entry_with(self.pcs, self.cfg["pools"][self.name], config)}))
+        """the model's server with these settings, as the pool would start it; "without" (--allow-drop): with fewer PCs"""
+        pcs = dict(self.pcs, helpers=[h for h in self.helpers if h not in config.get("without", [])])
+        cfg = dict(self.cfg, pcs=pcs, pools=dict(self.cfg["pools"], **{self.name: entry_with(pcs, self.cfg["pools"][self.name], config)}))
         return next(j for j in pools.plan(cfg, *pools.this_pc())[0] if j["name"] == self.name)
 
     def once(self, config):
@@ -200,25 +208,37 @@ class Tuner(P.Tuner):
         job = self.job(config)
         if not self.a.lossy:  # also not what a PC's own "rusting tune --lossy" found
             job["env"] = dict(job["env"], **{SAME: "1"})
-        cluster = Cluster(job)
+        cluster, failed = Cluster(job), True
         try:
-            why = cluster.ready()
-            whole(cluster)
-            if why:
-                return {"error": why}
-            why = config.get("handover") and cluster.no_room()
-            if why:
-                return {"error": "%s has too little RAM free for --hand-over just now: not measured, the same command tries it again (%s)" % (self.pcs["files"], why), "later": True}
-            self.heard(cluster, config)
-            got = self.work(cluster, job, config)
-            if "error" in got:
-                time.sleep(PAUSE * load.PACE)  # what ended it may not have been said yet
-            whole(cluster)
-            if cluster.proc.poll() is not None:
-                return {"error": "the cluster ended in the middle   (%s)" % cluster.file}
-            return got
+            got = self.tried(cluster, job, config)
+            failed = "error" in got and not got.get("later")
+        except Away:
+            P.say("log     : of this try: %s" % stat.keep_log(cluster.file))
+            failed = False
+            raise
         finally:
             end(cluster)
+        if failed:
+            got["error"] += "   (log of this try: %s)" % stat.keep_log(cluster.file)
+        return got
+
+    def tried(self, cluster, job, config):
+        """once(), while the cluster runs"""
+        why = cluster.ready()
+        whole(cluster)
+        if why:
+            return {"error": why}
+        why = config.get("handover") and cluster.no_room()
+        if why:
+            return {"error": "%s has too little RAM free for --hand-over just now: not measured, the same command tries it again (%s)" % (self.pcs["files"], why), "later": True}
+        self.heard(cluster, config)
+        got = self.work(cluster, job, config)
+        if "error" in got:
+            time.sleep(PAUSE * load.PACE)  # what ended it may not have been said yet
+        whole(cluster)
+        if cluster.proc.poll() is not None:
+            return {"error": "the cluster ended in the middle   (%s)" % cluster.file}
+        return got
 
     def work(self, cluster, job, config):
         """the load, through an address that hands it on as the pool does"""
@@ -230,17 +250,20 @@ class Tuner(P.Tuner):
         desk.book.say = desk.places.say = lambda *_, **__: None  # no line for every request between those of the tuner
         threading.Thread(target=door.serve_forever, daemon=True).start()
         threading.Thread(target=cluster.watch, args=(up, self.name), daemon=True).start()
-        meter, run = None, "%x" % time.time_ns()
+        meter, port = None, door.server_address[1]
         try:
             try:
-                alone = load.ask(door.server_address[1], [{"role": "user", "content": "Alone %s. Count the stations of a railway line." % run}], ALONE)
+                stat.warm_up(port, self.a.fill)
+                ask = [{"role": "user", "content": "Alone %s. Count the stations of a railway line." % self.prompts}]
+                alone, undrafted = load.ask(port, ask, ALONE), load.ask(port, ask, ALONE, extra=stat.NO_DRAFTS)
             except (OSError, RuntimeError, ValueError, http.client.HTTPException) as e:
                 return {"error": "%s: %s" % (type(e).__name__, e)}
-            meter = pool_tune_use.Meter(self.used(config))
-            got = load.day(door.server_address[1], run, self.a.people, self.a.fill)
+            meter, heard = pool_tune_use.Meter(self.used(config)), len(cluster.said())
+            got = load.day(port, self.prompts, self.a.people, self.a.fill)
             if "error" not in got:
-                self.seen(config, alone, meter.stop())
+                self.seen(config, alone, undrafted, meter.stop())
                 meter = None
+                self.per_token(cluster.said()[heard:], config)
             return got
         finally:
             if meter:
@@ -249,15 +272,27 @@ class Tuner(P.Tuner):
             door.shutdown()
             door.server_close()
 
-    def seen(self, config, alone, use):
+    def seen(self, config, alone, undrafted, use):
         """says and keeps what is not part of the verdict: one chat alone, and what each PC used under the load"""
-        speed = alone["tokens"] / max(alone["end"] - alone["first"], 1e-3)
+        speed = lambda x: round(x["tokens"] / max(x["end"] - x["first"], 1e-3), 1)
         watts = {name: u["watts"] for name, u in use.items() if "watts" in u}
-        self.saved.data.setdefault("seen", {})[json.dumps(config, sort_keys=True)] = {"alone": round(speed, 1), "watts": watts, "use": use}
-        P.say("          one chat alone writes %.1f tok/s; watts under load: %s" % (speed, ", ".join("%s %d" % x for x in watts.items()) or "no card says any"))
-        room = self.saved.data.get("room", {}).get(json.dumps(config, sort_keys=True), {})
+        kept = self.saved.data.setdefault("seen", {}).setdefault(self.key(config), {})
+        kept.update(alone=kept.get("alone", []) + [speed(alone)], undrafted=kept.get("undrafted", []) + [speed(undrafted)], watts=watts, use=use)
+        P.say("          one chat alone writes %.1f tok/s, %.1f without drafting; watts under load: %s" % (
+            speed(alone), speed(undrafted), ", ".join("%s %d" % x for x in watts.items()) or "no card says any"))
+        room = self.saved.data.get("room", {}).get(self.key(config), {})
         for name, u in use.items():
             P.say("          %-10s %s%s" % (name, pool_tune_use.words(u), " | experts on its card: %d of %d" % tuple(room[name][:2]) if name in room else ""))
+
+    def per_token(self, said, config):
+        """where the time of a written token went on each PC, in short; only with STRATA_RPC_TIMES=1 (at night)"""
+        there = [h for h in self.helpers if h not in config.get("without", [])]  # this PC's worker listens on the first port, each helper's on the next
+        names = {"127.0.0.1:%d" % (PORT + i): name for i, name in enumerate(["this PC", *there])}
+        for line in pool_tune_use.token_times(said, names, self.pcs["files"]):
+            P.say("          " + line)
+
+    def key(self, config):
+        return json.dumps(config, sort_keys=True)
 
     def heard(self, cluster, config):
         """passes the cluster's warnings on, and keeps how the launcher divides the layers when nothing says otherwise: the tries move from there"""
@@ -318,13 +353,16 @@ class Tuner(P.Tuner):
         return holds, sum(said[name][1] for name in names)
 
     def runs(self, config, n):
-        """as P.Tuner.runs; a setting that failed twice is not started again (the start is: nothing goes without it)"""
-        key = json.dumps(config, sort_keys=True)
+        """n runs of a setting, also those of an earlier call; the last one may be {"error"}. Fewer when the time is up, after one of this call at least.
+        A setting that failed twice is not started again (the start is: nothing goes without it)"""
+        key, new = self.key(config), 0
         kept = self.saved.data["tries"].setdefault(key, [])
         failed = self.saved.data.setdefault("failed", {})
         while len(kept) < n:
             if config != self.first and failed.get(key, [0])[0] >= 2:
                 return kept + [{"error": "%s (twice: not tried again)" % failed[key][1]}]
+            if config != self.first and new and self.over():
+                break
             got = self.once(config)
             if got.get("later"):
                 return kept + [got]
@@ -333,44 +371,70 @@ class Tuner(P.Tuner):
                 self.saved.write()
                 return kept + [got]
             kept.append(got)
+            new += 1
             self.saved.write()
         return kept[:n]
 
     def start(self, config):
+        """the setting that all others are compared with"""
         self.first = config
-        super().start(config, "the cluster as the pool starts it by itself, without an earlier result")
+        P.say("start   : the cluster as the pool starts it by itself, without an earlier result. %d times" % stat.RUNS)
+        got = self.runs(config, stat.RUNS)
+        if "error" in got[-1]:
+            P.die("the pool does not run as it is: %s" % got[-1]["error"])
+        self.best, self.result, self.kept = config, stat.median(got), got
+        P.say("          %s" % stat.told(got))
+
+    def measure(self, label, config):
+        """all runs of a setting, or None: it failed, or the time is up before all are there"""
+        if len(self.saved.data["tries"].get(self.key(config), [])) < stat.RUNS and self.over():
+            self.cut = True
+            return None
+        self.count += 1
+        P.say("try %-4d: %s" % (self.count, label))
+        got = self.runs(config, stat.RUNS)
+        if "error" in got[-1]:
+            P.say("          failed: %s" % got[-1]["error"])
+            return None
+        if len(got) < stat.RUNS:
+            self.cut = True
+            P.say("          %d of %d runs, the time is up: not judged yet, the same command goes on" % (len(got), stat.RUNS))
+            return None
+        words = stat.alone_words(self.saved.data.get("seen", {}).get(self.key(config), {}))
+        if words:
+            P.say("          " + words)
+        return got
 
     def go(self, label, **change):
-        """as P.Tuner.go. What was measured before costs no time, and a second run belongs to its try"""
+        """one setting more; taken if all its runs are better than those of the best (#135)"""
         config = dict(self.best, **change)
-        if config == self.best:
+        got = config != self.best and self.measure(label, config)
+        if not got:
             return False
-        if self.over() and not self.saved.data["tries"].get(json.dumps(config, sort_keys=True)):
-            self.cut = True
-            return False
-        until, self.until = self.until, None
-        try:
-            return super().go(label, **change)
-        finally:
-            self.until = until
+        gain = stat.clearly(got, self.kept)
+        P.say("          %s: %s" % ("kept" if gain else "no gain", stat.told(got)))
+        if gain:
+            self.best, self.result, self.kept = config, stat.median(got), got
+            P.keep_best(self)
+        if self.count % stat.AGAIN == 0:
+            stat.drift(self)
+        return gain
 
 
 def tries(t, may, chats):
     """one setting after the other, on top of what was kept. may: what may be tried; chats: how many the pool answers at once now"""
+    if len(t.helpers) == 1 and {"split", "chats", "stages"} <= may:  # three PCs
+        t.go("%d chats, layers %s, three stages: what worked with three PCs (#129)" % (KNOWN["users"], KNOWN["split"]), **KNOWN)
+    if "stages" in may and len(t.names(t.best)) > 2:
+        stages(t, may, chats)
     if "split" in may:
-        for pc in [] if t.a.keep_all else t.helpers:
-            if pc not in t.best["without"]:
-                t.go("without %s: it may hold up more than it helps" % pc, without=sorted(t.best["without"] + [pc]), split=None)
-        if t.a.compare and len(t.helpers) > 1 and not t.a.keep_all:  # also when leaving out one of them alone was no gain
-            t.go("only this PC and %s, without any helper" % t.pcs["files"], without=sorted(t.helpers), split=None)
         t.go("layers by the speed and memory of the cards: the first PC computes while all others do", split="lanes")
         t.go("layers by the speed of the cards, none more than it holds with their experts", split="memory")
     if "first" in may:
         for pc in t.helpers:
-            if pc not in t.best["without"]:
-                t.go("%s computes the first layers, beside the others" % pc, first=pc, split=None)
-                if "split" in may:
-                    t.go("%s first, layers by the speed and memory of the cards" % pc, first=pc, split="lanes")
+            t.go("%s computes the first layers, beside the others" % pc, first=pc, split=None)
+            if "split" in may:
+                t.go("%s first, layers by the speed and memory of the cards" % pc, first=pc, split="lanes")
     if "chats" in may:
         if chats != 1:
             t.go("one chat at a time: it drafts, the others wait", users=1)
@@ -386,8 +450,13 @@ def tries(t, may, chats):
         by_room(t)
         divide(t)
     each_pc(t, may)
-    if "stages" in may and len(t.names(t.best)) > 2:
-        stages(t, may, chats)
+    if "stages" in may and len(t.names(t.best)) > 2 and stages(t, may, chats):  # once more, on top of the rest
+        if "chats" in may:
+            for n in (4, 6, MOST_CHATS):
+                t.go("... with %d chats at once" % n, users=n)
+        if "split" in may:
+            by_room(t)
+            divide(t)
     if "drafts" in may:
         drafts(t, chats)
     if t.a.lossy:
@@ -395,6 +464,20 @@ def tries(t, may, chats):
     if "handover" in may:  # last, so that what was found before stays whole for a start on which that PC's RAM is short
         off = {"stages": False} if t.best.get("stages") else {}  # one PC writing alone has no stages
         t.go("%s writes alone, all PCs read a long prompt (--hand-over)" % t.pcs["files"], handover=True, split=None, other_split=t.best.get("other_split") or t.best["split"], **off)
+    if t.a.allow_drop and "split" in may:  # a typed --split has a number for every PC
+        dropped(t)
+
+
+def dropped(t):
+    """--allow-drop: what a PC less would do. Only said and kept in best.json: a result that leaves a PC out never goes into the pool file (#134)"""
+    sets = [[pc] for pc in t.helpers] + ([sorted(t.helpers)] if t.a.compare and len(t.helpers) > 1 else [])  # also both: alone neither may be a gain
+    for out in sets:
+        config = dict(t.best, without=out, split=None, handover=False, first=None if t.best["first"] in out else t.best["first"])
+        if len(t.helpers) + 2 - len(out) < 3:
+            config.pop("stages", None)  # stages need three PCs
+        got = t.measure("without %s (not for the pool file)" % " and ".join(out), config)
+        if got:
+            t.extra.setdefault("dropped", {})[" and ".join(out)] = dict(stat.median(got), faster=stat.clearly(got, t.kept))
 
 
 def drafts(t, chats):
@@ -420,19 +503,18 @@ def differing(config):
 
 
 def stages(t, may, chats):
-    """on top of the rest: every PC works on its own chats. It needs three chats; the layers then want another split, so that is moved again"""
+    """every PC works on its own chats, which needs three chats; then the same with steps that are passed on early (patch 73). True if it is new"""
     now = t.best["users"] or chats
     more = {"users": STAGE_CHATS} if now < STAGE_CHATS and "chats" in may else {}
     if now < STAGE_CHATS and not more:
-        return P.say("note    : three stages need %d chats at once, and \"chats\" is set to %d: not tried" % (STAGE_CHATS, now))
-    if not t.go("three stages: every PC computes a step, or a piece of a prompt, of its own", stages=True, **more):
-        return
-    if "chats" in may:
-        for n in (4, 6, MOST_CHATS):
-            t.go("... with %d chats at once" % n, users=n)
-    if "split" in may:
-        by_room(t)
-        divide(t)
+        P.say("note    : three stages need %d chats at once, and \"chats\" is set to %d: not tried" % (STAGE_CHATS, now))
+        return False
+    had = bool(t.best.get("stages"))
+    if not had:
+        t.go("three stages: every PC computes a step, or a piece of a prompt, of its own", stages=True, **more)
+    if t.best.get("stages") != 2:
+        t.go("three stages that pass steps on before this PC computes (STRATA_RPC_STAGES=2, patch 73)", stages=2, **more)
+    return not had and bool(t.best.get("stages"))
 
 
 def each_pc(t, may):
@@ -498,7 +580,7 @@ def words(t, config, chats):
     """these settings, for a person"""
     layers = t.layers(config)
     each = ["%s %s" % (name, what % n) for key, what in (("threads", "%d threads"), ("margin", "%d MB free")) for name, n in (config.get(key) or {}).items()]
-    each += ["three stages"] if config.get("stages") else []
+    each += ["three stages" + (" (STRATA_RPC_STAGES=2)" if config["stages"] == 2 else "")] if config.get("stages") else []
     each += [" ".join(w for pair in config["drafts"].items() for w in pair)] if config.get("drafts") else []
     alone = ""
     if config.get("handover"):
@@ -510,6 +592,29 @@ def words(t, config, chats):
         ", " + ", ".join(each) if each else "") + alone + ("; answers can differ: %s" % differing(config) if differing(config) else "")
 
 
+def save(path, cfg):
+    """the pool file anew; the one before: .bak"""
+    shutil.copyfile(path, path + ".bak")
+    with open(path + ".new", "w") as f:
+        json.dump(cfg, f, indent=2)
+        f.write("\n")
+    os.replace(path + ".new", path)
+
+
+def discard(a, cfg, name):
+    """an "over_pcs" of an earlier tuning that leaves a PC out goes, before anything is measured (#134). The pool already starts without it (pools_plan.py)"""
+    if not cfg["pools"][name].get("over_pcs", {}).get("without"):
+        return
+    gone = " and ".join(cfg["pools"][name]["over_pcs"]["without"])
+    if a.dry_run:
+        return P.say("note    : the result in %s leaves out %s: it is not used, and a run without --dry-run takes it out" % (a.file, gone))
+    del cfg["pools"][name]["over_pcs"]
+    on_disk = P.read_pools(a.file)
+    on_disk["pools"][name].pop("over_pcs", None)
+    save(a.file, on_disk)
+    P.say("written : %s without the earlier result of %s, which left out %s (before: %s.bak)" % (a.file, name, gone, os.path.basename(a.file)))
+
+
 def write(a, name, pcs, best, done):
     """the best settings into the model's entry of the pool file (the file before: .bak). Nothing found yet and not all tried: an earlier result stays"""
     cfg = P.read_pools(a.file)
@@ -517,16 +622,11 @@ def write(a, name, pcs, best, done):
     if entry is None or cfg.get("pcs") != pcs:
         return P.say("note    : the pool file changed meanwhile: nothing written into it. The result is in %s/best.json" % P.STATE)
     new = entry_with(pcs, entry, best)
-    dropped = a.keep_all and entry.get("over_pcs", {}).get("without")  # an earlier result that left a PC out goes, also when cut short
-    if new == entry or not done and not any(best.values()) and not dropped:
+    if new == entry or not done and not any(best.values()):
         return P.say("written : nothing, %s stays as it is" % a.file)
     cfg["pools"][name] = new
     pools.plan(cfg, *pools.this_pc())  # dies if it does not fit, before anything is written
-    shutil.copyfile(a.file, a.file + ".bak")
-    with open(a.file + ".new", "w") as f:
-        json.dump(cfg, f, indent=2)
-        f.write("\n")
-    os.replace(a.file + ".new", a.file)
+    save(a.file, cfg)
     P.say("written : %s, \"over_pcs\" of %s (before: %s.bak)" % (a.file, name, os.path.basename(a.file)))
 
 
@@ -540,9 +640,11 @@ def finish(a, t, chats, away):
         P.say("time    : the %g minutes are used up. The same command goes on from here" % a.minutes)
     if not t.best:
         return
-    at_start = P.mean(t.saved.data["tries"][json.dumps(START, sort_keys=True)][:2])
+    at_start = stat.median(t.saved.data["tries"][t.key(START)][:stat.RUNS])
     P.say("\n%s: %s\n          %s\n          at the start: %s" % ("best    " if done else "so far  ", P.told(t.result), words(t, t.best, chats), P.told(at_start)))
     write(a, t.name, t.pcs, t.best, done)
+    for out, got in t.extra.get("dropped", {}).items():
+        P.say("advice  : without %s it is %s: %s. Not written into the pool file: every PC stays" % (out, "faster" if got["faster"] else "not clearly faster", P.told(got)))
     if a.compare:
         pool_tune_alone.advice(t)
     if differing(t.best):
@@ -570,24 +672,35 @@ def prepared(a, cfg, name):
     return t, may, job
 
 
+def would(a, t, may, job):
+    """--dry-run: what would be tried"""
+    known = len(t.helpers) == 1 and {"split", "chats", "stages"} <= may
+    what = [x for k, x in (("stages", "%d chats with layers %s in three stages" % (KNOWN["users"], KNOWN["split"]) if known else ""),
+                           ("stages", "three stages, every PC its own chats, also with STRATA_RPC_STAGES=2"), ("split", "the layers by speed and memory of the cards"),
+                           ("first", "each helper as the first PC" if t.helpers else ""),
+                           ("handover", "the PC with the files writing alone (--hand-over)"), ("chats", "chats at once, up to %d" % MOST_CHATS),
+                           ("chunk", "pieces of a prompt"), ("split", "the layers by the experts each card was seen to hold"), ("split", "moving layers from PC to PC"),
+                           ("threads", "the CPU threads of each PC"), ("margin", "the room for experts on each card"),
+                           ("drafts", "ways to draft, if one chat at a time is kept"),
+                           ("split", "without each helper, only said (--allow-drop)" if t.helpers and a.allow_drop else "")) if k in may and x]
+    what += ["%d settings with which answers can differ (--lossy)" % len(SPLIT_LOSSY)] if a.lossy else []
+    what = ["each PC that has the model files alone (--compare)"] + what if a.compare else what
+    P.say("note    : the tune itself needs the cards of all PCs: first bin/bun-engine stop (or stop the service that runs the pool), and no model server on the others")
+    P.say("would   : start the cluster as below, %d times, then try one after the other, %d starts each, with %d long chats and %d short questions: %s" % (
+        stat.RUNS, stat.RUNS, a.people, len(load.SHORT_AT), ", ".join(what) or "nothing is left to try"))
+    pools_plan.show([job], [])
+
+
 def run(a, cfg, name):
     """ "cluster tune" for the split model NAME of the pool file CFG"""
+    discard(a, cfg, name)
     t, may, job = prepared(a, cfg, name)
     if a.dry_run:
-        what = [x for k, x in (("split", "without each helper" if t.helpers and not a.keep_all else ""), ("split", "the layers by speed and memory of the cards"),
-                               ("first", "each helper as the first PC" if t.helpers else ""),
-                               ("handover", "the PC with the files writing alone (--hand-over)"), ("chats", "chats at once, up to %d" % MOST_CHATS),
-                               ("chunk", "pieces of a prompt"), ("split", "the layers by the experts each card was seen to hold"), ("split", "moving layers from PC to PC"), ("threads", "the CPU threads of each PC"),
-                               ("margin", "the room for experts on each card"),
-                               ("stages", "three stages, every PC its own chats"), ("drafts", "ways to draft, if one chat at a time is kept")) if k in may and x]
-        what += ["%d settings with which answers can differ (--lossy)" % len(SPLIT_LOSSY)] if a.lossy else []
-        what = ["each PC that has the model files alone (--compare)"] + what if a.compare else what
-        P.say("would   : start the cluster as below, twice, then try one after the other, a start each, with %d long chats and %d short questions: %s" % (
-            a.people, len(load.SHORT_AT), ", ".join(what) or "nothing is left to try"))
-        return pools_plan.show([job], [])
+        return would(a, t, may, job)
     gpus = pools.this_pc()[0]
     about = [name, {k: v for k, v in cfg["pools"][name].items() if k != "over_pcs"}, cfg["pcs"], cfg.get("chats"), [[g, m] for g, m in sorted((gpus or {}).items())],
-             newest_patch(), a.people, a.fill, CLUSTER_CHATS]
+             newest_patch(), a.people, a.fill, CLUSTER_CHATS, "median of %d" % stat.RUNS]  # what an older way measured does not count
+    t.prompts = stat.prompts(cfg["pools"][name].get("args", []))
     t.saved = P.Saved(about, a.fresh, "rpc-state.json")
     signal.signal(signal.SIGTERM, lambda *_: (_ for _ in ()).throw(KeyboardInterrupt()))
     away = None
@@ -598,6 +711,8 @@ def run(a, cfg, name):
             if a.compare:
                 pool_tune_alone.compare(t, job)  # first: with --minutes it is measured before the many settings
             tries(t, may, job["chats"])
+            if not t.cut:
+                stat.drift(t, "end")
     except Away as e:
         away = str(e)
     except KeyboardInterrupt:

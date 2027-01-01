@@ -74,7 +74,7 @@ def page_checks(env):
     tuners = [b for b in beside if b.get("lossy")]
     check("web: each tuning job with and without --lossy", sorted(b["job"] for b in tuners) == ["llamatune", "pooltune", "stratatune"]
           and all(argv("job start", [b["job"]], extra=x)[0] for b in tuners for x in ("", "--lossy"))
-          and argv("job start", ["pooltune"], extra="--keep-all --lossy")[0], [b["job"] for b in tuners])
+          and argv("job start", ["pooltune"], extra="--allow-drop --lossy")[0], [b["job"] for b in tuners])
     check("web: the reranker is a job of the page, the tests are the night shift's", argv("job start", ["download", "rerank"])[0] and not {"unlock", "bench", "load", "check"} & {b.get("job") for b in beside})
     reads = [words for b in beside for words in b.get("shows", [])]
     check("web: what \"shows\" names only reads", all(argv(w)[1] for w in reads), reads)

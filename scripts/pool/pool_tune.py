@@ -2,11 +2,11 @@
 """Finds the fastest settings for a cluster.
 
 With "pcs" in the pool file ("cluster pcs": one model that all PCs compute together) "cluster tune" without a PC tunes that model:
-       bin/bun-engine cluster tune [--keep-all] [--compare] [--minutes N] [--people N] [--fill N] [--fresh] [--dry-run]
+       bin/bun-engine cluster tune [--allow-drop] [--compare] [--minutes N] [--people N] [--fill N] [--fresh] [--dry-run]
 With --compare also every PC that has the model runs it alone for the same work, and it says which way is the fastest, also if that leaves PCs out.
-With --keep-all no PC or card is left out, also where that would be faster.
-Every try starts the model on all PCs, gives it the same work and stops it. Tried, without changing answers or a chat's window: chats at once, without a
-helper, the pieces of a prompt, the division of the layers. The best goes into the model's entry of runs/pools.json ("over_pcs"; before: .bak). Stop the
+No PC or card is left out. With --allow-drop it is also measured without one, and said; such a result never goes into the pool file.
+Every try starts the model on all PCs, gives it the same work and stops it. Tried, without changing answers or a chat's window: three stages, chats at once,
+the pieces of a prompt, the division of the layers. The best goes into the model's entry of runs/pools.json ("over_pcs"; before: .bak). Stop the
 cluster first; the other PCs need no model server.
 
 For copies (several PCs that each run their own Qwen4 on RustingStrata behind one name; with "pcs" set: --copies or the PCs' names):
@@ -17,15 +17,16 @@ usage: bin/bun-engine cluster tune [NAME=[USER@]PC ...] [--copies] [options]
          --no-alone    does not tune the single PCs first                            --minutes N   no new try after so many minutes
          --cluster     also tries this PC and one other as one model ("cluster --rusting"; needs sshfs, reads the model over the network)
          --repo DIR    this repository on the other PCs, from the home folder on (bun-engine)
-         --keep-all    never tries to leave out a PC
+         --allow-drop  also measures without the slowest PC, and says it; the pool file keeps every PC
+         --keep-all    the standard now, still taken so that older calls work
          --not-here    this PC only measures                                         --fresh   forgets what an earlier run measured
          --docker USER@PC=CONTAINER:/REPO   that PC runs the engine in a Docker container (such as me@192.168.1.20=engine:/work/repo); every step there is
                        "docker exec" in it, and the port of an engine goes to the container's address. Remembered like the PCs; several: with commas, or POOL_TUNE_DOCKER
-         --dry-run     asks the PCs what they have and says what would be tried
+         --dry-run     asks the PCs what they have and says what would be tried. Servers may run meanwhile; the tune itself needs the cards free
 
 1. Every PC alone, all at the same time: "rusting tune --quick", where nothing was tuned yet or patches are newer. About 45 minutes.
 2. All together: the same work for the whole pool in every try (long chats, one more than there are PCs, and short questions in between), while these change:
-   how requests are shared out, how many chats each PC takes at once, whether the slowest PC helps or holds up. About 5 minutes a try.
+   how requests are shared out, how many chats each PC takes at once, whether one PC is kept free for short questions. About 5 minutes a try.
 A setting is kept if answers are complete sooner or the pool writes more in total, by more than two equal runs differ, the other of the two and the wait of a
 short question do not get notably worse, and a second run says the same. Settings that change answers are not tried, and not taken from a PC's tuning.
 With --lossy they are (both ways above): a PC that was not tuned with it is tuned again ("rusting tune --quick --lossy"), and the result and every start say
@@ -137,8 +138,8 @@ class Pc:
         last = reason(r.stdout + r.stderr)
         return {"error": "%s   (does \"ssh %s true\" ask for nothing, and is this version of the repository in %s there?)" % (last[:200], self.to, self.box[1] if self.box else self.repo) if self.to else last[:200]}
 
-    def problem(self):
-        """why this PC cannot take part, or None"""
+    def problem(self, card=True):
+        """why this PC cannot take part, or None. card=False: without asking whether its card is free just now"""
         h = self.has
         if "error" in h:
             return h["error"]
@@ -148,9 +149,16 @@ class Pc:
             return "RustingStrata is not built there: bin/bun-engine rusting build"
         if not h["model"]:
             return "the model is not there: bin/bun-engine download UD-IQ3_XXS"
-        if h["free"] is not None and h["free"] < FREE_MIB.get(self.name, FREE * h["mib"]):
-            return "its card is in use (%d of %d MiB free): stop the server (bin/bun-engine stop, or the service that runs the pool) or the game there" % (h["free"], h["mib"])
-        return None
+        return self.busy() if card else None
+
+    def busy(self):
+        """why its card is not free for a try just now, or None"""
+        h = self.has
+        if "error" in h or h.get("free") is None or h["free"] >= FREE_MIB.get(self.name, FREE * h["mib"]):
+            return None
+        held = ", ".join("%s (%d MiB)" % (name, mib) for name, mib in h.get("on_card", []))
+        return "its card is in use (%d of %d MiB free%s): stop the server (bin/bun-engine stop, or the service that runs the pool) or the game there" % (
+            h["free"], h["mib"], "; on it: " + held if held else "")
 
     def to_tune(self):
         """was it never tuned alone, or before the newest patches, or (--lossy) without that?"""
@@ -384,14 +392,27 @@ def tries(t, pcs, cluster):
             t.go("%s takes 4 chats at once" % p.name, chats=dict(t.best["chats"], **{p.name: 4}))
     if any(more.values()) and not rule:
         t.go(left + ", now with several chats at once", rule="left")
-    if len(pcs) > 1 and not t.a.keep_all:
-        t.go("without %s, the slowest: it may hold up more than it helps" % pcs[-1].name, without=[pcs[-1].name])
-    used = [p for p in pcs if p.name not in t.best["without"]]
-    if len(used) > 1:
-        t.go("%s is kept free for short questions" % used[-1].name, waits=True, short=used[-1].name)
-    if cluster and not t.best["without"]:
+    if len(pcs) > 1:
+        t.go("%s is kept free for short questions" % pcs[-1].name, waits=True, short=pcs[-1].name)
+    if cluster:
         for p in [p for p in pcs if p.to and not p.has["card"].endswith("3060")] or [p for p in pcs if p.to]:
             t.go("this PC and %s as one model" % p.name, pair=p.name, rule="usual")
+
+
+def without_slowest(t, pcs):
+    """--allow-drop: what the pool would do without its slowest PC. Only said: a result that leaves a PC out never goes into the pool file (#134)"""
+    slow = min(pcs, key=lambda p: t.saved.data["speeds"].get(p.name, [0, 0])[1])
+    if not t.a.allow_drop or len(pcs) < 2 or t.over():
+        return
+    say("drop    : the same work without %s, the slowest (not for the pool file)" % slow.name)
+    config = dict(t.best, without=[slow.name], short=None)
+    got = t.runs(config, 1)
+    if "error" not in got[-1] and better(got[0], t.result, t.noise):
+        got = t.runs(config, 2)
+    if "error" in got[-1]:
+        return say("          failed: %s" % got[-1]["error"])
+    gain = len(got) == 2 and better(got[1], t.result, t.noise)
+    say("          %s: %s. Not written into the pool file: every PC stays" % ("faster" if gain else "no gain", told(mean(got))))
 
 
 def one_pc(t, pcs):
@@ -474,7 +495,7 @@ def for_this_pc(cfg, name, chats):
 def write_pools(a, t, pcs):
     """the result into the pool file, as far as it knows these PCs; says what is left to do by hand"""
     cfg, best = read_pools(a.file), t.best
-    names = [n for n in best["chats"] if n not in best["without"]]
+    names = list(best["chats"])
     unknown = [p for p in pcs if not cfg or p.name not in cfg["pools"]]
     if best.get("pair"):
         other = next(p for p in pcs if p.name == best["pair"])
@@ -490,8 +511,6 @@ def write_pools(a, t, pcs):
     if best.get("short"):
         cfg["spread"]["short"] = best["short"]
     group = next((n for n, m in cfg["pools"].items() if set(m.get("among", [])) & set(best["chats"])), None)
-    if group:
-        cfg["pools"][group]["among"] = [n for n in cfg["pools"][group]["among"] if n not in best["without"]]
     notes = [for_this_pc(cfg, p.name, best["chats"][p.name]) for p in pcs if not p.to]
     pools.plan(cfg, *pools.this_pc())  # dies if it does not fit, before anything is written
     shutil.copyfile(a.file, a.file + ".bak")
@@ -511,7 +530,7 @@ def write_pools(a, t, pcs):
 
 def finish(a, t, pcs, start):
     if a.lossy:
-        t.extra = dict(getattr(t, "extra", {}), differs={p.name: p.has.get("differs", []) for p in pcs if p.name not in t.best["without"]})
+        t.extra = dict(getattr(t, "extra", {}), differs={p.name: p.has.get("differs", []) for p in pcs})
     keep_best(t, done=not t.over())
     if t.over():
         say("time    : the %g minutes are used up. The same command goes on from here" % a.minutes)
@@ -522,7 +541,7 @@ def finish(a, t, pcs, start):
             one["pc"], told(one), t.result["total"] / one["total"], one["mean"] / t.result["mean"]))
     for p in pcs:
         n = t.best["chats"][p.name]
-        say("          %-8s %-28s %s" % (p.name, p.has["card"], "not used: it held up the others" if p.name in t.best["without"] else "one chat at a time" if n == 1 else "%d chats at once" % n))
+        say("          %-8s %-28s %s" % (p.name, p.has["card"], "one chat at a time" if n == 1 else "%d chats at once" % n))
     say("          requests: %s%s" % ("as usual" if t.best["rule"] == "usual" else "by what each PC still has to do",
                                     ", %s is kept free for short questions" % t.best["short"] if t.best.get("short") else ""))
     write_pools(a, t, pcs)
@@ -530,7 +549,7 @@ def finish(a, t, pcs, start):
         say("answers : %s: %s" % (name, "can differ from the usual ones with " + "; ".join(marks) if marks else "nothing that changes them was faster there"))
     if not t.best.get("pair"):
         for p in pcs:
-            if p.to and p.name not in t.best["without"]:
+            if p.to:
                 many = " --users %d" % t.best["chats"][p.name] if t.best["chats"][p.name] > 1 else ""
                 say("on %-6s: start its server as before%s" % (p.name, ", with%s   (bin/bun-engine start rusting%s)" % (many, many) if many else ""))
         say("then    : bin/bun-engine start pool")
@@ -545,7 +564,7 @@ def options(argv):
     ap.add_argument("--repo", default="bun-engine")
     ap.add_argument("--docker", action="append", default=[], metavar="USER@PC=CONTAINER:/REPO")
     ap.add_argument("--free-mib", action="append", default=[], metavar="PC=MIB")
-    for flag in ("--copies", "--no-alone", "--cluster", "--compare", "--keep-all", "--not-here", "--fresh", "--dry-run", "--lossy"):
+    for flag in ("--copies", "--no-alone", "--cluster", "--compare", "--allow-drop", "--keep-all", "--not-here", "--fresh", "--dry-run", "--lossy"):
         ap.add_argument(flag, action="store_true")
     ap.add_argument("--file", default=ROOT + "/runs/pools.json", help=argparse.SUPPRESS)
     ap.add_argument("--speeds", help=argparse.SUPPRESS)
@@ -608,16 +627,18 @@ def the_pcs(a):
     return ([] if a.not_here else [Pc(mine, None, None)]) + [Pc(n, to, a.repo) for n, to in given.items()]
 
 
-def looked_at(pcs):
-    """asks every PC what it has, says it, and returns those that can take part"""
+def looked_at(pcs, dry=False):
+    """asks every PC what it has, says it, and returns those that can take part. dry (--dry-run): also those whose card is only in use just now"""
     at_once(lambda p: p.has.update(p.ask()), pcs)
     out = []
     for p in pcs:
-        why = p.problem()
+        why = p.problem(card=not dry)
         say("%-8s: %s" % (p.name, "LEFT OUT: " + why if why else "%s, %s GiB of RAM, %s" % (p.has["card"], p.has["ram"], "tuned alone" if not p.to_tune() else
             "never tuned" if not p.has["tuned"] else
             "tuned before the newest patches" if p.has["patches"] < p.has["newest"] else "tuned without --lossy")))
         out += [] if why else [p]
+        if dry and not why and p.busy():
+            say("          not free now, the tune would leave it out: %s" % p.busy())
     if len({p.has["newest"] for p in out}) > 1:
         say("warning : the PCs have different versions of this repository: \"git pull\" and \"rusting build\" on all of them")
     if len(out) < 2:
@@ -637,11 +658,13 @@ def main(argv):
     if a.compare:
         die("--compare is for one model over all PCs (\"cluster pcs\"); copies are compared with the fastest PC alone without it")
     Pc.lossy = a.lossy
-    pcs = looked_at(the_pcs(a))
+    pcs = looked_at(the_pcs(a), a.dry_run)
     a.people = a.people or len(pcs) + 1
     if a.dry_run:
         alone = [p.name for p in pcs if p.to_tune() and not a.no_alone]
         say("would   : %sthen all together, about %d tries of about 5 minutes with %d long chats at once" % ("tune %s alone, " % ", ".join(alone) if alone else "", 5 + len(pcs), a.people))
+        if any(p.busy() for p in pcs):
+            say("note    : before the tune itself, stop what holds the cards named above (also the service of a pool). --dry-run changes nothing and needs no stop")
         return
     signal.signal(signal.SIGTERM, lambda *_: (_ for _ in ()).throw(KeyboardInterrupt()))
     fleet = Fleet(pcs)
@@ -654,6 +677,7 @@ def main(argv):
         t.start({"rule": "usual", "chats": {p.name: 1 for p in pcs}, "without": [], "pair": None})
         start = t.result
         tries(t, pcs, a.cluster and any(not p.to for p in pcs))
+        without_slowest(t, pcs)
         one_pc(t, pcs)
         fleet.stop()
         finish(a, t, pcs, start)

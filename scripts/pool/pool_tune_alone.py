@@ -2,15 +2,14 @@
 runs the whole model by itself, with what its "rusting tune" found, and gets the same work as the PCs together: with 1 chat at once and with as many as the
 cluster takes. At the end it says which way is the fastest, also if that leaves PCs out. It changes nothing in the pool file for that."""
 
-import json
 import shlex
 import signal
 import subprocess
 import threading
-import time
 
 import pool_tune as P
 import pool_tune_load as load
+import pool_tune_runs as stat
 import pool_tune_use
 import pools
 import pools_chats
@@ -65,16 +64,18 @@ class Single(P.Server):
 def once(t, config, end):
     """the work once on one PC alone; END stops the server"""
     server = Single(t.singles[config["alone"]], config["users"])
+    failed = True
     try:
         why = server.ready()
-        if why:
-            return {"error": why}
-        got = work(t, server, config)
-        if server.proc.poll() is not None:
-            return {"error": "the server on %s ended in the middle   (%s)" % (config["alone"], server.file)}
-        return got
+        got = {"error": why} if why else work(t, server, config)
+        if not why and server.proc.poll() is not None:
+            got = {"error": "the server on %s ended in the middle   (%s)" % (config["alone"], server.file)}
+        failed = "error" in got
     finally:
         end(server)
+    if failed:
+        got["error"] += "   (log of this try: %s)" % stat.keep_log(server.file)
+    return got
 
 
 def work(t, server, config):
@@ -85,16 +86,18 @@ def work(t, server, config):
     desk.places.follow(name, config["users"], pools_chats.window(t.job_cmd))
     desk.book.say = desk.places.say = lambda *_, **__: None
     threading.Thread(target=door.serve_forever, daemon=True).start()
-    meter, run = None, "%x" % time.time_ns()
+    meter, port = None, door.server_address[1]
     try:
         try:
-            alone = load.ask(door.server_address[1], [{"role": "user", "content": "Alone %s. Count the stations of a railway line." % run}], ALONE)
+            stat.warm_up(port, t.a.fill)
+            ask = [{"role": "user", "content": "Alone %s. Count the stations of a railway line." % t.prompts}]
+            alone, undrafted = load.ask(port, ask, ALONE), load.ask(port, ask, ALONE, extra=stat.NO_DRAFTS)
         except Exception as e:  # what a server that does not answer as it should does
             return {"error": "%s: %s" % (type(e).__name__, e)}
         meter = pool_tune_use.Meter({name: (pc.to, pc.has.get("index", 0))})
-        got = load.day(door.server_address[1], run, t.a.people, t.a.fill)
+        got = load.day(port, t.prompts, t.a.people, t.a.fill)
         if "error" not in got:
-            t.seen(config, alone, meter.stop())
+            t.seen(config, alone, undrafted, meter.stop())
             meter = None
         return got
     finally:
@@ -105,17 +108,16 @@ def work(t, server, config):
 
 
 def measure(t, config):
-    """{"mean", "total", "wait"} of one way, or None; a second run if it looks faster than the PCs together: chance does not come twice"""
-    got = t.runs(config, 1)
+    """the runs of one way, or None: it failed, or the time is up before all are there"""
+    got = t.runs(config, stat.RUNS)
     if "error" in got[-1]:
         P.say("          failed: %s" % got[-1]["error"])
         return None
-    if P.better(got[0], t.result, t.noise):
-        got = t.runs(config, 2)
-        got = got[:1] if "error" in got[-1] else got
-    now = P.mean(got)
-    P.say("          %s" % P.told(now))
-    return now
+    if len(got) < stat.RUNS:
+        t.cut = True
+        return None
+    P.say("          %s" % stat.told(got))
+    return got
 
 
 def compare(t, job):
@@ -125,14 +127,14 @@ def compare(t, job):
     for name, pc in t.singles.items():
         for users in sorted({1, job["chats"]}):
             config = dict({"alone": name, "users": users}, **({"own_lossy": True} if t.a.lossy else {}))
-            if t.over() and not t.saved.data["tries"].get(json.dumps(config, sort_keys=True)):
+            if t.over() and len(t.saved.data["tries"].get(t.key(config), [])) < stat.RUNS:
                 t.cut = True
                 return
             t.count += 1
             P.say("try %-4d: %s alone (%s), %d chat(s) at once" % (t.count, name, pc.has["card"], users))
             got = measure(t, config)
-            if got and (name not in found or gain(got, found[name]) > 2):
-                found[name] = dict(got, users=users)
+            if got and (name not in found or gain(stat.median(got), found[name]) > 2):
+                found[name] = dict(stat.median(got), users=users, runs=got)
 
 
 def gain(new, old):
@@ -145,7 +147,7 @@ def advice(t):
     found = t.extra.get("alone")
     if not found:
         return
-    faster = [n for n in found if P.better(found[n], t.result, t.noise)]
+    faster = [n for n in found if stat.clearly(found[n]["runs"], t.kept)]
     if faster:
         name = max(faster, key=lambda n: gain(found[n], t.result))
         P.say("advice  : %s alone, %d chat(s) at once, is faster than the PCs together: %s\n          How to run it so: docs/pools.md, \"Three whole copies\". The pool file keeps the best of the PCs together."

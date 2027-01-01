@@ -167,9 +167,10 @@ def no_jlens(cfg, name):
 
 
 def found_for(pcs, p):
-    """what "cluster tune" found for this split model (its "over_pcs"), if it was found with these PCs"""
+    """what "cluster tune" found for this split model (its "over_pcs"), if it was found with these PCs. One that leaves a PC out (an earlier version
+    wrote such) does not count: every PC computes (#134)"""
     found = p.get("over_pcs", {})
-    return found if pcs and found.get("pcs") == [pcs["files"], *pcs.get("helpers", [])] else {}
+    return found if pcs and not found.get("without") and found.get("pcs") == [pcs["files"], *pcs.get("helpers", [])] else {}
 
 
 def add_lossy(lossy, own, rest, chats):
@@ -215,13 +216,14 @@ def over_pcs(pcs, p, part, chats):
     typed = own.keys() & {"--split", "--endless"} or {"--hand-over", "--hand-over-always"} & set(rest)
     alone = bool(found.get("handover")) and not typed  # the PC with the files writes alone; where it cannot hold the model then, the other split
     if "--split" not in own:  # a typed one has a number for every PC
-        helpers = [h for h in helpers if h not in found.get("without", [])]
         if found.get("split"):
             own["--split"] = found["split"]
         if found.get("first") in helpers:
             own.setdefault("--first", found["first"])
         if found.get("stages") and helpers and not alone and "--endless" not in own and not {"--hand-over", "--hand-over-always"} & set(rest):
             own["--stages"] = None
+            if found["stages"] == 2 and not any("STRATA_RPC_STAGES" in x for x in rest + tail):
+                rest += ["--set", "STRATA_RPC_STAGES=2"]  # patch 73
     if alone:
         own["--hand-over"] = None
         if found.get("other_split"):
@@ -396,7 +398,7 @@ def check_found(name, p):
     each = lambda x: isinstance(x, dict) and all(number(v) and v > 0 for v in x.values())  # {PC: threads, or MB of its card kept free}
     ok = {"pcs": texts, "without": texts, "split": lambda x: isinstance(x, str), "handover": lambda x: isinstance(x, bool), "other_split": lambda x: isinstance(x, str), "first": lambda x: isinstance(x, str), "users": lambda x: number(x) and 0 < x < 9, "chunk": lambda x: number(x) and x >= 64,
           "drafts": lambda x: isinstance(x, dict) and all(k in ("--mtp", "--spec-type", "--spec-draft-n-max") and isinstance(v, str) and re.fullmatch(r"[\w-]+", v) for k, v in x.items()),
-          "threads": each, "margin": each, "stages": lambda x: isinstance(x, bool),
+          "threads": each, "margin": each, "stages": lambda x: isinstance(x, bool) or x == 2,
           "lossy": lambda x: isinstance(x, dict) and all(re.fullmatch(r"STRATA_\w+|--(kv|tail-skip|short)", k) and isinstance(v, str) and re.fullmatch(r"[\w.,]+", v) for k, v in x.items())}
     if not isinstance(found, dict) or not all(k in ok and ok[k](v) for k, v in found.items()):
         die('%s: "over_pcs" is written by "cluster tune" and cannot be read: remove it' % name)
@@ -604,6 +606,8 @@ def plan(cfg, gpus, boards, phys):
                     "spec": dict({k: v for k, v in p.items() if k not in ("remote", "keep", "wanted")}, copies=many if p["engine"] != "rusting" else 0, chats=chats,
                                  pcs=cfg["pcs"] if name in together else None)})  # another number of chats or copies restarts the server
         board += cards
+    warnings += ['%s: the result of "cluster tune" in the pool file leaves a PC out and is not used: every PC computes. The next "cluster tune" takes it out' % n
+                 for n in together if pools[n].get("over_pcs", {}).get("without")]
     warnings += ["%s: answers can differ from the usual ones (tuned with --lossy): %s" % (j["name"], j["env"][LOSSY]) for j in out if j["env"].get(LOSSY)]
     return out, warnings
 

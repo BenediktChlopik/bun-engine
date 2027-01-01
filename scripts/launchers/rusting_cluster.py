@@ -670,7 +670,7 @@ def qwen(a, use):
     if a.dir and a.flash:  # its name is looked up in FLASH_NEXT_DIR there
         first = "FLASH_NEXT_DIR=$(cd %s && pwd) && export FLASH_NEXT_DIR && " % shlex.quote(a.dir)
     over = ["STRATA_RPC_HANDOVER=" + os.environ.get("STRATA_RPC_HANDOVER", "1")] if a.hand_over else []
-    over += ["STRATA_RPC_STAGES=1"] if a.stages else []
+    over += (["STRATA_RPC_STAGES=1"] if a.stages else []) + ["%s=%s" % x for x in os.environ.items() if x[0] == "STRATA_RPC_TIMES"]  # ssh hands no variable on
     over += rusting_tuned.told(differ)
     over += ["%s=%s" % x for x in kernel_env([], a.other).items() if x[0] not in os.environ] + ["%s=%s" % x for x in a.mark.items() if a.other in DOCKER]  # it stays in its container too
     store = with_store(a, [a] + others, over)  # asked last: by now every PC has the engine it starts with

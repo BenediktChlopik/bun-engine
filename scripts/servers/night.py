@@ -29,7 +29,7 @@ command waits until the server is back. While one of these holds the card no run
 
 The cluster ("start cluster") with a model over several PCs ("cluster pcs") works the same way, with these differences. The door has to lead to the cluster's port,
 8000: "start door" does that by itself while the cluster runs or is set up. With --tests "idletest pool" watches every PC first, while the cluster runs. The
-slices are "cluster tune --minutes 20" (its options, if any, behind "--"), until runs/pool-tune/best.json says "finished". "fieldtest", "featuretest" and "cardtest" need the
+slices are "cluster tune --minutes 20" (its options, if any, behind "--"; it leaves no PC out, #134), until runs/pool-tune/best.json says "finished". "fieldtest", "featuretest" and "cardtest" need the
 model file on this PC and are left out without it. While the cluster goes without a helper (a game, no answer), no slice begins and the cluster is not stopped. A slice that a game spoiled is no failure and is tried again later; so is one other slice that does not work,
 the second one in a row ends the night. Starting the cluster again takes as long as any start of it; requests wait meanwhile.
 

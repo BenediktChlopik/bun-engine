@@ -99,10 +99,15 @@ class Fake:
     def __init__(self, figures):
         self.figures, self.asked = figures, []
         self.a, self.saved = argparse.Namespace(lossy=False), argparse.Namespace(data={"tries": {}})
-        self.result, self.noise, self.count, self.cut, self.extra = {"mean": 20.0, "total": 24.0, "wait": 7.0}, 0.05, 0, False, {}
+        self.count, self.cut, self.extra = 0, False, {}
+        self.result = {"mean": 20.0, "total": 24.0, "wait": 7.0}
+        self.kept = [self.result] * 3  # the runs of the PCs together
 
     def over(self):
         return False
+
+    def key(self, config):
+        return "%s %d" % (config["alone"], config["users"])
 
     def runs(self, config, n):
         self.asked.append((config["alone"], config["users"], n))
@@ -125,8 +130,8 @@ def compared(figures):
 
 def one_card_against_all():
     t, out = compared({("gaming", 1): (12.0, 40.0), ("gaming", 4): (10.0, 50.0), ("laptop", 1): (25.0, 20.0), ("laptop", 4): "no room"})
-    check("cluster tune --compare: each PC alone, with 1 chat and with the cluster's number, a second run only for what looks faster",
-          t.asked == [("gaming", 1, 1), ("gaming", 1, 2), ("gaming", 4, 1), ("gaming", 4, 2), ("laptop", 1, 1), ("laptop", 4, 1)], t.asked)
+    check("cluster tune --compare: each PC alone, with 1 chat and with the cluster's number, each as often as every setting",
+          t.asked == [("gaming", 1, 3), ("gaming", 4, 3), ("laptop", 1, 3), ("laptop", 4, 3)], t.asked)
     check("... the fastest is recommended with its number of chats, also though it leaves the other PCs out", "advice  : gaming alone, 4 chat(s)" in out, out)
     check("... and what copies would write at most is told as not measured", "at most 70.0 tok/s" in out and "not measured together" in out, out)
     t, out = compared({("gaming", 1): (25.0, 20.0), ("gaming", 4): (24.0, 21.0)})
@@ -189,7 +194,7 @@ def one_try_alone():
     meter = argparse.Namespace(stop=lambda: {})
     real = A.Single, A.pools.gate, A.load.ask, A.load.day, A.pool_tune_use.Meter, R.PAUSE
     A.Single, A.pools.gate, A.pool_tune_use.Meter, R.PAUSE = (lambda *a: server), (lambda *a, **k: door), (lambda *a: meter), 0
-    A.load.ask = lambda *a: {"tokens": 30, "first": 1.0, "end": 2.0}
+    A.load.ask = lambda *a, **k: {"tokens": 30, "first": 1.0, "end": 2.0}
     A.load.day = lambda *a: {"mean": 9.0, "total": 31.0, "wait": 2.0}
     try:
         t = R.Tuner(argparse.Namespace(minutes=0, people=6, fill=100, lossy=False), {"pcs": {"files": "me@laptop"}, "pools": {}}, "qwen")

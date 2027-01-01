@@ -77,7 +77,7 @@ On the web page's **Tools** there is one switch, **Tune and test while nobody as
 door, the page's server starts the night shift by itself (it looks every minute):
 
 1. After 30 quiet minutes: tuning, 20 minutes at a time, until everything is tried.
-2. With other PCs set up (`cluster pcs`, or [copies](pools.md) whose PCs an earlier `cluster tune` was told): `cluster tune`, the same way, for all PCs together. Their cards have to be free then. If it does not work, the night goes on without it; a game is no failure and it is tried again.
+2. With other PCs set up (`cluster pcs`, or [copies](pools.md) whose PCs an earlier `cluster tune` was told): `cluster tune`, the same way, for all PCs together; [none is left out](pools.md#tune-keep-all). Their cards have to be free then. If it does not work, the night goes on without it; a game is no failure and it is tried again.
 3. [`idletest`](benchmarking.md#what-stays-unused) watches the running server for 10 minutes.
 4. In quiet times, with the server stopped: [`fieldtest`](fieldtest.md), then `featuretest`, then [`cardtest`](#tests-that-need-a-graphics-card). Together many hours, `cardtest` more than a day.
 

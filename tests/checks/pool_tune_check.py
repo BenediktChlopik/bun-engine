@@ -115,8 +115,8 @@ def pc(d, name, card, tuned):
     script(home + "/bun-engine/bin/bun-engine", 'if [ "$2" = tune ]; then echo "$*" >> %s/tuned-alone; echo trying; %s; case "$*" in *--lossy*) %s;; esac; exit 0; fi\nexec %s/bin/bun-engine "$@"\n' % (
         home, "printf '#!/usr/bin/env bash\\n# x   (card: NVIDIA GeForce %s)   (patches up to %d)\\n exec bin/bun-engine rusting run --mtp 1 \"$@\"\\n' > %s/rusting/start-tuned.sh"
         % (card, newest_patch(), home), mark(home + "/rusting/start-tuned.sh"), ROOT))
-    script(home + "/bin/nvidia-smi", 'case "$*" in *index,name*) echo "0, NVIDIA GeForce %s, 6144";; *index,memory.free*) echo "0, $(cat %s/free)";; *index,memory.used*) echo "0, 100";; '
-           '*index,memory.total*) echo "0, 6144";; *) echo "NVIDIA GeForce %s, 6144";; esac\n' % (card, home, card))
+    script(home + "/bin/nvidia-smi", 'case "$*" in *compute-apps*) [ "$(cat %s/free)" -lt 3000 ] && echo "/work/rustingstrata, 4000";; *index,name*) echo "0, NVIDIA GeForce %s, 6144";; *index,memory.free*) echo "0, $(cat %s/free)";; *index,memory.used*) echo "0, 100";; '
+           '*index,memory.total*) echo "0, 6144";; *) echo "NVIDIA GeForce %s, 6144";; esac\n' % (home, card, home, card))
     with open(home + "/free", "w") as f:
         f.write("6000")
     if tuned:
@@ -155,7 +155,10 @@ with tempfile.TemporaryDirectory() as d:
     with open(d + "/gaming/free", "w") as f:
         f.write("2000")
     code, out = tune(*both, "--dry-run")
-    check("... and so is one on whose card somebody plays", code == 0 and "LEFT OUT: its card is in use (2000 of 6144 MiB free)" in out, out)
+    check("--dry-run keeps a PC whose card is only in use just now, and says why the tune would leave it out and who holds it", code == 0 and "LEFT OUT" not in out
+          and "gaming  : NVIDIA GeForce RTX 3060" in out and "its card is in use (2000 of 6144 MiB free; on it: rustingstrata (4000 MiB))" in out and "needs no stop" in out, out)
+    code, out = tune("gaming=me@gaming")
+    check("... and the tune itself leaves it out, with the reason", code != 0 and "gaming  : LEFT OUT: its card is in use" in out, out)
     with open(d + "/gaming/free", "w") as f:
         f.write("6000")
 

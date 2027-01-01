@@ -42,6 +42,16 @@ def free_mib(card):
         return None
 
 
+def on_card(card):
+    """[[program, MiB]] of the programs that compute on a card; [] where nvidia-smi lists none (a container, a desktop's drawing)"""
+    try:
+        r = subprocess.run(["nvidia-smi", "-i", str(card), "--query-compute-apps=process_name,used_memory", "--format=csv,noheader,nounits"], capture_output=True, text=True, timeout=30)
+        said = [x.rsplit(",", 1) for x in r.stdout.splitlines() if "," in x]
+        return [[os.path.basename(name.strip())[:40], int(mib)] for name, mib in said]
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return []
+
+
 def start_file(users, card):
     """(variables, run options) of a start file of "rusting tune" on this PC, ({}, []) without one"""
     path = T.tuned_for([card[1]]) if users == 1 else T.START_USERS
@@ -76,7 +86,7 @@ def about():
         with open(file) as f:
             text = f.read()
         seen = re.search(r"\(patches up to (\d+)\)", text)
-    out = {"card": card[1], "index": card[0], "mib": card[2], "free": free_mib(card[0]), "ram": round(R.ram_gib(), 1), "built": os.path.isfile(R.BIN), "model": os.path.isfile(R.model()),
+    out = {"card": card[1], "index": card[0], "mib": card[2], "free": free_mib(card[0]), "on_card": on_card(card[0]), "ram": round(R.ram_gib(), 1), "built": os.path.isfile(R.BIN), "model": os.path.isfile(R.model()),
            "tuned": bool(file), "patches": int(seen[1]) if seen else 0, "newest": newest_patch(), "settings": T.command(settings(1, card)[1]),
            "lossy": "(--lossy)" in text and SO_FAR not in text,  # a run that was cut goes on
            "differs": marks_of(file)}

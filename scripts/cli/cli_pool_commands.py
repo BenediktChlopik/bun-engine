@@ -477,7 +477,8 @@ def model_remove(names, got, extra):
                   opt("repo", "DIR", "This repository on the other PCs", hint="bun-engine"), opt("free-mib", "PC=MIB", "This much free memory on a PC's card is enough (a desktop keeps the rest)", hint="3060=9000"), opt("docker", "USER@PC=CONTAINER:/REPO", "A PC whose engine runs in a Docker container; several: with commas"),
                   opt("copies", label="copies, each PC its own model, also with \"cluster pcs\""), opt("no-alone", label="without tuning each PC first"),
                   opt("cluster", label="also two PCs as one model"), opt("compare", label="one model over all PCs: also each PC alone, and say which is fastest"),
-                  opt("keep-all", label="never leave out a PC or card, also where that would be faster"),
+                  opt("allow-drop", label="also measure without a PC or card; such a result is only said, never written"),
+                  opt("keep-all", label="never leave out a PC or card (the standard now)"),
                   opt("not-here", label="this PC only measures"), opt("fresh", label="forget earlier results"),
                   opt("lossy", label="also settings with which answers can differ; the result and every start say which"),
                   opt("dry-run", label="only say what would be tried")], web=False)

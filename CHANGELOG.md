@@ -4,6 +4,7 @@ One line per change; every single commit is in the [history](https://github.com/
 
 ## 2027-01-01
 
+- **[`cluster tune` leaves no PC out](docs/pools.md#tune-keep-all)** (#134, #136), also at night; `--allow-drop` measures without a PC, only said. Each setting is measured 3 times, kept only without overlap (#135); the known three-PC setting and three stages come first; failed logs are kept; `--dry-run` says why a PC is left out; takes longer. Only tried with stand-ins
 - **README rewritten for readers from outside**: what it is and for whom, state and limits first (every speed with hardware, version and date), hardware, quick start, overview, security and privacy. What left the first page moved, nothing was dropped: the commands for each wish to [commands](docs/commands.md#pick-your-setup), what `start qwen` sets to [RustingStrata](docs/rustingstrata.md#set-by-itself), the diagrams to [overview](docs/overview.md). The list of flags is unchanged.
 - Checks: `run_checks.py` runs `share` alone (its made-up game made `rusting_cluster` leave a PC out); `rusting_cluster_check` takes free ports, and a cluster that never gets ready fails with its output instead of hanging for 900 s.
 - **[Main and context databases](docs/vectors.md#kinds)**: a database of the kind `context` gets the questions and answers of your chats and is marked to the model as unchecked; a `main` one only what you put in. Chosen on the page Embeddings or with `--kind`. Never run with a real model.

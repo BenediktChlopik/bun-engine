@@ -21,9 +21,9 @@ TURNS = 2  # further messages of a long chat
 QUESTIONS = ("Why is the sky blue?", "What does a lock keeper do?", "How does a kettle know that the water boils?", "Why do cats purr?")
 
 
-def ask(port, messages, tokens, model=None):
-    """one streamed answer: {"start", "first", "end": by the clock, "tokens", "text"}"""
-    body = {"model": model or MODEL, "messages": messages, "max_tokens": tokens, "temperature": 0, "stream": True, "chat_template_kwargs": {"enable_thinking": False}}
+def ask(port, messages, tokens, model=None, extra=None):
+    """one streamed answer: {"start", "first", "end": by the clock, "tokens", "text"}. extra: more fields of the request"""
+    body = {"model": model or MODEL, "messages": messages, "max_tokens": tokens, "temperature": 0, "stream": True, "chat_template_kwargs": {"enable_thinking": False}, **(extra or {})}
     out = {"start": time.monotonic(), "first": None, "tokens": 0, "text": ""}
     c = http.client.HTTPConnection(HOST, port, timeout=3600)
     try:
