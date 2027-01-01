@@ -134,13 +134,17 @@ Seven commands cover everyday use: `status`, `get`, `start`, `stop`, `logs`, `be
 
 Nothing is collected or sent by default. `telemetry metrics on` and `telemetry logs on` allow a package of numbers and fixed words (hardware, OS, commit, tuned options, tokens and speeds per request, counts of errors); log lines are written anew from their numbers, not copied. `telemetry show` prints it. It leaves the PC only after `telemetry send on`, as a `git push` to a branch `telemetry/<random>` of `origin`, with the access your checkout has; without write access nothing goes. Whoever can read that repository can read those branches: with a public `origin`, everybody. Tried with a repository on the same PC only. [What goes](docs/install.md#measurements-for-the-project)
 
+### FreeLLM: free models on the internet
+
+Off until you switch a provider on, then the model `freellm` of the cluster, with a web tab for your own keys (several each) and their use. **What you ask there leaves your PC** for the provider that answers; only a request that names `freellm` gets it. Tried with a stand-in only. [FreeLLM](docs/freellm.md)
+
 ### More
 
 [Long chats](docs/long-chats.md) (thinking that is kept, chats on the SSD or longer than the window, replies that go in circles) · [front door and tasks for later](docs/quiet-hours.md) · [embedding databases for your tools and the model](docs/vectors.md), with a JEPA connector that is a ridge heuristic, not a trained JEPA · [embeddings, mathematics, speech](docs/extras.md) · [pictures](docs/rustingstrata.md#rusting-vision) · [coding LoRA](docs/lora.md) · [drafts from your own files](docs/lookup.md) · [several small models instead of one](docs/swarm.md) · [a second web interface](docs/harness.md) · [FPGA boards](docs/fpga.md). Most of these were tried with stand-ins only; each page says so.
 
 ## Security and privacy
 
-**On this PC only, unless you open it.** Every server listens on 127.0.0.1: chat 8080, pool 8000, embeddings 8081, speech 8082, voice 8083, context diet 8088, web page 8090, front door 8092, thoughts 8093.
+**On this PC only, unless you open it.** Every server listens on 127.0.0.1: chat 8080, pool 8000, embeddings 8081, speech 8082, voice 8083, context diet 8088, web page 8090, front door 8092, thoughts 8093, FreeLLM 8095.
 
 - **The web page needs a key,** the part of its link after `#`. Whoever has the link can start and stop servers, set their options and download models (from huggingface.co only, into the model folders). Do not pass it on.
 - **Servers without a key** turn away what does not come from a program of this PC (`Host` and `Origin` are checked). The gates with keys are `serve`, the pool and `share`.

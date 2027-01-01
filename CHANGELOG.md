@@ -4,6 +4,7 @@ One line per change; every single commit is in the [history](https://github.com/
 
 ## 2027-01-01
 
+- README: a short section on [FreeLLM](docs/freellm.md) and its port in the list of servers.
 - **New, off until you switch a provider on: [FreeLLM](docs/freellm.md)**, free models of providers on the internet behind port 8095 and as the model `freellm` of the cluster (4 chats at once), with a tab on the web page (#144). **What you ask there leaves your PC.** Needs Go and `freellm build` (the proxy of kaiser-data v0.1.24). One key per provider is the normal case; a provider can have up to nine, each with a label (`freellm key PROVIDER --label NAME`, or the tab), and the next one is tried when one is refused or over its limit. Limits hold per account: save only keys that are yours to use. Tried with a stand-in for the providers only; no real provider, account or key.
 - Documents, comments and checks name no tester and no PC of theirs any more ("a tester", `pc2` in examples); hardware and figures are as before. The title "1. User reports" of `docs/results.md` lost the name, and so did its link.
 - **The list of all flags left the README**: it is now the last part of [commands](docs/commands.md#all-flags), unchanged; `options_check.py` reads and (`--write`) mends it there.
