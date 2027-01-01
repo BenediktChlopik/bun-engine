@@ -49,6 +49,10 @@ PAUSE = 10  # seconds between two tries: the other PCs have to let go of their c
 MOST_CHATS = 8  # two steps of 4 chats are on the way at once
 PEOPLE = 6  # long chats of the test load, at least: with the short questions enough for MOST_CHATS (a number of chats typed by hand: so many)
 ALONE = 128  # tokens that one chat writes while nobody else does
+DRAFT_FLAGS = {"--mtp", "--mtp-model", "--spec", "--spec-type", "--dflash", "--draft-model"}
+# how one chat drafts over several PCs: the engine's options
+DRAFTS = [("no drafts", {"--mtp": "0"})] + [("drafts: up to %d at once" % n, {"--mtp": str(n)}) for n in (1, 2, 3)] + [
+    ("drafts: from the text alone, up to %d at once" % n, {"--mtp": "0", "--spec-type": "ngram-mod", "--spec-draft-n-max": str(n)}) for n in (3, 6)]
 MARGIN = 256  # MB of a card kept free in place of the engine's 512: more experts on it
 LEFT = re.compile(r"warning : without |game    : |\[[^\]]+\] busy: ")  # what rusting_cluster.py says when a helper does not take part
 NO_ROOM = "hand-over: off for this start"  # what rusting_handover.py says: the try would measure what is measured already
@@ -75,12 +79,13 @@ def may_try(cfg, name):
     entry, args = cfg["pools"][name], cfg["pools"][name].get("args", [])
     flags = {x.split("=")[0] for x in args[:args.index("--") if "--" in args else len(args)]}
     every = {x.split("=")[0] for x in args}  # also what follows "--" goes to the engine
-    fixed = {"chats": bool(entry.get("chats") or cfg.get("chats") or flags & {"--users", "--parallel"}), "split": "--split" in flags,
+    fixed = {"drafts": bool(every & DRAFT_FLAGS),
+             "chats": bool(entry.get("chats") or cfg.get("chats") or flags & {"--users", "--parallel"}), "split": "--split" in flags,
              "threads": "--threads" in every, "margin": "--vram-margin" in every,
              "first": bool(flags & {"--split", "--first"}), "chunk": "--chunk" in flags,
              "handover": bool(every & {"--hand-over", "--hand-over-always", "--endless"}),
              "stages": bool(every & {"--stages", "--endless", "--hand-over", "--hand-over-always"}) or not cfg["pcs"].get("helpers")}
-    words = {"threads": "the CPU threads (--threads)", "margin": "the room for experts on the cards (--vram-margin)", "chats": "how many chats at once (\"chats\", --users)", "split": "how the layers are divided, and no helper is left out (--split)",
+    words = {"drafts": "how a chat drafts (--mtp, --spec, --dflash, --draft-model)", "threads": "the CPU threads (--threads)", "margin": "the room for experts on the cards (--vram-margin)", "chats": "how many chats at once (\"chats\", --users)", "split": "how the layers are divided, and no helper is left out (--split)",
              "first": "which PC computes the first layers (--split, --first)", "chunk": "the pieces of a prompt (--chunk)",
              "handover": "one PC writing alone (--hand-over, --endless)", "stages": "three stages (--stages, --endless or --hand-over typed, or only two PCs)"}
     return {k for k, v in fixed.items() if not v}, ["fixed by the pool file, not tried: " + words[k] for k, v in fixed.items() if v]
@@ -383,11 +388,21 @@ def tries(t, may, chats):
     each_pc(t, may)
     if "stages" in may and len(t.names(t.best)) > 2:
         stages(t, may, chats)
+    if "drafts" in may:
+        drafts(t, chats)
     if t.a.lossy:
         lossy_tries(t, chats)
     if "handover" in may:  # last, so that what was found before stays whole for a start on which that PC's RAM is short
         off = {"stages": False} if t.best.get("stages") else {}  # one PC writing alone has no stages
         t.go("%s writes alone, all PCs read a long prompt (--hand-over)" % t.pcs["files"], handover=True, split=None, other_split=t.best.get("other_split") or t.best["split"], **off)
+
+
+def drafts(t, chats):
+    """how the one chat that is answered drafts. With more chats than one the engine does not draft over several PCs"""
+    if (t.best["users"] or chats) != 1:
+        return P.say("note    : drafts are tried only with one chat at a time (\"cluster chats 1\"): over several PCs more chats have none")
+    for label, flags in DRAFTS:
+        t.go(label, drafts=flags)
 
 
 def lossy_tries(t, chats):
@@ -484,6 +499,7 @@ def words(t, config, chats):
     layers = t.layers(config)
     each = ["%s %s" % (name, what % n) for key, what in (("threads", "%d threads"), ("margin", "%d MB free")) for name, n in (config.get(key) or {}).items()]
     each += ["three stages"] if config.get("stages") else []
+    each += [" ".join(w for pair in config["drafts"].items() for w in pair)] if config.get("drafts") else []
     alone = ""
     if config.get("handover"):
         alone = ", %s writes alone (with too little RAM free there: as without that, layers %s)" % (t.pcs["files"], config.get("other_split") or "by the speed of the cards")
@@ -563,7 +579,7 @@ def run(a, cfg, name):
                                ("handover", "the PC with the files writing alone (--hand-over)"), ("chats", "chats at once, up to %d" % MOST_CHATS),
                                ("chunk", "pieces of a prompt"), ("split", "the layers by the experts each card was seen to hold"), ("split", "moving layers from PC to PC"), ("threads", "the CPU threads of each PC"),
                                ("margin", "the room for experts on each card"),
-                               ("stages", "three stages, every PC its own chats")) if k in may and x]
+                               ("stages", "three stages, every PC its own chats"), ("drafts", "ways to draft, if one chat at a time is kept")) if k in may and x]
         what += ["%d settings with which answers can differ (--lossy)" % len(SPLIT_LOSSY)] if a.lossy else []
         what = ["each PC that has the model files alone (--compare)"] + what if a.compare else what
         P.say("would   : start the cluster as below, twice, then try one after the other, a start each, with %d long chats and %d short questions: %s" % (

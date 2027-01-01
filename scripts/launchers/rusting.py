@@ -265,6 +265,9 @@ def start_command(r):
         cmd += [flag for flag in SWITCHES if getattr(a, flag[2:].replace("-", "_")) and flag not in extra]
         helps = cpu_reads(a, size, extra, not qwen or bool(rpc))
         cmd += [CPU_READS] if helps else []
+    kind, _, most = want.get("--spec-type", "").partition(":")  # --spec ngram-mod:6, at most so many drafted tokens at once
+    if most:
+        want.update({"--spec-type": kind, "--spec-draft-n-max": most})
     r.looked = ""
     if r.looks:
         options, r.looked = lookup(a, write=not a.dry_run)

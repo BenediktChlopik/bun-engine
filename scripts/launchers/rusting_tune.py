@@ -387,6 +387,8 @@ def draft_tries(t, card, several):
             t.go(by_rule(p), {"--mtp": 3}, {RULE: p}, **head)
     if not a.quick:
         t.go("drafts: from the text too", {"--spec": "ngram-mod"}, {"STRATA_SNAP_DRAFTS": "8"}, **WRITES)
+        for n in (3, 6):  # no draft head: it takes nothing of the card
+            t.go("drafts: from the text alone, up to %d at once" % n, {"--mtp": 0, "--spec": "ngram-mod:%d" % n}, dict(NO_RULE, STRATA_SNAP_DRAFTS=None), **WRITES)
     t.go("drafts: from the text too (DraftBridge, patch 01)", {"--bridge": True, "--spec": None}, dict(NO_RULE, STRATA_SNAP_DRAFTS=None), **WRITES)
     if a.mtp is None:
         t.go("drafts: one, checked only if it is likely (SpecFit, patches 01, 08)", {"--specfit": True, "--mtp": 1}, NO_RULE, **head)

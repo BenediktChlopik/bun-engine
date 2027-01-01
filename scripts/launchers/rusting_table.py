@@ -179,7 +179,7 @@ ROWS = [
         opt("--chunk N|dynamic", qwen=True, engine="--chunk"),
         opt("--spec X", qwen=True, engine="--spec-type", off="set by the drafts that are picked"),
         opt("--threads N", engine="--threads", type=int)),
-    row("""       --vram-margin MB   --spec X (ngram-mod, ...)   --ple-rows X (auto | ram | disk)   --pin   --fast-cpu   --prefill-cpu   --arena
+    row("""       --vram-margin MB   --spec X[:N] (ngram-mod, ...; N: at most so many at once)   --ple-rows X (auto | ram | disk)   --pin   --fast-cpu   --prefill-cpu   --arena
                      the engine's own options of these names (--spec: --spec-type), here so that they need no "--"
 """,
         opt("--vram-margin MB", engine="--vram-margin", type=int),

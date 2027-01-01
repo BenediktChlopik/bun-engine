@@ -90,7 +90,7 @@ bin/bun-engine measure qwen --only =strata --fill 22500
 
   | What it tries | kept or only told |
   |---|---|
-  | no, 2 or 3 MTP drafts (it starts with one), up to 3 while the draft layer is 50 or 80 % sure ([Strata's rule](rusting-research.md#strata-for-the-3060); 30 % too if 50 was the better one, and 50 once more at the end with the settings found since), drafts from the text, DraftBridge, SpecFit | kept if faster |
+  | no, 2 or 3 MTP drafts (it starts with one), up to 3 while the draft layer is 50 or 80 % sure ([Strata's rule](rusting-research.md#strata-for-the-3060); 30 % too if 50 was the better one, and 50 once more at the end with the settings found since), drafts from the text, beside MTP and alone with up to 3 or 6 at once (`--spec ngram-mod:3`, no room on the card), DraftBridge, SpecFit | kept if faster |
   | prompts in pieces of up to 1024, 2048 or 4096 tokens that borrow the experts' room (our patch 16), or always 512, 1024 or 2048 in a buffer of their own, the engine's own way: on a GTX 1660 SUPER with 16 GB of RAM [2048 read 550 tok/s and wrote 53](https://github.com/nicoloproietti/qwen4-gtx1660), with a 2-bit file | kept if faster |
   | the build for every CPU with AVX2 against the one for this PC's CPU, if you made it: `bin/bun-engine rusting build --any-cpu`, about 5 minutes. On an i5-10400 it [wrote 22 % faster](https://github.com/nicoloproietti/qwen4-gtx1660); unknown for a Ryzen | kept if faster |
   | 256 instead of 512 MB of video memory kept free, so more experts fit | kept if a long prompt still runs |

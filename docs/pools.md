@@ -526,6 +526,7 @@ neither the answers nor the window of a chat:
 | 8 % of the layers moved from one PC to another | the network and the real cards are in no formula |
 | each PC with all its logical CPUs, and with one less than half of them (by itself: one thread for each physical core) | the CPU computes the experts that do not fit on the card |
 | each PC with 256 instead of 512 MB of its card kept free | more experts stay on the card; if a long prompt then does not fit, the try fails and nothing is kept |
+| with one chat at a time: no drafts, up to 1, 2 or 3 MTP drafts, drafts from the text alone with up to 3 or 6 | with more chats the engine does not draft over several PCs, so nothing is tried then |
 
 - <a id="tune-keep-all"></a>**Use every PC:** `bin/bun-engine cluster tune --keep-all` never tries to leave a PC or its card out, also where that would be faster; an earlier result that left one out is dropped. The web page's button is "Keep every PC". With `--hand-over` (tried too) all PCs hold layers and read long prompts, but one writes alone.
   For copies it leaves out the try without the slowest PC (a PC that an earlier tune took out of `among` stays out). The night shift tunes without this option and can leave a PC out again.

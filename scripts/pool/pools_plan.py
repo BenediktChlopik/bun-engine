@@ -206,6 +206,8 @@ def over_pcs(pcs, p, part, chats):
         del own["--chunk"]
     if found.get("chunk"):
         own.setdefault("--chunk", str(found["chunk"]))
+    if chats == 1 and not {"--mtp", "--mtp-model", "--spec", "--spec-type", "--dflash", "--draft-model"} & {w.split("=")[0] for w in [*own, *rest, *tail]}:
+        rest += [w for pair in found.get("drafts", {}).items() for w in pair]  # with more chats the engine does not draft over several PCs
     switches, marks = add_lossy(found.get("lossy", {}), own, rest, chats)
     each += switches
     if marks:
@@ -367,6 +369,7 @@ def check_found(name, p):
     texts = lambda x: isinstance(x, list) and all(isinstance(y, str) for y in x)
     each = lambda x: isinstance(x, dict) and all(number(v) and v > 0 for v in x.values())  # {PC: threads, or MB of its card kept free}
     ok = {"pcs": texts, "without": texts, "split": lambda x: isinstance(x, str), "handover": lambda x: isinstance(x, bool), "other_split": lambda x: isinstance(x, str), "first": lambda x: isinstance(x, str), "users": lambda x: number(x) and 0 < x < 9, "chunk": lambda x: number(x) and x >= 64,
+          "drafts": lambda x: isinstance(x, dict) and all(k in ("--mtp", "--spec-type", "--spec-draft-n-max") and isinstance(v, str) and re.fullmatch(r"[\w-]+", v) for k, v in x.items()),
           "threads": each, "margin": each, "stages": lambda x: isinstance(x, bool),
           "lossy": lambda x: isinstance(x, dict) and all(re.fullmatch(r"STRATA_\w+|--(kv|tail-skip|short)", k) and isinstance(v, str) and re.fullmatch(r"[\w.,]+", v) for k, v in x.items())}
     if not isinstance(found, dict) or not all(k in ok and ok[k](v) for k, v in found.items()):
