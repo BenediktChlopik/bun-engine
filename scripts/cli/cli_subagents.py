@@ -1,4 +1,4 @@
-"""bin/bun-engine superagents [connect] | mcp: sub-agents on the model of this PC for another program, in the style of Claude's own, as an MCP server.
+"""bin/bun-engine subagents [connect] | mcp: sub-agents on the model of this PC for another program, in the style of Claude's own, as an MCP server.
 
 "mcp" is the server, on stdin and stdout; programs start it, not you. It opens no port. A sub-agent is a chat with an agent profile of the cluster (or a
 model of it): it gets the task and answers. It has NO tools of its own for files or commands. The cluster has to run ("start pool")."""
@@ -134,7 +134,7 @@ def reply(message, agents):
     if method == "initialize":
         wanted = params.get("protocolVersion")
         result = {"protocolVersion": wanted if wanted in VERSIONS else VERSIONS[0], "capabilities": {"tools": {}},
-                  "serverInfo": {"name": "bun-engine-superagents", "version": "1.0.0"}}
+                  "serverInfo": {"name": "bun-engine-subagents", "version": "1.0.0"}}
     elif method == "ping":
         result = {}
     elif method == "tools/list":
@@ -184,16 +184,16 @@ def of_cluster(user):
     return Agents(types, lambda n: root + ("/agents/%s" % n if n in profiles else "") + "/v1/chat/completions", lambda n: key)
 
 
-@command("superagents", "sub-agents on this PC's model for another program (Claude Code, opencode), as an MCP server: connect | mcp",
+@command("subagents", "sub-agents on this PC's model for another program (Claude Code, opencode), as an MCP server: connect | mcp",
          args=[arg("WHAT", hint="connect", required=False)], options=[opt("user", "NAME", "Also this person's agent profiles")], web=False)
-def superagents(names, got, extra):
+def subagents(names, got, extra):
     what, user = (names or ["connect"])[0], got.get("user", "")
     if what == "mcp":
         return serve(of_cluster(user))
     if what != "connect":
-        die("superagents connect | mcp")
-    run = [ROOT + "/bin/bun-engine", "superagents", "mcp"] + (["--user", user] if user else [])
-    say("Claude Code, on this PC:\n  claude mcp add superagents -- %s" % " ".join(run))
-    say("Claude Code on a PC in another network (SSH with a key, no password prompt):\n  claude mcp add superagents -- ssh USER@SERVER %s" % " ".join(run))
-    say("Any other program, as its MCP configuration:\n" + json.dumps({"mcpServers": {"superagents": {"command": run[0], "args": run[1:]}}}, indent=2))
+        die("subagents connect | mcp")
+    run = [ROOT + "/bin/bun-engine", "subagents", "mcp"] + (["--user", user] if user else [])
+    say("Claude Code, on this PC:\n  claude mcp add subagents -- %s" % " ".join(run))
+    say("Claude Code on a PC in another network (SSH with a key, no password prompt):\n  claude mcp add subagents -- ssh USER@SERVER %s" % " ".join(run))
+    say("Any other program, as its MCP configuration:\n" + json.dumps({"mcpServers": {"subagents": {"command": run[0], "args": run[1:]}}}, indent=2))
     say("In place of another sub-agent server: remove that one from the program, add this one. Tools: Agent, SendMessage, TaskOutput, TaskStop.")

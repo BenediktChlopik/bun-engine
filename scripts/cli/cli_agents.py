@@ -218,4 +218,4 @@ def connect_text(root, name, key, note, sources=False):
         "", "# Try it",
         "curl %s/v1/chat/completions -H %s -H 'Content-Type: application/json' -d %s" % (root, shlex.quote("Authorization: Bearer " + key), shlex.quote(ask)),
     ] + ["", "# Sub-agents as MCP tools, in the style of Claude's (on this PC; from elsewhere: ssh USER@SERVER before the path)",
-         "claude mcp add superagents -- %s/bin/bun-engine superagents mcp" % shlex.quote(ROOT)] + from_home(root, sources))
+         "claude mcp add subagents -- %s/bin/bun-engine subagents mcp" % shlex.quote(ROOT)] + from_home(root, sources))
