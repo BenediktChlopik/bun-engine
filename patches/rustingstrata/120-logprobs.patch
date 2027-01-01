@@ -8,10 +8,10 @@ Off unless set: without the switch the two fields are ignored as before. Why: #1
 compare a hallucination signal with, as the engine gave no probabilities.
 Checked: cargo check (src/logprobs.rs, main.rs, ops.rs, serve.rs); never run, not with a model.
 Ours, for RustingStrata 1.9.3 by Vasyl Trefilov (RustingStrata License 1.0: LICENSE-RustingStrata, next to this patch; the patch is under the
-same licence). Goes on top of patches 01 to 98. Issue #114.
+same licence). Goes on top of patches 01 to 110: such a reply gets no drafts of patch 101 either. Issue #114.
 
 diff --git a/src/lib.rs b/src/lib.rs
-index 598930d..e03c1b8 100644
+index 30c5cfb..dcbce91 100644
 --- a/src/lib.rs
 +++ b/src/lib.rs
 @@ -24,6 +24,7 @@ pub mod tokenizer;
@@ -94,7 +94,7 @@ index 0000000..f0350f2
 +    }
 +}
 diff --git a/src/main.rs b/src/main.rs
-index 38cdf74..80a3483 100644
+index 33a1882..c14f571 100644
 --- a/src/main.rs
 +++ b/src/main.rs
 @@ -6317,7 +6317,9 @@ fn decode(r: &mut Runner, tok: &Tokenizer, mtp: bool, smp: &mut Sampler, mut log
@@ -116,7 +116,16 @@ index 38cdf74..80a3483 100644
                  if let Some(j) = smp.jlens.as_mut() { r.jlens_step(t, j)?; }
                  t
              }
-@@ -8825,6 +8828,8 @@ fn handle(mut w: TcpStream, q: anyhow::Result<serve::Request>, l: Option<&mut Lo
+@@ -6378,7 +6381,7 @@ fn decode(r: &mut Runner, tok: &Tokenizer, mtp: bool, smp: &mut Sampler, mut log
+         // bun-engine, `STRATA_FORCED_DRAFT` (#141, 14): the tokens of the text that the request's grammar fixes behind `next`. Only
+         // without sampling: at a temperature, a draft is accepted from other candidates than a token is drawn from.
+         let fixed = match (&smp.limit, &*r) {
+-            (Some(c), Runner::Gpu(_)) if !free && smp.temp <= 0.0 && smp.latent.is_none() && smp.jlens.is_none() => c.follows(),
++            (Some(c), Runner::Gpu(_)) if !free && smp.temp <= 0.0 && smp.latent.is_none() && smp.jlens.is_none() && smp.logprobs.is_none() => c.follows(),
+             _ => String::new(),
+         };
+         let fixed = if fixed.is_empty() { vec![] } else { tok.encode(&fixed)? };
+@@ -8837,6 +8840,8 @@ fn handle(mut w: TcpStream, q: anyhow::Result<serve::Request>, l: Option<&mut Lo
                  smp.latent = Some(rusting_strata::latent::Trace::new(mix));
              }
              if let Some(ask) = req.jlens.clone() { smp.jlens = Some(rusting_strata::jlens::Trace::new(ask)); }
@@ -125,7 +134,7 @@ index 38cdf74..80a3483 100644
              if think_open && let (Some(c), Some(close)) = (smp.limit.as_mut(), tok.token_id("</think>")) { c.after_think(close); }
              // bun-engine: this chat with the reply `m` at its end, as the next prompt has it.
              let with_reply = |m: Msg| tpl.prompt(jinja, &[&req.messages[..], &[m]].concat(), &req.tools, think, preserve, false).ok();
-@@ -9016,6 +9021,7 @@ fn handle(mut w: TcpStream, q: anyhow::Result<serve::Request>, l: Option<&mut Lo
+@@ -9028,6 +9033,7 @@ fn handle(mut w: TcpStream, q: anyhow::Result<serve::Request>, l: Option<&mut Lo
              });
              // bun-engine, `--jlens`: the readouts of this reply.
              let jlens = smp.jlens.take().map(|t| t.json(&|id| tok.decode(&[id]).unwrap_or_default()));
@@ -133,7 +142,7 @@ index 38cdf74..80a3483 100644
              // Fall back to completed tool calls when the reply was cut off in a later call. A malformed first call
              // goes out as plain text. An incomplete reply can still finish with "length".
              let (whole, calls) = if tools && let Some(at) = call_start(&hold.text) {
-@@ -9142,6 +9148,8 @@ fn handle(mut w: TcpStream, q: anyhow::Result<serve::Request>, l: Option<&mut Lo
+@@ -9154,6 +9160,8 @@ fn handle(mut w: TcpStream, q: anyhow::Result<serve::Request>, l: Option<&mut Lo
                  last["timings"] = timings;
                  if let Some(l) = latent { last["choices"][0]["delta"]["latent"] = l; }
                  if let Some(j) = jlens { last["choices"][0]["delta"]["jlens"] = j; }
@@ -142,7 +151,7 @@ index 38cdf74..80a3483 100644
                  Ok(write!(w, "data: {last}\n\ndata: [DONE]\n\n")?)
              } else {
                  let mut message = match &calls { Some(c) => calls_json(c, false), None => {
-@@ -9150,8 +9158,10 @@ fn handle(mut w: TcpStream, q: anyhow::Result<serve::Request>, l: Option<&mut Lo
+@@ -9162,8 +9170,10 @@ fn handle(mut w: TcpStream, q: anyhow::Result<serve::Request>, l: Option<&mut Lo
                  } };
                  if let Some(l) = latent { message["latent"] = l; }
                  if let Some(j) = jlens { message["jlens"] = j; }

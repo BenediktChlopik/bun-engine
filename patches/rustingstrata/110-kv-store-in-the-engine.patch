@@ -7,7 +7,7 @@ again. Transfers run in the thread of the model: the other chats wait meanwhile.
 (numbers sorted as numbers). Compiles (cargo check); never run, neither on a card nor on the simulated one. Ours.
 
 diff --git a/src/gpu_model.rs b/src/gpu_model.rs
-index 48fe639..0e55816 100644
+index 6849ac4..593afe1 100644
 --- a/src/gpu_model.rs
 +++ b/src/gpu_model.rs
 @@ -197,6 +197,7 @@ pub mod handover;
@@ -101,7 +101,7 @@ index 5e1ceb2..5d350d3 100644
              .max_by_key(|(_, p)| p.ids.len()).map(|(i, p)| (i, p.ids.len()))
              .filter(|&(_, n)| n > local);
 diff --git a/src/gpu_model/rpc.rs b/src/gpu_model/rpc.rs
-index 38add18..4b60e2b 100644
+index 38add18..5a985f8 100644
 --- a/src/gpu_model/rpc.rs
 +++ b/src/gpu_model/rpc.rs
 @@ -93,6 +93,11 @@ pub const TIMES_OK: u8 = 37;
@@ -116,6 +116,15 @@ index 38add18..4b60e2b 100644
  
  pub fn write_frame(w: &mut impl Write, op: u8, body: &[u8]) -> io::Result<()> {
      if body.len() > MAX_FRAME { return Err(io::Error::new(io::ErrorKind::InvalidInput, format!("message of {} bytes", body.len()))); }
+@@ -728,7 +733,7 @@ fn serve_client<'a>(m: &'a Model<'a>, open: &dyn Fn() -> anyhow::Result<Box<dyn
+         };
+         // An error keeps the connection and the layers. One of a message without an answer waits for the next
+         // message that has one, which it answers instead, so main sees it and the two stay in step.
+-        let answered = matches!(op, HELLO | LOAD | STEP | GUESS | GUESS_ROUND | PREFILL | STEP_ROWS | IMAGE | SET_CVEC | ENDLESS);
++        let answered = matches!(op, HELLO | LOAD | STEP | GUESS | GUESS_ROUND | PREFILL | STEP_ROWS | IMAGE | SET_CVEC | ENDLESS | GIVE);
+         let (r, old) = match pending.take() {
+             Some(e) if answered => (Err(anyhow::anyhow!(e)), true),
+             p => {
 @@ -821,6 +826,13 @@ fn handle<'a>(m: &'a Model<'a>, open: &dyn Fn() -> anyhow::Result<Box<dyn Backen
              None
          }
