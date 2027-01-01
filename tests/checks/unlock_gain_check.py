@@ -127,7 +127,7 @@ def check_measure(tmp):
     # 500 ms of FP16 in a read of 2000 ms (the first table, with 9999 ms, does not count)
     check("measure: the shares", err is None and "tensor cores 25 %, other kernels 25 %" in said and "waiting) 50 %" in said, (said, err))
     check("measure: the bound and the verdict", "at most 9.3 % faster" in said and "above the 8 %" in said, said)
-    check("measure: the RTX 20 hint points at Patch 06 (int8), and the verdict stays last", "Patch 06" in said and said.strip().splitlines()[-1].startswith("verdict"), said)
+    check("measure: the RTX 20 gets the measured int8 A/B (Patch 06) and the verdict stays last", "FP16 tensor kernels in one read:" in said and "Patch 06" in said and said.strip().splitlines()[-1].startswith("verdict"), said)
     check("measure: the report", os.path.isfile(tmp + "/out/report.md") and "verdict" in open(tmp + "/out/report.md").read())
     said = ran(["measure", "--noise", "20", "--", "--main", "1"])[0]
     check("measure: within the noise", "not above the 20 %" in said, said)
@@ -176,28 +176,28 @@ def check_cardtest(tmp):
     said, code, got = night_of(tmp, "--", "--", "--chunk", "512")
     argv = starts(tmp)[0]["argv"] if starts(tmp) else []
     report = open(tmp + "/cardtest/REPORT.md").read()
-    check("cardtest: measured on the RTX 20, the report is in cardtest's", code == 0 and got["UNLOCK-READ"]["result"] == "measured" and len(starts(tmp)) == 2
-          and "verdict   : above the 8 %" in report and os.path.isfile(tmp + "/cardtest/unlock/report.md"), said)
+    check("cardtest: measured on the RTX 20 (3 starts: +int8 A/B), the report is in cardtest's", code == 0 and got["UNLOCK-READ"]["result"] == "measured" and len(starts(tmp)) == 3
+          and "verdict   : above the 8 %" in report and "FP16 tensor kernels in one read:" in report and os.path.isfile(tmp + "/cardtest/unlock/report.md"), said)
     check("cardtest: --main of the RTX 20, and --port in front of the engine's options", argv[:2] == ["--main", "1"] and argv[2] == "--port"
           and argv[4:] == ["--", "--chunk", "512"], argv)
     said, code, got = night_of(tmp, "--", "--", "--chunk", "512")
-    check("cardtest after a commit that changed nothing of it: not measured again", code == 0 and len(starts(tmp)) == 2
+    check("cardtest after a commit that changed nothing of it: not measured again", code == 0 and len(starts(tmp)) == 3
           and "not measured again" in got["UNLOCK-READ"]["reason"] and "verdict" in got["UNLOCK-READ"]["reason"], said)
     with open(tmp + "/rustingstrata", "a") as f:
         f.write(", built anew")
     night_of(tmp, "--", "--", "--chunk", "512")
-    check("cardtest with another engine program: measured again", len(starts(tmp)) == 4)
+    check("cardtest with another engine program: measured again", len(starts(tmp)) == 6)
     smi(tmp, ("RTX 3060", "2504"), ("RTX 2070", "1f02"))
     night_of(tmp, "--", "--", "--chunk", "512")
-    check("cardtest with another card: measured again", len(starts(tmp)) == 6)
+    check("cardtest with another card: measured again", len(starts(tmp)) == 9)
     os.environ["STRATA_TURING_I8"] = "1"
     night_of(tmp, "--", "--", "--chunk", "512")
     del os.environ["STRATA_TURING_I8"]
-    check("cardtest with another STRATA_ switch: measured again", len(starts(tmp)) == 8)
+    check("cardtest with STRATA_TURING_I8 set: measured again, no extra int8 start (2, not 3)", len(starts(tmp)) == 11)
     smi(tmp, ("RTX 3060", "2504"))
     said, code, got = night_of(tmp, "--", "--", "--chunk", "512")
-    check("cardtest on a 3060 alone: UNLOCK-READ is measured, not skipped", code == 0 and got["UNLOCK-READ"]["result"] == "measured"
-          and len(starts(tmp)) == 10 and "NVIDIA GeForce RTX 3060" in open(tmp + "/cardtest/unlock/report.md").read(), (said, got.get("UNLOCK-READ")))
+    check("cardtest on a 3060 alone: UNLOCK-READ is measured (2 starts, no int8)", code == 0 and got["UNLOCK-READ"]["result"] == "measured"
+          and len(starts(tmp)) == 13 and "NVIDIA GeForce RTX 3060" in open(tmp + "/cardtest/unlock/report.md").read(), (said, got.get("UNLOCK-READ")))
 
 
 def alive(pid):

@@ -141,8 +141,11 @@ python3 benchmarks/unlock_gain.py measure     # RTX 20 or RTX 3060; stop a runni
 
 - `measure` starts RustingStrata twice: once with `STRATA_KPROF=1` (the card's time by kernel), once without (the time that reading a prompt of about 8,000 tokens takes). It
   prints the share of the read that goes to FP16 products on the tensor cores, to other kernels and to everything outside the kernels (copies from RAM and SSD, CPU, waiting),
-  and writes `runs/unlock/report.md`. The engine's warm-up of 512 tokens is counted with the kernels, so their shares and the bound err high. Both are ordinary starts
+  and writes `runs/unlock/report.md`. The engine's warm-up of 512 tokens is counted with the kernels, so their shares and the bound err high. The starts are ordinary ones
   (a running night shift gives way), without the updates that come by themselves.
+- **On an RTX 20 it also starts a third time with `STRATA_TURING_I8=1`** (patch 06, the read in int8) and prints a `lever` line: the FP16-tensor kernel time by default against with
+  patch 06, where it falls away. So the nightly `UNLOCK-READ` measures, on the real card, that patch 06 removes the very work the unlock would speed up — no unlock needed. The
+  3060 reads int8 already, so it gets no third start.
 - **The bound is computed, not measured:** it takes those kernels as faster by a figure others measured (RTX 2060: 1.51, FP16 26.1 → 39.5 TFLOPS; RTX 3060: 1.80, BF16, issue 238;
   `--factor` for another) and sets the result against the 8 % by which runs on the RTX 2060 differed (`--noise`; the RTX 3060's own noise is not measured, so 8 % stands there too).
   It is about the tensor cores only: switched-off blocks that come back (TPCs, a GPC) would speed other kernels too, and writing is not looked at.

@@ -9,7 +9,8 @@ shift gives way), without the updates that come by themselves.
 cards     every NVIDIA card's name, PCI device ID and VBIOS, and what the issue's table says about it (figures measured by others)
 measure   RTX 20 or RTX 3060: how much of RustingStrata's reading of a prompt is FP16/BF16 products on the tensor cores, the only part
           that the unlock of the tensor cores speeds up. One start with STRATA_KPROF=1 (the card's time by kernel), one without it (the time
-          that reading takes). From both the most that reading could gain is computed, not measured. Needs "rusting build" and the
+          that reading takes), and on an RTX 20 a third with STRATA_TURING_I8=1 (patch 06, int8), to show the FP16 tensor time the unlock
+          targets fall away. From the first two the most that reading could gain is computed, not measured. Needs "rusting build" and the
           model; stop a running server first. The report is also in runs/unlock/report.md. On an RTX 3060 the quantized experts already
           run as int8 (gemmi_*), which the unlock does not speed up, so only the FP16/BF16 attention (and any BF16 stream) is left to count.
           Among several cards it takes the first RTX 20, else an RTX 3060 (another one: -- --main N).
@@ -190,7 +191,7 @@ def bound(table, every, read_ms, factor):
             "gain": 100 * (1 / (1 - share * (1 - 1 / factor)) - 1), "over": every > read_ms}
 
 
-def report(card, a, reads, table, every):
+def report(card, a, reads, table, every, table8=None):
     read_ms = statistics.median(t["prompt_ms"] for t in reads)
     b = bound(table, every, read_ms, a.factor)
     out = ["card      : %s, 10de:%s, VBIOS %s" % (card["name"], card["id"], card["vbios"]),
@@ -204,6 +205,10 @@ def report(card, a, reads, table, every):
         out.append("warning   : the kernels take longer than the read (loading is counted in them): the shares are too high")
     if RTX3060.search(card["name"]):
         out.append("lever     : most of this read is int8 (gemmi_*), which the unlock does not speed up; only the FP16/BF16 share above could gain")
+    elif table8 is not None:
+        f0 = sum(ms for n, ms in table.items() if TENSOR.match(n))
+        f8 = sum(ms for n, ms in table8.items() if TENSOR.match(n))
+        out.append("lever     : FP16 tensor kernels in one read: %.0f ms by default, %.0f ms with Patch 06 (STRATA_TURING_I8=1, int8). The unlock can only speed up the first; Patch 06 needs no unlock (others: int8 ~2x even an unlocked FP16 path, issue #125)" % (f0, f8))
     elif not os.environ.get("STRATA_TURING_I8"):
         out.append("lever     : on an RTX 20 the int8 read (Patch 06, STRATA_TURING_I8=1) leaves this FP16 path out without any unlock; others put int8 at ~2x even an unlocked FP16 path (issue #125), so try it first")
     if b["gain"] > a.noise:
@@ -234,15 +239,23 @@ def measure(argv):
         os.remove(OUT + "/report.json")
     text = lambda i: "Log %d.\n%sSay OK." % (i, lines(a.fill // 16))  # about 16 tokens a line; each starts differently, so none is cached
     env = lambda: {k: v for k, v in own_lists().items() if k != "STRATA_KPROF"}  # each start with the same list of experts
-    print("1 of 2    : one start with STRATA_KPROF=1", flush=True)
+    int8 = bool(RTX20.search(card["name"])) and not os.environ.get("STRATA_TURING_I8")  # the int8 A/B (patch 06) is an RTX 20 thing; a 3060 reads int8 anyway
+    total = 3 if int8 else 2
+    print("1 of %d    : one start with STRATA_KPROF=1" % total, flush=True)
     served(run, dict(env(), STRATA_KPROF="1"), OUT + "/kprof.log", [text(0)])  # first: it also brings the model file into the page cache
     with open(OUT + "/kprof.log", errors="replace") as f:
         table, every = kernel_table(f.read())
     if not table:
         die("no kernel table in %s/kprof.log (the engine prints it when it ends)" % OUT)
-    print("2 of 2    : one start without it", flush=True)
+    print("2 of %d    : one start without it" % total, flush=True)
     reads = served(run, env(), OUT + "/plain.log", [text(i) for i in range(a.reads)])
-    out = report(card, a, reads, table, every)
+    table8 = None
+    if int8:  # patch 06: the same read in int8, to show the FP16 tensor work that the unlock targets fall away
+        print("3 of %d    : one start with STRATA_TURING_I8=1 (patch 06, int8)" % total, flush=True)
+        served(run, dict(env(), STRATA_KPROF="1", STRATA_TURING_I8="1"), OUT + "/kprof-int8.log", [text(0)])
+        with open(OUT + "/kprof-int8.log", errors="replace") as f:
+            table8 = kernel_table(f.read())[0] or None
+    out = report(card, a, reads, table, every, table8)
     with open(OUT + "/report.md", "w") as f:
         f.write("```\n%s```\n" % out)
     with open(OUT + "/report.json", "w") as f:
