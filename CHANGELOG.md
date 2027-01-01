@@ -4,6 +4,7 @@ One line per change; every single commit is in the [history](https://github.com/
 
 ## 2027-01-01
 
+- **Qwen3.8-Flash-Next on the web page** (#123): "Models" offers IQ2_XS and IQ3_XXS (68 / 75.8 GB): Get with progress, Start, Stop; warns when the disk is too small. Not run on a card, nothing downloaded.
 - **[The night shift checks for the GPU unlock (#125) too](docs/quiet-hours.md#tests-that-need-a-graphics-card)**: `cardtest` has `UNLOCK-CARDS` (every card's ID and VBIOS) and `UNLOCK-READ` (RTX 20 only, else skipped; after an update measured again only if the engine program, patches, card, model, options or `STRATA_` switches changed). `bin/bun-engine nightshift off` switches it off with the rest. Tested only with stand-ins, never on a card.
 - **[GPU unlock (#125): what can be checked without it](docs/speed.md#gpu-unlock)**: `python3 benchmarks/unlock_gain.py cards` reads each card's ID, `measure` (RTX 20) how much of reading goes to FP16 on the tensor cores and computes the most an unlock of those could gain. The unlock tool itself is neither used nor fetched. Tested only with stand-ins, never on a card.
 - **Qwen3.8-Flash-Next beside DeepSeek** (#123): `download flash-next-iq2xs` or `flash-next-iq3xxs` (68 / 76 GB, checksums from the pinned Strata), then `start other NAME`; DeepSeek and every default stay. Not run, no file downloaded.

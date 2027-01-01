@@ -1,5 +1,5 @@
 """The models beside Qwen4 that the web page's "Models" lists (scripts/page/others.js): what this tool fetches and starts itself (Muse, DeepSeek,
-voice, speak, embeddings), and the other models that RustingStrata runs, each with the repository of Hugging Face that holds its GGUF files.
+Qwen3.8-Flash-Next, voice, speak, embeddings), and the other models that RustingStrata runs, each with the repository of Hugging Face that holds its GGUF files.
 
 The repositories are those that the engine's own docs/MODELS.md names; for Qwen3.6, Gemma 4, GigaChat 4, NemoChonk, Ternary Bonsai 2, Inkling 2 Mini
 and GLM it names none, so those were looked up on Hugging Face on 30 December 2026. None of the other models was run here.
@@ -14,6 +14,8 @@ READY = [
      "about": "on the processor; once, first accept its terms on Hugging Face and log in there in a terminal (docs/extras.md)", "bytes": 205e6},
     {"key": "embed", "server": "embed", "name": "Embeddings: Qwen3-Embedding-0.6B", "about": "on llama.cpp, many languages", "bytes": 640e6},
     {"key": "deepseek", "server": "deepseek", "name": "DeepSeek-V4.1-Flash", "about": "on RustingStrata; far more than 16 GB of RAM can hold", "bytes": 214e9},
+    {"key": "flash-next-iq2xs", "server": "other", "name": "Qwen3.8-Flash-Next IQ2_XS", "about": "on RustingStrata; untested on a card", "bytes": 68.0e9},
+    {"key": "flash-next-iq3xxs", "server": "other", "name": "Qwen3.8-Flash-Next IQ3_XXS", "about": "on RustingStrata; untested on a card", "bytes": 75.8e9},
 ]
 # (name, what the engine's docs say about it, repository)
 MORE = [
@@ -67,3 +69,12 @@ def here():
     from cli_fetch import models
     known = models()
     return {m["key"]: bool(known[m["key"]][1]) for m in READY}
+
+
+def short():
+    """{key of a Flash-Next: [bytes to fetch, bytes free]} where its disk has too little room"""
+    import hugging_face
+    from cli_fetch import flash_next_need
+    from launchlib import FLASH_NEXT, FLASH_NEXT_DIR
+    free = hugging_face.free(FLASH_NEXT_DIR)
+    return {n: [need, free] for n in FLASH_NEXT if (need := flash_next_need(n)) > free}

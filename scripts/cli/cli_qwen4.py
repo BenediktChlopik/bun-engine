@@ -189,4 +189,4 @@ def qwen4_info():
                        "qwen4": True, "link": "", "file": ""})
     built = bool(env("RUSTING_BIN")) or os.path.isfile(RUSTING + "/target/release/rustingstrata")
     return {"engine": built, "models": models, "usual": usual, "table": bool(hugging_face.table_here()), "tuned": tuned(),
-            "extras": {k: all(os.path.isfile(f) for f in e["files"]()) for k, e in EXTRAS.items()}, "free": hugging_face.free(ROOT), "others": cli_catalog.here()}
+            "extras": {k: all(os.path.isfile(f) for f in e["files"]()) for k, e in EXTRAS.items()}, "free": hugging_face.free(ROOT), "others": cli_catalog.here(), "short": cli_catalog.short()}

@@ -54,26 +54,45 @@ def fetch_deepseek(get, verify_only):
         check_sha256(DEEPSEEK_DIR + "/" + file, wanted)
 
 
+def flash_next_parts(name):
+    """(file on this PC, bytes, SHA-256) of both parts of one Flash-Next file"""
+    from launchlib import FLASH_NEXT, FLASH_NEXT_DIR, FLASH_NEXT_FILE, FLASH_NEXT_TABLE
+    quant, size, wanted = FLASH_NEXT[name]
+    return [(FLASH_NEXT_DIR + "/" + FLASH_NEXT_FILE % (quant, n), *got) for n, got in ((1, (size, wanted)), (2, FLASH_NEXT_TABLE))]
+
+
+def flash_next_table():
+    """the n-gram table that is here already, beside either of the two first parts, or None"""
+    from launchlib import FLASH_NEXT, FLASH_NEXT_TABLE
+    seconds = (flash_next_parts(n)[1][0] for n in FLASH_NEXT)
+    return next((f for f in seconds if qwen4_files().whole(f) and os.path.getsize(f) == FLASH_NEXT_TABLE[0]), None)
+
+
+def flash_next_need(name):
+    """bytes that "download NAME" still has to fetch"""
+    import hugging_face
+    (first, size, _), (second, table, _) = flash_next_parts(name)
+    need = 0 if qwen4_files().whole(first) else max(size - hugging_face.written(first), 0)
+    return need + (0 if flash_next_table() else max(table - hugging_face.written(second), 0))
+
+
 def fetch_flash_next(name, verify_only):
     """both parts of one Flash-Next file; the n-gram table (second part) that the other one brought is linked, not fetched again"""
-    from launchlib import FLASH_NEXT, FLASH_NEXT_DIR, FLASH_NEXT_FILE, FLASH_NEXT_REPO, FLASH_NEXT_REVISION, FLASH_NEXT_TABLE
-    quant, size, wanted = FLASH_NEXT[name]
-    parts = [(FLASH_NEXT_FILE % (quant, 1), size, wanted), (FLASH_NEXT_FILE % (quant, 2),) + FLASH_NEXT_TABLE]
-    first, second = (FLASH_NEXT_DIR + "/" + file for file, _, _ in parts)
+    import hugging_face  # its download says how far it is, which the web page draws
+    from launchlib import FLASH_NEXT, FLASH_NEXT_DIR, FLASH_NEXT_REPO, FLASH_NEXT_REVISION
+    parts = flash_next_parts(name)
     if not verify_only:
         os.makedirs(FLASH_NEXT_DIR, exist_ok=True)
-        tables = (FLASH_NEXT_DIR + "/" + FLASH_NEXT_FILE % (q, 2) for q, _, _ in FLASH_NEXT.values())
-        have = next((f for f in tables if qwen4_files().whole(f) and os.path.getsize(f) == FLASH_NEXT_TABLE[0]), None)
+        have, second = flash_next_table(), parts[1][0]
         if have and not os.path.exists(second):
             qwen4_files().link(have, second)
-        need = sum(max(size - (os.path.getsize(f) if os.path.isfile(f) else 0), 0) for f, (_, size, _) in zip((first, second), parts))
-        free = shutil.disk_usage(FLASH_NEXT_DIR).free
+        need, free = flash_next_need(name), hugging_face.free(FLASH_NEXT_DIR)
         if need > free:
             die("%s needs %.1f GB more in %s, only %.1f GB are free (FLASH_NEXT_DIR=/folder: another disk)" % (name, need / 1e9, FLASH_NEXT_DIR, free / 1e9))
-    for file, _, checksum in parts:
-        if not verify_only and not qwen4_files().whole(FLASH_NEXT_DIR + "/" + file):
-            fetch(FLASH_NEXT_REPO, quant + "/" + file, FLASH_NEXT_DIR, FLASH_NEXT_REVISION)
-        check_sha256(FLASH_NEXT_DIR + "/" + file, checksum)
+    for file, size, checksum in parts:
+        if not verify_only and not qwen4_files().whole(file):
+            hugging_face.fetch("%s/%s/resolve/%s/%s/%s" % (hugging_face.SITE, FLASH_NEXT_REPO, FLASH_NEXT_REVISION, FLASH_NEXT[name][0], os.path.basename(file)), file, size)
+        check_sha256(file, checksum)
     say("ready   : bin/bun-engine start other %s   (never run here)" % name)
 
 
@@ -197,7 +216,11 @@ def models():
     import rusting
     ready = bool(env("RUSTING_BIN")) or os.path.isfile(RUSTING + "/target/release/rustingstrata")
     engine, qwen = [] if ready else [["rusting", "build"]], os.path.isfile(rusting.model())
+    from launchlib import FLASH_NEXT
+    flash_next = {n: ("Qwen3.8-Flash-Next %s (%.1f GB), on RustingStrata, untested on a card" % (FLASH_NEXT[n][0], sum(p[1] for p in flash_next_parts(n)) / 1e9),
+                      all(qwen4_files().whole(p[0]) for p in flash_next_parts(n)) and ready, [["download", n]] + engine) for n in FLASH_NEXT}
     return {
+        **flash_next,
         "qwen": ("Qwen4 on RustingStrata (about 28 GB)", qwen and ready, ([] if qwen else [["download", env("QUANT_NAME", "UD-IQ3_XXS")]]) + engine),
         "muse": ("Muse Glimmer 1.5 30B, ternary hybrid (11.7 GB), on RustingStrata", os.path.isfile(muse_file()) and ready, [["download", "muse"]] + engine),
         "deepseek": ("DeepSeek-V4.1-Flash (214 GB), on RustingStrata", deepseek_here() and ready, [["download", "deepseek"]] + engine),
