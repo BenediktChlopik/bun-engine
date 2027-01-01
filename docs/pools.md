@@ -61,6 +61,31 @@ takes the same ones. llama.cpp: `--llama`, or one of its own options (`--mtp`, `
 - **Copies** (each PC its own whole model: `--url`, `--among`, `cluster remote`, [`cluster tune --copies`](#tune-copies)) work as before. They keep answering when a PC is off; one model over all PCs has to start anew then.
 - **Faster settings:** [`cluster tune`](#tune-one-model) tries them on the real PCs.
 
+<a id="three-copies"></a>
+### Three whole copies instead of one model
+
+Dividing the layers makes every written token cross the network; with three cards it has so far been much slower at writing than any one of them alone ([#101](https://github.com/BenediktChlopik/bun-engine/issues/101): 5 to 7 against 15 to 52 tok/s). The other way: each PC runs the whole model and the pool gives each chat to one of them.
+**Which is faster for your work is for you to measure** ([`cluster tune --compare`](#tune-compare) says what each card does alone). Each PC then needs the model's files on its own disk (`bin/bun-engine download UD-IQ3_XXS`, about 28 GB) and `rusting build`.
+
+```bash
+# the two other PCs (trusted LAN only: no key; with a key, and giving way to games: "start share", two-pcs.md)
+Q4_HOST=192.168.1.20 bin/bun-engine start rusting          # each with its own address
+
+# this PC
+bin/bun-engine stop                                        # ends the one model over all PCs
+bin/bun-engine cluster pcs off                               # every model on its own PC again; the file keeps its models
+bin/bun-engine cluster add qwen --no-wait                    # if it is not there yet
+bin/bun-engine cluster add laptop --url http://192.168.1.20:8080 --no-wait
+bin/bun-engine cluster add gaming --url http://192.168.1.30:8080 --no-wait
+bin/bun-engine cluster add all --among gaming,laptop,qwen --no-wait       # the fastest first
+bin/bun-engine start pool                                  # "model": "all"
+```
+
+- With `"model": "all"` a chat goes to the PC where it will be done first by the pool's estimate, which counts what that PC has already read of the chat: a next turn is not read again elsewhere. This holds for chats the running pool has seen under this name; a request that names one PC (`"model": "laptop"`) is not counted.
+- One chat writes as fast as its card alone; several chats use several cards. A long prompt is read by one card, not by all of them: reading on all and writing on one is `--hand-over` of [one model](two-pcs.md#hand-over), not of copies.
+- **Back to one model:** `cluster remove all`, then `cluster remove laptop` and `cluster remove gaming`, then `cluster pcs me@laptop me@gaming` again. What `cluster tune` had found for it holds again.
+- More: [one server on each PC](two-pcs.md#rusting-three-pcs), [`cluster tune --copies`](#tune-copies) for how many chats each takes. The commands that write the pool file were tried here; the servers were not started.
+
 Tried with stand-ins only, **not on real PCs**. The engine itself with two helpers and Qwen4 is untested.
 
 ## Hardware pools: several models
