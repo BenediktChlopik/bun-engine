@@ -190,7 +190,8 @@ def nightshift_tried():
             done = f.read().strip()
     except OSError:
         return False
-    return done == subprocess.run(["git", "-C", ROOT, "rev-parse", "--short=12", "HEAD"], capture_output=True, text=True).stdout.strip()
+    now = subprocess.run(["git", "-C", ROOT, "rev-parse", "--short=12", "HEAD"], capture_output=True, text=True).stdout.strip()
+    return done == (now or "unknown")  # what night.py writes where git cannot be read
 
 
 def start_nightshift():

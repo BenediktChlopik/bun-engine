@@ -512,7 +512,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.wfile.write(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: %d\r\nConnection: close\r\n\r\n" % len(data) + data)
             return
         data = self.body()
-        srv.begin()
+        work = self.command == "POST"  # a look (GET /health, /v1/models) gives the engine nothing to do: reading ahead goes on
+        if work:
+            srv.begin()
         read = []
         try:
             chat, verdict = None, "none"
@@ -542,7 +544,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.relay(("%s %s HTTP/1.1\r\n%sHost: %s:%d\r\nContent-Length: %d\r\nConnection: close\r\n\r\n" % (self.command, self.path, kept, *srv.engine, len(data))).encode("latin-1") + data,
                        replied if chat and isinstance(chat.get("messages"), list) else None)
         finally:
-            srv.end(read[0] if read else None)
+            if work:
+                srv.end(read[0] if read else None)
 
     do_GET = do_POST = do_PUT = do_DELETE = do_OPTIONS = do_HEAD = do_PATCH = handle_one
 
