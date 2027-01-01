@@ -16,8 +16,9 @@ PRESERVE = ("on", "off")
 NUMBERS = {  # name: (least, most, whole numbers only)
     "temperature": (0, 2, False), "top_p": (0, 1, False), "top_k": (0, 1000, True), "min_p": (0, 1, False), "presence_penalty": (-2, 2, False), "frequency_penalty": (-2, 2, False),
     "repeat_penalty": (0.5, 2, False), "max_tokens": (1, 262144, True), "thinking_budget": (0, 262144, True), "seed": (0, 2**31 - 1, True),
-    "max_seconds": (1, 86400, True), "day_tokens": (1, 10**9, True), "diet_budget": (2048, 262144, True), "trim_limit": (1000, 1000000, True)}
-SAMPLING = [n for n in NUMBERS if n not in ("max_tokens", "thinking_budget", "max_seconds", "day_tokens", "diet_budget", "trim_limit")]  # these go to the engine under their names
+    "max_seconds": (1, 86400, True), "day_tokens": (1, 10**9, True), "diet_budget": (2048, 262144, True), "trim_limit": (1000, 1000000, True),
+    "source_window": (5, 60, True)}
+SAMPLING = [n for n in NUMBERS if n not in ("max_tokens", "thinking_budget", "max_seconds", "day_tokens", "diet_budget", "trim_limit", "source_window")]  # these go to the engine under their names
 CHOICES = {"format": ("text", "json"), "loop": ("off", "log", "act", "note", "end"), "images": ("off",)}
 LENS = {"layers": 8, "top": 50}  # "jlens" of the API (docs/rustingstrata.md, rusting-jlens): at most so many layers, and tokens of each
 LOOPS = {"off": False, "log": "log", "act": "act", "note": "act,note", "end": "act,note,end"}  # what the engine gets as "loop_guard"
@@ -80,6 +81,7 @@ FIELDS = [
     {"name": "memory", "group": "context", "label": "Memory across chats", "kind": "flag", "help": "What fits a question from earlier chats goes in front of it. The text of questions and answers is kept on this PC, NOT ENCRYPTED (bun-engine sources chats). Only for programs on this PC; off while the cluster is open to the network. Only tried with stand-ins."},
     {"name": "rerank", "group": "context", "label": "Rerank what was found", "kind": "flag", "help": "A small model on the processor puts the best passages and source pieces first. Once: bun-engine download rerank. Needs the diet or sources. Only tried with stand-ins."},
     {"name": "sources", "group": "context", "label": "Sources", "kind": "sources", "help": "Your tools' text (bun-engine sources): what fits a question goes in front of it. None ticked: none. Only for programs on this PC; off while the cluster is open to the network. Only tried with stand-ins."},
+    {"name": "source_window", "group": "context", "label": "Part of the budget kept for the sources", "kind": "number", "unit": "per cent", "help": "5 to 60, needs sources ticked: one window of that size, filled anew with every question from what was asked and answered; old pieces drop out. Of \"Budget of the diet\". Empty: pieces add up in front of each question. Never run with a real model."},
     {"name": "jepa", "group": "jepa", "label": "JEPA orders the sources", "kind": "flag", "help": "A small predictor guesses what your next question is about and moves the found pieces by it. A heuristic, not a trained JEPA; silent until it has learned from your chats; needs numpy. Only tried with stand-ins: better answers are not measured."},
     {"name": "jlens", "group": "jepa", "label": "J-Space: layers to read", "kind": "jlens", "help": "Such as 20,30 top 5. The log gets numbers on what a J-Lens read there. It only shows, and is slow. OpenAI chat requests. Never run with a real model or lens."},
     {"name": "start", "label": "Settings of the Settings page", "kind": "json", "hidden": True, "help": "Set on the page Settings: pick the agent as the profile."},

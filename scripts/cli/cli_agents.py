@@ -4,13 +4,15 @@ import json
 import re
 import secrets
 import shlex
+from urllib.parse import urlsplit
 
+import ports
 from cli_base import die, pools_module, say
 from cli_pool import apply, base_of, checked, config, mode_of, pool_info, url_of
 from cli_table import arg, command, NO_WAIT, opt
 
 CODE = {"system-place": "system_place", "thinking-budget": "thinking_budget", "max-tokens": "max_tokens", "top-p": "top_p", "top-k": "top_k", "min-p": "min_p", "repeat-penalty": "repeat_penalty",
-        "presence-penalty": "presence_penalty", "frequency-penalty": "frequency_penalty", "no-tools": "no_tools", "allowed-tools": "allowed_tools", "max-seconds": "max_seconds", "day-tokens": "day_tokens", "diet-budget": "diet_budget", "trim-limit": "trim_limit", "tool-repair": "tool_repair"}  # option: setting, where they differ
+        "presence-penalty": "presence_penalty", "frequency-penalty": "frequency_penalty", "no-tools": "no_tools", "allowed-tools": "allowed_tools", "max-seconds": "max_seconds", "day-tokens": "day_tokens", "source-window": "source_window", "diet-budget": "diet_budget", "trim-limit": "trim_limit", "tool-repair": "tool_repair"}  # option: setting, where they differ
 
 
 def first_model(cfg):
@@ -39,7 +41,7 @@ def about_people(cfg, people):
                   opt("presence-penalty", "X", "Presence penalty"), opt("frequency-penalty", "X", "Frequency penalty"), opt("seed", "N", "Seed"), opt("more", "JSON", "Further request fields", long=True),
                   opt("language", "NAME", "Answer in", hint="German"), opt("format", "HOW", "Form of the answer", hint="text or json"), opt("stop", "WORDS", "Stop words, one per line", long=True), opt("loop", "HOW", "When it goes in circles", hint="off, log, act, note or end"),
                   opt("allowed-tools", "A,B", "Only these tools", long=True), opt("images", "HOW", "Pictures", hint="off"), opt("max-seconds", "N", "Time for one answer at most"), opt("day-tokens", "N", "Tokens a day at most"), opt("start", "JSON", "Settings of the page Settings, for this agent", long=True),
-                  opt("diet", label="shorten long chats"), opt("diet-budget", "TOKENS", "Budget of the diet"), opt("sources", "A,B", "Sources", long=True), opt("jepa", label="JEPA orders the sources"), opt("jlens", "LAYERS", "J-Space: layers that a J-Lens reads", hint="20,30 top 5"),
+                  opt("diet", label="shorten long chats"), opt("diet-budget", "TOKENS", "Budget of the diet"), opt("sources", "A,B", "Sources", long=True), opt("source-window", "PERCENT", "Part of the budget kept for the sources", hint="25"), opt("jepa", label="JEPA orders the sources"), opt("jlens", "LAYERS", "J-Space: layers that a J-Lens reads", hint="20,30 top 5"),
                   opt("recall", label="the model can ask for left-out text"), opt("trim", label="shorten long tool results"), opt("trim-limit", "CHARS", "Tool results go whole up to"),
                   opt("memory", label="memory across chats, kept unencrypted on this PC"), opt("rerank", label="rerank what was found"), opt("math", label="checked mathematics"), opt("tool-repair", label="check and mend tool calls"),
                   opt("fixed", label="these settings win over the program's"), opt("no-tools", label="leave out the tools a program offers"), opt("usual", label="for everything this person asks"), opt("priority", label="its requests go first"), opt("off", label="keep it, but nobody can use it"),
@@ -178,10 +180,20 @@ def pool_connect(names, got, extra):
     of = next((k for k, n in keys.items() if n == person or not person), None)
     key = got.get("key") or of or ("<your key>" if keys else "local")
     note = "" if got.get("key") else "  (%s's)" % keys[of] if of else "  (none saved for %s: bun-engine cluster key %s)" % (person, person) if keys else "  (this cluster asks for none; any text will do)"
-    say(connect_text(url_of(cfg) + ("/agents/%s" % name if agent else ""), name, key, note))
+    say(connect_text(url_of(cfg) + ("/agents/%s" % name if agent else ""), name, key, note, bool((agent or {}).get("sources"))))
 
 
-def connect_text(root, name, key, note):
+def from_home(root, sources):
+    """the lines for a PC in another network, for a cluster that listens on this PC only"""
+    at = urlsplit(root)
+    if at.hostname not in ("127.0.0.1", "localhost"):
+        return []
+    carried = [at.port or ports.POOL] + ([ports.DIET, ports.EMBED] if sources else [])
+    return ["", "# From another network (SSH): run this on your PC at home, then the addresses above work there, too" + (" (%d and %d: to fill its sources)" % (ports.DIET, ports.EMBED) if sources else ""),
+            "ssh -N %s USER@SERVER" % " ".join("-L %d:127.0.0.1:%d" % (p, p) for p in carried)]
+
+
+def connect_text(root, name, key, note, sources=False):
     """root: the address without /v1"""
     provider = {"name": "bun-engine", "package": "@opencode/ai/providers/openai-compatible", "settings": {"baseURL": root + "/v1", "apiKey": key}, "models": {name: {"name": name}}}
     ask = json.dumps({"model": name, "messages": [{"role": "user", "content": "Hi"}]})
@@ -202,4 +214,4 @@ def connect_text(root, name, key, note):
         json.dumps({"$schema": "https://opencode.ai/config.json", "providers": {"bun-engine": provider}}, indent=2),
         "", "# Try it",
         "curl %s/v1/chat/completions -H %s -H 'Content-Type: application/json' -d %s" % (root, shlex.quote("Authorization: Bearer " + key), shlex.quote(ask)),
-    ])
+    ] + from_home(root, sources))

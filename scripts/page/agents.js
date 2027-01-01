@@ -31,7 +31,7 @@ function agentLine(set) {
   const choice = (name, value) => (spec.agents.fields.find(f => f.name === name).choices.find(c => c[0] === value) || ["", value])[1].toLowerCase();
   return [set.priority && "priority", set.preserve && (set.preserve === "on" ? "keeps earlier thinking" : "drops earlier thinking"), set.thinking && "thinking " + choice("thinking", set.thinking), set.temperature !== undefined && "temperature " + set.temperature, set.max_tokens && "at most " + count(set.max_tokens) + " tokens",
     set.no_tools && "no tools", set.allowed_tools && "only " + plural(set.allowed_tools.length, "tool"), set.images === "off" && "no pictures", set.language && "answers in " + set.language, set.format === "json" && "answers in JSON",
-    set.diet && "shortens long chats", set.sources && "sources " + set.sources.join(", "), set.jepa && "JEPA", set.jlens && "J-Space", set.recall && "recall", set.trim && "shortens tool results", set.memory && "memory across chats", set.rerank && "rerank", set.math && "checked mathematics",
+    set.diet && "shortens long chats", set.sources && "sources " + set.sources.join(", "), set.source_window && "source window " + set.source_window + " %", set.jepa && "JEPA", set.jlens && "J-Space", set.recall && "recall", set.trim && "shortens tool results", set.memory && "memory across chats", set.rerank && "rerank", set.math && "checked mathematics",
     set.tool_repair && "mends tool calls", set.max_seconds && "at most " + set.max_seconds + " s", set.day_tokens && count(set.day_tokens) + " tokens a day", set.fixed && "wins over the program", set.usual && "for everything " + set.user + " asks"].filter(Boolean).join(", ");
 }
 

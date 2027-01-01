@@ -65,12 +65,12 @@ class Context:
                 self.diets[budget, ordered] = got
             return self.diets[budget, ordered]
 
-    def sources_for(self, names, jepa, budget, ordered=False):
+    def sources_for(self, names, jepa, budget, ordered=False, window=0):
         with self.lock:
-            if (names, jepa, budget, ordered) not in self.sources:
+            if (names, jepa, budget, ordered, window) not in self.sources:
                 memory = self.memory_now()
-                got = diet_sources.Sources(memory.embed if memory.url else None, min(diet_sources.TOKENS, budget // 4), chain=diet.chain, window=int(budget / 4 * 3.5), only=set(names))
-                got.reranker = self.reranker_now() if ordered else None
+                got = diet_sources.Sources(memory.embed if memory.url else None, window or min(diet_sources.TOKENS, budget // 4), chain=diet.chain, window=int(budget / 4 * 3.5), only=set(names))
+                got.reranker, got.renew = self.reranker_now() if ordered else None, bool(window)
                 if jepa and got.embed:
                     import diet_jepa
                     if diet_jepa.talk.np is None:
@@ -78,8 +78,8 @@ class Context:
                     else:
                         got.jepa = diet_jepa.Jepa(got)
                         print("context : jepa %s" % got.jepa.state, flush=True)
-                self.sources[names, jepa, budget, ordered] = got
-            return self.sources[names, jepa, budget, ordered]
+                self.sources[names, jepa, budget, ordered, window] = got
+            return self.sources[names, jepa, budget, ordered, window]
 
     def math(self, arguments):
         """what a call of math gets: as the tool server says it (bin/bun-engine math mcp)"""
@@ -112,12 +112,15 @@ class Context:
                 how = diet_trim.RECALL if recall else diet_trim.AGAIN
                 body = diet_trim.trim_body(body, diet_trim.api_of(path), a.get("trim_limit", diet_trim.LIMIT), how)[0]
             budget = a.get("diet_budget", BUDGET)
+            window, sources = budget * a.get("source_window", 0) // 100, None
             if a.get("sources") and local:
-                body = self.sources_for(tuple(sorted(a["sources"])), bool(a.get("jepa")), budget, bool(a.get("rerank"))).into(path, body)
+                sources = self.sources_for(tuple(sorted(a["sources"])), bool(a.get("jepa")), budget, bool(a.get("rerank")), window)
+                if not (window and path == "/v1/chat/completions"):  # a chat's window goes in after it was shortened, as in "diet"
+                    body = sources.into(path, body)
             if a.get("memory"):
                 import diet_chats
                 body = diet_chats.MEMORY.apply(path, body, person, local, int(budget / 4 * 3.5))
-            body = self.shorten(a, budget, path, original, body, recall, loop)
+            body = self.shorten(a, budget - (window if sources else 0), path, original, body, recall, loop, sources if window else None)
             if loop is not None and chat and a.get("math") and diet_recall.offered(original, "math") and self.math_there():
                 body = dict(body, tools=list(body.get("tools") or []) + [MATH])
                 loop["math"] = self.math
@@ -125,7 +128,7 @@ class Context:
             print("context : not used this time (%s)" % type(e).__name__, flush=True)
         return body
 
-    def shorten(self, a, budget, path, original, body, recall, loop):
+    def shorten(self, a, budget, path, original, body, recall, loop, window=None):
         """"diet" of the agent, and its "recall": the tool and what answers it"""
         d, messages, layout = None, body.get("messages"), None
         if path != "/v1/chat/completions" or not isinstance(messages, list):
@@ -138,6 +141,10 @@ class Context:
                 body = dict(body, messages=less)
                 print("context : %d messages, %s" % (len(messages), what), flush=True)
             d.memory.want(diet.pieces_of(messages, d.lead(messages)))
+        if window:  # the window of the sources, "source_window"
+            shown = window.window_into(messages, less)
+            if shown is not messages:
+                body = dict(body, messages=shown)
         if recall and (less is not messages or a.get("trim")):  # with "trim" every time: the engine keeps what it read
             loop["recall"] = diet_extras.answers(d or self.diet_for(budget), bool(a.get("trim")), original, messages, layout)
             body = diet_recall.with_tool(body, diet_trim.PARAMETER if a.get("trim") else None)

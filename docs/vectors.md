@@ -130,7 +130,7 @@ The model gets at most `start diet --source-tokens` (1,000) from all databases t
 bin/bun-engine start diet --url http://127.0.0.1:8000/v1 --source-window 25
 ```
 
-A quarter of `--budget` is then reserved for the databases (5 to 60; `--source-tokens` then has no say). With every question the window is searched anew, with the question and with the answer before it, and stands only in front of the newest question: old pieces drop out, the chat gets the rest of the budget. The engine reads the last question and answer again each time. While the model works with tools, the window stays as it is until your next question. Only the diet has this, not agent profiles. **Never run with a real model.**
+A quarter of `--budget` is then reserved for the databases (5 to 60; `--source-tokens` then has no say). With every question the window is searched anew, with the question and with the answer before it, and stands only in front of the newest question: old pieces drop out, the chat gets the rest of the budget. The engine reads the last question and answer again each time. While the model works with tools, the window stays as it is until your next question. An agent profile has it as "Part of the budget kept for the sources" (tab Context, or `cluster agent NAME --source-window 25`). **Never run with a real model.**
 
 ## The diet's switches and the memory across chats on the page
 
