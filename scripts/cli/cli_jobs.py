@@ -312,7 +312,7 @@ def on_disk(file):
 
 
 # what somebody types in a terminal and may take minutes: the page lists it with the jobs, so that both show the same
-LONG = ("download", "get", "measure", "bench", "idletest", "fieldtest", "featuretest", "night", "cardtest", "update", "tandem", "cpu-speed", "lora", "trunk4", "split-model", "pack", "layers")
+LONG = ("download", "get", "measure", "bench", "idletest", "fieldtest", "featuretest", "night", "cardtest", "quality", "update", "tandem", "cpu-speed", "lora", "trunk4", "split-model", "pack", "layers")
 LONG_SECOND = ("build", "tune", "setup", "check", "load", "run", "download", "now")  # "rusting tune", "math setup", "rusting run", ...
 
 

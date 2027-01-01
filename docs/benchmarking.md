@@ -42,6 +42,24 @@ A server that does not send llama.cpp's own timings is measured from outside, by
 `bin/bun-engine measure muse` and `measure qwen` start the server once per setting, measure it with the same texts, stop it, and write one
 report in `runs/measure/`. `--list` shows the settings.
 
+## Quality with and without a switch
+
+A switch that changes answers is only turned on if they do not get worse ([#127](https://github.com/BenediktChlopik/bun-engine/issues/127), package E). `bin/bun-engine quality` asks a running engine 62 fixed tasks at
+temperature 0: 24 sums over several steps, 16 programs whose output is asked for, 4 exact results of mathematics, 10 functions that are run on fixed inputs, and 8 requests with tools, where the calls and their
+arguments have to be exactly right. The functions are the model's code: they run only in a jail (`bubblewrap`), without it they are left out.
+
+```bash
+bin/bun-engine start qwen
+bin/bun-engine quality --save without.json                     # the server as it is
+bin/bun-engine stop qwen
+bin/bun-engine start qwen --fast                               # with the switch
+bin/bun-engine quality --against without.json
+bin/bun-engine quality --url http://127.0.0.1:8080 --with http://127.0.0.1:8081   # two engines that run at once
+```
+
+It names the tasks that were right only without and only with, counts the answers that are the same word for word, and ends with exit 1 if fewer are right with the switch. `--think` lets the model think first (longer).
+62 tasks show a switch that breaks answers, not one that makes them a little worse. **Only checked with made-up replies, never against a model.**
+
 ## What stays unused
 
 `idletest` watches a model that runs, while you use it as always or leave it alone. It asks the model nothing, so it shows what normal use leaves over

@@ -4,6 +4,7 @@ One line per change; every single commit is in the [history](https://github.com/
 
 ## 2027-01-01
 
+- **[A quality test for switches that change answers](docs/benchmarking.md#quality-with-and-without-a-switch)** (`quality`, #127 E): fixed tasks with one right result, against a running engine, without and with the switch. Never run against a model.
 - **[Three whole copies instead of one model](docs/pools.md#three-copies)** (#127 A8): the commands, with what is there already.
 - **[`cluster tune --compare`](docs/pools.md#tune-compare)** (#127 A6, off by default): also each PC alone, and it says which way is the fastest, also if that leaves PCs out. Tested by calling its functions, not run.
 - **Pool: what a model had read counts as lost when its engine starts anew** (#127 A4), so no chat waits for a model that would read it all again. Sending a chat to the model that has its start was there already. Tested without servers.
