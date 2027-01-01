@@ -183,6 +183,10 @@ def failing(p):
     p.cli("pool", "reload")
     code, text, took = p.ask("broken")
     check("a model that does not start: the reason, and not a second try at once", code == 503 and "ended while it was loading" in text and p.ask("broken")[2] < 2, (code, text, took))
+    with LOCAL.open("http://127.0.0.1:%d/v1/models" % p.port) as r:
+        listed = {m["id"]: m for m in json.load(r)["data"]}
+    check("... /v1/models does not offer it any more, and says of the others what they are", "broken" not in listed and listed["muse"]["kind"] == "model"
+          and listed["muse"]["state"] == "ready" and any(m["state"] == "on request" for m in listed.values()), listed)
     code, text, took = p.ask("fourth")
     check("\"keep\": the model stays, the request ends after its time with the reason", code == 503 and "set to stay" in text and 4 < took < 12, (code, text, took))
     out = p.cli("pool", "auto", "off")

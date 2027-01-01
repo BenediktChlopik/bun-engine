@@ -210,6 +210,8 @@ s.end("a")
 f, short = pools.Spread(), pools.Spread.marks({"messages": [{"role": "user", "content": "hi"}]})
 for _ in range(9):  # an RTX 3060 beside two cards of 6 GB
     f.learn("3060", 0, 3000), f.learn("3060", 1, 280)
+    for n in ("1660", "2060"):  # measured too, as slow as assumed
+        f.learn(n, 0, f.READS), f.learn(n, 1, f.WRITES)
 check("among: the faster card first, also behind one reply that runs there, but not behind two; a long new chat goes where it is read faster",
       f.order(["1660", "3060"], short)[0] == "3060" and (f.begin("3060", short), f.order(["1660", "2060", "3060"], short)[0])[1] == "3060"
       and (f.begin("3060", short), f.order(["1660", "2060", "3060"], short)[0])[1] == "1660" and f.order(["1660", "3060"], long)[0] == "3060")
@@ -249,6 +251,40 @@ w.add(b'data: {"choices": [{"delta": {"content": "%s"}}]}' % (b"y" * 1000))
 w.end()
 check("among: how fast a server reads and writes comes from its streamed answer, from the first word on", early is None and 2000 < w.spread.speed["a"][0] < 2100 and 130 < w.spread.speed["a"][1] < 136, w.spread.speed)
 check("among: a server that already writes is not measured", (f.watch("3060", short), f.watch("1660", short) is not None) == (None, True))
+
+# one chat after the other, and only the first PC has been measured, as fast
+s = pools.Spread()
+s.speed["laptop"] = [3000, 200]
+names = ["laptop", "1660", "3060"]
+check("among: a PC whose speed was never measured gets a new chat, although the measured one is fast", s.order(names, short) == ["1660", "3060", "laptop"], s.order(names, short))
+check("... a chat that was read stays where it was read", (s.note("laptop", long), s.order(names, more))[1][0] == "laptop")
+for _ in range(s.TRIES):
+    s.note("1660", short)
+check("... one that showed nothing for a few requests counts with the assumed speed again", s.order(names, short) == ["3060", "laptop", "1660"], s.order(names, short))
+check("... with nothing measured the order of the list decides", pools.Spread().order(names, short) == names)
+
+
+class Health(BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+    def do_GET(self):
+        code, said = self.server.says
+        self.send_response(code)
+        self.end_headers()
+        self.wfile.write(json.dumps(said).encode())
+
+
+health = ThreadingHTTPServer(("127.0.0.1", 0), Health)
+threading.Thread(target=health.serve_forever, daemon=True).start()
+got = []
+for health.says in ((200, {"status": "ok", "slots": 2}), (503, {"status": "degraded", "slots": 2}), (503, {"status": "loading"}), (500, {})):
+    got.append(pools_server.probe((False, "127.0.0.1", health.server_port, "", "")))
+health.shutdown()
+health.server_close()
+got.append(pools_server.probe((False, "127.0.0.1", health.server_port, "", "")))
+check("among: a PC whose last request failed (503 \"degraded\") is still asked; else why a PC is not", got[:4] == [(2, ""), (2, ""), (0, "is still loading"), (0, "answers /health with HTTP 500")]
+      and got[4][0] == 0 and got[4][1].startswith("does not answer"), got)
 
 class Answer:
     """an engine's streamed answer without an engine: the pieces, then an error or the end"""
@@ -421,7 +457,10 @@ with tempfile.TemporaryDirectory() as tmp:
         check("among: the first of the list answers", post("both:high") == {"there": "qwen:high", "key": "Bearer k"})
         start = subprocess.run([sys.executable, HERE + "/../../bin/bun-engine", "start", "pool"], env=dict(env, BUN_ENGINE_POOLS=path, BUN_ENGINE_STATE=tmp + "/cli"), capture_output=True, text=True, timeout=60)
         check("start pool while a pool started elsewhere answers: it says so instead of \"port is taken\"", start.returncode != 0 and "started outside bun-engine" in start.stderr, start.stdout + start.stderr)
-        check("among: listed with the others", [m["id"] for m in json.load(urllib.request.urlopen(url + "/v1/models"))["data"]] == ["laptop", "here", "both"])
+        listed = json.load(urllib.request.urlopen(url + "/v1/models"))["data"]
+        check("among: listed with the others", [m["id"] for m in listed] == ["laptop", "here", "both"])
+        check("... and each says what it is: a server on another PC, a model of this one, a name for both", [(m["kind"], m["state"], m.get("among")) for m in listed]
+              == [("remote", "ready", None), ("model", "ready", None), ("group", "ready", ["laptop", "here"])])
         with socket.create_connection(("127.0.0.1", port)) as s:
             data = json.dumps({"model": "laptop", "silent": 200}).encode()
             s.sendall(b"POST /v1/chat/completions HTTP/1.0\r\nContent-Length: %d\r\n\r\n%s" % (len(data), data))

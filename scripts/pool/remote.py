@@ -217,6 +217,7 @@ class Remote:
     def __init__(self, name, url, say=print):
         self.name, self.url, self.say = name, url, say
         self.state, self.slots, self.running = "asking", 1, 0  # state: ready, busy, freeing, waiting, loading; unreachable, wrong key
+        self.why = ""  # for the pool's log: why the last request that first() was asked about stayed here
         self.there, self.here = collections.deque(maxlen=4), collections.deque(maxlen=4)  # what each PC read last
         self.kept = 0
         self.lock, self.open, self.closed = threading.Lock(), set(), False
@@ -260,15 +261,15 @@ class Remote:
     def first(self, body, here):
         """is the other PC to answer this request? here: how many this one works on, None if its model is not ready"""
         chat = parts(body)
-        go = self.state == "ready"
+        go, self.why = self.state == "ready", "" if self.state == "ready" else {"busy": "its card is needed there"}.get(self.state, self.state)
         if go and here is not None:
             with self.lock:
                 again = unread(chat, self.there) - unread(chat, self.here)
                 if self.running >= self.slots and here < self.running:
-                    go = False  # it has enough to do, and this one is idle
+                    go, self.why = False, "it has enough to do, and this PC has less"
                 elif again > FREE + self.kept:
                     self.kept += WORTH
-                    go = False
+                    go, self.why = False, "this PC has read more of the chat"
         with self.lock:
             noted(self.there if go else self.here, chat)
             if go:

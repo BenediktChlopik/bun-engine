@@ -162,7 +162,9 @@ bin/bun-engine cluster use qwen qwen-own     # run exactly these, unload all oth
 
 Beside `"pools"`: `"spread": {"rule": "left", "chats": {"laptop": 2}}` says how the names behind an `among` share the requests (written by [`pool tune`](#pool-tune)). `usual` counts running replies, `left` what each still has to do. `"short": "laptop"` keeps that PC free for short questions (up to about 1,200 tokens with everything): they go there while it does nothing else, longer requests only if no other PC takes them.
 
-**Why did one PC get everything?** A chat stays where its earlier messages were read, so one chat after the other goes to the same copy; requests that run at the same time are spread. Until speeds are measured (from streamed answers), all count as equally fast and the order of the list decides. The log says it for each request: `chosen from 3 (expected: qwen4-2060 21 s (has 98 % of the chat), qwen4-1660 61 s (speed not measured), …)`. These seconds are the pool's estimate, not a measurement.
+<a id="why-one-pc"></a>**Why did one PC get everything?** A chat stays where its earlier messages were read, so one chat after the other goes to the same copy; requests that run at the same time are spread. Speeds are measured from streamed answers only. With nothing measured, all count as equally fast and the order of the list decides (so programs that do not stream always reach the first PC first, while it is free). A PC that is not measured yet counts as fast as the fastest measured one and goes first when they are equal, for up to 3 requests that show nothing (too short, or not streamed). The log says it for each request: `chosen from 3 (expected: qwen4-2060 21 s (has 98 % of the chat), qwen4-1660 61 s (speed not measured), …)`, and for a PC that the request could not go to why not: `not asked: qwen4-1660 (does not answer (ConnectionRefusedError))`, `(is still loading)`, `(not loaded)`, `(its engine does not run)`, for a [helping PC](two-pcs.md) `qwen (other PC) (its card is needed there)`. These seconds are the pool's estimate, not a measurement.
+
+On 30 December 2026 a name for three PCs sent everything to one ([#101](https://github.com/BenediktChlopik/bun-engine/issues/101)). Read from the code, two things could do that and are changed: a measured fast PC got every chat that came alone while the others were never measured, and a PC whose engine answered `/health` with 503 `degraded` (its last request had failed) was not asked again. **Which it was on those PCs is not known;** the log of a next day says it.
 
 - A shared card computes the two models in turns. Leave a few hundred MiB free for CUDA itself.
 - Every model is its own process, so a crash stops only that pool.
@@ -235,6 +237,24 @@ bin/bun-engine cluster                                         # card pools, mod
   says so). Unloading restarts nothing: a model keeps its cores until it is restarted (`pool unload`, then `pool load`).
 - A request for a model that is not loaded gets HTTP 503, unless the pool [starts models on request](#models-on-request). Requests to a model that you unload are cut off.
 - A model on RustingStrata without options of its own starts with what `rusting tune` found; one on Strata does not use `strata tune` by itself ([table](#pool-engines)).
+
+<a id="v1-models"></a>
+### What `/v1/models` lists
+
+Every name that a request can use: models, agents and names for several models. Beside OpenAI's `id`, `object` and `owned_by` each line says what stands behind the name; programs pass over these fields.
+
+| `kind` | It is | Also |
+|---|---|---|
+| `model` | a model on this PC | |
+| `copy` | a second name of a model (`--like`) | `of`: that model |
+| `remote` | a server on another PC (`--url`) | |
+| `group` | a name for several (`--among`): one of them answers | `among`: their names |
+| `agent` | [settings in front of a model](#agents) | `model`: that model |
+
+`text`: `false` for a model that writes none (`embed`, `speak`).
+`state`: `ready`, `loading` (it runs, the model is not loaded yet) or `on request` ([`cluster auto`](#models-on-request): a request starts it).
+A model that is switched off is listed only with `cluster auto on`, and not once its start has failed (no room, it ended while loading), until the pool file changes or it starts after all.
+An entry that you do not use any more stays in the pool file until you take it out: `bin/bun-engine cluster remove NAME`.
 
 ### Agents
 

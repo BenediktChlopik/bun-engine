@@ -114,6 +114,18 @@ del printed[:]
 ask(CHAT, {"model": "nobody", "messages": hi})
 check("a request that no server answers says why", len(printed) == 1 and 'nobody: not answered: "model" must be one of' in printed[0], *printed)
 
+del printed[:]
+desk.alive["far"], desk.away["far"] = False, "does not answer (TimeoutError)"
+engines["near"] = Engine(stream)
+ask(CHAT, {"model": "all", "messages": hi, "stream": True})
+check("a PC of a name for several that is not asked: the log says why", "; not asked: far (does not answer (TimeoutError))" in printed[0], *printed)
+del printed[:]
+desk.alive["near"] = False
+told = ask(CHAT, {"model": "all", "messages": hi, "stream": True})
+check("... and if none can be asked, for each of them", "near: its engine does not run, far: does not answer" in printed[-1] and b"near: its engine does not run" in told, told, *printed)
+desk.alive["near"], desk.alive["far"] = True, True
+del desk.away["far"]
+
 # ---- the address that tells it
 c = json.loads(ask("/v1/cluster"))
 near, far = c["devices"]

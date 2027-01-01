@@ -35,6 +35,7 @@ class Demand:
 
     def __init__(self, cfg):
         self.lock, self.waiting, self.failed, self.last = threading.Lock(), collections.OrderedDict(), {}, {}
+        self.broken = set()  # models whose last start did not work: /v1/models does not offer them (pools_server.py)
         self.follow(cfg)
 
     def follow(self, cfg):
@@ -54,6 +55,7 @@ class Demand:
                 if pools[n].get("off") and pools[n].get("wanted"):
                     self.waiting.setdefault(n, self.entry())["wish"] = True
             self.failed.clear()
+            self.broken.clear()
 
     def wish(self, name):
         with self.lock:
@@ -101,6 +103,7 @@ class Demand:
     def done(self, name):
         """it is there: a wish is fulfilled, for itself and its copies. Requests take themselves off the list"""
         with self.lock:
+            self.broken.discard(self.like.get(name, name))
             for n in [n for n in self.waiting if self.like.get(n, n) == name or n == name]:
                 self.waiting[n].update(wish=False, why="")
                 if not self.waiting[n]["asked"]:
@@ -126,9 +129,11 @@ class Demand:
             w["why"] = why
         print("waiting : %s, %s" % (name, why), flush=True)
 
-    def fail(self, name, why):
-        """it cannot be started: those who wait for it are told, and for a while nobody tries again"""
+    def fail(self, name, why, broken=True):
+        """it cannot be started: those who wait for it are told, and for a while nobody tries again. broken False: the user took it back, nothing is wrong"""
         with self.lock:
+            if broken:
+                self.broken.add(self.like.get(name, name))
             w = self.waiting.get(name)
             self.failed[name] = time.monotonic() + PAUSE, why
             if w:

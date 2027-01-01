@@ -53,7 +53,8 @@ if sys.argv[1:2] == ["--fake"]:  # an engine: ten words, one every 0.15 s
             for w in words:
                 self.wfile.write(b"data: %s\n\n" % json.dumps({"choices": [{"index": 0, "delta": {"content": w}, "finish_reason": None}]}).encode())
                 self.wfile.flush()
-                time.sleep(.15)
+                # the other PC writes slower from its 4th word on: a game started then has to be seen (share.py looks once a second) before the answer ends
+                time.sleep(.6 if where == "far" and int(w[3:]) >= 3 else .15)
             self.wfile.write(b"data: [DONE]\n\n")
 
     ThreadingHTTPServer(("127.0.0.1", int(sys.argv[sys.argv.index("--port") + 1])), Fake).serve_forever()
@@ -114,7 +115,10 @@ went = [r.first({"messages": chat + [{"role": "user", "content": str(i)}]}, 0) f
 check("a long chat that this PC has read stays here for some answers, then moves for good; a short one goes there at once",
       went.index(True) in range(4, 11) and all(went[went.index(True):]) and r.first({"messages": [{"role": "user", "content": "hi"}]}, 0), went)
 r.running = 1
-check("two at once: the second one is answered here", not r.first({"messages": [{"role": "user", "content": "b"}]}, 0) and r.first({"messages": [{"role": "user", "content": "c"}]}, None))
+check("two at once: the second one is answered here", not r.first({"messages": [{"role": "user", "content": "b"}]}, 0) and r.why == "it has enough to do, and this PC has less"
+      and r.first({"messages": [{"role": "user", "content": "c"}]}, None) and not r.why)
+r.state = "busy"
+check("... and the pool's log is told why a request stayed here", not r.first({"messages": [{"role": "user", "content": "d"}]}, 0) and r.why == "its card is needed there", r.why)
 
 with tempfile.TemporaryDirectory() as d:
     with open(d + "/nvidia-smi", "w") as f:
@@ -165,7 +169,7 @@ with tempfile.TemporaryDirectory() as d:
                     during(len(got))
             return got
 
-    engines = lambda: len(subprocess.run(["pgrep", "-f", "share_check.py --fake"], capture_output=True, text=True).stdout.split())
+    engines = lambda: len(subprocess.run(["pgrep", "-f", "%s --fake" % os.path.abspath(__file__)], capture_output=True, text=True).stdout.split())  # ours, not those of a run beside this one
     card = lambda: (share_state() or {}).get("card")
 
     def share_state():

@@ -35,7 +35,9 @@ class Spread:
     """Who answers for a name that stands for several servers: the one that will be done first, by our estimate. That counts what it has to read of
     this chat (nothing it has read before), the replies that run there, and how fast it reads and writes, measured on its own streamed answers.
     So an RTX 3060 beside a GTX 1660 gets more of the chats, also a second one while the first is written, if that is still sooner. Before
-    anything is measured all count as equally fast, and the order of the list decides.
+    anything is measured all count as equally fast, and the order of the list decides. A server whose speed is not measured yet then counts as fast as
+    the fastest measured one and goes before it: else one that was measured fast would get every chat that comes alone, and the others would never be
+    measured. After TRIES requests that showed nothing (not streamed, too short) it counts with the assumed speed again.
     "spread" of the pool file (written by "pool tune") changes that: {"rule": "left", "chats": {"laptop": 2}}. "usual" counts every running reply as one
     of usual length; "left" counts what each still takes, also the long prompt that a server is reading, and that "chats" of them go at once. "short": NAME
     keeps that server free for short questions: they go there while it does nothing else, and longer requests only if no other server takes them."""
@@ -43,12 +45,14 @@ class Spread:
     WRITES = 100  # characters a second: about 30 tokens
     REPLY = 2000  # characters of a usual reply: 20 seconds at WRITES
     LEAST = 4000, 400  # characters: less read or written says nothing about the speed
+    TRIES = 3  # requests that a server without a measured speed is preferred for
     SHORT = 4000  # characters of a whole request (about 1,200 tokens): up to so many it is a short question
     WORDS = re.compile(rb'"(?:content|reasoning_content|text|thinking|delta|partial_json|arguments)"\s*:\s*"((?:[^"\\]|\\.)+)"')
 
     def __init__(self, file=None, settings=None):
         """file: keeps the speeds for the next start; settings: "spread" of the pool file"""
         self.lock, self.busy, self.seen, self.file = threading.Lock(), collections.Counter(), {}, file
+        self.tried = collections.Counter()  # {server without a measured speed: requests it has taken}
         self.work = {}  # {server: [when each of its running answers should be complete]}
         self.follow(settings)
         self.speed = {}  # {server: [characters read a second, written a second]}
@@ -78,14 +82,22 @@ class Spread:
         seen = self.seen.get(name, ())
         return max((n for h, n in marks[1:] if h in seen), default=0)  # the system prompt alone binds no chat to a server
 
+    def figures(self, name):
+        """[characters read a second, written a second] that count for a server: measured, or assumed"""
+        if name in self.speed:
+            return self.speed[name]
+        if not self.speed or self.tried[name] >= self.TRIES:
+            return self.READS, self.WRITES
+        return [max(usual, *(x[i] for x in self.speed.values())) for i, usual in enumerate((self.READS, self.WRITES))]
+
     def alone(self, name, marks):
         """seconds for this request on a server that does nothing else: (writing the reply, reading what is new to it)"""
-        reads, writes = self.speed.get(name, (self.READS, self.WRITES))
+        reads, writes = self.figures(name)
         return self.REPLY / writes, (marks[-1][1] - self.known(name, marks)) / reads
 
     def left(self, name):
         """seconds that each running answer of a server still takes. One that is late has at least a quarter of a reply before it, by our guess"""
-        now, late = time.monotonic(), self.REPLY / self.speed.get(name, (self.READS, self.WRITES))[1] / 4
+        now, late = time.monotonic(), self.REPLY / self.figures(name)[1] / 4
         return [max(end - now, late) for end in self.work.get(name, ())]
 
     def takes(self, n, marks):
@@ -101,7 +113,7 @@ class Spread:
 
     def order(self, names, marks):
         with self.lock:
-            got = sorted(names, key=lambda n: self.takes(n, marks))
+            got = sorted(names, key=lambda n: (self.takes(n, marks), n in self.speed))  # equal: the one that has to be measured
             if self.free in got:
                 if marks[-1][1] > self.SHORT:
                     got.sort(key=lambda n: n == self.free)  # last: asked only if no other takes it
@@ -152,6 +164,7 @@ class Spread:
     def note(self, name, marks):
         """this server takes the request: the chat counts as read by it from now on"""
         with self.lock:
+            self.tried[name] += name not in self.speed
             seen = self.seen.setdefault(name, collections.OrderedDict())
             for h, _ in marks[1:]:
                 seen[h] = seen.pop(h, True)
@@ -238,25 +251,33 @@ def connect(where, timeout=3600):
     return c
 
 
-def answers(where):
-    """how many chats the server on another PC answers at once, 0 if it does not answer. A server that does not say it: 1"""
+def probe(where):
+    """(how many chats the server on another PC answers at once, why it is asked for none). A server that does not say how many: 1"""
     c = None
     try:
         c = connect(where, 5)
         c.request("GET", "/health")
         r = c.getresponse()
-        if r.status != 200:
-            return 0
-        said = json.loads(r.read(65536))
-        slots = said.get("slots") if isinstance(said, dict) else None
-        return slots if isinstance(slots, int) and 0 < slots < 256 else 1
-    except ValueError:
-        return 1
-    except (OSError, http.client.HTTPException):
-        return 0
+        try:
+            said = json.loads(r.read(65536))
+        except ValueError:
+            said = None
+        said = said if isinstance(said, dict) else {}
+        # "degraded" comes with 503: RustingStrata's last request failed, and only the next one that works ends that, so it has to be sent (door.py)
+        if r.status != 200 and said.get("status") != "degraded":
+            return 0, "is still loading" if said.get("status") == "loading" else "answers /health with HTTP %d" % r.status
+        slots = said.get("slots")
+        return slots if isinstance(slots, int) and 0 < slots < 256 else 1, ""
+    except (OSError, http.client.HTTPException) as e:
+        return 0, "does not answer (%s)" % type(e).__name__
     finally:
         if c:
             c.close()
+
+
+def answers(where):
+    """probe() without the reason: 0 if it takes no request"""
+    return probe(where)[0]
 
 
 def remotes_of(cfg):
@@ -308,6 +329,7 @@ class Desk:
 
     def __init__(self, ports, alive, off, like, far, ready, running, among, speeds, spread=None, demand=None):
         self.demand = demand  # models on request (pools_demand.py), or None
+        self.away = {}  # {server on another PC: why it does not answer}
         self.agents = {}  # {name: settings}: names that answer with settings of their own (pools_agents.py)
         self.urgent = collections.Counter()  # requests of agents with "priority" that wait for a place, by model
         self.extra = {}  # {model that crowded() asked for: the name that had no free place}
@@ -315,6 +337,7 @@ class Desk:
         self.places = Places()  # how many chats each model answers at once (pools_chats.py)
         self.ports, self.alive, self.off, self.ready = ports, alive, off, ready
         self.split = set()  # the models that are computed by several PCs together
+        self.mute = set()  # the models that write no text (embed, speak): /v1/models says so
         self.native = {}  # {model: how its engine goes on in an unfinished reply, remote.goes_on()}
         self.like, self.far, self.running, self.among = [{} if x is None else x for x in (like, far, running, among)]
         self.lock, self.spread = threading.Lock(), Spread(speeds, spread)
@@ -394,6 +417,49 @@ class Desk:
         if not want or name in self.among and (self.answering().get(name) or any(self.there(n) for n in self.demand.groups.get(name, ()))):
             return None
         return None if self.here(want) or self.there(want) else want
+
+    def left_out(self, name, servers):
+        """[(a PC or model of this name for several, why the request cannot go to it)]: all of the name that are not in servers"""
+        asked, out = {s for s, _ in servers}, []
+        for n in (self.demand and self.demand.groups.get(name)) or self.among.get(name, ()):  # the pool file's list, also those that are off
+            server = self.like.get(n, n)
+            if server in asked:
+                continue
+            if n in self.off or server in self.off:
+                out.append((n, "not loaded"))
+            elif server in self.ports and not isinstance(self.ports[server], int):
+                out.append((n, self.away.get(server) or "does not answer"))
+            else:
+                out.append((n, "its engine does not run"))
+        return out
+
+    def offered(self):
+        """the names of the models that a request can go to now: those that run, and with models on request those that one would start. One whose
+        start failed is left out until the pool file changes or it starts after all"""
+        on = [n for n, on in self.answering().items() if on or self.there(n)]
+        if self.demand and self.demand.auto:
+            on += [n for n in self.demand.mine if n not in on and self.demand.like.get(n, n) not in self.demand.broken]
+        return on
+
+    def entry(self, name):
+        """one line of /v1/models. "id", "object" and "owned_by" are OpenAI's; ours, which programs pass over, say what stands behind the name: "kind"
+        "model" (on this PC), "copy" (of "of"), "remote" (a server on another PC), "group" (one of "among" answers) or "agent" (settings in front of
+        "model"), "state" "ready", "loading" or "on request" (a request starts it), and "text": false for a model that writes none"""
+        runs, loaded = self.answering(), self.loaded()
+        if name in self.agents:
+            more, behind = {"kind": "agent", "model": self.agents[name]["model"]}, self.agents[name]["model"]
+        else:
+            behind = name
+            if name in self.among:
+                more = {"kind": "group", "among": list(self.among[name])}
+            elif name in self.like:
+                more = {"kind": "copy", "of": self.like[name]}
+            else:
+                more = {"kind": "model" if isinstance(self.ports.get(name, 0), int) else "remote"}
+        if behind in self.mute:
+            more["text"] = False
+        state = "ready" if loaded.get(behind) or self.there(behind) else "loading" if runs.get(behind) else "on request"
+        return {"id": name, "object": "model", "owned_by": "pool", **more, "state": state}
 
     def here(self, name):
         """is the model of this name loaded and ready?"""
@@ -534,14 +600,12 @@ class Handler(BaseHTTPRequestHandler):
             return self.answer(200, self.desk.book.shown(self.desk, int(at) if at.isdigit() and len(at) < 16 else None, self.person, self.open_door))
         if path != "/v1/models":
             return self.refuse(404, "not available here")
-        on = [n for n, on in self.desk.answering().items() if on or self.desk.there(n)]
-        if self.desk.demand and self.desk.demand.auto:  # those that a request would start, too
-            on += [n for n in self.desk.demand.mine if n not in on]
+        on = self.desk.offered()
         mine = [] if self.only else [n for n, a in self.desk.agents.items() if a["model"] in on and pools_agents.may(a, self.person)]
         if self.own is not None and self.own not in mine:
             return self.refuse(404, "there is no agent %s here, or its model is not loaded" % self.own)
         on = [self.own] if self.own is not None else on + mine
-        self.answer(200, {"object": "list", "data": [{"id": n, "object": "model", "owned_by": "pool"} for n in on]})
+        self.answer(200, {"object": "list", "data": [self.desk.entry(n) for n in on]})
 
     def read_body(self):
         """(the name of the model it is for, the request, its bytes), or None: refused"""
@@ -582,7 +646,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.fail(True, way[1]) if started else self.refuse(*way)
         (name, servers, marks), spread = way, self.desk.spread
         self.desk.crowded(name)
-        self.record.of = len(servers)
+        self.record.of, self.record.left = len(servers), self.desk.left_out(name, servers)
         if marks and len(servers) > 1:  # before the first begin(), which counts this request
             self.record.why = spread.words([s for s, _ in servers], marks)
         self.marks = marks
@@ -604,7 +668,8 @@ class Handler(BaseHTTPRequestHandler):
             if left[0] is not body:
                 data = json.dumps(left[0]).encode()
             body, started = left
-        self.fail(started, "the pool %s is not running" % name)
+        why = ", ".join("%s: %s" % x for x in self.record.left)
+        self.fail(started, "the pool %s is not running%s" % (name, " (%s)" % why if why else ""))
 
     def wait_for_model(self, name, body):
         """a pool that starts models on request: waits until the one for this name is ready. A streamed request gets a comment line now and then, so that
@@ -653,6 +718,8 @@ class Handler(BaseHTTPRequestHandler):
         (request, has the client got a part of the answer?). more: there is a next one"""
         desk = self.desk
         other = desk.far.get(server)
+        if other:
+            other.why = ""
         # an agent with a time limit goes through relay(), where the clock is; a reply that the pool makes itself through pools_loop
         if other and not pools_loop.wanted(self, body) and not (self.agent and self.agent[1].get("max_seconds")) and not started and self.path.split("?")[0] in remote.TEXT and other.first(body, desk.running.get(server, 0) if server in desk.ready else None):
             self.record.goes(server + " (other PC)")
@@ -664,6 +731,8 @@ class Handler(BaseHTTPRequestHandler):
             if body is None:
                 return self.fail(started, NO_REST)
             data, watch = json.dumps(body).encode(), None
+        if other and other.why:
+            self.record.left = self.record.left + [(server + " (other PC)", other.why)]
         while not (taken := desk.take(server, self.urgent)):
             if more:  # the next one behind this name
                 return body, started

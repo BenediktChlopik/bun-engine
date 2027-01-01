@@ -65,6 +65,7 @@ class Record:
     """one request on its way through the pool"""
     used = None  # told how many tokens it read and wrote, where somebody counts them (pools_limits.py)
     why = None  # for a name that stands for several servers: what each was expected to take
+    left = ()  # [(PC or model of that name, why the request could not go there)]
 
     def __init__(self, book, number, name, path, body, size, person):
         self.book, self.number, self.name, self.path, self.person = book, number, name, path, person
@@ -87,7 +88,9 @@ class Record:
                 "%.0f KB" % (self.size / 1024) if self.size >= 1024 else "%d bytes" % self.size]
         waited = self.start - self.came
         beside = self.book.begin(self)
-        self.book.note("#%d %s: POST %s, model %s, %s%s%s%s" % (self.number, server, self.path, self.asked or self.name, ", ".join(w for w in what if w), "; chosen from %d%s" % (self.of, " (expected: %s)" % self.why if self.why else "") if self.of > 1 else "",
+        chosen = "; chosen from %d%s" % (self.of, " (expected: %s)" % self.why if self.why else "") if self.of > 1 else ""
+        chosen += "; not asked: %s" % ", ".join("%s (%s)" % x for x in self.left) if self.left else ""
+        self.book.note("#%d %s: POST %s, model %s, %s%s%s%s" % (self.number, server, self.path, self.asked or self.name, ", ".join(w for w in what if w), chosen,
                        "; waited %.1f s" % waited if waited >= 0.1 else "", "; %d more at work there" % beside if beside else ""), self.person)
 
     def add(self, piece):

@@ -183,6 +183,8 @@ check("somebody else's agent looks as if it were not there", ask(cfg, "/agents/a
 check("... and a wrong key gets in nowhere", ask(cfg, "/agents/anna-coder" + CHAT, {"messages": hi}, "key-x", KEYS)[0] == 401 and ask(cfg, "/agents/all/v1/models", None, None, KEYS)[0] == 401)
 listed = lambda *more: [x["id"] for x in ask(cfg, *more)[1].get("data", [])]
 check("/v1/models: the models and one's own agents", listed("/v1/models", None, "key-a", KEYS) == ["m", "embed", "anna-coder", "all"] and listed("/v1/models") == ["m", "embed", "anna-coder", "ben-chat", "all"])
+line = next(m for m in ask(cfg, "/v1/models")[1]["data"] if m["id"] == "anna-coder")
+check("... an agent's line says that it is one, and of which model", (line["kind"], line["model"]) == ("agent", "m"), line)
 check("... at an agent's address only that one, so that a program finds nothing else to pick", listed("/agents/all/v1/models") == ["all"] and ask(cfg, "/agents/none/v1/models")[0] == 404)
 check("a model that is not loaded, one that is gone, an agent that is switched off", [ask(cfg, CHAT, {"model": n, "messages": hi})[0] for n in ("late", "lost", "out")] == [503, 503, 404])
 check("embeddings: not from an agent, and untouched by a person's profile", ask(cfg, "/agents/all/v1/embeddings", {"input": "x"})[0] == 404

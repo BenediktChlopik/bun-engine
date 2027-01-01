@@ -85,7 +85,7 @@ import remote
 import users
 from pools_demand import decide, Demand, settings  # noqa: F401  settings: for bin/bun-engine
 from pools_plan import die, EXAMPLE, groups_of, on_llama, plain_http, plan, read, ROOT, servers_of, show, this_pc
-from pools_server import answers, copies_of, Desk, Handler, remotes_of, Server
+from pools_server import copies_of, Desk, Handler, probe, remotes_of, Server
 
 # what others take from this file by its name
 from pools_plan import ENGINES, is_muse, llama_args, ram_gib, rusting_tuned, SMALL, split, STANDARD  # noqa: F401
@@ -213,14 +213,14 @@ class Running:
         """do the servers on other PCs answer? For a thread of its own"""
         while True:
             for name, where in dict(self.elsewhere).items():
-                slots = answers(where)
+                slots, why = probe(where)
                 now = bool(slots)
                 if self.elsewhere.get(name) == where:
                     if now:
                         self.desk.places.there(name, slots)
-                    if now != self.alive.get(name):
-                        print("%s: %s on %s:%d" % ("ready   " if now else "away    ", name, where[1], where[2]), flush=True)
-                    self.alive[name] = now
+                    if now != self.alive.get(name) or why and why != self.desk.away.get(name):  # also one that never answered
+                        print("%s: %s on %s:%d%s" % ("ready   " if now else "away    ", name, where[1], where[2], ", it " + why if why else ""), flush=True)
+                    self.alive[name], self.desk.away[name] = now, why
             time.sleep(5)
 
     def publish(self):
@@ -258,6 +258,7 @@ class Running:
         self.ports[name], self.alive[name] = free, True
         self.desk.places.follow(name, job["chats"], pools_chats.window(job["cmd"]))
         (self.desk.split.add if job.get("split") else self.desk.split.discard)(name)
+        (self.desk.mute.add if job["engine"] in SMALL else self.desk.mute.discard)(name)
         self.desk.native[name] = remote.goes_on(job)
         self.desk.spread.forget(name)
         self.models[name] = {"job": job, "proc": proc, "start": int(proc_stat(proc.pid)[19])}
@@ -347,7 +348,7 @@ class Running:
             self.file, self.error = file, None
             self.demand.follow(file)
             for n in set(said["unload"]) & set(self.demand.waiting):
-                self.demand.fail(n, "it was taken off the list")
+                self.demand.fail(n, "it was taken off the list", broken=False)
             is_off = {n for n, p in file["pools"].items() if p.get("off")}
             on, out = (self.on & is_off) - set(said["unload"]), {n for n in self.out if n in file["pools"] and n not in is_off} - set(said["load"])
             for self.on, self.out in ((on, out), (set(), out), (set(), set())):  # what the user says goes before what requests started
