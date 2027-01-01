@@ -26,9 +26,28 @@ LONG = 20.0  # seconds of reading from which a request counts as a long read
 SIZES = ((0, 256), (256, 1024), (1024, 4096), (4096, 16384), (16384, 65536), (65536, None))
 
 
+def clock(line):
+    """seconds since midnight of a line that begins with its time, else None"""
+    m = CLOCK.match(line)
+    return 3600 * int(m[1]) + 60 * int(m[2]) + int(m[3]) if m else None
+
+
+def left(line, asked):
+    """the request of a "the client left" line, else None. That line names no time of reading: it is the time since the line of the request, which the
+    engine writes when it takes the request up (asked: {prompt tokens: its clock}). Without such a line the time stays unknown (untimed)"""
+    m = LEFT.search(line)
+    if not m:
+        return None
+    began, now = asked.pop(int(m[2]), None), clock(line)
+    known = began is not None and now is not None
+    row = {"prompt": int(m[2]), "cached": 0, "read": int(m[1]), "out": 0, "read_s": float((now - began) % 86400) if known else 0.0, "write_s": 0.0, "cut": True,
+           "blind": True}  # what the engine had of it already is not in the log either
+    return row if known else dict(row, untimed=True)
+
+
 def requests(text):
     """[{prompt, cached, read: tokens really read, out, read_s, write_s, cut: ended while its prompt was read}] in the order of the log"""
-    found = []
+    found, asked = [], {}
     for line in text.splitlines():
         m = STRATA.search(line)
         if m:
@@ -44,10 +63,15 @@ def requests(text):
             prompt, cached, out = (int(x) for x in m.groups()[:3])
             new, rate = prompt - cached, float(m.group(6))
             found.append({"prompt": prompt, "cached": cached, "read": new, "out": out, "read_s": new / rate if rate > 0 else 0.0, "write_s": float(m.group(4)), "cut": False})
+            asked.pop(prompt, None)
             continue
-        m = LEFT.search(line)
-        if m:  # no time in that line: the tokens count, the seconds are unknown
-            found.append({"prompt": int(m.group(2)), "cached": 0, "read": int(m.group(1)), "out": 0, "read_s": 0.0, "write_s": 0.0, "cut": True, "untimed": True})
+        m = RUSTING_ASKED.search(line)
+        if m:
+            asked[int(m[1])] = clock(line)
+            continue
+        row = left(line, asked)
+        if row:
+            found.append(row)
     return found
 
 
@@ -68,10 +92,9 @@ def work(text):
             elif spans:  # before the first time in the log nobody knows when it was
                 lost[len(spans) - 1] = lost.get(len(spans) - 1, 0) + int(m[5]) / 1000
             continue
-        m = CLOCK.match(line)
-        if not m:
+        now = clock(line)
+        if now is None:
             continue
-        now = 3600 * int(m[1]) + 60 * int(m[2]) + int(m[3])
         if before is not None and now < before - 43200:  # midnight; a few seconds back are two threads that write at once
             day += 86400
         before, now = now, now + day
@@ -150,7 +173,7 @@ def figures(rows):
         group = [r for r in rows if lo <= r["read"] and (hi is None or r["read"] < hi) and not r.get("untimed")]
         rates = [r["read"] / r["read_s"] for r in group if not r["cut"] and r["read_s"] > 0 and r["read"] > 0]
         sizes.append({"from": lo, "to": hi, "requests": len(group), "seconds": sum(r["read_s"] for r in group), "tok_s": statistics.median(rates) if rates else None})
-    long = [r for r in rows if r["read_s"] >= LONG]
+    long = [r for r in rows if r["read_s"] >= LONG and not r.get("blind")]  # blind: nobody knows what was there of it, they are under "ended"
     cut = [r for r in rows if r["cut"]]
     wrote = [r for r in rows if r["out"] >= 200 and r["write_s"] > 0]
     return {"requests": len(rows), "seconds": reading + writing, "reading_s": reading, "writing_s": writing, "sent": sent, "cached": cached,
@@ -158,13 +181,22 @@ def figures(rows):
             "long": {"requests": len(long), "seconds": sum(r["read_s"] for r in long), "dropped": dropped(rows),
                      "nothing_known": [len([r for r in long if r["cached"] == 0]), sum(r["read_s"] for r in long if r["cached"] == 0)],
                      "part_known": [len([r for r in long if r["cached"] > 0]), sum(r["read_s"] for r in long if r["cached"] > 0)]},
-            "cut": {"requests": len(cut), "seconds": sum(r["read_s"] for r in cut), "read": sum(r["read"] for r in cut)},
+            "cut": {"requests": len(cut), "seconds": sum(r["read_s"] for r in cut), "read": sum(r["read"] for r in cut), "untimed": sum(bool(r.get("untimed")) for r in cut)},
             "same_point": same_point(rows),
             "writes_tok_s": statistics.median(r["out"] / r["write_s"] for r in wrote) if wrote else None}
 
 
 def minutes(s):
     return "%.0f s" % s if s < 120 else "%.0f min" % (s / 60) if s < 7200 else "%.1f h" % (s / 3600)
+
+
+def ended(cut):
+    """the lines on the requests whose program ended them"""
+    tokens, n, untimed = format(cut["read"], ","), cut["requests"], cut.get("untimed", 0)
+    spent = "%s tokens read for them, in a time that the log does not give" % tokens if untimed == n else "%s and %s tokens read for them%s" % (
+        minutes(cut["seconds"]), tokens, " (the time without %d of them, which the log does not give)" % untimed if untimed else "")
+    return ("ended    : %d requests were ended by their program while the prompt was read: %s.\n"
+            "           A time limit in the program that is shorter than a long read does this; so does a new message while it reads" % (n, spent))
 
 
 def report(f):
@@ -202,9 +234,7 @@ def report(f):
                    "           else about the same text. Strata: \"strata run\" spreads its points over the chat and keeps one near the end (--chat-cache,\n"
                    "           since 29 December 2026). In the program: shorten or rewrite old turns less often, and keep the start of the chat as it is")
     if f["cut"]["requests"]:
-        out.append("ended    : %d requests were ended by their program while the prompt was read: %s and %s tokens read for them.\n"
-                   "           A time limit in the program that is shorter than a long read does this; so does a new message while it reads" % (
-                       f["cut"]["requests"], minutes(f["cut"]["seconds"]), format(f["cut"]["read"], ",")))
+        out.append(ended(f["cut"]))
     lp = f.get("loops")
     if lp and (lp["replies"] or lp["calls"]):
         out.append("circles  : %d replies repeated themselves%s; %d requests came while the agent made the same tool calls again for the same result%s" % (

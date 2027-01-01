@@ -4,6 +4,7 @@ One line per change; every single commit is in the [history](https://github.com/
 
 ## 2027-01-01
 
+- **Measuring scripts, what a review found** (#136): `logs --day` counts how long RustingStrata read a request that its program ended (from the times of the log; else "unknown", not 0 s). The long prompt of `measure rusting` is 8,000 tokens with `--ctx` too (before, up to 200,000; `--fill N` for more), and `cardtest` names the window for it (without `rusting tune` it did not fit into 16,384). The long prompts of `bench` begin anew each run, so that none comes out of the server's cache; `bench --users` counts "in total" by the clock, as `rusting load` does. `tests/standin_cuda/run.py restart | rest | cycles | drafts` fail on another answer, and `warm` checks patch 62. Nothing here was run on a card or a real model.
 - **Checks:** `run_checks.py` shows what a check that ran too long had printed.
 - **Checks:** `binaries` and `strata_drafts` no longer need an x86 PC (ARM only simulated, not run on one).
 - **Checks:** `vectors` passes without numpy, as on GitHub, where it was red; what the JEPA heuristic does after learning is then not checked.

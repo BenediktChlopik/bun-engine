@@ -33,7 +33,7 @@ rows = server_day.requests(STRATA)
 f = server_day.figures(rows)
 check("Strata: every request line is one request, other lines none", len(rows) == 6 and f["requests"] == 6, rows)
 cut = [r for r in rows if r["cut"]]
-check("Strata: a request that ended while its prompt was read counts with what it really read", len(cut) == 1 and cut[0]["read"] == 16891 and f["cut"] == {"requests": 1, "seconds": 114.907, "read": 16891}, f["cut"])
+check("Strata: a request that ended while its prompt was read counts with what it really read", len(cut) == 1 and cut[0]["read"] == 16891 and f["cut"] == {"requests": 1, "seconds": 114.907, "read": 16891, "untimed": 0}, f["cut"])
 check("reading and writing apart, known tokens as a share", round(f["reading_s"]) == 1187 and round(f["writing_s"]) == 89 and f["sent"] == 382787 and f["cached"] == 113656, f)
 check("the point that several long reads started from is found, once", [x[:2] for x in f["same_point"]] == [(16896, 3)], f["same_point"])
 check("long reads: with nothing known and with a part known", f["long"]["nothing_known"][0] == 1 and f["long"]["part_known"][0] == 3, f["long"])
@@ -49,7 +49,20 @@ the client left: 12288 of 30000 prompt tokens read
 rows = server_day.requests(RUSTING)
 f = server_day.figures(rows)
 check("RustingStrata: its lines are read too, the reading time from tokens and speed", len(rows) == 3 and abs(rows[0]["read_s"] - 16355 / 447.0) < 1e-6 and rows[1]["read"] == 2782 and rows[0]["write_s"] == 18.45, rows)
-check("RustingStrata: a request that its program ended counts as ended, without a time", f["cut"]["requests"] == 1 and f["cut"]["read"] == 12288 and f["cut"]["seconds"] == 0, f["cut"])
+check("RustingStrata: a request that its program ended counts as ended, without a time", f["cut"] == {"requests": 1, "seconds": 0, "read": 12288, "untimed": 1}, f["cut"])
+said = "\n".join(server_day.report(f))
+check("... and the report says that the time is unknown, not 0 s", "ended    : 1 requests" in said and "12,288 tokens read for them, in a time that the log does not give" in said and "0 s and 12,288" not in said, said)
+# its line of the request, written when the engine takes it up, and the line of the end give the time
+LEFT_TIMED = """[23:59:30] request 7: POST /v1/chat/completions key=- model=qwen4 prompt=30000 tok stream=true tools=0
+[00:00:40] the client left: 12288 of 30000 prompt tokens read
+the client left: 100 of 200 prompt tokens read
+"""
+rows = server_day.requests(LEFT_TIMED)
+f = server_day.figures(rows)
+check("RustingStrata: how long an ended request was read is the time since its own line, over midnight too", [r["read_s"] for r in rows] == [70, 0] and f["reading_s"] == 70 and f["cut"]["untimed"] == 1, f["cut"])
+said = "\n".join(server_day.report(f))
+check("... told, with how many have no time", "70 s and 12,388 tokens read for them (the time without 1 of them" in said, said)
+check("... not as a read with nothing known: nobody knows what was there", f["long"]["requests"] == 0 and f["long"]["dropped"] == [0, 0], f["long"])
 AGAIN = """done: key=- model=qwen4 prompt=60000 tok (0 cached) -> 500 tok in 20.00 s, decode 25.0 tok/s, prefill 300.0 tok/s, finish=stop
 done: key=- model=qwen4 prompt=30000 tok (0 cached) -> 500 tok in 20.00 s, decode 25.0 tok/s, prefill 300.0 tok/s, finish=stop
 done: key=- model=qwen4 prompt=61000 tok (0 cached) -> 500 tok in 20.00 s, decode 25.0 tok/s, prefill 300.0 tok/s, finish=stop
