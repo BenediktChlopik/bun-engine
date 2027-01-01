@@ -131,7 +131,7 @@ def tuned_command(file, words, options):
         say("note    : answers can differ from the usual ones (tuned with --lossy): %s" % "; ".join(marks_of(file)))
     if words[:1] == ["rusting"]:
         seen = re.search(r"\(patches up to (\d+)\)", text)
-        newer = sum(int(f[:2]) > int(seen[1] if seen else 0) for f in os.listdir(ROOT + "/patches/rustingstrata") if re.match(r"\d\d-.*\.patch$", f))
+        newer = sum(int(f.split("-")[0]) > int(seen[1] if seen else 0) for f in os.listdir(ROOT + "/patches/rustingstrata") if re.match(r"\d+-.*\.patch$", f))
         if not seen or newer:
             say("note    : they were found %s, and an old size of the prompt's pieces or an old number of drafts stays in force. New ones, about an hour with --quick: "
                 "bin/bun-engine rusting tune --quick.   Without them: remove %s" % ("before %d newer patch%s" % (newer, "" if newer == 1 else "es") if seen else

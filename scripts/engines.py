@@ -17,6 +17,7 @@ The first build also installs a git pre-commit hook, so that a commit holds the 
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 
@@ -75,11 +76,18 @@ def setting(name, key):
     return word(ROOT, "config", "-f", ".gitmodules", "submodule.%s.%s" % (path(name), key), check=False)
 
 
+def order(file):
+    """where a patch stands: by its number (100 behind 99, not behind 10), and what has none (zz-local) behind them all"""
+    name = os.path.basename(file)
+    number = re.match(r"\d+", name)
+    return (int(number[0]) if number else float("inf"), name)
+
+
 def patches(name, local=True):
     folder = ROOT + "/patches/" + name
     if not os.path.isdir(folder):
         return []
-    return [folder + "/" + x for x in sorted(os.listdir(folder)) if x.endswith(".patch") and (local or x != LOCAL)]
+    return [folder + "/" + x for x in sorted(os.listdir(folder), key=order) if x.endswith(".patch") and (local or x != LOCAL)]
 
 
 def digest(name):
@@ -101,7 +109,7 @@ def digest_at(name, commit):
     """digest() of the patches as this repository holds them at COMMIT, without checking it out"""
     total = hashlib.sha256()
     listed = git(ROOT, "ls-tree", "--name-only", commit, "--", "patches/%s/" % name).stdout.decode().split("\n")
-    for file in sorted(x for x in listed if x.endswith(".patch")):
+    for file in sorted((x for x in listed if x.endswith(".patch")), key=order):
         total.update(os.path.basename(file).encode() + b"\0" + git(ROOT, "cat-file", "blob", "%s:%s" % (commit, file)).stdout + b"\0")
     return total.hexdigest()
 

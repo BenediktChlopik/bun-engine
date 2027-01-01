@@ -105,7 +105,7 @@ def set_aside(path=START):
 
 
 def newest_patch():
-    return max((int(f[:2]) for f in os.listdir(R.ROOT + "/patches/rustingstrata") if re.match(r"\d\d-.*\.patch$", f)), default=0)
+    return max((int(f.split("-")[0]) for f in os.listdir(R.ROOT + "/patches/rustingstrata") if re.match(r"\d+-.*\.patch$", f)), default=0)
 
 
 def write_start(config, note, path=START):
@@ -415,7 +415,7 @@ def by_patch(ended):
         for numbers, what in ((named[1], without if label.startswith("without ") else "turned on" if end == "kept" else end), (named[2], without)) if named else ():
             for n in map(int, re.findall(r"\d+", numbers or "")):
                 found[n] = min(found.get(n, "not tried here"), what, key=order.index)
-    numbers = [int(f[:2]) for f in sorted(os.listdir(R.ROOT + "/patches/rustingstrata")) if re.match(r"\d\d-.*\.patch$", f)]
+    numbers = sorted(int(f.split("-")[0]) for f in os.listdir(R.ROOT + "/patches/rustingstrata") if re.match(r"\d+-.*\.patch$", f))
     return {what: got for what in order if (got := [n for n in numbers if found.get(n, "not tried here") == what])}
 
 

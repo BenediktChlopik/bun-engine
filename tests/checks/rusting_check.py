@@ -634,7 +634,7 @@ print("quiet %%.3f" %% q.spread("prompt"), q.go("reads slower", {"--threads": 3}
           "n-gram table at once", "beside the next token", "experts on the card alone", "85 MB of it on the card", "43 MB of it", "170 MB of it", "in half floats", "LuckySpec", "CECAR", "--tail-skip")), out)
     summed = re.search(r"^patches : (.*)   \(", out, re.M)
     ends = {n: what for part in summed[1].split("; ") for what, got in [part.split(": ")] for n in got.split()} if summed else {}
-    check("tune says of every patch what became of it", sorted(ends) == sorted(os.path.basename(p)[:2] for p in glob.glob(ROOT + "/patches/rustingstrata/*.patch"))
+    check("tune says of every patch what became of it", sorted(ends) == sorted(os.path.basename(p).split("-")[0] for p in glob.glob(ROOT + "/patches/rustingstrata/*.patch"))
           and [ends[n] for n in ("01", "05", "06", "07", "09", "12", "13", "16", "26", "27", "28", "29", "30", "31", "32", "33", "34", "37")]
           == ["turned on", "no gain", "not tried here", "faster, your choice", "turned on", "stays on", "always on", "stays on", "only for DeepSeek", "only with --loops", "only for DeepSeek", "only on two PCs", "stays on", "always on", "not tried here", "turned on", "always on", "faster, your choice"], str(ends) + out)
     check("tune: settings that mostly change nothing share a start, and only a lot that differs is taken apart", "these 5 at once" in out and "no difference: none of them is tried alone" in out
