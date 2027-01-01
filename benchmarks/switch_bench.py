@@ -311,11 +311,12 @@ def main(argv, run=one_run):
     os.makedirs(OUT, exist_ok=True)
     measure.OUT = OUT
     ctx, tuned = a.ctx or measure.rusting_window() or CTX, measure.rusting_tuned()
-    stamp = {"commit": fieldtest.commit(), "extra": extra, "runs": a.runs, "ctx": ctx, "tuned": tuned}
+    stamp = {"commit": fieldtest.commit(), "extra": extra, "runs": a.runs, "ctx": ctx, "tuned": tuned,
+             "cards": [name for name, _ in found], "model": [os.environ.get(x) for x in ("QUANT_NAME", "RUSTING_MODEL")]}
     swap_warning()
     failed = []
     for s in ready:
-        old = None if a.fresh or a.only else kept(s["name"], stamp)
+        old = None if a.fresh or a.only else kept(s["name"], stamp)  # stamp: another card or model is measured anew
         result = old or compare(s, sides(s, ctx, tuned, extra, card_of(s, found, extra)), a.runs, run)
         if not old:
             save(s, result, stamp)

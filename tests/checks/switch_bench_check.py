@@ -97,6 +97,10 @@ S.SWITCHES, started[:] = (S.BY_NAME["ple"],), []
 with contextlib.redirect_stdout(io.StringIO()):
     S.main(["--runs", "2"], fake)
 check("without --only, what has a result is not measured again", started == [], started)
+S.cardtest.cards = lambda: [("RTX 2060", 6144)]
+with contextlib.redirect_stdout(io.StringIO()):
+    S.main(["--runs", "2"], fake)
+check("... with another card it is", len(started) == 5, started)
 with open(folder.name + "/ple.json") as f:
     got = json.load(f)
 with open(folder.name + "/REPORT.md") as f:
