@@ -137,18 +137,24 @@ class Spread:
                 except OSError:
                     pass
 
-    def begin(self, name, marks):
+    def begin(self, name, marks, taken=True):
         """a request goes to this server; what it returns belongs into end()"""
         with self.lock:
             end = time.monotonic() + sum(self.alone(name, marks))
             self.work.setdefault(name, []).append(end)
             self.busy[name] += 1
+        if taken:  # else note() follows, once the server has a place for it
+            self.note(name, marks)
+        return end
+
+    def note(self, name, marks):
+        """this server takes the request: the chat counts as read by it from now on"""
+        with self.lock:
             seen = self.seen.setdefault(name, collections.OrderedDict())
             for h, _ in marks[1:]:
                 seen[h] = seen.pop(h, True)
             while len(seen) > 5000:
                 seen.popitem(last=False)
-            return end
 
     def end(self, name, end=None):
         with self.lock:
@@ -329,6 +335,19 @@ class Desk:
         if not urgent and server in self.places.most and any(a.get("priority") for a in self.agents.values()) and (self.places.full(server, running) or self.urgent[server]):
             return False
         return self.places.may(server, running)
+
+    def take(self, server, urgent):
+        """may_go() and one request more in one step, so that two cannot take the last place. True: taken. False: no place. None: the server does not run"""
+        with self.lock:
+            if not self.alive.get(server):
+                return None
+            if not self.may_go(server, urgent):
+                return False
+            self.running[server] = self.running.get(server, 0) + 1
+            self.asked = time.monotonic()
+        if self.demand:
+            self.demand.used(server)
+        return True
 
     def crowded(self, name):
         """a name for several models, and every one that answers has all its places taken: with models on request the next of them is started, if there is room for it without
@@ -543,9 +562,15 @@ class Handler(BaseHTTPRequestHandler):
         self.record.of = len(servers)
         if marks and len(servers) > 1:  # before the first begin(), which counts this request
             self.record.why = spread.words([s for s, _ in servers], marks)
+        self.marks = marks
+        if len(servers) > 1 and not any(self.desk.far.get(s) or self.desk.may_go(s, self.urgent) for s, _ in servers):  # all full: the first place that frees
+            started = self.wait_for_place([s for s, _ in servers], body, started)
+            if started is None:
+                return
+            servers = sorted(servers, key=lambda x: not self.desk.may_go(x[0], self.urgent))
         for i, (server, where) in enumerate(servers):
             watch = spread.watch(server, marks) if marks and body.get("stream") else None  # before begin(), which counts the chat as read
-            until = spread.begin(server, marks) if marks else None
+            until = spread.begin(server, marks, taken=False) if marks else None
             try:
                 left = self.turn(server, where, name, body, data, i + 1 < len(servers), started, watch)
             finally:
@@ -581,13 +606,14 @@ class Handler(BaseHTTPRequestHandler):
         finally:
             demand.leave(want)
 
-    def wait_for_place(self, server, body, started):
+    def wait_for_place(self, servers, body, started):
         """the PC is short of RAM for one more chat beside those that this model answers now, or the place is for an agent with priority: waits until one of them
         is done. As wait_for_model()"""
-        desk, beat, urgent = self.desk, Beat(self, body, server), self.urgent
-        desk.urgent[server] += urgent
+        desk, beat, urgent = self.desk, Beat(self, body, servers[0]), self.urgent
+        for server in servers:
+            desk.urgent[server] += urgent
         try:
-            while desk.alive.get(server) and not desk.may_go(server, urgent):
+            while any(desk.alive.get(s) for s in servers) and not any(desk.alive.get(s) and desk.may_go(s, urgent) for s in servers):
                 if front.gone(self.connection):
                     return None
                 started = beat.now(started)
@@ -596,7 +622,8 @@ class Handler(BaseHTTPRequestHandler):
         except (OSError, remote.ClientGone):
             return None
         finally:
-            desk.urgent[server] -= urgent
+            for server in servers:
+                desk.urgent[server] -= urgent
 
     def turn(self, server, where, name, body, data, more, started, watch=None):
         """the request goes to this server, or first to the other PC that has the same model. None: done; else what the next server is to do:
@@ -614,14 +641,16 @@ class Handler(BaseHTTPRequestHandler):
             if body is None:
                 return self.fail(started, NO_REST)
             data, watch = json.dumps(body).encode(), None
-        if not desk.may_go(server, self.urgent):
+        while not (taken := desk.take(server, self.urgent)):
             if more:  # the next one behind this name
                 return body, started
-            started = self.wait_for_place(server, body, started)
+            if taken is None:
+                return self.fail(started, "the pool %s is not running" % name)
+            started = self.wait_for_place([server], body, started)
             if started is None:
                 return None
-        if not desk.count(server, 1):
-            return (body, started) if more else self.fail(started, "the pool %s is not running" % name)
+        if self.marks:
+            desk.spread.note(server, self.marks)
         try:
             if server not in desk.split:
                 return self.relay(server, where, data, started, name, body, more, watch)
