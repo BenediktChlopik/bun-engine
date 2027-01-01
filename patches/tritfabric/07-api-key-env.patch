@@ -1,0 +1,25 @@
+bun-engine: bun-engine-server takes its API key from the environment (BUN_ENGINE_API_KEY), too. Written here on 1 January 2027 for
+https://github.com/BenediktChlopik/bun-engine/issues/108: scripts/start_server.sh passed the key with --api-key, and the process list
+shows arguments to every user of the PC. Always on; it does something only where the variable is set. --api-key wins.
+
+diff --git a/host/src/server/server_main.cpp b/host/src/server/server_main.cpp
+index cc9310b..f14b6a6 100644
+--- a/host/src/server/server_main.cpp
++++ b/host/src/server/server_main.cpp
+@@ -206,6 +206,7 @@ void usage() {
+                  "                         [--mmproj <gguf>] [--image-max-tokens N=1024] [--image-min-tokens N=16] [--image-cache-mb M=128]\n"
+                  "                         [--fpga | --fpga-mock | --fpga-mock-dsp ...]\n"
+                  "  --host:             listen address (127.0.0.1 = this machine only; 0.0.0.0 = every interface, set --api-key)\n"
++                 "  BUN_ENGINE_API_KEY: as a variable of the environment, the same as --api-key KEY, but not in the process list\n"
+                  "  --api-key:          require 'Authorization: Bearer KEY' on every endpoint except /health. Without a key only requests whose Host is\n"
+                  "                      127.0.0.1, localhost, [::1] or the --host address are served, and none of a foreign web page (403);\n"
+                  "                      BUN_ENGINE_ALLOWED_HOSTS=name,name adds names, for a tunnel or a container\n"
+@@ -276,6 +277,8 @@ bool parse_double(const char* s, double& out) {
+ }
+ 
+ bool parse_args(int argc, char** argv, Options& o) {
++    // the key without being an argument: arguments are in the process list for every user of the PC. --api-key wins
++    if (const char* key = std::getenv("BUN_ENGINE_API_KEY")) o.api_key = key;
+     for (int i = 1; i < argc; ++i) {
+         const std::string a = argv[i];
+         auto next = [&]() -> const char* { return i + 1 < argc ? argv[++i] : nullptr; };

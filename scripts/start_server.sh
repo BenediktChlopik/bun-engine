@@ -10,6 +10,7 @@
 # CARDS=N uses N boards (images in $FPGA_IMAGES/card0..cardN-1, see docs/multicard.md)
 # BACKEND=mock: a simulated board, to try the settings without one (slow; needs about 5 GB more RAM)
 # BACKEND=gpu: host + NVIDIA GPU without boards (GPU_SHARE=auto (default) measures host and GPU at start-up, or a fixed row share such as 0.8); build with -DBUN_ENGINE_CUDA=ON
+# API_KEY reaches the server as BUN_ENGINE_API_KEY, not as an argument (patches/tritfabric/07)
 # Environment: PORT HOST API_KEY ALIAS CTX THREADS PREFILL_THREADS BACKEND(auto|fpga|host) EFFORT SPEC_K CACHE_GB
 #              MODEL FPGA_IMAGES BIN EXTRA_ARGS NUMA(auto|off) PRIORITY(high|normal)
 # Backend auto = FPGA when a 1172:E003 card is bound to vfio-pci and FPGA_IMAGES exists, else host only.
@@ -18,7 +19,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 RUN="$ROOT/runs/server"; STATE="$RUN/server.pid"
-PORT="${PORT:-8080}"; HOST="${HOST:-127.0.0.1}"; API_KEY="${API_KEY:-}"; ALIAS="${ALIAS:-aitherzeal-35b}"
+PORT="${PORT:-8080}"; HOST="${HOST:-127.0.0.1}"; API_KEY="${API_KEY:-${BUN_ENGINE_API_KEY:-}}"; ALIAS="${ALIAS:-aitherzeal-35b}"
 CTX="${CTX:-65536}"; BACKEND="${BACKEND:-auto}"; EFFORT="${EFFORT:-high}"; SPEC_K="${SPEC_K:-3}"; CACHE_GB="${CACHE_GB:-8}"
 MODEL="${MODEL:-${BUN_ENGINE_MODEL:-$ROOT/models/qwen4-ternary/AitherZeal-35B-v2-PTQ1_0-MoTE.gguf}}"
 FPGA_IMAGES="${FPGA_IMAGES:-$ROOT/runs/fpga-images-rebal}"
@@ -76,9 +77,17 @@ if (( ! use_fpga )) && { [[ "$BACKEND" == gpu ]] || (( GPU )); }; then use_gpu_o
 args=(--model "$MODEL" --host "$HOST" --port "$PORT" --alias "$ALIAS" --n-ctx "$CTX" --threads "$THREADS"
       --threads-prefill "$PREFILL_THREADS" --spec-ngram "$SPEC_K" --reasoning-effort "$EFFORT"
       --cache-dir "$ROOT/runs/server-cache" --cache-max-gb "$CACHE_GB" --priority "$PRIORITY")
-[[ -n "$API_KEY" ]] && args+=(--api-key "$API_KEY")
+help="$("$BIN" --help 2>&1 || true)"
+# the key goes to the server in the environment: arguments are in the process list for every user of the PC
+if [[ -n "$API_KEY" ]]; then
+  if [[ "$help" == *BUN_ENGINE_API_KEY* ]]; then export BUN_ENGINE_API_KEY="$API_KEY"
+  else
+    echo "note: $BIN is older and takes the key as an argument only, which the process list shows. Rebuild: bin/bun-engine fpga build"
+    args+=(--api-key "$API_KEY")
+  fi
+fi
 # which experts are used on this PC: "bin/bun-engine fpga pack" puts those on the board
-if [[ "$("$BIN" --help 2>&1 || true)" == *--expert-counts* ]]; then args+=(--expert-counts "${EXPERT_COUNTS:-$ROOT/runs/oracle/hotness_own.json}"); fi
+if [[ "$help" == *--expert-counts* ]]; then args+=(--expert-counts "${EXPERT_COUNTS:-$ROOT/runs/oracle/hotness_own.json}"); fi
 export GLIBC_TUNABLES="${GLIBC_TUNABLES:-glibc.malloc.hugetlb=1}"  # large tables in 2 MB pages (glibc 2.35 or newer, ignored before)
 if (( use_fpga )); then
   if (( GPU )); then args+=(--gpu --gpu-weight "$GPU_WEIGHT"); fi
