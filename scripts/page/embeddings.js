@@ -10,7 +10,7 @@ function paintEmbedModel() {
     other ? dim("A server on port " + server.port + " answers that was not started here, such as the one the context diet starts for itself.") : null]);
 }
 
-// the reranker has no server of its own to start or stop: whoever uses it starts it
+// the reranker: whoever uses it starts it; "start rerank" and "stop rerank" run it on its own (the row under "Servers of the further models")
 function paintRerank() {
   const here = state.qwen4.extras.rerank, diet = state.services.diet, on = runs(diet) && (diet.typed || []).includes("--rerank");
   redraw($("rerankfile"), [here, on, fetching()], () => [
