@@ -271,8 +271,7 @@ def probe(where):
             return 0, "is still loading" if said.get("status") == "loading" else "answers /health with HTTP %d" % r.status
         slots, places = said.get("slots"), said.get("places")
         if slots is None and isinstance(places, dict):
-            model = where[4].split(":")[0]
-            slots = places.get(model) if model else next(iter(places.values())) if len(places) == 1 else None
+            slots = places.get(where[4].split(":")[0])
         return slots if isinstance(slots, int) and 0 < slots < 256 else 1, ""
     except (OSError, http.client.HTTPException) as e:
         return 0, "does not answer (%s)" % type(e).__name__
@@ -492,12 +491,15 @@ class Desk:
         return {"id": name, "object": "model", "owned_by": "pool", **more, "state": state}
 
     def at_once(self, ready):
-        """{ready name: places for chats}; a name for several has those of all that are ready"""
+        """{ready name: places for chats}; a name for several has those of all that are ready. "": of the model that a request without a name gets"""
         most, like, among = dict(self.places.most), dict(self.like), dict(self.among)
         out = {n: most[like.get(n, n)] for n, on in ready.items() if on and like.get(n, n) in most}
         for n, names in among.items():
             if got := sum(most.get(s, 0) for s in {like.get(x, x) for x in names if ready.get(x)}):
                 out[n] = got
+        own = [n for n in [*self.ports, *like] if not isinstance(self.ports.get(n), External)]  # as route() has it
+        if len(own) == 1 and own[0] in out:
+            out[""] = out[own[0]]
         return out
 
     def here(self, name):
