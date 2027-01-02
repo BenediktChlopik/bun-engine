@@ -336,6 +336,11 @@ claude mcp add subagents -- /path/to/bun-engine/bin/bun-engine subagents mcp
 (An example, not a measurement.) Further, where it applies: drafts taken, how long the request waited, how many others were at work there, whose key it was, and why an answer stopped (the client left, the server broke off, HTTP code).
 Tokens and speeds are the engine's own; for an engine that names none they come from the clock, or are left out. **No text of a chat is written.** The engines' own logs are shown in the same words by `logs all` and the page; their files stay as they are.
 
+<a id="live-lines"></a>**While chats are answered** ([#153](https://github.com/BenediktChlopik/bun-engine/issues/153)): while the pool that `start pool` started runs, `bin/bun-engine logs` (as `logs pool` and `logs all`) ends with lines tagged `live`, and with `-f`
+they come again every 5 s as long as something changes: how many chats are answered on how many servers, the speed of all together, how many wait for a place, per server its card, its places and (for one model over several PCs) the
+number of PCs named in the pool file, per chat what it does, its tokens and its tok/s, and for a server that is away why. A chat's reading speed is shown only while it is the one chat that reads on its server (the engine does not say which chat is which),
+and an answer that is not streamed has a speed only while it is its server's only chat. These lines are in no file. Made with made-up figures; not run beside a real engine.
+
 `GET http://127.0.0.1:8000/v1/cluster` gives what each server does right now, its card, its last speeds and its sums; `?log=0` gives the last 3,000 lines of the log. With [keys](#agents) it asks for one, and says "somebody else" for other people's
 requests. The addresses of the other PCs are not in it.
 

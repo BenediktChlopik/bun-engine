@@ -358,6 +358,7 @@ class Desk:
         self.places = Places()  # how many chats each model answers at once (pools_chats.py)
         self.ports, self.alive, self.off, self.ready = ports, alive, off, ready
         self.split = set()  # the models that are computed by several PCs together
+        self.pcs, self.queued = {}, 0  # {model of "split": how many PCs}; requests that wait for a place
         self.mute = set()  # the models that write no text (embed, speak): /v1/models says so
         self.native = {}  # {model: how its engine goes on in an unfinished reply, remote.goes_on()}
         self.like, self.far, self.running, self.among = [{} if x is None else x for x in (like, far, running, among)]
@@ -750,6 +751,8 @@ class Handler(BaseHTTPRequestHandler):
         desk, beat, urgent = self.desk, Beat(self, body, servers[0]), self.urgent
         for server in servers:
             desk.urgent[server] += urgent
+        with desk.lock:
+            desk.queued += 1
         try:
             while any(desk.alive.get(s) for s in servers) and not any(desk.alive.get(s) and desk.may_go(s, urgent) for s in servers):
                 if front.gone(self.connection):
@@ -760,6 +763,8 @@ class Handler(BaseHTTPRequestHandler):
         except (OSError, remote.ClientGone):
             return None
         finally:
+            with desk.lock:
+                desk.queued -= 1
             for server in servers:
                 desk.urgent[server] -= urgent
 

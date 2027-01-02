@@ -1,7 +1,8 @@
 """bin/bun-engine: the output of all models in one ("logs all"), for the terminal and for the one on the web page.
 
 Every server writes a log of its own, every model of the pool too. None of their lines says when it was written, so lines that were there already come
-model by model, the one that wrote last at the end; from then on they come in the order in which they appear."""
+model by model, the one that wrote last at the end; from then on they come in the order in which they appear. With a cluster that runs, lines tagged "live" say what it does right now (#153): on which of its
+servers chats are answered, each chat with its tokens per second, and which servers are away and why. They come from /v1/cluster and are in no file."""
 
 import glob
 import os
@@ -11,13 +12,14 @@ import time
 
 import pools_log
 from cli_base import alive, die, load, path, pool_state, say, SERVERS, STATE
-from cli_cluster import outside_log
+from cli_cluster import ask, outside_log, pool_address, short
 
 NO_MODELS = ("web", "door", "diet", "ahead", "freellm")  # they stand in front of a model or beside it
 MOST, PIECE, LONGEST = 12, 65536, 2000  # logs at once; bytes of one log per look; characters of a line
 MUCH, LINE = 8 << 20, 200  # bytes of one log at the first look at most, if many lines are asked for; bytes that a line usually has
 OUTSIDE = "cluster"  # a pool that was not started with this tool: it has no file here and is asked for its lines
 OLD = 86400  # seconds: a log that nobody has written to for so long is left out, unless its server runs
+LIVE_EVERY = 5  # seconds between two looks at what the cluster does, while "-f" runs
 ESCAPES = re.compile(r"\x1b(?:\[[0-9;?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|.)|[\x00-\x08\x0b-\x1f\x7f]")
 COLORS = (32, 33, 34, 35, 36, 31)
 
@@ -117,19 +119,76 @@ def places_text(places):
     return ",".join("%s=%d.%s" % (n, at, begun) for n, (at, begun) in places.items())
 
 
+def chat_words(c):
+    """one chat of "running" in /v1/cluster, in words"""
+    count = lambda n: format(int(n), ",")
+    if c["state"] == "reading":
+        text = "reading"
+        if c.get("read") is not None:
+            text += " %s%s tok" % (count(c["read"]), " of %s%s" % (c.get("guess", ""), count(c["to_read"])) if c.get("to_read") is not None else "")
+        if c.get("read_rate"):
+            text += " at %.1f tok/s" % c["read_rate"]
+    else:
+        text = "writing" if c["state"] == "writing" else "answering in one piece"
+        if c.get("written"):
+            text += ", %s tok" % count(c["written"])
+        if c.get("rate"):
+            text += " at %.1f tok/s" % c["rate"]
+    return "#%s %s: %s, for %s s" % (c["id"], c["model"], text, count(c["since"]))
+
+
+def live_lines(got):
+    """what the cluster does right now, as /v1/cluster says it; [] if that is no cluster that says so"""
+    devices = (got or {}).get("devices")
+    if not isinstance(devices, list):
+        return []
+    away = ["%s (%s)" % (d["name"], d.get("why") or d["state"]) for d in devices if d["state"] != "ready"]
+    busy = [d for d in devices if d.get("running")]
+    waiting = ", %d waiting for a place" % got["waiting"] if got.get("waiting") else ""
+    if not busy:
+        ready = [d["name"] for d in devices if d["state"] == "ready"]
+        return ["no chat is being answered%s | ready: %s%s" % (waiting, ", ".join(ready) or "nobody", " | not ready: " + ", ".join(away) if away else "")]
+    chats = [c for d in busy for c in d["running"]]
+    speeds = [(what, sum(c.get(key) or 0 for c in chats if c["state"] == what)) for what, key in (("writing", "rate"), ("reading", "read_rate"))]
+    out = ["%d chat%s on %d of %d server%s%s%s" % (len(chats), "s" * (len(chats) != 1), len(busy), len(devices), "s" * (len(devices) != 1), waiting,
+                                                 "".join(" | %s %.1f tok/s together" % x for x in speeds if x[1]))]
+    for d in devices:
+        card, places = short((d.get("live") or {}).get("card")), d.get("chats")
+        where = ["this PC" if d.get("here") else "other PC"] + [card] * bool(card) + ["one model over %d PCs" % d.get("pcs", 1)] * (d.get("pcs", 1) > 1)
+        state = d["state"] + (" (%s)" % d["why"] if d.get("why") else "")
+        out.append("  %s [%s]: %s%s" % (d["name"], ", ".join(where), state, ", %d of %d places taken" % (places["busy"], places["most"]) if places and d["state"] == "ready" else ""))
+        out += ["    " + chat_words(c) for c in d.get("running") or ()]
+    return out
+
+
+def cluster_now():
+    """live_lines() of the cluster that runs; [] without one"""
+    return live_lines(ask(pool_address()[0], "/v1/cluster"))
+
+
 def show_all(lines, follow=False, only=None):
-    """in the terminal: the name before each line, -f until Ctrl-C"""
-    places, colored, names = {}, sys.stdout.isatty(), []
+    """in the terminal: the name before each line, -f until Ctrl-C. Behind them what the cluster does now; with -f again whenever that changed"""
+    places, colored, names, shown, look = {}, sys.stdout.isatty(), [], [], 0
+
+    def put(name, text):
+        if name not in names:
+            names.append(name)
+        tag = "%-10s" % name
+        say(("\x1b[%dm%s\x1b[0m " % (COLORS[names.index(name) % len(COLORS)], tag) if colored else tag + " ") + text)
+
     try:
         while True:
             new, places = gather(places, lines, only)
             for name, text in new:
-                if name not in names:
-                    names.append(name)
-                tag = "%-10s" % name
-                say(("\x1b[%dm%s\x1b[0m " % (COLORS[names.index(name) % len(COLORS)], tag) if colored else tag + " ") + text)
+                put(name, text)
+            if time.monotonic() >= look:
+                look, now = time.monotonic() + LIVE_EVERY, cluster_now()
+                if now != shown:
+                    shown = now
+                    for text in now:
+                        put("live", text)
             if not follow:
-                return bool(new)
+                return bool(new or shown)
             time.sleep(0.5)
     except KeyboardInterrupt:
         return True

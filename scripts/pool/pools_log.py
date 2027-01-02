@@ -361,12 +361,14 @@ class Book:
         for n, x in servers.items():
             here = isinstance(x, int)
             devices.append({"name": n, "here": here, "state": "ready" if n in where else "loading" if here and desk.alive.get(n) else "ended" if here else "away", "live": now.get(n),
+                            "why": None if n in where else desk.away.get(n) or None, "pcs": desk.pcs.get(n, 1),
                             "chats": desk.places.shown(n, desk.running.get(n, 0)), "sums": self.sums.get(n), "times": self.times(n), "running": self.chats(n, now.get(n))})
         for n, other in dict(desk.far).items():  # the same model on a PC that helps out
             name = n + " (other PC)"
             devices.append({"name": name, "here": False, "state": {"ready": "ready", "busy": "in use there"}.get(other.state, other.state), "live": self.guessed(name) if other.state == "ready" else None,
                             "chats": None, "sums": self.sums.get(name), "times": self.times(name), "running": self.chats(name, None)})
-        return {"object": "cluster", "at": time.time(), "began": int(self.began), "pc": socket.gethostname() if open_door else None, "devices": devices, "names": sorted(desk.among)}
+        return {"object": "cluster", "at": time.time(), "began": int(self.began), "pc": socket.gethostname() if open_door else None, "devices": devices, "names": sorted(desk.among),
+                "waiting": desk.queued}
 
 
 class Both:

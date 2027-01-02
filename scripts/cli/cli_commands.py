@@ -339,7 +339,8 @@ def logs(names, got, extra):
     n = int(n)
     if name == "web" and service_module().installed(STATE):
         sys.exit(service_module().show_log(n, follow))
-    if name == "pool" and pool_logs() and "day" not in got:  # each of its models has a log of its own
+    # each model of the pool has a log of its own; a running pool is also what "logs" without a name shows, with what it does right now
+    if "day" not in got and (name == "pool" and (pool_logs() or server_runs("pool")) or name is None and server_runs("pool")):
         return show_all(n, follow, "pool")
     have = [x for x in SERVERS if os.path.isfile(path(x, "log"))]
     name = name or max(have, key=lambda x: os.path.getmtime(path(x, "log")), default=None)
