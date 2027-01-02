@@ -285,6 +285,16 @@ def small_caches():
 def embed(args):
     """an embedding model or reranker beside the chat model: llama-server, on the CPU so that the card stays with the chat model
     (scripts/tools/embed_models.py; without --model the one that "embeddings use" chose, at first Qwen3-Embedding-0.6B)"""
+    script = ROOT + "/scripts/servers/embed_st.py"
+    if "--engine" in args:  # "--engine st": Sentence Transformers in place of llama-server (scripts/servers/embed_st.py); off unless asked
+        i = args.index("--engine")
+        if args[i + 1:i + 2] not in (["st"], ["llama"]):
+            die("--engine is llama or st")
+        st, args = args[i + 1] == "st", args[:i] + args[i + 2:]
+        if st and "--setup" in args:
+            become([sys.executable, script, "--setup", *[x for x in args if x == "--flash"]])
+    else:
+        st = False
     cards()
     gpu, port, name, count, batch, parallel, more, i = None, None, None, None, None, None, [], 0
     while i < len(args):
@@ -310,6 +320,16 @@ def embed(args):
     if not entry or not embed_models.startable(entry):
         die("%s: %s" % (name, "cannot be started: %s" % entry["missing"] if entry and "missing" in entry else
                         "no such model: %s" % ", ".join(n for n, m in known.items() if embed_models.startable(m))))
+    if st:
+        if name not in ("qwen3-0.6b", "qwen3-4b"):
+            die("--engine st runs qwen3-0.6b and qwen3-4b")
+        if gpu is None:
+            die("--engine st wants a card: --gpu N")
+        if count or batch or parallel or more:
+            die("--engine st takes --gpu, --model and --port only")
+        os.environ.update(CUDA_DEVICE_ORDER="PCI_BUS_ID", CUDA_VISIBLE_DEVICES=gpu)
+        port = port or str((entry.get("port") if named else None) or ports.EMBED)
+        become([sys.executable, script, "serve", name, env("Q4_HOST", "127.0.0.1"), port])
     model = embed_models.file_of(name, entry)
     for file in [model] + [x for x in [embed_models.mmproj_of(entry)] if x]:
         if not os.path.isfile(file):

@@ -82,6 +82,7 @@ run --cards all: one model on every card, as "start rusting --gpu all"; one on e
     "embed": """bun-engine embed [--gpu N] [--port 8081]   embeddings (OpenAI /v1/embeddings) from a small model, on the CPU by default
 ("download embed" first; llama-server options go behind "--"; EMBED_MODEL = another file)
 --model NAME     another model of "bun-engine embeddings", or a .gguf file of yours in models/embed, models/rerank, models/multivector
+--engine st --gpu N: Sentence Transformers in place of llama.cpp (first: embed --engine st --setup [--flash]); qwen3-0.6b and qwen3-4b
 --threads N, --batch N, --parallel N   as "embeddings tune" keeps them by itself (with --gpu N: what it kept for that card)""",
     "voice": """bun-engine voice setup | measure | save, start voice [--engine URL] [--voice auto|thorsten|neutts|neutts-mini] [--language de] [--lan] [--rest MINUTES]
 "voice save --tts neutts-mini ..." (or the web page "Voice") keeps settings; they are the standard from then on.
