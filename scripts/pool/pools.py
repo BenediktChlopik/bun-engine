@@ -43,7 +43,7 @@ FILE (default runs/pools.json):
                       window equally), for itself and every loaded copy. rusting: they share its "chats"
              "FAR": {"url": "http://192.168.1.20:8080"}     a server on another PC ("Q4_HOST=0.0.0.0 bin/bun-engine start rusting" there): it
                       answers through this address like a model here. "model": its name there, if that PC runs a pool, and "key": a key of that
-                      pool. "chats": how many it is given at once, where its server does not say (a pool and "share" say it, else 1). Nothing of it runs
+                      pool. "chats": how many it is given at once, in place of what its server says (a pool and "share" say it, else 1). Nothing of it runs
                       on this PC. For a PC on which somebody plays: "remote" above
              "BOTH": {"among": ["FAR", "NAME"]}}}     a name for several of them: each request goes to the one that knows the chat, else to the
                       one with the fewest requests, in this order. One that does not answer is left out. Two chats then write at the same time
