@@ -135,7 +135,8 @@ def table():
     commands = [dict({k: v for k, v in c.items() if k != "run"},
                      options=[dict(o, choices=engines) if o["choices"] == "engines" else o for o in c["options"]]) for c in COMMANDS]
     return {"version": version(), "servers": SERVERS, "commands": commands, "qwen4": qwen4_table(), "cluster_start": cluster_start_table(), "voice": cli_voice.table(),
-            "agents": {"fields": pools_module().pools_agents.FIELDS, "kinds": pools_module().pools_agents.KINDS, "front": FRONT}}
+            "agents": {"fields": pools_module().pools_agents.FIELDS, "kinds": pools_module().pools_agents.KINDS, "front": FRONT,
+                       "own_only": pools_module().pools_agents.OWN_ONLY, "disable": pools_module().pools_agents.DISABLE}}
 
 
 def terminal(words, help, work):

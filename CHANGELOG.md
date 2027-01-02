@@ -5,6 +5,7 @@ One line per change; every single commit is in the [history](https://github.com/
 ## 2027-01-02
 
 - **[A page "Statistics"](docs/commands.md#statistics)** on the web page, and `bun-engine stats`: every figure of the engines, the pool and the other servers, grouped, with units and curves; new fields show by themselves, chat text and keys do not. Only tried with a stand-in, not with a running engine.
+- **[Defaults for all agents](docs/pools.md#agent-defaults)** (`cluster defaults`, `"agent_defaults"`): every agent gets them unless it says otherwise; a switch is then default, on or off (`--disable`). Not run with a model.
 - **Experts on the CPU compute their SwiGLU input 8 values at a time** (patch 122, no switch): the same bits, that step 2.4 times as fast on a server CPU; a whole reply not measured. After jepa.cpp's SIMD activation.
 - **`rusting_check` knows `STRATA_EXPERT_MAP`** (#145): the case of the 24 GB card failed on `main` since patch 121; no change to the program.
 - **A release every night** (#145): when checks or the build fail or run out of time, the last release is published again, and the issue "nightly release failed" is opened or gets a comment, also for a night that GitHub dropped. Not run yet.

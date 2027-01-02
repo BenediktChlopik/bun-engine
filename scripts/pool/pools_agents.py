@@ -5,7 +5,8 @@ A program reaches an agent in two ways: by its name as the "model", or by an add
 model the program names is ignored. An agent can belong to a person (a name of "bun-engine users"): with keys only that person sees and uses it, and one of
 them can hold for everything that person asks. A part of pools.py; it knows no server and imports none.
 
-  "agents": {"anna-coder": {"model": "qwen", "user": "anna", "system": "You write code ...", "thinking": "high", "temperature": 0.6}}"""
+  "agents": {"anna-coder": {"model": "qwen", "user": "anna", "system": "You write code ...", "thinking": "high", "temperature": 0.6}}
+  "agent_defaults": {"thinking": "low", "diet": true}   (every agent gets them; what it says itself wins, also false: "diet": false)"""
 import json
 import re
 
@@ -28,6 +29,8 @@ LOOPS = {"off": False, "log": "log", "act": "act", "redraw": "redraw", "note": "
 NO_PICTURE = "[a picture was left out: this agent takes no pictures]"
 FLAGS = ("no_tools", "fixed", "usual", "off", "priority", "diet", "jepa", "trim", "recall", "tool_repair", "memory", "rerank", "math")
 LONGEST = 20000  # characters of the instructions
+OWN_ONLY = ("model", "user", "usual", "off", "about", "start")  # never from "agent_defaults": each agent's own
+DISABLE = FLAGS + ("stop", "allowed_tools", "sources")  # what an agent can switch off though "agent_defaults" has it: false, or an empty list
 OWN = ("model", "messages", "input", "prompt", "system", "instructions", "stream", "tools")  # what "more" may not touch
 TOOLS = ("tools", "tool_choice", "parallel_tool_calls", "functions", "function_call")
 
@@ -116,23 +119,26 @@ def lens_ok(v):
             and all(whole(x, 0, 2**32 - 1) for x in v["layers"]) and whole(v.get("top", 1), 1, LENS["top"]))
 
 
-def check_one(name, a):
-    """Wrong if the settings of an agent cannot be used"""
-    def no(text):
-        raise Wrong("agent %s: %s" % (name, text))
+def merged(cfg, a):
+    """an agent with what "agent_defaults" of the pool file gives every agent; what the agent says itself wins, also false and an empty list"""
+    return {**cfg.get("agent_defaults", {}), **a}
 
-    if not re.fullmatch(r"[^\s/:?#%,]{1,64}", str(name)) or name.startswith("-"):
-        raise Wrong('"%s": the name of an agent has 1 to 64 characters, no space and none of / : ? # %% ,' % name)
-    if not isinstance(a, dict):
-        no("its settings are an object")
+
+def no_agent(name, text):
+    raise Wrong("agent %s: %s" % (name, text))
+
+
+def check_values(name, a):
+    """Wrong if a setting of an agent, or of the defaults, has a value that cannot be used"""
+    def no(text):
+        no_agent(name, text)
+
     unknown = set(a) - {f["name"] for f in FIELDS}
     if unknown:
         no("unknown setting %s" % ", ".join(sorted(unknown)))
     for key in ("model", "user", "about", "system"):
         if not isinstance(a.get(key, ""), str) or len(a.get(key, "")) > (LONGEST if key == "system" else 200):
             no('"%s" is a text of at most %d characters' % (key, LONGEST if key == "system" else 200))
-    if not a.get("model"):
-        no('"model" says which model of the pool answers')
     if a.get("system_place", "before") not in PLACES or a.get("thinking", "on") not in THINKING:
         no('"system_place" is one of %s, "thinking" one of %s' % (", ".join(PLACES), ", ".join(THINKING)))
     if a.get("preserve", "on") not in PRESERVE:
@@ -158,14 +164,28 @@ def check_one(name, a):
     if not isinstance(start, dict) or set(start) - {"chosen", "model", "further"} or not isinstance(start.get("chosen", {}), dict) or len(json.dumps(start)) > 20000 \
             or not all(isinstance(v, (str, bool)) for v in start.get("chosen", {}).values()) or not all(isinstance(start.get(k, ""), str) for k in ("model", "further")):
         no('"start" holds the settings of the page Settings: {"chosen": {"effort": "low", ...}, "model": "", "further": ""}')
+    if "jlens" in a and not lens_ok(a["jlens"]):
+        no('"jlens" is {"layers": [1 to %d layer numbers], "top": 1 to %d}' % (LENS["layers"], LENS["top"]))
+
+
+def check_one(name, a):
+    """Wrong if the settings of an agent, with the defaults in them, cannot be used"""
+    def no(text):
+        no_agent(name, text)
+
+    if not re.fullmatch(r"[^\s/:?#%,]{1,64}", str(name)) or name.startswith("-"):
+        raise Wrong('"%s": the name of an agent has 1 to 64 characters, no space and none of / : ? # %% ,' % name)
+    if not isinstance(a, dict):
+        no("its settings are an object")
+    check_values(name, a)
+    if not a.get("model"):
+        no('"model" says which model of the pool answers')
     if a.get("recall") and not (a.get("diet") or a.get("trim")):
         no('"recall" gets what was left out: it needs "diet" or "trim"')
     if a.get("rerank") and not (a.get("diet") or a.get("sources")):
         no('"rerank" orders what was found: it needs "diet" or "sources"')
     if "max_seconds" in a and (a.get("recall") or a.get("math") or a.get("tool_repair")):
         no('"recall", "math" and "tool_repair" are replies that the pool makes itself: they do not go with "max_seconds"')
-    if "jlens" in a and not lens_ok(a["jlens"]):
-        no('"jlens" is {"layers": [1 to %d layer numbers], "top": 1 to %d}' % (LENS["layers"], LENS["top"]))
     if "jlens" in a and (a.get("recall") or a.get("math") or a.get("tool_repair")):
         no('"recall", "math" and "tool_repair" are replies that the pool makes itself: they do not go with "jlens"')
     if a.get("jepa") and not a.get("sources"):
@@ -174,12 +194,25 @@ def check_one(name, a):
         no('"usual" needs a "user": it counts for everything that person asks')
 
 
+def check_defaults(cfg):
+    """Wrong if "agent_defaults" of the pool file cannot be used; how they go together is checked for each agent"""
+    defaults = cfg.get("agent_defaults", {})
+    if not isinstance(defaults, dict):
+        raise Wrong('"agent_defaults" is an object of settings that every agent gets: {"thinking": "low", ...}')
+    own = set(defaults) & set(OWN_ONLY)
+    if own:
+        raise Wrong('"agent_defaults" cannot set %s: each agent has its own' % ", ".join(sorted(own)))
+    check_values("defaults", defaults)
+
+
 def check(cfg):
     """Wrong if the agents of a pool file cannot be used; else what to say about them"""
     agents, notes, usual = cfg.get("agents", {}), [], {}
     if not isinstance(agents, dict):
         raise Wrong('"agents" is an object: {"NAME": {"model": "qwen", ...}}')
-    for name, a in agents.items():
+    check_defaults(cfg)
+    for name, own in agents.items():
+        a = merged(cfg, own) if isinstance(own, dict) else own
         check_one(name, a)
         if name in cfg["pools"]:
             raise Wrong("%s is a model of the pool: an agent needs a name of its own" % name)
@@ -189,13 +222,19 @@ def check(cfg):
             if a["user"] in usual:
                 raise Wrong("%s and %s are both for everything that %s asks: only one can be" % (usual[a["user"]], name, a["user"]))
             usual[a["user"]] = name
-        if a["model"] not in cfg["pools"]:
-            notes.append("agent %s: its model %s is not in the pool" % (name, a["model"]))
-        elif "chat_mode" in a and not takes_modes(cfg["pools"].get(cfg["pools"][a["model"]].get("like"), cfg["pools"][a["model"]])):
-            notes.append("agent %s: chat modes are for Qwen4 on RustingStrata without --plain, --dflash, --stages or --hand-over; %s answers as it is" % (name, a["model"]))
-        if a["model"] in cfg["pools"] and on_another_engine(cfg, a["model"]) and set(rusting_only(a)) - {"chat_mode"}:
-            notes.append("agent %s: %s is not on RustingStrata, so it does not get %s" % (name, a["model"], ", ".join(sorted(set(rusting_only(a)) - {"chat_mode"}))))
+        note(cfg, name, a, notes)
     return notes
+
+
+def note(cfg, name, a, notes):
+    """what to say about an agent that can be used"""
+    if a["model"] not in cfg["pools"]:
+        notes.append("agent %s: its model %s is not in the pool" % (name, a["model"]))
+        return
+    if "chat_mode" in a and not takes_modes(cfg["pools"].get(cfg["pools"][a["model"]].get("like"), cfg["pools"][a["model"]])):
+        notes.append("agent %s: chat modes are for Qwen4 on RustingStrata without --plain, --dflash, --stages or --hand-over; %s answers as it is" % (name, a["model"]))
+    if on_another_engine(cfg, a["model"]) and set(rusting_only(a)) - {"chat_mode"}:
+        notes.append("agent %s: %s is not on RustingStrata, so it does not get %s" % (name, a["model"], ", ".join(sorted(set(rusting_only(a)) - {"chat_mode"}))))
 
 
 def takes_modes(p):
@@ -229,8 +268,9 @@ def rusting_only(a):
 
 
 def of(cfg):
-    """{name: its settings} of the agents that can be used; without what their model's engine is not to get"""
-    return {n: {k: v for k, v in a.items() if not (on_another_engine(cfg, a.get("model")) and k in rusting_only(a))} for n, a in cfg.get("agents", {}).items() if not a.get("off")}
+    """{name: its settings, with the defaults in them} of the agents that can be used; without what their model's engine is not to get"""
+    all_of = {n: merged(cfg, a) for n, a in cfg.get("agents", {}).items() if not a.get("off")}
+    return {n: {k: v for k, v in a.items() if not (on_another_engine(cfg, a.get("model")) and k in rusting_only(a))} for n, a in all_of.items()}
 
 
 def may(a, person):

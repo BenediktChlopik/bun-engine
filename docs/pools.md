@@ -303,6 +303,8 @@ A program reaches an agent in two ways:
   one you write after the name), `--remove` takes it away. On the page **Agents**: the button **Connect** of an agent, **Chat mode** above the list.
 - **Other settings:** `--model`, `--thinking-budget`, `--max-tokens`, `--top-p`, `--top-k`, `--min-p`, the penalties, `--seed`, `--no-tools`, `--more '{"dry_multiplier": 0.5}'` for any other field of a request, `--off`,
   `--without temperature,fixed` to take settings back, `--remove`. All of it is under `"agents"` in the pool file.
+- <a id="agent-defaults"></a>**Defaults for all agents:** `bin/bun-engine cluster defaults --diet --thinking low` (`"agent_defaults"` in the pool file; without options it shows them) gives every agent these settings. What an agent says itself wins, and
+  `cluster agent NAME --disable diet,sources` switches off what the defaults have on; `--without` takes the agent's own setting away, so the default counts again. `--model`, `--user`, `--usual` and `--off` are never defaults. How the settings go together is checked for each agent with the defaults in it.
 - An agent is settings, not a program that acts by itself: tools are still run by the program that you use.
 - Checked with a made-up model behind the pool's own code (`python3 tests/checks/agents_check.py`) and the page in Chrome; **not run with a real model, nor with Claude Code or opencode against it.**
 

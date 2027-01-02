@@ -8,15 +8,30 @@ const drafts = {};  // {agent: {setting: what was typed here and is not saved}}
 
 const agentFields = () => spec.agents.fields.filter(f => f.group);
 
-// a saved value as the input holds it
+// can the defaults of the agents ("pool defaults") give this setting?
+const inherits = f => !spec.agents.own_only.includes(f.name);
+const byDefault = name => state.pool.defaults[name];
+
+// a saved value as the input holds it; "" is "as the defaults say", a flag is then "on" or "off"
 function shownValue(f, value) {
-  if (f.kind === "flag") return Boolean(value);
+  if (f.kind === "flag") return !inherits(f) ? Boolean(value) : value === undefined ? "" : value ? "on" : "off";
+  if (f.kind === "sources" && value && !value.length) return "-";  // none, though the defaults have some
   if (value === undefined) return "";
   if (f.kind === "jlens") return value.layers.join(",") + (value.top ? " top " + value.top : "");
   return f.kind === "json" ? JSON.stringify(value) : f.kind === "lines" ? value.join("\n") : f.kind === "names" || f.kind === "sources" ? value.join(", ") : String(value);
 }
 
-const typedValue = (f, input) => f.kind === "flag" ? input.checked : f.kind === "lines" ? input.value.replace(/^\n+|\n+$/g, "") : input.value.trim();
+const typedValue = (f, input) => f.kind === "flag" && input.type === "checkbox" ? input.checked : f.kind === "lines" ? input.value.replace(/^\n+|\n+$/g, "") : input.value.trim();
+
+// what the agent gets: its own value, else the default
+function effective(values) {
+  const out = {};
+  for (const f of agentFields()) {
+    const own = values[f.name], usual = inherits(f) ? byDefault(f.name) : undefined;
+    out[f.name] = f.kind === "flag" ? own === true || own === "on" || own === "" && Boolean(usual) : own === "-" ? "" : own || (usual === undefined ? "" : shownValue(f, usual));
+  }
+  return out;
+}
 
 // why a switch cannot be used with what the agent has now, or ""
 function unavailable(f, now) {
@@ -26,9 +41,12 @@ function unavailable(f, now) {
   return m ? m.no_jlens : "The model is not in the cluster.";
 }
 
+// a switch that the defaults can give has three states
+const threeWay = f => el("select", {}, ...[["", "Default (" + (byDefault(f.name) ? "on" : "off") + ")"], ["on", "On"], ["off", "Off"]].map(([v, text]) => el("option", { value: v, textContent: text })));
+
 function agentField(f, now) {
-  const value = now[f.name], id = "agent-" + f.name;
-  const input = f.kind === "long" ? el("textarea", { rows: 5, maxLength: 20000 }) : f.kind === "lines" ? el("textarea", { rows: 3 }) : f.kind === "flag" ? el("input", { type: "checkbox" })
+  const value = now[f.name], id = "agent-" + f.name, usual = inherits(f) ? byDefault(f.name) : undefined;
+  const input = f.kind === "long" ? el("textarea", { rows: 5, maxLength: 20000 }) : f.kind === "lines" ? el("textarea", { rows: 3 }) : f.kind === "flag" ? inherits(f) ? threeWay(f) : el("input", { type: "checkbox" })
     : f.kind === "choice" ? el("select", {}, ...f.choices.map(([v, text]) => el("option", { value: v, textContent: text })))
     : f.kind === "model" ? el("select", {}, ...state.pool.models.map(m => el("option", { value: m.name, textContent: m.engine === "external" ? m.name + " (extern, internet)" : m.name })))
     : f.kind === "sources" ? el("input", { type: "hidden" })
@@ -36,29 +54,32 @@ function agentField(f, now) {
   Object.assign(input, { id, name: f.name });
   if (f.kind === "user") input.setAttribute("list", "people");
   if (f.kind === "model" && value && !state.pool.models.some(m => m.name === value)) input.append(el("option", { value, textContent: value + " (not in the cluster)" }));
-  if (f.kind === "flag") input.checked = Boolean(value);
+  if (input.type === "checkbox") input.checked = Boolean(value);
   else input.value = value === undefined ? "" : value;
+  if (usual !== undefined && ["number", "text", "long", "lines", "names", "json", "jlens"].includes(f.kind)) input.placeholder = "Default: " + shownValue(f, usual);
+  if (usual !== undefined && f.kind === "choice") input.options[0].textContent = "Default: " + (f.choices.find(c => c[0] === usual) || ["", usual])[1];
   const help = f.help ? dim(f.help) : null;
   if (help) { help.id = id + "-help"; input.setAttribute("aria-describedby", help.id); }
   input.oninput = input.onchange = () => draft(f, input);
-  const why = unavailable(f, now), need = why ? el("p", { className: "dim need", textContent: why }) : null;
-  if (why) input.disabled = !value;  // what is on can still be switched off
-  if (f.kind === "flag") return el("div", { className: "feature agentfield" }, el("label", { className: "check" }, input, f.label), help, need);
+  const got = effective(now), why = unavailable(f, got), need = why ? el("p", { className: "dim need", textContent: why }) : null;
+  if (why) input.disabled = !got[f.name];  // what is on can still be switched off
+  if (input.type === "checkbox") return el("div", { className: "feature agentfield" }, el("label", { className: "check" }, input, f.label), help, need);
   if (f.kind === "sources") return sourceTicks(f, input, help);
   return el("div", { className: "feature agentfield" }, el("label", { htmlFor: id }, f.label + (f.unit ? " (" + f.unit + ")" : "")), input, help, need);
 }
 
 // one tick for each source of "bun-engine sources"; the hidden input holds the names that are ticked
 function sourceTicks(f, input, help) {
-  const picked = input.value.split(",").map(x => x.trim()).filter(Boolean), known = state.pool.sources;
+  const picked = input.value.split(",").map(x => x.trim()).filter(x => x && x !== "-"), known = state.pool.sources, usual = byDefault(f.name);
   const all = [...known, ...picked.filter(n => !known.some(s => s.name === n)).map(name => ({ name, gone: true }))];
   const boxes = all.map(s => el("input", { type: "checkbox", value: s.name, checked: picked.includes(s.name) }));
   for (const box of boxes) box.onchange = () => {
-    input.value = [...picked.filter(n => boxes.some(b => b.value === n && b.checked)), ...boxes.filter(b => b.checked && !picked.includes(b.value)).map(b => b.value)].join(", ");
+    input.value = [...picked.filter(n => boxes.some(b => b.value === n && b.checked)), ...boxes.filter(b => b.checked && !picked.includes(b.value)).map(b => b.value)].join(", ") || (usual && usual.length ? "-" : "");
     draft(f, input);
   };
   const ticks = all.map((s, i) => el("label", { className: "check" }, boxes[i], s.name + (s.gone ? " (no such source)" : s.on ? "" : " (off)")));
-  return el("div", { className: "feature agentfield" }, el("b", { textContent: f.label }), input, ...ticks, all.length ? null : dim("No source yet: in a terminal, bin/bun-engine sources add NAME"), help);
+  const back = usual && usual.length ? button("As the default: " + usual.join(", "), () => { input.value = ""; for (const b of boxes) b.checked = false; draft(f, input); }, "small") : null;
+  return el("div", { className: "feature agentfield" }, el("b", { textContent: f.label }), input, ...ticks, all.length ? null : dim("No source yet: in a terminal, bin/bun-engine sources add NAME"), back, help);
 }
 
 // what differs from the saved agent is kept until it is saved, also while another agent is looked at
@@ -90,8 +111,9 @@ function paintAgentTabs() {
   for (const f of agentFields()) values[f.name] = (drafts[profile] || {})[f.name] ?? shownValue(f, set[f.name]);
   for (const d of drawnSettings.filter(d => d.agent)) {
     const fields = agentFields().filter(f => f.group === d.group);
-    const hangs = d.group === "jepa" ? [values.model, values.sources, state.pool.models.map(m => m.no_jlens), state.pool.no_jepa] : null;  // what greys a switch
-    const sign = JSON.stringify([profile, fields.map(f => set[f.name]), state.pool.models.map(m => m.name), state.pool.sources, hangs]);
+    const got = effective(values);
+    const hangs = d.group === "jepa" ? [got.model, got.sources, state.pool.models.map(m => m.no_jlens), state.pool.no_jepa] : null;  // what greys a switch
+    const sign = JSON.stringify([profile, fields.map(f => set[f.name]), state.pool.defaults, state.pool.models.map(m => m.name), state.pool.sources, hangs]);
     if (d.box.dataset.from !== sign) {
       d.box.dataset.from = sign;
       d.box.replaceChildren(...fields.map(f => agentField(f, values)));
@@ -172,14 +194,18 @@ function paintProfile() {
 
 // all of the agent goes to the tool: what is empty is gone
 async function saveAgent() {
-  const name = profile, set = agentNamed(name).set, mine = drafts[name] || {}, options = { anew: true };
+  const name = profile, set = agentNamed(name).set, mine = drafts[name] || {}, options = { anew: true }, off = [];
   for (const f of spec.agents.fields.filter(f => f.name !== "start")) {
     let value = mine[f.name] ?? shownValue(f, set[f.name]);
+    const none = Array.isArray(set[f.name]) && !set[f.name].length && mine[f.name] === undefined;  // switched off in a terminal: it stays
+    if (value === "off" && f.kind === "flag" || value === "-" && f.kind === "sources" || none) { off.push(option(f.name)); continue; }
+    if (value === "on" && f.kind === "flag") value = true;
     if (value === "" || value === false) continue;
     if (f.kind === "number") value = value.replace(",", ".");
     if (f.kind === "lines") value = JSON.stringify(value.split("\n").filter(Boolean));  // spaces in a stop word stay
     options[option(f.name)] = value;
   }
+  if (off.length) options.disable = off.join(",");
   const start = set.start || !samePlace(startOf(), kept) ? startOf() : null;  // an agent without its own keeps following Global
   if (start) options.start = JSON.stringify(start);
   const sure = mine.chat_mode === undefined || confirm("A new chat mode can start the model anew, which ends running answers. Save?");

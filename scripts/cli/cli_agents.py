@@ -33,22 +33,61 @@ def about_people(cfg, people):
         say("note    : this pool asks for no key, so every program on this PC can use every agent. To tell people apart: bun-engine users add %s, and start the pool again" % missing[0])
 
 
+def read_instructions(got):
+    """--system-file as "system\""""
+    if "system-file" in got:
+        try:
+            with open(got["system-file"], encoding="utf-8") as f:
+                got["system"] = f.read().strip()
+        except (OSError, UnicodeDecodeError) as e:
+            die(str(e))
+
+
+def changed(a, got):
+    """the settings A with what the options say; "--without" takes a setting away (the default counts again), "--disable" switches it off"""
+    agents_module = pools_module().pools_agents
+    read_instructions(got)
+    fields = {f["name"] for f in agents_module.FIELDS}
+    try:
+        for option, value in got.items():
+            key = CODE.get(option, option)
+            if key in fields:
+                a[key] = value if value is True else agents_module.typed(key, value)
+    except agents_module.Wrong as e:
+        die(str(e))
+    listed = lambda word: [k.strip().replace("-", "_") for k in got.get(word, "").split(",") if k.strip()]
+    for key in listed("without"):
+        if key not in fields:
+            die("--without: no setting %s" % key)
+        a.pop(key, None)
+    said, off = {CODE.get(o, o) for o in got}, listed("disable")
+    for key in off:
+        if key not in agents_module.DISABLE:
+            die("--disable is of %s" % ", ".join(agents_module.DISABLE))
+        a[key] = False if key in agents_module.FLAGS else []
+    return {k: v for k, v in a.items() if k in off or v is not False and v not in ("", {}, []) or k in agents_module.DISABLE and k not in said}  # 0 stays: a temperature of 0 is one
+
+
+SETTINGS = [
+    opt("system", "TEXT", "Instructions", long=True), opt("system-file", "FILE", "Instructions from a file", web=False), opt("system-place", "WHERE", "If the program sends its own", hint="before, instead or missing"),
+    opt("thinking", "HOW", "Thinking", hint="off, on, low, high or xhigh"), opt("thinking-budget", "TOKENS", "Thinking at most"), opt("preserve", "HOW", "Preserve thinking", hint="on or off"), opt("max-tokens", "TOKENS", "Answer at most"),
+    opt("temperature", "X", "Temperature"), opt("top-p", "X", "Top P"), opt("top-k", "N", "Top K"), opt("min-p", "X", "Min P"), opt("repeat-penalty", "X", "Repeat penalty"),
+    opt("presence-penalty", "X", "Presence penalty"), opt("frequency-penalty", "X", "Frequency penalty"), opt("seed", "N", "Seed"), opt("more", "JSON", "Further request fields", long=True),
+    opt("language", "NAME", "Answer in", hint="German"), opt("format", "HOW", "Form of the answer", hint="text or json"), opt("stop", "WORDS", "Stop words, one per line", long=True), opt("loop", "HOW", "When it goes in circles", hint="off, log, act, redraw, note or end"),
+    opt("allowed-tools", "A,B", "Only these tools", long=True), opt("images", "HOW", "Pictures", hint="off"), opt("max-seconds", "N", "Time for one answer at most"), opt("day-tokens", "N", "Tokens a day at most"), opt("start", "JSON", "Settings of the page Settings, for this agent", long=True), opt("chat-mode", "MODE", "Chat mode", hint="normal, endless or daily"),
+    opt("think-temperature", "X", "Temperature while thinking"), opt("answer-temperature", "X", "Temperature of the answer"), opt("count-multiplier", "X", "Against loops of short lines"),
+    opt("dry-multiplier", "X", "Against repeated passages (DRY)"), opt("dry-base", "X", "DRY: how fast the penalty grows"), opt("dry-allowed-length", "N", "DRY: repeats that stay free"),
+    opt("diet", label="shorten long chats"), opt("diet-budget", "TOKENS", "Budget of the diet"), opt("sources", "A,B", "Sources", long=True), opt("source-window", "PERCENT", "Part of the budget kept for the sources", hint="25"), opt("jepa", label="JEPA orders the sources"), opt("jlens", "LAYERS", "J-Space: layers that a J-Lens reads", hint="20,30 top 5"),
+    opt("recall", label="the model can ask for left-out text"), opt("trim", label="shorten long tool results"), opt("trim-limit", "CHARS", "Tool results go whole up to"),
+    opt("memory", label="memory across chats, kept unencrypted on this PC"), opt("rerank", label="rerank what was found"), opt("math", label="checked mathematics"), opt("tool-repair", label="check and mend tool calls"),
+    opt("fixed", label="these settings win over the program's"), opt("no-tools", label="leave out the tools a program offers"), opt("priority", label="its requests go first"),
+    opt("without", "A,B", "Settings to remove", hint="temperature,fixed"), opt("disable", "A,B", "Switch off though the defaults have it on", hint="diet,sources"), opt("anew", label="forget its earlier settings")]
+
+
 @command("pool agent", "an agent: a name at the pool's address that answers with settings of its own (instructions, thinking, sampling), also at an address of its own. Adds it or changes what is named",
          args=[arg("NAME", hint="anna-coder")],
          options=[opt("model", "NAME", "Model", hint="qwen"), opt("kind", "KIND", "Start from", hint="coder, chat or translator"), opt("user", "PERSON", "Belongs to", hint="everybody"), opt("about", "TEXT", "What it is for"),
-                  opt("system", "TEXT", "Instructions", long=True), opt("system-file", "FILE", "Instructions from a file", web=False), opt("system-place", "WHERE", "If the program sends its own", hint="before, instead or missing"),
-                  opt("thinking", "HOW", "Thinking", hint="off, on, low, high or xhigh"), opt("thinking-budget", "TOKENS", "Thinking at most"), opt("preserve", "HOW", "Preserve thinking", hint="on or off"), opt("max-tokens", "TOKENS", "Answer at most"),
-                  opt("temperature", "X", "Temperature"), opt("top-p", "X", "Top P"), opt("top-k", "N", "Top K"), opt("min-p", "X", "Min P"), opt("repeat-penalty", "X", "Repeat penalty"),
-                  opt("presence-penalty", "X", "Presence penalty"), opt("frequency-penalty", "X", "Frequency penalty"), opt("seed", "N", "Seed"), opt("more", "JSON", "Further request fields", long=True),
-                  opt("language", "NAME", "Answer in", hint="German"), opt("format", "HOW", "Form of the answer", hint="text or json"), opt("stop", "WORDS", "Stop words, one per line", long=True), opt("loop", "HOW", "When it goes in circles", hint="off, log, act, redraw, note or end"),
-                  opt("allowed-tools", "A,B", "Only these tools", long=True), opt("images", "HOW", "Pictures", hint="off"), opt("max-seconds", "N", "Time for one answer at most"), opt("day-tokens", "N", "Tokens a day at most"), opt("start", "JSON", "Settings of the page Settings, for this agent", long=True), opt("chat-mode", "MODE", "Chat mode", hint="normal, endless or daily"),
-                  opt("think-temperature", "X", "Temperature while thinking"), opt("answer-temperature", "X", "Temperature of the answer"), opt("count-multiplier", "X", "Against loops of short lines"),
-                  opt("dry-multiplier", "X", "Against repeated passages (DRY)"), opt("dry-base", "X", "DRY: how fast the penalty grows"), opt("dry-allowed-length", "N", "DRY: repeats that stay free"),
-                  opt("diet", label="shorten long chats"), opt("diet-budget", "TOKENS", "Budget of the diet"), opt("sources", "A,B", "Sources", long=True), opt("source-window", "PERCENT", "Part of the budget kept for the sources", hint="25"), opt("jepa", label="JEPA orders the sources"), opt("jlens", "LAYERS", "J-Space: layers that a J-Lens reads", hint="20,30 top 5"),
-                  opt("recall", label="the model can ask for left-out text"), opt("trim", label="shorten long tool results"), opt("trim-limit", "CHARS", "Tool results go whole up to"),
-                  opt("memory", label="memory across chats, kept unencrypted on this PC"), opt("rerank", label="rerank what was found"), opt("math", label="checked mathematics"), opt("tool-repair", label="check and mend tool calls"),
-                  opt("fixed", label="these settings win over the program's"), opt("no-tools", label="leave out the tools a program offers"), opt("usual", label="for everything this person asks"), opt("priority", label="its requests go first"), opt("off", label="keep it, but nobody can use it"),
-                  opt("without", "A,B", "Settings to remove", hint="temperature,fixed"), opt("anew", label="forget its earlier settings"), opt("remove", label="remove the agent"), NO_WAIT], own=True)
+                  *SETTINGS, opt("usual", label="for everything this person asks"), opt("off", label="keep it, but nobody can use it"), opt("remove", label="remove the agent"), NO_WAIT], own=True)
 def pool_agent(names, got, extra):
     agents_module, cfg, name = pools_module().pools_agents, config(), names[0]
     agents, there = cfg.setdefault("agents", {}), name in cfg.get("agents", {})
@@ -61,34 +100,33 @@ def pool_agent(names, got, extra):
     a = {} if "anew" in got else dict(agents.get(name, {}))
     if "kind" in got:
         a.update(agents_module.KINDS.get(got["kind"]) or die("--kind is one of %s" % ", ".join(agents_module.KINDS)))
-    if "system-file" in got:
-        try:
-            with open(got["system-file"], encoding="utf-8") as f:
-                got["system"] = f.read().strip()
-        except (OSError, UnicodeDecodeError) as e:
-            die(str(e))
-    fields = {f["name"] for f in agents_module.FIELDS}
-    try:
-        for option, value in got.items():
-            key = CODE.get(option, option)
-            if key in fields:
-                a[key] = value if value is True else agents_module.typed(key, value)
-    except agents_module.Wrong as e:
-        die(str(e))
-    for key in [k.strip().replace("-", "_") for k in got.get("without", "").split(",") if k.strip()]:
-        if key not in fields:
-            die("--without: no setting %s" % key)
-        a.pop(key, None)
-    a = {k: v for k, v in a.items() if v is not False and v not in ("", {}, [])}  # 0 stays: a temperature of 0 is one
+    a = changed(a, got)
     a.setdefault("model", first_model(cfg))
     agents[name] = a
     checked(cfg)
-    if "jlens" in a and {"jlens", "model"} & set(got) and (why := pools_module().no_jlens(cfg, a["model"])):
-        die("J-Space: %s. Nothing was changed; without it: --without jlens" % why)
+    if "jlens" in agents_module.merged(cfg, a) and {"jlens", "model"} & set(got) and (why := pools_module().no_jlens(cfg, a["model"])):
+        die("J-Space: %s. Nothing was changed; without it: --disable jlens or --without jlens" % why)
     say("%s: agent %s, answered by %s%s" % ("changed " if there else "added   ", name, a["model"], ", for " + a["user"] if a.get("user") else ""))
     apply(cfg, waits=False)
     say("use     : \"model\": \"%s\" at %s/v1, or the address %s/agents/%s/v1" % (name, url_of(cfg), url_of(cfg), name))
     about_people(cfg, [a["user"]] if a.get("user") else [])
+
+
+@command("pool defaults", "what every agent of the pool gets unless it says otherwise (\"agent_defaults\" of the pool file). Without options: shows them",
+         options=[*SETTINGS, NO_WAIT], own=True)
+def pool_defaults(names, got, extra):
+    cfg = config()
+    if not set(got) - {"no-wait"}:
+        say(json.dumps(cfg.get("agent_defaults", {}), indent=2))
+        return None
+    defaults = changed({} if "anew" in got else dict(cfg.get("agent_defaults", {})), got)
+    if defaults:
+        cfg["agent_defaults"] = defaults
+    else:
+        cfg.pop("agent_defaults", None)
+    checked(cfg)
+    say("saved   : the defaults of the agents, %d settings" % len(defaults))
+    apply(cfg, waits=False)
 
 
 @command("pool agents", "the agents of the pool. --for anna,ben: adds profiles for these people, a \"chat\" and a \"coder\" for each",
@@ -183,7 +221,7 @@ def pool_connect(names, got, extra):
     of = next((k for k, n in keys.items() if n == person or not person), None)
     key = got.get("key") or of or ("<your key>" if keys else "local")
     note = "" if got.get("key") else "  (%s's)" % keys[of] if of else "  (none saved for %s: bun-engine cluster key %s)" % (person, person) if keys else "  (this cluster asks for none; any text will do)"
-    say(connect_text(url_of(cfg) + ("/agents/%s" % name if agent else ""), name, key, note, bool((agent or {}).get("sources"))))
+    say(connect_text(url_of(cfg) + ("/agents/%s" % name if agent else ""), name, key, note, bool(pools_module().pools_agents.merged(cfg, agent).get("sources")) if agent else False))
 
 
 def from_home(root, sources):

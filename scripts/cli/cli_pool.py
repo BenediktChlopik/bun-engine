@@ -266,7 +266,7 @@ def pool_info():
                        "chats": (now.get("places", {}).get(name) or live.get(name, {}).get("chats")) if state == "ready" else None,
                        "live": live_module().of("http://127.0.0.1:%d" % live[name]["port"]) if state == "ready" and live.get(name, {}).get("port") else None})
     return {"file": rel(POOLS), "url": load("pool")["url"] + "/v1" if running else None, "gpu_pools": cfg["gpu_pools"], "models": models, "pcs": cfg.get("pcs"), "auto": pools_module().settings(cfg),
-            "chats": chats_now(cfg, models), "agents": agents_now(cfg, models, running), "people": sorted(set(pools_module().users.load_keys().values())),
+            "chats": chats_now(cfg, models), "agents": agents_now(cfg, models, running), "defaults": cfg.get("agent_defaults", {}), "people": sorted(set(pools_module().users.load_keys().values())),
             "sources": sources_now(), "no_jepa": "" if importlib.util.find_spec("numpy") else "Needs numpy on this PC."}
 
 
