@@ -140,7 +140,7 @@ def check_one(name, a):
     for key, allowed in CHOICES.items():
         if key in a and a[key] not in allowed:
             no('"%s" is one of %s' % (key, ", ".join(allowed)))
-    for key, many, long in (("stop", 16, 256), ("allowed_tools", 64, 200), ("sources", 32, 40)):
+    for key, many, long in (("stop", 16, 256), ("allowed_tools", 64, 200), ("sources", 100000, 40)):
         v = a.get(key, [])
         if not isinstance(v, list) or len(v) > many or not all(isinstance(x, str) and x and len(x.encode()) <= long for x in v):
             no('"%s" is a list of at most %d texts of 1 to %d bytes' % (key, many, long))

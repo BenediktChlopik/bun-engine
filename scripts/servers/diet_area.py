@@ -12,6 +12,7 @@ sys.dont_write_bytecode = True
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, ROOT + "/scripts")
 import script_folders  # noqa: E402,F401  every folder of scripts/ is on the import path from here on
+import diet_access  # noqa: E402
 import diet_chats  # noqa: E402
 import diet_sources  # noqa: E402
 
@@ -62,10 +63,12 @@ class Area:
 
     def apply(self, model, headers):
         """sets the sizes of the passages, the databases and the memory for the request that comes now"""
+        diet, sources, memory = model.diet, model.sources, model.extras.memory
+        if sources and any("share" in s for s in [*diet_sources.registry().values(), *diet_access.registry().values()]):
+            sources.model_window = self.size_of_window(model, headers)
         if not self.share:
             return
         window = self.size_of_window(model, headers)
-        diet, sources, memory = model.diet, model.sources, model.extras.memory
         present = ["passages"] + (["databases"] if sources and sources.on() else []) + (["memory"] if memory else [])
         base = self.budget - self.budget * (25 if self.passages is None else self.passages) // 100  # what stays for the chat itself
         fixed = {} if self.passages is None else {"passages": self.budget * self.passages // 100}
@@ -96,12 +99,15 @@ def file():
 def counted(messages, passages=()):
     """numbers of what stands in the messages of a request as the model gets it; passages: the tokens of each passage of the older chat"""
     out = {"databases": [0, 0], "memory": [0, 0], "passages": [len(passages), int(sum(passages))]}
+    by = {}
     for block in BLOCK.findall(diet_sources.all_text(messages)):
         names = PIECES.findall(block)
+        for n in names:
+            by[n] = by.get(n, 0) + 1
         of = "memory" if names and all(n == diet_chats.NAME for n in names) else "databases"
         out[of][0] += len(names)
         out[of][1] += int(len(block) / 3.5)
-    return {k: {"pieces": n, "tokens": t} for k, (n, t) in out.items()}
+    return dict({k: {"pieces": n, "tokens": t} for k, (n, t) in out.items()}, by=by)  # by: pieces of each database
 
 
 def note(area, always, messages, passages=()):

@@ -2,6 +2,7 @@
 (tool_repair.py), and the answers of recall with --trim. The handler is diet.py's; the pool has its own way in pools_context.py."""
 import sqlite3
 
+import diet_access
 import diet_area
 import diet_recall
 import diet_trim
@@ -47,6 +48,15 @@ def prepared(handler, path, body, offered=False):
         body = extras.memory.apply(path, body, owner, handler.open_door and front.from_this_pc(handler), extras.window, int(handler.model.diet.budget * 3.5),
                                    extras.memory.renew and path.endswith("/chat/completions"))
     return body
+
+
+def limited(handler):
+    """limits this request's databases to those of the connection whose key it carries; -> the headers with such a key"""
+    if not handler.model.sources:
+        return ()
+    names, settings, headers = diet_access.of_chat(handler.headers)
+    handler.model.sources.limit.names, handler.model.sources.limit.settings = names, settings
+    return headers
 
 
 def windows(handler, messages, less):

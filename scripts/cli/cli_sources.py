@@ -21,12 +21,30 @@ def run(word, flags=()):
 
 def declare(words, help, **more):
     word = words.split()[1]
-    command(words, help, own=True, **more)(run(word, flags=("doc", "hits", "least", "tokens", "embed-port", "sparse", "vectors", "multi")))
+    command(words, help, own=True, **more)(run(word, flags=("doc", "hits", "least", "tokens", "embed-port", "sparse", "vectors", "multi", "share", "weight", "mode", "rerank")))
 
 
 def chats(names, got, extra):
     import diet_sources
     diet_sources.main(["chats"] + (names or ["list"]) + (["--json"] if "json" in got else []))
+
+
+def access(word):
+    """"sources access-..." -> diet_access.py"""
+    def work(names, got, extra):
+        import diet_sources
+        diet_sources.main([word] + names + ["--%s=%s" % (k, v) if v is not True else "--" + k for k, v in got.items()])
+    return work
+
+
+for _word, _help, _more in (("access", "connections of programs and tools, and their databases; never a key", {"options": [JSON], "reads": True, "label": "Connections"}),
+                            ("access-set", "a connection and the databases it may use (new: gets a key of its own; empty: none)",
+                             {"args": [arg("NAME", hint="editor")], "options": [opt("sources", "A,B", "Databases", long=True), opt("tokens", "N", "Tokens at most"), opt("share", "PCT", "Per cent of the window at most"),
+                                                                                            opt("least", "X", "Lowest similarity"), opt("hits", "N", "Hits per database"), opt("rerank", "ON", "Reranker", hint="on or off")], "label": "Save connection"}),
+                            ("access-key", "prints the key of a connection", {"args": [arg("NAME")], "reads": True, "label": "Show key"}),
+                            ("access-renew", "a new key for a connection; the old one stops working", {"args": [arg("NAME")], "label": "New key"}),
+                            ("access-remove", "removes a connection; its databases stay", {"args": [arg("NAME")], "label": "Delete", "danger": True, "confirm": "Delete the connection {0}?"})):
+    command("sources " + _word, _help, own=True, **_more)(access(_word))
 
 
 def inserted(names, got, extra):
@@ -47,7 +65,8 @@ declare("sources drop", "removes one document of a source", args=NAME, options=[
 declare("sources search", "what a source has for a question", args=[arg("NAME", hint="code"), arg("WORDS", required=False, many=True)],
         options=[STDIN, JSON, opt("hits", "N", "Hits"), opt("embed-port", "PORT", "Embedding server", web=False)], reads=True)
 declare("sources set", "the settings of a source: how many hits, from which score on, at most how many tokens (\"default\" takes one back)", args=NAME,
-        options=[opt("kind", "KIND", "What goes in", hint="main or context"), opt("hits", "N", "Hits"), opt("least", "X", "From score"), opt("tokens", "N", "Tokens at most"), opt("sparse", "KIND", "Order by shared words", hint="bm25 or none"), opt("vectors", "FORM", "Vectors for the search", hint="int8, binary or full"), opt("multi", "KIND", "Order by tokens", hint="colbert or none")], label="Save settings")
+        options=[opt("kind", "KIND", "What goes in", hint="main or context"), opt("hits", "N", "Hits"), opt("least", "X", "From score"), opt("tokens", "N", "Tokens at most"), opt("sparse", "KIND", "Order by shared words", hint="bm25 or none"), opt("vectors", "FORM", "Vectors for the search", hint="int8, binary or full"),
+                 opt("multi", "KIND", "Order by tokens", hint="colbert or none"), opt("share", "PCT", "Per cent of the window at most"), opt("weight", "N", "Priority"), opt("mode", "MODE", "Which hits", hint="best or near"), opt("rerank", "ON", "Reranker", hint="on or off")], label="Save settings")
 declare("sources on", "the model gets what this source has", args=NAME, label="Switch on")
 declare("sources off", "the model no longer gets what this source has", args=NAME, label="Switch off")
 declare("sources key", "prints the key of a source", args=NAME, reads=True, label="Show key")

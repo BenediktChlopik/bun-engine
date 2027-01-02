@@ -130,6 +130,10 @@ A program such as SolveSpace can use the same database and the same connector as
 |---|---|---|
 | `--hits` | pieces at most (1 to 50) | 8 |
 | `--least` | lowest score: nearness of the vectors plus up to 0.4 for shared words; by words only, the share of the question's words | 0.55 (by words 0.3); a guess |
+| `--share` | at most so many per cent of the model's context window (with `--tokens`: the smaller one) | no limit of its own |
+| `--weight` | priority, 1 to 10: so many pieces in each turn, before databases of a lower one | 1 |
+| `--mode` | `best`: the best hits, near or not; `near`: only near enough | as the diet is started |
+| `--rerank` | `off`: the reranker leaves this database's hits where they are | with `diet --rerank` |
 | `--tokens` | at most so many tokens of this database in one answer (100 to 8,000, about 3.5 characters each) | no limit of its own |
 | `--multi colbert` | the found pieces in the order of [token vectors](#token-vectors) | off |
 
@@ -142,6 +146,11 @@ of the database's pieces and keeps them beside the pieces (16 bits a number, so 
 all). For a question the found pieces are put in order by MaxSim. What is found stays the same; only the best 32 of the database are compared, with the last 64
 tokens of the question. A piece without its vectors yet, or a server that does not answer, leaves the order as without this. `--multi none` removes the vectors.
 Never run with the real model: speed, size and whether it finds better are not measured.
+
+<a id="connections"></a>
+### Connections: many programs, many databases
+
+A connection is a program or tool with a key of its own and the databases ticked for it (page **Embeddings**, or `sources access-set NAME --sources=a,b`; `access`, `access-key`, `access-renew`, `access-remove`). With its key it reaches those databases over HTTP (also to write and delete), and a chat that carries it through the diet (`Authorization: Bearer KEY` or `x-api-key`) gets what fits from those only. A new database is added to no connection. **A program that sends no such key gets every database that is on, as before.** The token budget is the same for all. A connection may narrow it for its chats: `--tokens`, `--share`, `--least`, `--hits`, `--rerank off` (`sources access-set`, or its fields on the page); these do not change its HTTP search. A higher lowest score means closer pieces, not a right answer. Where the pieces go in the request cannot be set: that place keeps the engine's prompt cache. Agents of the pool tick their databases on the page **Agents**.
 
 <a id="kinds"></a>
 ### Two kinds: main and context

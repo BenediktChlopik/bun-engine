@@ -43,15 +43,19 @@ function vectorSettings(name) {
     el("option", { value: "colbert", textContent: "Order: token vectors (ColBERT, MaxSim)" }));
   const vform = el("select", { aria: { label: "Vectors for the search in " + name } }, el("option", { value: "full", textContent: "Vectors: full" }),
     el("option", { value: "int8", textContent: "Vectors: int8, a quarter of the RAM" }), el("option", { value: "binary", textContent: "Vectors: binary first, faster" }));
-  const form = el("form", { className: "line" }, kind, sparse, vform, multi, hits, least, tokens, el("button", { type: "submit", textContent: "Save settings" }));
-  const inputs = [hits, least, tokens].map(l => l.querySelector("input"));
+  const share = field("Per cent of the window at most", "no limit of its own", "1"), weight = field("Priority (1 to 10)", "1", "1");
+  const choice = (what, options) => el("select", { aria: { label: what + ", " + name } }, ...options.map(([value, textContent]) => el("option", { value, textContent })));
+  const mode = choice("Which hits", [["default", "Hits: as the diet is set"], ["best", "Hits: always the best ones"], ["near", "Hits: only near enough"]]);
+  const rerank = choice("Reranker", [["on", "Reranker: if the diet runs it"], ["off", "Reranker: not for this one"]]);
+  const form = el("form", { className: "line" }, kind, sparse, vform, multi, mode, rerank, hits, least, tokens, share, weight, el("button", { type: "submit", textContent: "Save settings" }));
+  const inputs = [hits, least, tokens, share, weight].map(l => l.querySelector("input"));
   form.onsubmit = event => {
     event.preventDefault();
-    const [h, l, t] = inputs.map(i => i.value.trim() || "default");
+    const [h, l, t, p, w] = inputs.map(i => i.value.trim() || "default");
     if (kind.value === "context" && kind.dataset.saved !== "context" && !confirm(CONTEXT_WARN)) return;
     for (const i of inputs) i.blur();
     kind.blur();
-    vectorRun(cmd("sources set"), [name], { options: { kind: kind.value, hits: h, least: l, tokens: t, sparse: sparse.value, vectors: vform.value, multi: multi.value } });
+    vectorRun(cmd("sources set"), [name], { options: { kind: kind.value, hits: h, least: l, tokens: t, sparse: sparse.value, vectors: vform.value, multi: multi.value, share: p, weight: w, mode: mode.value, rerank: rerank.value } });
   };
   const update = s => {
     kind.dataset.saved = s.role;
@@ -60,9 +64,11 @@ function vectorSettings(name) {
     sparse.value = s.sparse || "none";
     vform.value = s.vectors || "full";
     multi.value = s.multi || "none";
-    [s.hits, s.least, s.tokens].forEach((v, i) => { inputs[i].value = v === null ? "" : v; });
+    mode.value = s.mode || "default";
+    rerank.value = s.rerank || "on";
+    [s.hits, s.least, s.tokens, s.share, s.weight].forEach((v, i) => { inputs[i].value = v === null ? "" : v; });
   };
-  return { node: el("div", {}, el("h4", { textContent: "Settings" }), form, dim("Token vectors need the server embed-colbert and the running context diet, which makes them. Never tried with the real model."), dim("Empty: as usual. The model gets at most what \"start diet --source-tokens\" allows for all sources together.")), update };
+  return { node: el("div", {}, el("h4", { textContent: "Settings" }), form, dim("Token vectors need the server embed-colbert and the running context diet, which makes them. Never tried with the real model."), dim("Empty: as usual. \"From score\" is how similar a found piece has to be to the question: higher gives fewer, closer pieces; it does not make answers right. Priority N: N pieces in each turn. All databases together get at most the diet's common budget. The search below shows hits and their scores.")), update };
 }
 
 // files as the browser reads them: only UTF-8 text goes on
@@ -133,6 +139,8 @@ function vectorKey(name) {
     button("New key", () => confirm("A new key for " + name + "? Tools that use the old one stop working.") && call(cmd("sources renew")), "small danger")));
 }
 
+let lastPut = {};  // {database: pieces in the last request}, numbers only
+
 function vectorBox(s, port) {
   const { name, kind } = s, pushed = kind === "pushed";
   const summary = el("span", { className: "dim" }), flip = el("input", { type: "checkbox", aria: { role: "switch" } }), address = el("code", {});
@@ -152,13 +160,53 @@ function vectorBox(s, port) {
   const update = (next, changed) => {
     seen = next;
     flip.checked = next.on;
-    summary.textContent = (next.on ? "" : "off · ") + (next.role === "context" ? "context, from chats · " : "main · ") + (pushed ? plural(next.documents, "document") + ", " + plural(next.pieces, "piece") + (next.pending ? ", " + next.pending + " without a vector yet" : "") : "a tool that is asked");
+    summary.textContent = (next.on ? "" : "off · ") + (next.role === "context" ? "context, from chats · " : "main · ") + (pushed ? plural(next.documents, "document") + ", " + plural(next.pieces, "piece") + (next.pending ? ", " + next.pending + " without a vector yet" : "") : "a tool that is asked")
+      + (lastPut[name] ? " · " + plural(lastPut[name], "piece") + " in the last request" : "");
     address.textContent = "http://127.0.0.1:" + port + "/v1/sources/" + name;
     settings.update(next);
     if (changed) filled = "";  // a document may have been replaced by one as long
     fill();
   };
   return { node, update };
+}
+
+// connections (bun-engine sources access...): any number of programs and tools, each with its own key, to any number of databases
+const accessBox = el("div", {});
+
+async function loadAccess(names) {
+  if (!accessBox.isConnected) $("vectorlist").after(accessBox);
+  if (accessBox.contains(document.activeElement)) return;
+  let got;
+  try {
+    got = JSON.parse(await read("sources access", [], { json: true }));
+  } catch (e) {
+    return accessBox.replaceChildren(dim(e.message));
+  }
+  const save = (name, boxes, more = {}) => vectorRun(cmd("sources access-set"), [name], { options: Object.assign({ sources: boxes.filter(b => b.checked).map(b => b.value).join(",") || "," }, more) });
+  const limits = c => [["tokens", "Tokens at most", "common budget"], ["share", "Per cent of the window at most", "no limit"], ["least", "Lowest similarity", "as each database"], ["hits", "Hits per database", "as each database"]]
+    .map(([id, label, hint]) => [id, el("input", { type: "number", step: "any", placeholder: hint, value: c[id] == null ? "" : c[id], aria: { label: label + ", " + c.name } }), label]);
+  const pick = has => names.map(n => el("input", { type: "checkbox", value: n, checked: has.includes(n) }));
+  const ticks = boxes => el("div", { className: "line" }, ...boxes.map(b => el("label", { className: "check" }, b, b.value)));
+  const one = c => {
+    const boxes = pick(c.sources), shown = el("input", { readOnly: true, className: "grow", placeholder: "not shown", aria: { label: "Key of " + c.name } });
+    const key = async () => {  // not through run(): a key is not to stand in the page's log
+      const r = await api("/api/run", { command: cmd("sources access-key").words, args: [c.name] });
+      shown.value = r.code ? "" : r.output.trim().split("\n").pop().replace(/^key\s*:\s*/, "");
+    };
+    const own = limits(c), rerank = el("input", { type: "checkbox", checked: c.rerank !== "off" });
+    const more = () => Object.assign(Object.fromEntries(own.map(([id, input]) => [id, input.value.trim() || "default"])), { rerank: rerank.checked ? "on" : "off" });
+    return el("details", { className: "card" }, el("summary", {}, el("b", { textContent: c.name }), " ", el("span", { className: "dim", textContent: plural(c.sources.length, "database") })),
+      ticks(boxes), el("div", { className: "line" }, ...own.map(([, input, label]) => el("label", {}, label, input)), el("label", { className: "check" }, rerank, "Reranker (if the diet runs it)")),
+      el("div", { className: "line" }, button("Save", () => save(c.name, boxes, more()), "small"), shown, button("Show key", () => key().catch(e => tell(e.message, true)), "small"),
+        button("New key", () => confirm("A new key for " + c.name + "? The old one stops working.") && vectorRun(cmd("sources access-renew"), [c.name]), "small danger"),
+        button("Delete", () => confirm("Delete the connection " + c.name + "?") && vectorRun(cmd("sources access-remove"), [c.name]), "small danger")));
+  };
+  const name = el("input", { required: true, placeholder: "name of a program or tool", autocomplete: "off", aria: { label: "Name of the new connection" } }), fresh = pick([]);
+  const form = el("form", {}, name, ticks(fresh), el("button", { type: "submit", textContent: "Add connection" }));
+  form.onsubmit = event => { event.preventDefault(); name.blur(); save(name.value.trim(), fresh); };
+  accessBox.replaceChildren(el("h3", { textContent: "Connections" }),
+    dim("A program or tool with its own key uses the ticked databases only: over HTTP, and in chats through the context diet. Agents of the cluster tick theirs on the page Agents. An outside search tool is a database itself (\"Asked at\", this PC only)."),
+    ...got.map(one), form);
 }
 
 async function loadVectors(changed) {
@@ -170,6 +218,7 @@ async function loadVectors(changed) {
     $("vectorsnone").textContent = e.message;
     return;
   }
+  try { lastPut = (JSON.parse(await read("sources inserted", [], { json: true })) || {}).by || {}; } catch (e) { lastPut = {}; }
   const keep = new Set(got.sources.map(s => s.name + " " + s.kind));
   for (const [id, box] of vectorBoxes) if (!keep.has(id)) { box.node.remove(); vectorBoxes.delete(id); }
   for (const s of got.sources) {
@@ -178,6 +227,7 @@ async function loadVectors(changed) {
     vectorBoxes.get(id).update(s, changed);
   }
   $("vectorsnone").textContent = got.sources.length ? "" : "No database yet.";
+  loadAccess(got.sources.map(s => s.name));
 }
 
 // read when the page is opened, after a command, and every ten seconds while it is shown

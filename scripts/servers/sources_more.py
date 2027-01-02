@@ -26,7 +26,9 @@ import ports
 import sources_multi
 
 FILE_MOST = 2 * 2**20  # bytes of one file
-SETTINGS = {"--hits": ("k", int, 1, diet_sources.HITS_MOST), "--least": ("least", float, -1.0, 2.0), "--tokens": ("tokens", int, 100, 8000)}
+SETTINGS = {"--hits": ("k", int, 1, diet_sources.HITS_MOST), "--least": ("least", float, -1.0, 2.0), "--tokens": ("tokens", int, 100, 8000),
+            "--share": ("share", int, 1, 60), "--weight": ("weight", int, 1, 10)}
+CHOICES = {"--sparse": ("bm25", "none"), "--mode": ("best", "near"), "--rerank": ("on", "off")}  # "none", "on": the usual, which is not written
 
 
 def die(text):
@@ -81,7 +83,8 @@ def overview(store):
         documents, pieces, pending = counts.get(name, (0, 0, 0))
         done, size = sources_multi.sizes(store, name) if spec.get("multi") and os.path.isfile(store.file) else (0, 0)
         out.append({"multi": spec.get("multi"), "token_pieces": done, "token_bytes": size, "name": name, "on": bool(spec.get("on")), "kind": "asked" if spec.get("url") else "pushed", "role": spec.get("kind", "main"), "url": spec.get("url"), "documents": documents,
-                    "pieces": pieces, "pending": pending, "hits": spec.get("k"), "least": spec.get("least"), "tokens": spec.get("tokens"), "sparse": spec.get("sparse"), "vectors": spec.get("vectors")})
+                    "pieces": pieces, "pending": pending, "hits": spec.get("k"), "least": spec.get("least"), "tokens": spec.get("tokens"), "sparse": spec.get("sparse"), "vectors": spec.get("vectors"), "share": spec.get("share"),
+                    "weight": spec.get("weight"), "mode": spec.get("mode"), "rerank": spec.get("rerank")})
     return {"port": ports.DIET, "defaults": {"hits": diet_sources.K, "least": diet_sources.LEAST}, "sources": out}
 
 
@@ -158,7 +161,7 @@ def drop(words, store):
 
 
 def change(words, store):
-    rest, got = split_words(words, tuple(SETTINGS) + ("--kind", "--sparse", "--vectors", "--multi"), ())
+    rest, got = split_words(words, tuple(SETTINGS) + ("--kind", "--vectors", "--multi") + tuple(CHOICES), ())
     if len(rest) != 1 or not got:
         die("set NAME [--hits N] [--least X] [--tokens N] [--sparse bm25|none] [--vectors int8|binary|full] [--multi colbert|none]; \"default\" takes one back")
     name = rest[0]
@@ -172,14 +175,16 @@ def change(words, store):
             sources[name]["kind"] = role
         else:
             sources[name].pop("kind", None)
-    sparse = got.pop("--sparse", None)
-    if sparse is not None:
-        if sparse not in ("bm25", "none", "default"):
-            die("--sparse is bm25 or none")
-        if sparse == "bm25":
-            sources[name]["sparse"] = sparse
+    for option, choices in CHOICES.items():
+        value = got.pop(option, None)
+        if value is None:
+            continue
+        if value not in choices + ("default",):
+            die("%s is %s" % (option, " or ".join(choices)))
+        if value in ("default", "none", "on"):
+            sources[name].pop(option[2:], None)
         else:
-            sources[name].pop("sparse", None)
+            sources[name][option[2:]] = value
     form = got.pop("--vectors", None)
     if form is not None:
         if form not in diet_sources.FORMS + ("full", "default"):
@@ -211,7 +216,7 @@ def change(words, store):
     diet_sources.save_registry(sources)
     if multi is not None and os.path.isfile(store.file):
         sources_multi.forget(store, sources)  # switched off: its token vectors go
-    order = (", sparse bm25" if "sparse" in sources[name] else "") + (", vectors %s" % sources[name]["vectors"] if "vectors" in sources[name] else "") + (", multi colbert (the running diet makes the token vectors; it needs \"start embed-colbert\")" if "multi" in sources[name] else "")
+    order = "".join(", %s %s" % (o[2:], sources[name][o[2:]]) for o in CHOICES if o[2:] in sources[name]) + (", vectors %s" % sources[name]["vectors"] if "vectors" in sources[name] else "") + (", multi colbert (the running diet makes the token vectors; it needs \"start embed-colbert\")" if "multi" in sources[name] else "")
     print("%s: kind %s, %s%s" % (name, sources[name].get("kind", "main"), ", ".join("%s %s" % (o[2:], sources[name].get(SETTINGS[o][0], "default")) for o in SETTINGS), order))
 
 

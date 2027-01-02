@@ -7,6 +7,8 @@
   bin/bun-engine sources add NAME --url http://127.0.0.1:9000/search [--least X]     your tool is asked
   bin/bun-engine sources list | on NAME | off NAME | key NAME | remove NAME
   bin/bun-engine sources inserted [--json]         how much the running diet put into its last request (numbers only)
+  bin/bun-engine sources access | access-set NAME --sources=A,B | access-key NAME | access-renew NAME | access-remove NAME
+                                                   connections with a key of their own and their databases (diet_access.py)
   bin/bun-engine sources forget                    removes the vectors of your questions that "diet --jepa" keeps
   bin/bun-engine sources chats list | show ID | delete ID | forget     the earlier chats that "diet --memory" and agents with "memory" keep on this PC,
                                                    NOT ENCRYPTED, in runs/diet/chats/ (diet_chats.py)
@@ -476,10 +478,13 @@ class Sources:
         self.multi = sources_multi.Multi(self.store)  # the order of the databases with "--multi colbert"
         self.kept = set()  # (database, document) of the exchanges that were written since the start
         self.renew = False  # diet --source-window: one window on the newest question, filled anew; else every question keeps its own
+        self.limit = threading.local()  # of the connection that asks (diet_access.py). .names: its databases, None: not limited; .settings: its own
+        self.model_window = 0  # tokens of the model's context window, for "share" of a database or connection; 0: not known, no such limit
         self.whole = 0  # characters of a chat that reaches the model whole (the diet's budget), 0: not known
 
     def on(self):
-        return switched_on(self.only)
+        names = getattr(self.limit, "names", None)
+        return switched_on(self.only) if names is None else switched_on(self.only) & names
 
     def keep(self, path, body):
         """the answered questions of a chat go into every database of the kind "context" that is on, never into another one"""
@@ -520,6 +525,39 @@ class Sources:
         except (OSError, ValueError, KeyError, RuntimeError, sqlite3.Error, http.client.HTTPException):
             return []
 
+    def connection(self):
+        return getattr(self.limit, "settings", None) or {}
+
+    def cap(self, spec, tokens=None):
+        """the tokens that SPEC (a database or a connection) may take: its "tokens" and its "share" of the window, the smaller one"""
+        own = [spec.get("tokens"), self.model_window * spec["share"] // 100 if spec.get("share") and self.model_window else None, tokens]
+        return min((t for t in own if t), default=None)
+
+    def tuned(self, spec):
+        """a database's settings as they count for this request: its share as tokens, and what the connection asks on top"""
+        c, spec = self.connection(), dict(spec)
+        if cap := self.cap(spec):
+            spec["tokens"] = cap
+        if "least" in c:
+            spec["least"] = max(c["least"], spec.get("least", c["least"]))
+        if "hits" in c:
+            spec["k"] = min(c["hits"], spec.get("k", K))
+        return spec
+
+    def room(self):
+        """tokens for all that is found for one question: never more than the common budget"""
+        return min(self.tokens, self.cap(self.connection()) or self.tokens)
+
+    def ordered(self, query, hits, specs):
+        """the reranker's order, among the hits of the databases that take it; the others stay where they are"""
+        if not self.reranker or self.connection().get("rerank") == "off":
+            return hits
+        takes = [i for i, h in enumerate(hits) if specs.get(h.source, {}).get("rerank") != "off"]
+        out = list(hits)
+        for i, h in zip(takes, self.reranker.order(query, [hits[i] for i in takes], lambda h: h.text)):
+            out[i] = h
+        return out
+
     def stored(self, names, query, asked, guess=None, specs=None, least=...):
         """{name: hits, best first} of the pushed pieces. asked: the vectors of the query; guess: a vector that was guessed before the query was
         seen. It finds nothing by itself, it only moves what the query found up or down. specs: the settings of the sources (registry()).
@@ -550,6 +588,9 @@ class Sources:
                 score, least = share, 1e-9 if general is None else WORDS_LEAST
             else:
                 score, least = near + 0.4 * share, -math.inf if general is None else general
+            if "mode" in specs.get(r.source, {}):  # "sources set NAME --mode best|near" goes before the general setting
+                best = specs[r.source]["mode"] == "best"
+                least = (1e-9 if near is None else -math.inf) if best else (WORDS_LEAST if near is None else LEAST)
             if score >= specs.get(r.source, {}).get("least", least):
                 if r.source in sparse:  # what is found stays the same; BM25 in place of the share of words puts it in order
                     score = ranks[i] if near is None else near + 0.4 * ranks[i]
@@ -569,19 +610,19 @@ class Sources:
     def lookup(self, query, guess=None, skip=(), have=""):
         """the hits for a question; the sources take turns, the best of each first"""
         on, known = self.on(), registry()
-        sources = {n: s for n, s in known.items() if n in on}
+        sources = {n: self.tuned(s) for n, s in known.items() if n in on}
         pushed = [n for n, s in sources.items() if not s.get("url")]
         asked = self.vectors([embed_models.instruct(INSTRUCT) + query[-2000:]]) if pushed else []
-        lists = list(self.stored(pushed, query, asked, guess, sources).values()) if pushed else []
+        lists = list(self.stored(pushed, query, asked, guess, sources).values()) if pushed else []  # a tool's "least" is its own score
         tools = [(n, s) for n, s in sources.items() if local_url(s.get("url") or "")]
         if tools:
             with concurrent.futures.ThreadPoolExecutor(len(tools)) as pool:
                 lists += pool.map(lambda t: asked_tool(*t, query), tools)
-        turns = [hits[i] for i in range(max(map(len, lists), default=0)) for hits in lists if i < len(hits)]
+        # they take turns, the best of each first; a database of weight N gets N in each turn, and goes first
+        weights = [sources.get(hits[0].source, {}).get("weight", 1) if hits else 1 for hits in lists]
+        turns = [h for _, _, _, h in sorted((i // w, -w, at, h) for at, (hits, w) in enumerate(zip(lists, weights)) for i, h in enumerate(hits))]
         turns = new_to([h for h in turns if h.key not in skip], have)
-        if self.reranker:  # only what was above the threshold gets here
-            turns = self.reranker.order(query[-2000:], turns, lambda h: h.text)
-        return fit(main_first(turns), self.tokens)
+        return fit(main_first(self.ordered(query[-2000:], turns, sources)), self.room())  # only what was above the threshold gets here
 
     def seen(self, messages, system=""):
         """the text that the model surely has in front of it: a whole chat if it goes whole, else the system prompt and the latest messages"""
@@ -657,7 +698,7 @@ class Sources:
         hits = self.lookup(plain(messages[-1]) if said else searched(messages), guess, skip=recent, have=have)
         if said:  # the window follows what was answered, too: a hit for the question, one for the answer, and so on
             both = [hits, self.lookup(said[-1500:], guess, skip=recent | {h.key for h in hits}, have=have)]
-            hits = fit(main_first([hs[i] for i in range(max(map(len, both))) for hs in both if i < len(hs)]), self.tokens)
+            hits = fit(main_first([hs[i] for i in range(max(map(len, both))) for hs in both if i < len(hs)]), self.room())
         return Had(block(hits), {h.key for h in hits}, {h.source for h in hits}) if hits else None
 
     def into(self, path, body):
@@ -686,7 +727,10 @@ class Sources:
         url = urllib.parse.urlsplit(path)
         name, more, action = url.path[len("/v1/sources/"):].partition("/")
         spec = registry().get(name)
-        if not spec or not spec.get("key") or front.key_name(headers, {spec["key"]: name}) is None:
+        import diet_access
+        own = spec and spec.get("key") and front.key_name(headers, {spec["key"]: name}) is not None
+        # a connection's key: the databases named for it; a tool that is asked holds no text, so it is only searched
+        if not spec or not (own or (diet_access.may(headers, name) and (more or not spec.get("url")))):
             return 401, {"error": {"message": "the key of this source is needed (bin/bun-engine sources key NAME)"}}
         if more:
             import diet_vectors
@@ -767,6 +811,9 @@ def add(sources, name, options):
 
 
 def main(argv):
+    if argv[:1] and argv[0].startswith("access"):
+        import diet_access
+        return diet_access.main(argv)
     if argv[:1] == ["inserted"]:
         import diet_area
         return diet_area.show(argv[1:])
@@ -803,6 +850,8 @@ def main(argv):
     if word == "remove":
         del sources[name]
         store.delete(name)
+        import diet_access
+        diet_access.forget(name)  # a new database of this name is not in any connection
     else:
         sources[name]["on"] = word == "on"
     save_registry(sources)

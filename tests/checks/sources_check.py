@@ -306,6 +306,48 @@ def always_checks(model, env, d):
     check("sources inserted: for a person", r.returncode == 0 and "databases:" in r.stdout and "area    : 10 %" in r.stdout, r.stdout + r.stderr)
 
 
+def access_checks(model, env, d):
+    env = dict(env, SOURCES_DIR=d + "/access/sources")
+    for name in ("one", "two"):
+        command(env, "add", name)
+    import diet_sources
+    store = diet_sources.Store(env["SOURCES_DIR"])
+    store.put("one", [("a", "the walrus of database one")])
+    store.put("two", [("b", "the walrus of database two")])
+    for name in ("editor", "viewer"):
+        command(env, "access-set", name, "--sources=one,two" if name == "editor" else "--sources=one")
+    command(env, "access-set", "editor", "--sources=one")
+    key = command(env, "access-key", "editor").stdout.split()[-1]
+    r = command(env, "access", "--json")
+    check("connections: several, each with its databases, no key in the list", [c["sources"] for c in json.loads(r.stdout)] == [["one"], ["one"]] and "con-" not in r.stdout, r.stdout + r.stderr)
+    p, base = start(env, model, "--db", d + "/access.sqlite")
+    try:
+        mine = {"Authorization": "Bearer " + key}
+        ask = lambda n: {"messages": [{"role": "user", "content": "Where is the walrus %d?" % n}]}
+        text = json.dumps(got(base, "/v1/chat/completions", ask(1), **mine))
+        check("... a chat with its key gets its databases only", "database one" in text and "database two" not in text, text)
+        text = json.dumps(got(base, "/v1/chat/completions", ask(2), Authorization="Bearer con-wrong"))
+        check("... an unknown connection key gets none", "database" not in text, text)
+        search = {"query": "walrus"}
+        check("... HTTP: its databases, no other", request(base, "/v1/sources/one/search", search, **mine)[0] == 200 and request(base, "/v1/sources/two/search", search, **mine)[0] == 401)
+        command(env, "access-set", "editor", "--sources=one,two", "--least=1.9")
+        text = json.dumps(got(base, "/v1/chat/completions", ask(3), **mine))
+        check("... its lowest similarity holds for its chats", "database" not in text, text)
+        command(env, "access-set", "editor", "--least=default")
+        command(env, "set", "two", "--weight=3")
+        text = json.dumps(got(base, "/v1/chat/completions", ask(4), **mine))
+        check("a database of higher priority comes first", -1 < text.find("database two") < text.find("database one"), text)
+        command(env, "set", "two", "--mode=near", "--weight=default")
+        command(env, "set", "one", "--share=1")
+        text = json.dumps(got(base, "/v1/chat/completions", {"messages": [{"role": "user", "content": "Penguins?"}]}, **mine))
+        check("mode near: only what is near enough, whatever the diet does", "database two" not in text and "database one" in text, text)
+        command(env, "remove", "one")
+        command(env, "add", "one")
+        check("a database made anew under an old name is in no connection", request(base, "/v1/sources/one/search", search, **mine)[0] == 401)
+    finally:
+        stop(p)
+
+
 def split_checks():
     import diet_area
     check("the area: 2:2:1, what is not there leaves its part to the others", diet_area.split(1000, ["passages", "databases", "memory"], {}) == {"passages": 400, "databases": 400, "memory": 200}
@@ -451,6 +493,7 @@ def main():
         server_checks(model.server_port, tool.server_address[1], env, d)
         always_checks(model.server_port, env, d)
         split_checks()
+        access_checks(model.server_port, env, d)
         jepa_checks(d)
         agent_checks(model.server_port, d)
         front_checks(model.server_port, d)
