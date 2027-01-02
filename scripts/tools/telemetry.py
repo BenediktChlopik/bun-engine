@@ -35,7 +35,8 @@ PANIC = re.compile(r"panicked at (?:\S*?/)?(src/[A-Za-z0-9_/]+\.rs:\d+:\d+)")
 COMPILE = re.compile(r"^\s*Compiling ([A-Za-z0-9_-]+) v(\d+\.\d+\.\d+)")
 CODE, BUILT = re.compile(r"^(error|warning)\[(E\d{4})\]"), re.compile(r"^\s*Finished .* in ((?:\d+m )?\d+(?:\.\d+)?s)\s*$")
 REFUSED = re.compile(r"\brefused with HTTP ([45]\d\d)\b")  # a line of the pool's log: what an engine or provider refused with, not the pool itself
-FAULTS = [(re.compile(r"out of (?:video )?memory", re.I), "out of memory"), (re.compile(r"CUDA_ERROR_[A-Z_]{1,40}"), None),
+EXITED = re.compile(r"\b(?:ended(?: while it was loading)? \(exit code|it ended with) (-?\d{1,3})\b")  # a server that ended by itself; below 0: a signal
+FAULTS = [(re.compile(r"tool check off for this request"), "tool check failed"), (re.compile(r"out of (?:video )?memory", re.I), "out of memory"), (re.compile(r"CUDA_ERROR_[A-Z_]{1,40}"), None),
           (re.compile(r"fallen off the bus|device (?:is )?lost", re.I), "graphics card lost"), (re.compile(r"No space left on device"), "disk full"),
           (re.compile(r"^warning : without \S+: "), "a helper was left out"), (re.compile(r"^back    : \S+ is free again"), "a helper is back")]
 
@@ -102,6 +103,10 @@ def read_line(line):
     m = PANIC.search(line)
     if m:
         return "panic", m[1], "panicked at " + m[1]
+    m = EXITED.search(line)
+    if m:
+        word = "ended with " + ("signal %d" % -int(m[1]) if int(m[1]) < 0 else "exit code %d" % int(m[1]))
+        return "fault", word, "error: " + word
     for pattern, word in FAULTS:
         m = pattern.search(line)
         if m:
