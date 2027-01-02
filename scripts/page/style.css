@@ -303,6 +303,12 @@ dialog pre { margin-top: 8px; max-height: 70vh; }
 
 /* ---- Embeddings: what comes out of a database is long text; the items of its other cards */
 #connections .item + .item, #embedusers .item + .item, #rerankfile { border-top: 1px solid var(--line); }
+.kinds { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); }
+.kind { border: 1px solid var(--line); border-top: 3px solid var(--k, var(--accent)); border-radius: 10px; padding: 10px 12px; display: grid; gap: 6px; align-content: start; }
+.kind .tag { font-weight: 600; color: var(--k, var(--accent)); }
+.kind-dense { --k: var(--part1); } .kind-sparse { --k: var(--part4); } .kind-multi { --k: var(--part2); } .kind-multimodal { --k: var(--part3); } .kind-rerank { --k: var(--bad); }
+.engine.default .name { color: var(--accent); font-size: 1.05rem; }
+.engine.other { border-top: 1px solid var(--line); padding-top: 10px; margin-top: 4px; }
 #vectorlist details > * + * { margin-top: 8px; }
 #vectorlist form:not(.line) { grid-template-columns: minmax(0, 1fr); }
 #vectorlist label.filepick { display: inline-flex; color: var(--onaccent); font-size: inherit; }

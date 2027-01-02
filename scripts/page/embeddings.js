@@ -7,7 +7,6 @@ function paintEmbedModel() {
   redraw($("embedfile"), [here, other, fetching()], () => [
     el("div", { className: "line" }, el("span", { className: "grow", textContent: "Qwen3-Embedding-0.6B (640 MB), on the processor: " + (here ? "on this PC" : "not ready on this PC") }),
       here ? null : button("Get", () => job("get", "embed"), "", fetching())),
-    dim("Started with Sentence Transformers by default, on the processor; llama-server if it is not set up (\"embed --engine st --setup\") or cannot serve the model. Another engine makes other vectors, so the diet re-embeds after its next start."),
     other ? dim("A server on port " + server.port + " answers that was not started here, such as the one the context diet starts for itself.") : null]);
 }
 
@@ -105,6 +104,7 @@ function paintCatalog() {
   if (!embedFound) return;
   const { categories, models, again } = embedFound;
   $("embednote").textContent = again;
+  paintKinds();
   redraw($("embedlist"), [models, fetching()], () => Object.entries(categories).flatMap(([id, title]) =>
     [el("h4", { textContent: title }), ...models.filter(m => m.category === id).map(catalogRow)]));
   choices($("embedtry").elements.model, models.filter(m => m.startable && m.running).map(m => m.name));
@@ -132,9 +132,47 @@ $("embedtry").onsubmit = async event => {
   }
 };
 
+// the engine at the top: the Sentence Transformers default, and the other engine (llama.cpp) named clearly
+function paintEngine() {
+  redraw($("embedengine"), 0, () => [
+    el("div", { className: "engine default" },
+      el("div", { className: "line" }, el("span", { className: "name grow", textContent: "Sentence Transformers" }), badge("default")),
+      dim("The embeddings engine, on the processor. Once: \"embed --engine st --setup\" (PyTorch, a few GB). It brings llama.cpp's embedding tricks together \u2014 pooling, normalising, reranking, token vectors, base64 and Matryoshka.")),
+    el("div", { className: "engine other" },
+      el("div", { className: "line" }, el("span", { className: "name grow", textContent: "llama.cpp" }), badge("other engine")),
+      dim("The other engine. Used with \"embed --engine llama\", and by itself when Sentence Transformers is not set up, the model is multimodal, or the model is a GGUF-only file.")),
+  ]);
+}
+
+// one model from each of the five kinds, each with its own accent (style.css .kind-*). The whole catalogue is the list further down.
+const KINDS = [
+  ["dense", "Dense", "One vector a text, nearest by meaning. The everyday kind.", "Sentence Transformers, or llama.cpp"],
+  ["sparse", "Sparse", "Matches on the words themselves (BM25). Good for names and exact terms.", "built in, no model"],
+  ["multi", "Multi-vector", "A vector a token, matched by MaxSim (late interaction). Finer, larger.", "Sentence Transformers, or llama.cpp"],
+  ["multimodal", "Multimodal", "Text and pictures in one space.", "llama.cpp only"],
+  ["rerank", "Reranker", "Not an embedding: reads the question and a text together and puts the best first.", "Sentence Transformers, or llama.cpp"],
+];
+
+function paintKinds() {
+  if (!embedFound) return;
+  const { models } = embedFound;
+  redraw($("embedkinds"), [models, fetching()], () => KINDS.map(([id, title, what, engine]) => {
+    const list = models.filter(m => m.category === id);
+    const rep = list.find(m => m.chosen) || list.find(m => m.startable) || list[0];
+    const mark = !rep ? "" : rep.running ? "running" : rep.here ? "downloaded" : rep.startable ? "not downloaded" : rep.name === "bm25" ? "built in" : "not usable";
+    return el("div", { className: "kind kind-" + id },
+      el("div", { className: "line" }, el("span", { className: "tag grow", textContent: title }), mark ? badge(mark) : null),
+      dim(what),
+      rep ? el("div", { className: "line" }, el("span", { className: "name grow", textContent: rep.name }),
+        rep.startable && !rep.here && rep.name !== "bm25" ? button("Get", () => job("download", rep.name), "small", fetching()) : null) : null,
+      dim("Engine: " + engine));
+  }));
+}
+
 function paintEmbeddings() {
   if (document.body.dataset.at !== "embeddings") { embedRead = 0; return; }
   if (Date.now() - embedRead > 10000) loadCatalog();
+  paintEngine();
   paintEmbedModel();
   paintRerank();
   paintConnections();
