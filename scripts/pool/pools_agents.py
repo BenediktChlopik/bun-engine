@@ -36,6 +36,7 @@ FLAGS = ("no_tools", "fixed", "usual", "off", "priority", "diet", "jepa", "trim"
 LONGEST = 20000  # characters of the instructions, and of a grammar
 OWN_ONLY = ("model", "user", "usual", "off", "about", "start", "route")  # never from "agent_defaults": each agent's own
 DISABLE = FLAGS + ("stop", "allowed_tools", "sources", "judge_also")  # what an agent can switch off though "agent_defaults" has it: false, or an empty list
+PRIVATE = ("sources", "memory")  # text of this PC: the defaults alone never send it to the internet (FreeLLM)
 OWN = ("model", "messages", "input", "prompt", "system", "instructions", "stream", "tools")  # what "more" may not touch
 TOOLS = ("tools", "tool_choice", "parallel_tool_calls", "functions", "function_call")
 
@@ -145,7 +146,21 @@ def lens_ok(v):
 
 def merged(cfg, a):
     """an agent with what "agent_defaults" of the pool file gives every agent; what the agent says itself wins, also false and an empty list"""
-    return {**cfg.get("agent_defaults", {}), **a}
+    got = {**cfg.get("agent_defaults", {}), **a}
+    if "external" not in cfg.get("pools", {}).get(a.get("model"), {}):
+        return got
+    got = without_private(got, set(got) - set(a))  # its answers come from the internet: only what the agent says itself goes there
+    if "rerank" not in a and not (got.get("diet") or got.get("sources")):
+        got.pop("rerank", None)
+    return got
+
+
+def without_private(a, keys):
+    """A without those of KEYS that are text of this PC; "jepa" of KEYS goes with the sources it orders"""
+    drop = set(keys) & set(PRIVATE)
+    if "sources" in drop or not a.get("sources"):
+        drop |= set(keys) & {"jepa"}
+    return {k: v for k, v in a.items() if k not in drop}
 
 
 def no_agent(name, text):
@@ -305,6 +320,9 @@ def rusting_only(a):
 def of(cfg):
     """{name: its settings, with the defaults in them} of the agents that can be used; without what their model's engine is not to get"""
     all_of = {n: merged(cfg, a) for n, a in cfg.get("agents", {}).items() if not a.get("off")}
+    for n, a in all_of.items():  # for a "usual" agent whose person names FreeLLM (pools_server.with_agent)
+        if given := (set(a) - set(cfg["agents"][n])) & {*PRIVATE, "jepa"}:
+            a["from_defaults"] = sorted(given)
     return {n: {k: v for k, v in a.items() if not (on_another_engine(cfg, a.get("model")) and k in rusting_only(a))} for n, a in all_of.items()}
 
 

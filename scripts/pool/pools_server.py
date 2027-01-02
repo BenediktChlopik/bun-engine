@@ -579,6 +579,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self.refuse(400, "the agent %s has J-Space on, but %s" % (agent, why))
             a = {k: v for k, v in a.items() if k != "jlens"}  # "usual": another model that the person named answers, without a readout
             self.agent = agent, a
+        base = model.split(":")[0]
+        if model != a["model"] and isinstance(self.desk.ports.get(dict(self.desk.like).get(base, base)), External):
+            a = pools_agents.without_private(a, a.get("from_defaults", ()))  # "usual": the person named FreeLLM
+            self.agent = agent, a
         try:
             body = pools_agents.settle(a, path, body, ":".join([model] + rest))
             if a.get("preserve") == "off" and isinstance(body.get("messages"), list) and (body.get("chat_template_kwargs") or {}).get("preserve_thinking") is not True:

@@ -310,6 +310,7 @@ A program reaches an agent in two ways:
   `--without temperature,fixed` to take settings back, `--remove`. All of it is under `"agents"` in the pool file.
 - <a id="agent-defaults"></a>**Defaults for all agents:** `bin/bun-engine cluster defaults --diet --thinking low` (`"agent_defaults"` in the pool file; without options it shows them) gives every agent these settings. What an agent says itself wins, and
   `cluster agent NAME --disable diet,sources` switches off what the defaults have on; `--without` takes the agent's own setting away, so the default counts again. `--model`, `--user`, `--usual` and `--off` are never defaults. How the settings go together is checked for each agent with the defaults in it.
+  An agent whose model is FreeLLM (the internet) gets no `--sources` and no `--memory` from the defaults, only if it says so itself; the same when `--usual` meets a request that names FreeLLM.
 - **Voice:** "Use for Voice" of an agent on the page **Settings** saves its address and name for the voice assistant (`voice save --engine URL --model NAME`). One agent answers all that is said; there is no voice per agent.
 - An agent is settings, not a program that acts by itself: tools are still run by the program that you use.
 - Checked with a made-up model behind the pool's own code (`python3 tests/checks/agents_check.py`) and the page in Chrome; **not run with a real model, nor with Claude Code or opencode against it.**
