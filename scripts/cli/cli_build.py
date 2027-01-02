@@ -259,6 +259,8 @@ def build(args):
     args = [x for x in args if x != "--rpc"]
     again, rtx20 = "--again" in args, "--rtx20" in args
     args = [x for x in args if x not in ("--again", "--rtx20")]
+    if "--arch72" in args:  # a GTX 16: sm_72 code in place of the Pascal code, from one user's report with an LLM; not measured by us
+        args = [x for x in args if x != "--arch72"] + ["-DCMAKE_CUDA_ARCHITECTURES=72-virtual;80-virtual"]
     engines().ready("llama.cpp")
     if args:  # cmake options of your own: for this PC alone
         sm75 = rtx20 and binaries_module().rtx() == "20"
