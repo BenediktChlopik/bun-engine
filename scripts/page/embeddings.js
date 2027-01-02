@@ -7,6 +7,7 @@ function paintEmbedModel() {
   redraw($("embedfile"), [here, other, fetching()], () => [
     el("div", { className: "line" }, el("span", { className: "grow", textContent: "Qwen3-Embedding-0.6B (640 MB), on the processor: " + (here ? "on this PC" : "not ready on this PC") }),
       here ? null : button("Get", () => job("get", "embed"), "", fetching())),
+    dim("Started with Sentence Transformers by default, on the processor; llama-server if it is not set up (\"embed --engine st --setup\") or cannot serve the model. Another engine makes other vectors, so the diet re-embeds after its next start."),
     other ? dim("A server on port " + server.port + " answers that was not started here, such as the one the context diet starts for itself.") : null]);
 }
 

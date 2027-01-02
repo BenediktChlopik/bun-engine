@@ -97,7 +97,7 @@ SERVERS = {
     "fpga": {"run": ["fpga", "run"], "port": ports.ENGINE, "path": "/v1", "options": "options of bun-engine-server", "dry_run": True,
              "help": "bun-engine's own engine (C++, host/), the fourth engine: the ternary AitherZeal on the FPGA boards, or without them on the CPU; wants 32 GB of RAM"},
     "embed": {"run": ["embed"], "port": ports.EMBED, "path": "/v1/embeddings", "options": "--gpu 0",
-              "help": "embeddings; options as for \"bun-engine embed\""},
+              "help": "embeddings: Sentence Transformers by default, llama-server if it is not set up or cannot serve the model; options as for \"bun-engine embed\""},
     # the further models of scripts/tools/embed_models.py, each on a port of its own, so that several run side by side
     **{s: {"run": ["embed", "--model", m], "port": embed_models.MODELS[m]["port"], "path": embed_models.path_of(embed_models.MODELS[m]), "options": "--gpu 0",
            "help": "%s%s; first \"download %s\"" % ("reranker " if s == "rerank" else "embeddings of ", embed_models.MODELS[m]["title"], embed_models.MODELS[m].get("download", m))}

@@ -48,12 +48,21 @@ def main():
             return next((line[len("st: "):] for line in r.stdout.splitlines() if line.startswith("st: ")), "")
 
         r = embed()
-        check("the CPU by default, and the card stays untouched", r.returncode == 0 and "--device none -ngl 0" in r.stdout and "cards: []" in r.stdout, r.stdout + r.stderr)
-        check("embeddings of up to 8192 tokens on port 8081", all(x in r.stdout for x in (
+        check("Sentence Transformers by default, on the processor, on port 8081", r.returncode == 0
+              and st_argv(r) == "serve qwen3-0.6b 127.0.0.1 8081 --pooling last --category dense --context 8192 --cpu", st_argv(r) or r.stdout + r.stderr)
+        r = embed("--engine", "llama")
+        check("--engine llama: the CPU, and the card stays untouched", r.returncode == 0 and "--device none -ngl 0" in r.stdout and "cards: []" in r.stdout, r.stdout + r.stderr)
+        check("--engine llama: embeddings of up to 8192 tokens, today's options", all(x in r.stdout for x in (
             "--embeddings --pooling last -c 8192 -b 8192 -ub 512 -np 1 --cache-ram 0 -t 3", "--host 127.0.0.1 --port 8081", "-m %s/model.gguf" % d)), r.stdout)
-        r = embed("--gpu", "1", "--port", "9000", "--", "--no-webui")
-        check("--gpu: that card, counted as nvidia-smi counts", r.returncode == 0 and "cards: [1] PCI_BUS_ID" in r.stdout and "-ngl 99" in r.stdout
+        r = embed("--engine", "llama", "--gpu", "1", "--port", "9000", "--", "--no-webui")
+        check("--engine llama --gpu: that card, counted as nvidia-smi counts", r.returncode == 0 and "cards: [1] PCI_BUS_ID" in r.stdout and "-ngl 99" in r.stdout
               and "--device none" not in r.stdout and r.stdout.rstrip().split("\n")[-2].endswith("--port 9000 --no-webui"), r.stdout + r.stderr)
+        r = embed(EMBED_ST_VENV=d + "/not-set-up")
+        check("fallback: without the ST environment, llama-server starts with a clear note", r.returncode == 0 and "is not set up" in r.stdout
+              and "on llama-server instead" in r.stdout and "--device none -ngl 0" in r.stdout and "st:" not in r.stdout, r.stdout + r.stderr)
+        r = embed("--batch", "8")
+        check("fallback: llama-only options (default engine) go to llama-server with a note", r.returncode == 0 and "on llama-server instead" in r.stdout
+              and "-ub 8" in r.stdout and "st:" not in r.stdout, r.stdout + r.stderr)
         # --engine st: Sentence Transformers (scripts/servers/embed_st.py) with the contract flags from embed_models.py, on the CPU without --gpu
         r = embed("--engine", "st")
         check("--engine st: the dense default on the CPU, with its pooling, category and context", r.returncode == 0
@@ -68,15 +77,15 @@ def main():
         check("--engine st --gpu N: on that card, counted as nvidia-smi counts, no --cpu", r.returncode == 0 and "cards: [0] PCI_BUS_ID" in r.stdout
               and st_argv(r) == "serve qwen3-0.6b 127.0.0.1 8081 --pooling last --category dense --context 8192", st_argv(r) or r.stdout + r.stderr)
         r = embed("--engine", "st", "--model", "embeddinggemma-2")
-        check("--engine st: multimodal has no ST path and is refused with a pointer to llama", r.returncode != 0 and "--engine llama" in r.stderr and "st:" not in r.stdout, r.stdout + r.stderr)
+        check("--engine st: multimodal has no ST path, so llama-server with a note", "multimodal" in r.stdout and "on llama-server instead" in r.stdout and "st:" not in r.stdout, r.stdout + r.stderr)
         for bad in (["--engine", "st", "--batch", "8"], ["--engine", "x"]):
             r = embed(*bad)
             check("refused: " + " ".join(bad), r.returncode != 0 and "bun-engine:" in r.stderr and "st:" not in r.stdout, r.stdout + r.stderr)
         for bad in (["--gpu", "x"], ["--port"], ["--ctx", "1"]):
             r = embed(*bad)
             check("refused: " + " ".join(bad), r.returncode != 0 and "bun-engine:" in r.stderr and "args:" not in r.stdout, r.stdout + r.stderr)
-        r = embed(EMBED_MODEL=d + "/none.gguf")
-        check("refused: no model, with the way to get it", r.returncode != 0 and "download embed" in r.stderr, r.stdout + r.stderr)
+        r = embed("--engine", "llama", EMBED_MODEL=d + "/none.gguf")
+        check("--engine llama, no model: refused with the way to get it", r.returncode != 0 and "download embed" in r.stderr, r.stdout + r.stderr)
     print("[%s] embed" % ("PASS" if ok else "FAIL"))
     raise SystemExit(not ok)
 

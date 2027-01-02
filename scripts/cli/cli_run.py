@@ -283,13 +283,25 @@ def small_caches():
 
 
 def embed_engine(args):
-    """--engine st|llama of "embed"; llama stays the default for now. Returns (st, whether --engine was given, args without it)"""
+    """--engine st|llama of "embed"; st (Sentence Transformers) is the default, --engine llama goes back. Returns (st, whether --engine was given, args without it)"""
     if "--engine" not in args:
-        return False, False, args
+        return True, False, args
     i = args.index("--engine")
     if args[i + 1:i + 2] not in (["st"], ["llama"]):
         die("--engine is llama or st")
     return args[i + 1] == "st", True, args[:i] + args[i + 2:]
+
+
+def embed_st_fallback(entry, name):
+    """why the Sentence Transformers engine cannot serve this model, so "embed" uses llama-server instead (a one-line reason), or None when it can"""
+    if entry["category"] == "multimodal":
+        return "%s is multimodal, which has no Sentence Transformers path" % name
+    if entry["category"] not in ("dense", "rerank", "multi"):
+        return "%s has no Sentence Transformers path" % name
+    venv = os.environ.get("EMBED_ST_VENV", ROOT + "/runs/embed-st/venv")
+    if not os.path.isfile(venv + "/bin/python"):
+        return "the Sentence Transformers engine is not set up (once: bun-engine embed --engine st --setup)"
+    return None
 
 
 def embed_options(args):
@@ -340,16 +352,19 @@ def embed(args):
     own_port = named and (entry.get("port") or embed_models.MODELS.get(entry.get("like"), {}).get("port"))
     port = port or str(own_port or ports.EMBED)
     host = env("Q4_HOST", "127.0.0.1")
-    if st:  # Sentence Transformers: dense/rerank/multi; multimodal has no ST path and stays on llama-server
-        if entry["category"] not in ("dense", "rerank", "multi"):
-            die("--engine st cannot serve %s (%s): use --engine llama" % (name, entry["category"]))
-        if count or batch or parallel or more:
-            die("--engine st takes --gpu, --model and --port only")
-        if gpu is not None:
-            os.environ.update(CUDA_DEVICE_ORDER="PCI_BUS_ID", CUDA_VISIBLE_DEVICES=gpu)
-        say("%s on http://%s:%s%s (%s, %s, Sentence Transformers)" % ("reranker" if entry["category"] == "rerank" else "embeddings", host, port,
-            embed_models.path_of(entry), name, "card " + gpu if gpu is not None else "CPU"))
-        become([sys.executable, script, "serve", name, host, port, *embed_st_flags(entry, gpu)])
+    if st:  # Sentence Transformers by default; fall back to llama-server where it cannot serve, so a fresh system never breaks
+        reason = embed_st_fallback(entry, name)
+        if reason is None and (count or batch or parallel or more):
+            if engine_given:
+                die("--engine st takes --gpu, --model and --port only")
+            reason = "--threads, --batch, --parallel and options behind \"--\" are llama-server's"
+        if reason is None:
+            if gpu is not None:
+                os.environ.update(CUDA_DEVICE_ORDER="PCI_BUS_ID", CUDA_VISIBLE_DEVICES=gpu)
+            say("%s on http://%s:%s%s (%s, %s, Sentence Transformers)" % ("reranker" if entry["category"] == "rerank" else "embeddings", host, port,
+                embed_models.path_of(entry), name, "card " + gpu if gpu is not None else "CPU"))
+            become([sys.executable, script, "serve", name, host, port, *embed_st_flags(entry, gpu)])
+        say("note    : %s; on llama-server instead" % reason)
     model = embed_models.file_of(name, entry)
     for file in [model] + [x for x in [embed_models.mmproj_of(entry)] if x]:
         if not os.path.isfile(file):
