@@ -146,6 +146,7 @@ def fetch_small(name, get, verify_only):
 
 def fetch_embedding(name, verify_only):
     """a further embedding model or reranker of scripts/tools/embed_models.py, at the commit and with the checksum that are written there"""
+    import hugging_face  # its download says how far it is, which the web page draws
     entry = embed_models.MODELS[name]
     if "file" not in entry:
         die("%s cannot be fetched: %s" % (name, entry.get("missing") or entry["note"]))
@@ -157,10 +158,10 @@ def fetch_embedding(name, verify_only):
         if need > free:
             die("%s needs %.1f GB more in %s, only %.1f GB are free" % (name, need / 1e9, folder, free / 1e9))
     say("license : %s (https://huggingface.co/%s)" % (entry["license"], entry["repo"]))
-    for file, _, wanted in files:
+    for file, size, wanted in files:
         to = folder + "/" + file
         if not verify_only and (not os.path.isfile(to) or os.path.exists(to + ".aria2")):
-            fetch(entry["repo"], file, folder, entry["revision"])
+            hugging_face.fetch("%s/%s/resolve/%s/%s" % (hugging_face.SITE, entry["repo"], entry["revision"] or "main", file), to, size)
         if os.path.isfile(to) and file_hash.sha256(to) != wanted:  # a server would load what is at this name
             os.replace(to, to + ".wrong")
             die("wrong checksum: set aside as %s.wrong; download it again" % to)
