@@ -1,7 +1,8 @@
 """bin/bun-engine subagents [connect] | mcp: sub-agents on the model of this PC for another program, in the style of Claude's own, as an MCP server.
 
 "mcp" is the server, on stdin and stdout; programs start it, not you. It opens no port. A sub-agent is a chat with an agent profile of the cluster (or a
-model of it): it gets the task and answers. It has NO tools of its own for files or commands. The cluster has to run ("start pool")."""
+model of it): it gets the task and answers. It has NO tools for files or commands, but it may start sub-agents of its own: they form a tree, which the
+answer lists in lines "tree ID STATE TOKENS MODEL TITLE" and which is sent as progress while it grows. The cluster has to run ("start pool")."""
 import concurrent.futures
 import http.client
 import json
@@ -15,12 +16,16 @@ from cli_base import die, ROOT, say
 from cli_table import arg, command, opt
 
 VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
-AT_ONCE = 4  # sub-agents that run at the same time; the others wait
+AT_ONCE = 4  # requests of sub-agents at the same time; the others wait. A sub-agent that waits for its own ones holds none
+DEPTH = 3  # levels of sub-agents below the chat
+BELOW = 12  # sub-agents of sub-agents in one tree, in all
+TURNS = 3  # times one sub-agent may start others before it has to answer
 KEPT = 50  # finished sub-agents that can still be asked again
 AGAIN = (429, 500, 502, 503, 504)  # the cluster is busy or away: asked again, without end
 PAUSE = 60  # seconds between two tries at most, unless the cluster asks for more
 SYSTEM = ("You are a sub-agent and work on one task. You cannot read files or run commands: what you need is in the task. "
           "Answer with the result itself, and say what you could not find out.")
+MAY = " For large independent parts you may start sub-agents with Agent; they know only what you write into their prompt."
 LOCAL = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 TEXT = {"type": "string"}
 
@@ -42,11 +47,34 @@ def tools(types):
     ]
 
 
+CHILD = {"type": "function", "function": {"name": "Agent", "description": "Starts a sub-agent on a part of your task and returns its answer. "
+         "Several calls run at the same time.", "parameters": {"type": "object", "properties": {"description": {**TEXT, "description": "3 to 5 words"},
+         "prompt": {**TEXT, "description": "the part, complete"}}, "required": ["description", "prompt"]}}}
+
+
 class Task:
-    def __init__(self, ident, kind, messages):
-        self.id, self.kind, self.messages = ident, kind, messages
-        self.state, self.text, self.stop, self.future = "running", "", False, None
+    def __init__(self, ident, kind, messages, title="", parent=None):
+        self.id, self.kind, self.messages, self.title, self.parent = ident, kind, messages, title, parent
+        self.state, self.text, self.halt, self.future = "running", "", False, None
         self.used = 0  # tokens of the chat after its last answer, as the engine counts them
+        self.children, self.calls = [], []
+        self.watch = None  # of the top one: called with the lines of the tree when it changes
+
+    @property
+    def stop(self):
+        return self.halt or bool(self.parent and self.parent.stop)
+
+    @stop.setter
+    def stop(self, value):
+        self.halt = value
+
+    def top(self):
+        return self.parent.top() if self.parent else self
+
+    def lines(self):
+        """this one and all below it, one line each"""
+        own = "tree %s %s %d %s %s" % (self.id, self.state, self.used, self.kind, " ".join(self.title.split())[:80])
+        return [own] + [line for child in list(self.children) for line in child.lines()]
 
 
 def chat(url, key, body, task):
@@ -73,7 +101,7 @@ def chat(url, key, body, task):
 def once(url, key, body, task):
     """one try, piece by piece, so that it can be stopped: closing the connection ends it at the engine"""
     head = {"Content-Type": "application/json", **({"Authorization": "Bearer " + key} if key else {})}
-    out = []
+    out, calls, task.calls = [], {}, []
     with LOCAL.open(urllib.request.Request(url, json.dumps(dict(body, stream=True, stream_options={"include_usage": True})).encode(), head), timeout=None) as r:
         for line in r:
             if task.stop:
@@ -85,7 +113,14 @@ def once(url, key, body, task):
                 raise ValueError(str(got["error"])[:300])
             task.used = (got.get("usage") or {}).get("total_tokens") or task.used
             for choice in got.get("choices") or []:
-                out.append((choice.get("delta") or {}).get("content") or "")
+                delta = choice.get("delta") or {}
+                out.append(delta.get("content") or "")
+                for part in delta.get("tool_calls") or []:
+                    call = calls.setdefault(part.get("index", 0), {"id": "", "type": "function", "function": {"name": "", "arguments": ""}})
+                    call["id"] = part.get("id") or call["id"]
+                    for field in ("name", "arguments"):
+                        call["function"][field] += (part.get("function") or {}).get(field) or ""
+    task.calls = [dict(c, id=c["id"] or "call_%d" % i) for i, c in sorted(calls.items())]
     return "".join(out)
 
 
@@ -94,12 +129,66 @@ class Agents:
         """types: [(name, what it is)], the first is used without subagent_type; address(name) -> URL of its chat; key_of(name) -> key or None"""
         self.types, self.address, self.key_of = types, address, key_of
         self.tasks, self.count, self.lock = {}, 0, threading.Lock()
-        self.pool = concurrent.futures.ThreadPoolExecutor(AT_ONCE)
+        self.pool, self.slots = concurrent.futures.ThreadPoolExecutor(AT_ONCE), threading.Semaphore(AT_ONCE)
+
+    def changed(self, task):
+        top = task.top()
+        if top.watch:
+            top.watch("\n".join(top.lines()))
+
+    def converse(self, task):
+        """asks until there is an answer; the sub-agents it starts meanwhile run in threads of their own"""
+        depth = task.id.count(".") + 1
+        for turn in range(TURNS + 1):
+            body = {"model": task.kind, "messages": task.messages}
+            if depth < DEPTH and turn < TURNS:
+                body["tools"] = [CHILD]
+            with self.slots:
+                text = chat(self.address(task.kind), self.key_of(task.kind), body, task)
+            calls = task.calls if "tools" in body and not task.stop else []
+            task.messages.append({"role": "assistant", "content": text, **({"tool_calls": calls} if calls else {})})
+            self.changed(task)
+            if not calls:
+                break
+            for call, answer in zip(calls, self.delegate(task, calls)):
+                task.messages.append({"role": "tool", "tool_call_id": call["id"], "content": answer})
+        return text
+
+    def delegate(self, task, calls):
+        """the answers to the calls of a sub-agent"""
+        answers, started = ["there is no such tool, or description and prompt are missing"] * len(calls), []
+        for i, call in enumerate(calls):
+            try:
+                given = json.loads(call["function"]["arguments"])
+                title, prompt = str(given["description"]), str(given["prompt"])
+            except (ValueError, KeyError, TypeError):
+                continue
+            if call["function"]["name"] != "Agent":
+                continue
+            with self.lock:
+                if len(task.top().lines()) > BELOW:
+                    answers[i] = "no more sub-agents: do this part yourself"
+                    continue
+                ident = "%s.%d" % (task.id, len(task.children) + 1)
+                system = SYSTEM + (MAY if ident.count(".") + 1 < DEPTH else "")
+                child = Task(ident, task.kind, [{"role": "system", "content": system}, {"role": "user", "content": prompt}], title, task)
+                task.children.append(child)
+            thread = threading.Thread(target=self.run, args=(child,))
+            started.append((i, child, thread))
+            thread.start()
+        self.changed(task)
+        for i, child, thread in started:
+            thread.join()
+            answers[i] = child.text if child.state == "done" else "the sub-agent %s: %s" % (child.state, child.text)
+        return answers
 
     def run(self, task):
+        self.answer(task)
+        self.changed(task)
+
+    def answer(self, task):
         try:
-            text = chat(self.address(task.kind), self.key_of(task.kind), {"model": task.kind, "messages": task.messages}, task)
-            task.messages.append({"role": "assistant", "content": text})
+            text = self.converse(task)
             task.text, task.state = text, "stopped" if task.stop else "done"
         except urllib.error.HTTPError as e:
             task.text, task.state = "the cluster answers %d: %s" % (e.code, e.read(300).decode(errors="replace").strip()), "failed"
@@ -118,9 +207,10 @@ class Agents:
         if task.state == "running":
             return "agent %s still runs: TaskOutput with block, or TaskStop" % task.id, False
         used = ", context %d tokens" % task.used if task.used else ""
-        return "agent %s (%s), %s%s:\n%s" % (task.id, task.kind, task.state, used, task.text), task.state == "failed"
+        tree = "".join(line + "\n" for line in task.lines()) if task.children else ""
+        return "agent %s (%s), %s%s:\n%s%s" % (task.id, task.kind, task.state, used, tree, task.text), task.state == "failed"
 
-    def call(self, name, given):
+    def call(self, name, given, watch=None):
         """-> (text, whether it is an error)"""
         text = lambda k: given[k] if isinstance(given.get(k), str) and given[k].strip() else None
         if name == "Agent":
@@ -129,12 +219,18 @@ class Agents:
                 return "Agent wants prompt, and a subagent_type of: " + ", ".join(n for n, _ in self.types), True
             with self.lock:
                 self.count += 1
-                task = Task("a%d" % self.count, kind, [{"role": "system", "content": SYSTEM}, {"role": "user", "content": text("prompt")}])
+                task = Task("a%d" % self.count, kind, [{"role": "system", "content": SYSTEM + MAY}, {"role": "user", "content": text("prompt")}],
+                            text("description") or "")
                 self.tasks[task.id] = task
                 for old in [t for t in self.tasks.values() if t.state != "running"][:max(0, len(self.tasks) - KEPT)]:
                     del self.tasks[old.id]
+            back = bool(given.get("run_in_background"))
+            task.watch = None if back else watch
             self.start(task)
-            return self.report(task, not given.get("run_in_background"))
+            try:
+                return self.report(task, not back)
+            finally:
+                task.watch = None  # no progress behind the answer
         if name not in ("SendMessage", "TaskOutput", "TaskStop"):
             return "there is no tool " + str(name), True
         task = self.tasks.get(text("to" if name == "SendMessage" else "task_id"))
@@ -153,7 +249,7 @@ class Agents:
         return self.report(task, True)
 
 
-def reply(message, agents):
+def reply(message, agents, notify=None):
     """the answer to one message of the protocol, or None for one that wants none"""
     if not isinstance(message, dict) or "method" not in message or "id" not in message:
         return None
@@ -168,7 +264,12 @@ def reply(message, agents):
     elif method == "tools/list":
         result = {"tools": tools(agents.types)}
     elif method == "tools/call" and isinstance(params.get("arguments", {}), dict):
-        text, failed = agents.call(params.get("name"), params.get("arguments") or {})
+        token, sent = (params.get("_meta") or {}).get("progressToken"), []
+
+        def watch(lines):
+            sent.append(1)
+            notify({"jsonrpc": "2.0", "method": "notifications/progress", "params": {"progressToken": token, "progress": len(sent), "message": lines}})
+        text, failed = agents.call(params.get("name"), params.get("arguments") or {}, watch if notify and token is not None else None)
         result = {"content": [{"type": "text", "text": text}], "isError": failed}
     else:
         error = {"code": -32601, "message": "unknown method"}
@@ -179,12 +280,15 @@ def serve(agents, lines=None, out=None):
     """each request in a thread of its own, so that several sub-agents run at once"""
     out, write, running = out or sys.stdout, threading.Lock(), []
 
+    def send(got):
+        with write:
+            out.write(json.dumps(got) + "\n")
+            out.flush()
+
     def answer(message):
-        got = reply(message, agents)
+        got = reply(message, agents, send)
         if got:
-            with write:
-                out.write(json.dumps(got) + "\n")
-                out.flush()
+            send(got)
     for line in lines or sys.stdin:
         try:
             message = json.loads(line)
