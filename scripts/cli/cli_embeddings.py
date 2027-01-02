@@ -8,6 +8,7 @@ import sys
 import embed_models
 import embed_work
 from cli_base import address, die, health, load, say, server_runs, SERVERS
+from cli_build import engine_built
 from cli_table import arg, command, opt
 
 JSON = opt("json", label="as JSON")
@@ -153,8 +154,8 @@ def tune(names, got, extra):
         die(str(e))
 
 
-def check(names, got, extra):
-    """like a doctor for these servers: every one that runs is asked once"""
+def ask_running(tell):
+    """every embedding server that runs is asked once whether the fitting text comes first; -> (how many run, the names of those that fail)"""
     bad, known, asked = [], embed_models.every(), 0
     for server in ["embed"] + [s for s in embed_models.SERVED if s != "embed"]:
         name = running_model(server)
@@ -167,15 +168,36 @@ def check(names, got, extra):
                 raise ValueError("it does not answer yet" if entry else "unknown model")
             got_back = embed_work.ranked(url, entry, "What is the capital of France?", ["Paris is the capital of France.", "Bananas are a yellow fruit."])
             ok = got_back[0] > got_back[1]
-            say("%-4s %s (%s): %s" % ("ok" if ok else "FAIL", server, name, "the fitting text comes first" if ok else "the other text comes first: this file does not work"))
+            tell("%-4s %s (%s): %s" % ("ok" if ok else "FAIL", server, name, "the fitting text comes first" if ok else "the other text comes first: this file does not work"))
             bad += [] if ok else [server]
         except (OSError, ValueError, KeyError, TypeError, IndexError) as e:
-            say("FAIL %s (%s): %s" % (server, name, e))
+            tell("FAIL %s (%s): %s" % (server, name, e))
             bad.append(server)
+    return asked, bad
+
+
+def check(names, got, extra):
+    """like a doctor for these servers: every one that runs is asked once"""
+    asked, bad = ask_running(say)
     if not asked:
         say("no embedding server runs (bun-engine start embed)")
     if bad:
         die("not working: " + ", ".join(bad))
+
+
+def doctor():
+    """what "hardware" says about the embedding servers; nothing where no model is downloaded and no server runs"""
+    here = [n for n, m in embed_models.every().items() if embed_models.startable(m) and embed_models.here(n, m)]
+    lines = []
+    asked = ask_running(lines.append)[0]
+    if here and not engine_built():
+        lines.append("llama.cpp is not built, so no downloaded model can start: bin/bun-engine llama build")
+    if here and not asked:
+        lines.append("none runs (downloaded: %s). Start one: bin/bun-engine start embed; each asked in turn: bin/bun-engine embeddings bench" % ", ".join(here))
+    if lines:
+        say("\nembedding servers:")
+        for line in lines:
+            say("- " + line)
 
 
 NAME = [arg("NAME", hint="bge-m3")]

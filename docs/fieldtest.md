@@ -7,7 +7,7 @@ Which figures are needed most, and why: [#80](https://github.com/BenediktChlopik
 
 ```bash
 bin/bun-engine stop                  # it needs the card for itself
-bin/bun-engine fieldtest --short     # about 50 minutes: the engine as it starts, beside Strata if that is set up, with and without the CPU's help, a chat back from the SSD (--shelf), and how busy card, CPU and SSD are
+bin/bun-engine fieldtest --short     # about 50 minutes: the engine as it starts, beside Strata if that is set up, with and without the CPU's help, a chat back from the SSD (--shelf), the downloaded embedding models (`embeddings bench`), and how busy card, CPU and SSD are
 bin/bun-engine fieldtest             # about two hours: also "rusting tune --quick", the answers compared, and the tuned engine
 ```
 

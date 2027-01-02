@@ -54,7 +54,7 @@ bun-engine stop                   # everything; or: stop qwen
 **Qwen4 on the GTX 1660:**
 
 ```bash
-bun-engine hardware               # what on this PC slows it down
+bun-engine hardware               # what on this PC slows it down; also asks the running embedding servers
 bun-engine download UD-IQ3_XXS    # ~28 GB
 bun-engine rusting build          # needs Rust 1.95 and the CUDA toolkit
 bun-engine rusting tune --quick   # tries settings, keeps the fastest

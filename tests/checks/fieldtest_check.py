@@ -56,7 +56,7 @@ with tempfile.TemporaryDirectory() as d:
             return f.read()
 
     code, out, calls = test("--list")
-    check("--list names eleven steps and starts nothing", code == 0 and out.count("min   open") == 11 and not calls and not os.path.exists(d + "/out"), out)
+    check("--list names twelve steps and starts nothing", code == 0 and out.count("min   open") == 12 and not calls and not os.path.exists(d + "/out"), out)
     code, out, calls = test(QWEN="ready")
     check("a server that holds the card: refused, the web page does not count", code == 1 and "qwen runs" in out and "web" not in out and not calls, out)
     code, out, calls = test("--short", FAIL="rusting load")

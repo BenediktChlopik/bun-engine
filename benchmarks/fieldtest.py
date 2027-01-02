@@ -55,6 +55,7 @@ def steps(extra):
         dict(name="usual", what="RustingStrata as it starts by itself, behind a new prompt", minutes=10, commands=[measure("rusting", "=mtp 1", *window) + behind], report="rusting"),
         dict(name="strata", what="Strata on the same prompt (only if it is set up)", minutes=10, commands=[measure("qwen", "=strata")], report="qwen", optional=True),
         dict(name="shelf", what="does a chat come back from the SSD after a restart, and how fast?", minutes=12, commands=[["featuretest", "--only", "shelf"]], optional=True),
+        dict(name="embed", what="the downloaded embedding models: do their servers start, how fast, how many hits?", minutes=3, commands=[["embeddings", "bench"]], optional=True),
         dict(name="load", what="how busy card, CPU and SSD are; is the SSD read during a prompt?", minutes=8,
              commands=[["start", "rusting", *port, *window, *extra], ["rusting", "load", *port, "--fill", "30000"]], after=["stop", "rusting"]),
         dict(name="nocpu", what="the same prompt without the CPU's help: does it pay off?", minutes=10, commands=[measure("rusting", "=mtp 1", *window) + ["--"] + extra + ["--no-prefill-cpu"]], report="rusting"),
@@ -141,6 +142,8 @@ def figures(got):
         elif r.get("gen"):
             out.append("writes %.1f tok/s%s%s" % (r["gen"], ", %.1f behind the long prompt" % r["filled"] if r.get("filled") else "",
                                                   "; read it at %.0f tok/s (%.1fK new)" % (r["long_read"][1], r["long_read"][0] / 1000) if r.get("long_read") else ""))
+    if not out:  # "embeddings bench": a line for each model
+        out = [" ".join(x.split()) for x in got["output"] if "right text first" in x]
     if not out:
         out = [x.strip() for x in got["output"] if re.match(r"\s*(best|goal|result|reading|writing|built|shelf)\s*:", x)][-4:]
     if not out and got["state"] != "done":

@@ -323,10 +323,14 @@ def autostart_run(names, got, extra):
         auto = now
 
 
-@command("hardware", "what limits this PC: PCIe width, RAM speed, temperatures, free disk; no root needed", options=[opt("json", label="as JSON")],
+@command("hardware", "what limits this PC: PCIe width, RAM speed, temperatures, free disk, and whether the embedding servers work; no root needed", options=[opt("json", label="as JSON")],
          reads=True)
 def hardware(names, got, extra):
-    sys.exit(subprocess.call([sys.executable, script_path("hardware.py")] + (["--json"] if "json" in got else [])))
+    code = subprocess.call([sys.executable, script_path("hardware.py")] + (["--json"] if "json" in got else []))
+    if "json" not in got:
+        import cli_embeddings  # it stands above this file; imported here, so that its commands keep their place in the help
+        cli_embeddings.doctor()
+    sys.exit(code)
 
 
 @command("logs", "the output of a server, also after it ended (-f: keep showing it; --day: where its time went)", args=[arg("SERVER", "servers", required=False)],
