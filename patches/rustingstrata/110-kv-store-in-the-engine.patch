@@ -2,7 +2,8 @@ bun-engine: STRATA_KV_STORE: the engine uses src/kv_store.rs of patch 70, which 
 
 insert_parked hands a state that --cache-ram drops to the store (src/gpu_model/stored.rs), and cache_begin gets back one that the prompt goes on
 from further than from anything in RAM. With --rpc the workers send their shares with it and get them back (new messages GIVE, GIVEN and TAKE;
-every worker needs this patch). Any failure, or a share over the 1 GiB of a message: the state is gone, as without a store, and the chat is read
+every worker needs this patch; a worker that fails a GIVE, a PARK, a STATE_GET or a TIMES answers with the error instead of leaving the main
+machine waiting). Any failure, or a share over the 1 GiB of a message: the state is gone, as without a store, and the chat is read
 again. Transfers run in the thread of the model: the other chats wait meanwhile. Off without STRATA_KV_STORE. Applies after every other patch
 (numbers sorted as numbers). Compiles (cargo check); never run, neither on a card nor on the simulated one. Ours.
 
@@ -121,7 +122,7 @@ index 38add18..5a985f8 100644
          // An error keeps the connection and the layers. One of a message without an answer waits for the next
          // message that has one, which it answers instead, so main sees it and the two stay in step.
 -        let answered = matches!(op, HELLO | LOAD | STEP | GUESS | GUESS_ROUND | PREFILL | STEP_ROWS | IMAGE | SET_CVEC | ENDLESS);
-+        let answered = matches!(op, HELLO | LOAD | STEP | GUESS | GUESS_ROUND | PREFILL | STEP_ROWS | IMAGE | SET_CVEC | ENDLESS | GIVE);
++        let answered = matches!(op, HELLO | LOAD | STEP | GUESS | GUESS_ROUND | PREFILL | STEP_ROWS | IMAGE | SET_CVEC | ENDLESS | GIVE | PARK | STATE_GET | TIMES);
          let (r, old) = match pending.take() {
              Some(e) if answered => (Err(anyhow::anyhow!(e)), true),
              p => {
