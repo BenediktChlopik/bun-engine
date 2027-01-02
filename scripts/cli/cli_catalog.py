@@ -56,6 +56,7 @@ ABOUT = {
        for s, m in embed_models.SERVED.items() if s != "embed"},
     "speak": "Reads text aloud with a German or English voice (NeuTTS). For programs; it has no page of its own.",
     "voice": "Talk with the running model: a page with the microphone. It hears and speaks on the processor, in German.",
+    "duplex": "For programs that speak OpenAI's Realtime protocol: talk with the running model, and talking over it interrupts. It uses the parts of \"voice\"; on this PC only.",
     "harness": "A second web interface (CPM-o Desktop): an assistant with voice and tasks. First \"harness build\", needs Node.js 22.",
     "pool": "Several models behind one address; each is started when a request asks for it.",
     "share": "Lends this PC's graphics card to the pool of another PC, only while no game or other program here needs it.",

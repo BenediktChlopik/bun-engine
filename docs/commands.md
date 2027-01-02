@@ -74,6 +74,7 @@ bun-engine bench                  # tok/s of the running server
 | `embed` | 8081 | embeddings | `llama build`, `download embed` |
 | `speak` | 8082 | text to speech | `speak setup`, `download neutts` |
 | `voice` | 8083 | [talk with the model](extras.md#talk-with-the-model-voice) by microphone; hears and speaks on the processor | `voice setup`, `download voice`, a model that runs |
+| `duplex` | 8084 | [realtime voice for other programs](extras.md#realtime-voice-for-other-programs-duplex): OpenAI's Realtime protocol over WebSocket, on this PC only | `voice setup`, `download voice`, a model that runs |
 | `embed-bge-m3`, `embed-gemma`, `embed-gemma2`, `embed-qwen4b`, `embed-qwen8b`, `embed-colbert`, `rerank` | 8096 to 8102, 8094 | [further embedding models and the reranker](extras.md#other-models-and-rerankers) | `llama build`, `download NAME` |
 | `diet` | 8088 | long chats, shortened, in front of a running model ([how](long-chats.md#context-diet)); [your own sources](extras.md#your-own-sources): `sources add NAME` | `llama build`, `download embed`, a model that runs |
 | `ahead` | 8091 | `rusting ahead`: reads tool results early, in front of a running RustingStrata | a model that runs |
@@ -132,6 +133,7 @@ All run as `bin/bun-engine <command>`.
 | Thinking that goes in circles **in new words**; or two heads of the last layer off, for very long chats | `start thoughts`, `heads off` | [circles](long-chats.md#the-same-thought-in-new-words), [heads](long-chats.md#layer-39-two-heads-off-for-very-long-chats) |
 | **Talk with the model** by microphone, also from the phone; the card stays free | `voice setup`, `download voice`, `start voice` | [voice](extras.md#talk-with-the-model-voice) |
 | Fewer refusals | `start qwen --model abliterated` | [file](two-pcs.md#abliterated) |
+| A program that speaks OpenAI's Realtime protocol | `voice setup`, `download voice`, `start duplex` | [duplex](extras.md#realtime-voice-for-other-programs-duplex) |
 | A coding adapter (LoRA) | `lora` | [docs](lora.md) |
 | Two Qwen4 work on one task | `pool talk "TOPIC" --task` | [how](pools.md#two-qwen4-talk-with-each-other) |
 | FPGA 1768 boards | `rusting build --boards`, `start rusting --boards 1` | [as helpers](rustingstrata.md#rusting-boards), [setup](fpga.md#set-up-the-boards) |
@@ -323,7 +325,7 @@ bun-engine stop                       # check: "muse   stopped"
 
 | Command | What it does |
 |---|---|
-| `start muse\|qwen\|rusting\|deepseek\|minicpm-o\|other FILE\|bantam\|cluster\|ternary\|fpga\|embed\|speak\|voice [options]` | starts and returns when the server answers; options as for `rusting run --muse`, `rusting run` (both names), `run`, `cluster`, `ternary run`, `fpga`, `embed`, `speak`, `voice` (`--lan`). `qwen` and `muse`: `--llama` takes llama.cpp, `--engine NAME` [another one](commands.md#which-engine-start-takes). `--port N`; `--no-wait` returns at once; `--dry-run` only prints the plan. `qwen` uses `runs/rusting/start-tuned.sh` of `rusting tune` if it is there and was tuned on this card; not with `--plain` |
+| `start muse\|qwen\|rusting\|deepseek\|minicpm-o\|other FILE\|bantam\|cluster\|ternary\|fpga\|embed\|speak\|voice\|duplex [options]` | starts and returns when the server answers; options as for `rusting run --muse`, `rusting run` (both names), `run`, `cluster`, `ternary run`, `fpga`, `embed`, `speak`, `voice` (`--lan`), `duplex`. `qwen` and `muse`: `--llama` takes llama.cpp, `--engine NAME` [another one](commands.md#which-engine-start-takes). `--port N`; `--no-wait` returns at once; `--dry-run` only prints the plan. `qwen` uses `runs/rusting/start-tuned.sh` of `rusting tune` if it is there and was tuned on this card; not with `--plain` |
 | `start pool [--llama]` | all loaded models behind one address, port 8000 ([below](pools.md#hardware-pools-several-models)). `--llama`: this time Qwen4 on llama.cpp |
 | `stop [NAME]` | ends the server and everything it started; without a name all of them, the web page too unless it is a service |
 | `status [--json]` | state (`loading`, `ready`, `stopped`), address, process, running time, video memory |

@@ -139,6 +139,7 @@ What stands in front of an engine or beside it.
 | [`harness.py`](servers/harness.py) | a second web interface, CPM-o Desktop: fetches, compiles and starts it with our model ([guide](../docs/harness.md)) |
 | [`share.py`](servers/share.py) | a gaming PC's card for the pool of another PC while nobody plays: the watcher on that PC |
 | [`kv_store.py`](servers/kv_store.py) | chats put aside in the video memory and RAM of another PC (`cluster --rusting --kv-store`): frees the card when a game starts and goes on from RAM |
+| [`duplex.py`](servers/duplex.py) | `duplex`: OpenAI's Realtime protocol (WebSocket) over the ear, the model and the voice of `voice`, on this PC only ([guide](../docs/extras.md#realtime-voice-for-other-programs-duplex)) |
 | [`speak.py`](servers/speak.py) | text to speech with NeuTTS Mini 1 on the CPU, an OpenAI-compatible server on this PC ([guide](../docs/extras.md#speech-text-to-speech)) |
 | [`live.py`](servers/live.py) | what an engine does right now: reading, writing, speed, window; for `status` and the web page |
 | [`status_helper.py`](servers/status_helper.py) | the web page's process that answers `status --json` |
@@ -195,7 +196,7 @@ What the others share, and what does a job of its own.
 | [`kept_logs.py`](tools/kept_logs.py) | keeps the logs of earlier starts for `logs --day` |
 | [`embed_models.py`](tools/embed_models.py) | the catalogue of embedding and reranker models: files, checksums, licenses, servers, the chosen one |
 | [`embed_work.py`](tools/embed_work.py) | asking these servers, BM25, measuring and tuning them |
-| [`ports.py`](tools/ports.py) | every standard port (engine 8080, embed 8081, speak 8082, voice 8083, diet 8088, web 8090, ahead 8091, door 8092, thoughts 8093, freellm 8095, share 8100, pool 8000, worker 50052) |
+| [`ports.py`](tools/ports.py) | every standard port (engine 8080, embed 8081, speak 8082, voice 8083, duplex 8084, diet 8088, web 8090, ahead 8091, door 8092, thoughts 8093, freellm 8095, share 8100, pool 8000, worker 50052) |
 | [`shelf_entropy.py`](tools/shelf_entropy.py) | how much smaller the chats on the SSD (`--shelf`) could get without losing a bit, and whether that is worth building; reads only, prints no text ([guide](../docs/long-chats.md#chats-on-the-ssd)) |
 | [`shelf_stats.py`](tools/shelf_stats.py) | one saved chat of the shelf, piece by piece: what zlib and lzma make of it and how much is recurrent state; reads only, prints sizes |
 | [`releases.py`](tools/releases.py) | `releases`: RustingStrata from this repository's GitHub release, through `gh` ([updates](../docs/install.md#updates)) |

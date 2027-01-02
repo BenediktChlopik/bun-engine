@@ -4,6 +4,7 @@ ENGINE = 8080  # one model: start muse | qwen | rusting | bantam | cluster | ter
 EMBED = 8081   # embeddings; also the second server of "dual"
 SPEAK = 8082   # text to speech
 VOICE = 8083   # the page to talk with the model
+DUPLEX = 8084  # duplex: OpenAI's Realtime protocol over the voice's ear, model and voice; on 127.0.0.1 only
 DIET = 8088    # the server that shortens chats in front of an engine
 WEB = 8090     # the web page
 AHEAD = 8091   # rusting ahead, the server that reads ahead in front of an engine
@@ -24,7 +25,7 @@ KVSTORE = 50070  # "cluster --rusting --kv-store": chats put aside, kept on the 
 HARNESS = 46330  # harness: CPM-o Desktop, the second web interface (its own default)
 WORKER = 50052  # one model on two PCs (and WORKER+1, +2 for "cluster --rusting --helper"): the worker (llama.cpp's RPC, RustingStrata's rpc-worker), reached through SSH or a trusted LAN
 
-ALL = {"engine": ENGINE, "embed": EMBED, "speak": SPEAK, "voice": VOICE, "voice_lan": VOICE_LAN,
+ALL = {"engine": ENGINE, "embed": EMBED, "speak": SPEAK, "voice": VOICE, "voice_lan": VOICE_LAN, "duplex": DUPLEX,
        "diet": DIET, "web": WEB, "ahead": AHEAD, "door": DOOR, "thoughts": THOUGHTS, "share": SHARE, "pool": POOL, "worker": WORKER, "kvstore": KVSTORE,
        "harness": HARNESS, "rerank": RERANK, "freellm": FREELLM,
        "embed_bge": EMBED_BGE, "embed_gemma": EMBED_GEMMA, "embed_gemma2": EMBED_GEMMA2, "embed_qwen4b": EMBED_QWEN4B, "embed_qwen8b": EMBED_QWEN8B,

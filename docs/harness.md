@@ -35,7 +35,7 @@ The model for the tasks does not have to run when the page starts, but a task fa
 
 ## Voice
 
-The app expects a realtime server with MiniCPM-o 5.5. [`bun-engine voice`](extras.md#talk-with-the-model-voice), which hears and speaks on the processor, is not one and the app cannot use it; to just talk with the model, take that. OpenBMB's own way on your own PC is [llama.cpp-omni](https://github.com/tc-mb/llama.cpp-omni) (`llama-omni-server`) behind the
+The app expects a realtime server with MiniCPM-o 5.5. [`bun-engine voice`](extras.md#talk-with-the-model-voice), which hears and speaks on the processor, is not one and the app cannot use it; to just talk with the model, take that. [`start duplex`](extras.md#realtime-voice-for-other-programs-duplex) speaks OpenAI's Realtime protocol; whether the app works with it was not tried. OpenBMB's own way on your own PC is [llama.cpp-omni](https://github.com/tc-mb/llama.cpp-omni) (`llama-omni-server`) behind the
 [local bridge of their demo](https://github.com/OpenBMB/MiniCPM-o-Demo/tree/o5.5/cpp) (gateway and worker), then `--voice ws://127.0.0.1:8066/v1/realtime`. **`llama-omni-server` listens on the whole network unless
 you give it `--host 127.0.0.1`.** The weights are 21 GB and more, and the model card names English and Chinese; that the voice fits beside our model on a 6 GB card is not to be expected ([#92](https://github.com/BenediktChlopik/bun-engine/issues/92)).
 

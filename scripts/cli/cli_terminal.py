@@ -23,6 +23,7 @@ for row in (
         ("embed", "embeddings", embed),
         ("speak", "text to speech: setup | measure, or the server", of_script("speak.py")),
         ("voice", "talk with the model that runs, by microphone: setup | measure, or the server", of_script("voice.py")),
+        ("duplex", "OpenAI's Realtime protocol (WebSocket) over the parts of \"voice\", on this PC only: the server", of_script("duplex.py")),
         ("harness", "a second web interface (CPM-o Desktop): build | run", of_script("harness.py")),
         ("math", "mathematics that is checked: setup | integrate | solve | ode | ... | connect (a tool for Qwen4)", of_script("math_tool.py")),
         ("diet", "long chats, shortened to what fits the question: a server in front of the model", of_script("diet.py")),

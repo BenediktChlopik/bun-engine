@@ -105,6 +105,8 @@ SERVERS = {
               "help": "text to speech (NeuTTS Mini 1) on the CPU; options as for \"bun-engine speak\""},
     "voice": {"run": ["voice"], "port": ports.VOICE, "path": "/", "local": True, "options": "--lan",
               "help": "talk with the model that runs: a page with the microphone; hears and speaks on the CPU; settings on the web page \"Voice\", options as for \"bun-engine voice\""},
+    "duplex": {"run": ["duplex"], "port": ports.DUPLEX, "path": "/v1/realtime", "local": True, "ws": True, "options": "--pause 0.8",
+               "help": "the voice for programs that speak OpenAI's Realtime protocol: ws://127.0.0.1:8084/v1/realtime, on this PC only; parts and settings of \"voice\" (\"bun-engine duplex -h\")"},
     "harness": {"run": ["harness", "run"], "port": ports.HARNESS, "path": "/", "page": "/", "local": True, "options": "--voice ws://127.0.0.1:8066/v1/realtime",
                 "dry_run": True, "help": "CPM-o Desktop, a second web interface: an agent with voice and tasks (first: \"harness build\", needs Node.js 22)"},
     "pool": {"port": ports.POOL, "path": "/v1", "gpu": True, "models": True, "llama": True, "help": "the models of runs/pools.json behind one address"},
@@ -388,7 +390,7 @@ def port_words(port):
 
 
 def endpoint(name, url):
-    return url + SERVERS[name]["path"]
+    return ("ws" + url[4:] if SERVERS[name].get("ws") else url) + SERVERS[name]["path"]
 
 
 def tail(name, n):

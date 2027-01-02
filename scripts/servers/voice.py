@@ -512,7 +512,8 @@ def network_door(house, port):
         say("phone   : %s/#%s   (it warns once: the certificate is this PC's own)" % (url.replace("http://", "https://"), key))
 
 
-def serve(a):
+def open_house(a):
+    """the ear, the voice and the model of the chosen parts, loaded; also for "duplex" (duplex.py)"""
     if gone := missing(a):
         models.die("not here: %s. First: bin/bun-engine download voice %s" % (", ".join(gone), " ".join(chosen(a))))
     if a.language != "de" and a.voice == "thorsten":
@@ -526,6 +527,11 @@ def serve(a):
     if a.bridge:
         house.bridge(mouth)     # the phrases are made before the first turn
     house.ear.load()
+    return house
+
+
+def serve(a):
+    house = open_house(a)
     try:
         server = Server(("127.0.0.1", a.port), type("Handler", (Handler,), {"house": house}))  # this PC only, also with Q4_HOST
         if a.lan:

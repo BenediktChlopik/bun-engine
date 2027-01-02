@@ -14,6 +14,7 @@ One line per change; every single commit is in the [history](https://github.com/
 - **`cardtest` measures the embedding models** (#149; test `EMBED`), on the processor and on the first card; `embeddings bench --gpu N` also says the card memory. Not run with a model or a card.
 - **`embeddings tune` also measures the other downloaded quantizations** (#149) and reports their speed; none is taken. Not run with a model.
 - **A download of a further embedding model shows how far it is** (#149), also on the web page. Only tried without a network.
+- **[Realtime voice for other programs](docs/extras.md#realtime-voice-for-other-programs-duplex)** (#152): `start duplex`, a WebSocket in OpenAI's Realtime protocol at `ws://127.0.0.1:8084/v1/realtime` over the parts of `voice`, with barge-in; this PC only, off until started. Tried with stand-ins only, not with real models or a client program.
 
 ## 2027-01-01
 

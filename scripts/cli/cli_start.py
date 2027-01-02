@@ -284,8 +284,8 @@ def terminal_server(argv):
                       (["harness", "run"], "harness"), (["freellm", "run"], "freellm"), (["pool", "up"], "pool"), (["fpga", "run"], "fpga"), (["share", "run"], "share")):
         if words[:len(run)] == run:
             return name
-    # the name alone runs it, with options only; "speak" and "voice" also take "serve" for that
-    if rest and not (rest[0].startswith("-") or first in ("speak", "voice") and rest[0] == "serve"):
+    # the name alone runs it, with options only; "speak", "voice" and "duplex" also take "serve" for that
+    if rest and not (rest[0].startswith("-") or first in ("speak", "voice", "duplex") and rest[0] == "serve"):
         return None
     if first == "fpga":
         return "fpga" if rest else None
@@ -294,7 +294,7 @@ def terminal_server(argv):
     if first == "embed" and "--model" in rest[:-1]:  # a further embedding model has a server of its own name
         model = rest[rest.index("--model") + 1]
         return next((s for s, m in embed_models.SERVED.items() if model in (m, s) or embed_models.MODELS.get(model, {}).get("like") == m), "embed")
-    return first if first in ("muse", "embed", "speak", "voice", "diet", "door", "thoughts") else None
+    return first if first in ("muse", "embed", "speak", "voice", "duplex", "diet", "door", "thoughts") else None
 
 
 def port_typed(name, words):

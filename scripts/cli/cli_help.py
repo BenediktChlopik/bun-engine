@@ -88,6 +88,10 @@ run --cards all: one model on every card, as "start rusting --gpu all"; one on e
 "voice save --tts neutts-mini ..." (or the web page "Voice") keeps settings; they are the standard from then on.
 talk with the model that runs: a page with the microphone at http://127.0.0.1:8083. Hearing (Parakeet) and speaking (Thorsten, or the voices of "speak") run on
 the CPU and take nothing of the card. --lan: for the phone, too, over https. First: "voice setup", "download voice" (bun-engine voice -h)""",
+    "duplex": """bun-engine start duplex [--engine URL] [--port 8084] [--pause SECONDS] [--language de] [--tts ...]; stop duplex, logs duplex
+a WebSocket at ws://127.0.0.1:8084/v1/realtime in the protocol of OpenAI's Realtime API, for programs that speak it; talking over the answer ends it.
+It hears and speaks with the parts of "voice" on the CPU (first: "voice setup", "download voice"), and the running model writes. This PC only, off until
+started (bun-engine duplex -h; docs/extras.md)""",
     "speak": """bun-engine speak setup | measure, speak [--port 8082] [--language de] [--voice NAME]   text to speech (NeuTTS Mini 1) on
 the CPU, OpenAI /v1/audio/speech on this PC only (bun-engine speak -h; first: "speak setup", "download neutts")""",
     "math": """bun-engine math setup | integrate | derive | solve | ode | limit | series | sum | simplify | check | value | formula | connect
@@ -212,7 +216,7 @@ SHORT = """  bun-engine status               what runs, what is installed, what 
   bun-engine jspace               J-Space (the J-Lens): what is there; also jspace convert LENS.pt, jspace read TEXT
   bun-engine freellm              free models on the internet, off until you switch a provider on; WHAT IS ASKED THERE LEAVES THIS PC (docs/freellm.md)
 
-MODEL: qwen, muse, deepseek, minicpm-o, embed, embed-bge-m3 and the other embed-... servers, rerank, speak, voice, aitherzeal or a GGUF file.
+MODEL: qwen, muse, deepseek, minicpm-o, embed, embed-bge-m3 and the other embed-... servers, rerank, speak, voice, duplex, aitherzeal or a GGUF file.
 start: --ctx N, --port N, --fast (muse: a smaller 3-bit file with drafting; qwen: smaller KV cache and more drafts, answers can differ), --gpu N,
 --users N, --keys FILE, --lora FILE (qwen), --engine NAME, --foreground, --dry-run,
 the engine's own behind "--". Without --engine it is the one that was faster in "bench MODEL --report".

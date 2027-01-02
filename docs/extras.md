@@ -297,3 +297,32 @@ bin/bun-engine start voice --stt tinyasr --bridge
 - **Two languages:** TinyASR hears one at a time and drops the rest, so the recording is cut at pauses and each part gets its own language. A change **inside** a sentence is not followed; Parakeet stays the default.
 - **The web page** of `bun-engine web` sets all of these (Settings above).
 
+
+## Realtime voice for other programs (duplex)
+
+`duplex` is a WebSocket at `ws://127.0.0.1:8084/v1/realtime` that speaks OpenAI's [Realtime protocol](https://developers.openai.com/api/docs/guides/realtime-conversations)
+([#152](https://github.com/BenediktChlopik/bun-engine/issues/152)). No further model: it is the chain of [voice](#talk-with-the-model-voice) (recognition, the running
+model, voice), so it hears a turn, then writes, then speaks sentence by sentence. Off until you start it.
+
+```bash
+bin/bun-engine voice setup       # once, as for "voice"
+bin/bun-engine download voice    # once: ask first, 555 MB
+bin/bun-engine start qwen        # the model that answers
+bin/bun-engine start duplex      # stop duplex, status, logs duplex
+```
+
+- **Tried with stand-ins only** for recognition, detector, voice and model: **not** with the real ones, a microphone, or any client program (also not
+  hermes-talk or [CPM-o Desktop](harness.md)).
+- **This PC only:** 127.0.0.1, with no switch for the network. As the other servers without a key it refuses web pages of other sites (`Host` and `Origin`). At most 4 talks
+  at once, 24 MB a message, 5 minutes a turn. What is said is neither kept nor logged. From another PC: `ssh -L 8084:127.0.0.1:8084 user@this-pc`.
+- **Audio:** PCM, 16 bit, mono, 24000 Hz, both ways (`audio/pcm`).
+- **Turns and barge-in:** `server_vad` (the Silero detector of the recognition): `threshold`, `prefix_padding_ms`, `silence_duration_ms` (500; `--pause`), `create_response`,
+  `interrupt_response`. Talking over the answer ends it (`response.done`, `cancelled`, `turn_detected`); `conversation.item.truncate` keeps the sentences that had begun.
+  `turn_detection: null`: you commit yourself. `semantic_vad` is answered as `server_vad`. Use a headset or the client's echo cancelling, or the answer interrupts itself.
+- **Events taken:** `session.update` (instructions, `output_modalities`, turn detection, input transcription), `input_audio_buffer.append|commit|clear`,
+  `conversation.item.create|retrieve|truncate|delete`, `response.create|cancel`.
+- **Not there:** tools / function calls (offered ones are ignored, `tools` comes back empty), images, G.711, WebRTC, transcription-only sessions, responses outside
+  the conversation, `rate_limits.updated`, token counts, DuplexTurn-Nano, bridge phrases. The voice and the recognition are the ones of the command line or of
+  [`voice save`](#voice-settings), not the session's.
+- **Not used:** the `llama.cpp` at our recorded commit has a `/v1/realtime` of its own (`tools/server/server-realtime.cpp`), for audio models, full duplex with
+  Hibiki (French to English translation). Nothing here starts it, and no such model was fetched or run.
