@@ -15,6 +15,7 @@ Our changes to [llama.cpp](https://github.com/ggml-org/llama.cpp) (MIT), applied
 | 11 - 14 | tandem.cpp | `tandem-server`, `LLAMA_TANDEM=1` | `ewhacc/tandem.cpp` (`LICENSE-tandem`) |
 | 15 | **Bantam:** uploads the experts that the next layer will probably need | `LLAMA_MOE_CACHE_IN_GRAPH=0 LLAMA_MOE_CACHE_PREFETCH=4` | Bantam, rewritten |
 | 16 | **Bantam:** with the window in RAM only the chosen cells go to the card, not the whole window per token | with `-nkvo`; elsewhere `LLAMA_QSA_GATHER=32` | Bantam, rewritten |
+| 17 | a reranker does not copy the logits of every token to RAM, which nobody reads (idea: llama.cpp issue 30422; the gain there is not measured by us) | `--reranking` | ours |
 
 With 07 - 10, 15 and 16 all of Bantam's engine changes are in. Its launcher `run.sh` plans the memory for `bin/bun-engine run`.
 
