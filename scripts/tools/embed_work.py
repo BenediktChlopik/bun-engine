@@ -126,6 +126,16 @@ def peak_mib(pid):
         return None
 
 
+def vram_mib(pid):
+    """the card memory that a process holds now, in MiB, as nvidia-smi says; None: not to be seen (also in a container, where the numbers of processes differ)"""
+    try:
+        r = subprocess.run(["nvidia-smi", "--query-compute-apps=pid,used_memory", "--format=csv,noheader,nounits"], capture_output=True, text=True, timeout=20)
+        rows = [x.split(",") for x in r.stdout.splitlines() if r.returncode == 0]
+        return sum(int(mib) for p, mib in rows if int(p) == pid) or None
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+
+
 @contextlib.contextmanager
 def server(name, gpu=None, threads=None, batch=None, parallel=None):
     """an own server of this model; gives (address, process, seconds to load). Ended in any case"""
@@ -196,9 +206,9 @@ def bench(name, gpu=None, file=None):
             got = ranked(url, entry, question, texts)
             place = sum(s > got[i] for s in got)
             first, three = first + (place == 0), three + (place < 3)
-        memory = peak_mib(process.pid)
+        memory, video = peak_mib(process.pid), vram_mib(process.pid) if gpu is not None else None
     return {"model": name, "where": "card %s" % gpu if gpu is not None else "CPU", "load_seconds": round(load, 1), "texts_per_second": round(per_second, 2),
-            "tokens_per_second": round(tokens) if tokens else None, "ram_mib": memory, "hit_first": first, "hit_three": three, "questions": len(pairs),
+            "tokens_per_second": round(tokens) if tokens else None, "ram_mib": memory, "vram_mib": video, "hit_first": first, "hit_three": three, "questions": len(pairs),
             "at": time.strftime("%Y-%m-%d %H:%M")}
 
 

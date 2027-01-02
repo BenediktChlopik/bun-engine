@@ -134,6 +134,9 @@ CASES = (
     case("ST-OWN", "Strata's own build: its kernels, DraftBridge and the length of drafts", "B056 B074 1289 1290", "strata strata-own model", 180, "strata tune --own"),
     case("ST-PROMPT", "what reads long, unseen prompts fastest in Strata", "B034", "strata strata-own model", 180, "strata tune --prompt"),
 
+    case("EMBED", "the downloaded embedding models and rerankers: speed, RAM, card memory and hits, on the processor and on the first card (issue #149)",
+         "", "llama", 60, "embeddings bench", "embeddings bench --gpu 0"),
+
     case("SPEAK", "does speaking NeuTTS cost the model speed?", "1011 2020", RS + " path:runs/speak/venv", 40, SERVE, BENCH, "&speak measure --repeat 20", BENCH),
     case("VOICE", "does the voice assistant cost the model speed?", "1002 1048", RS + " path:runs/voice/venv", 40, SERVE, BENCH, "&voice measure --repeat 5", BENCH),
 

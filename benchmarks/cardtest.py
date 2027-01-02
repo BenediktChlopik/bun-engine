@@ -57,7 +57,7 @@ MARK = "BUN_ENGINE_CARDTEST"
 NEW_MINUTES = 120  # for the tests NEW-... from noon to noon, unless "--new-minutes" noted another number
 GUESSED = {False: 25, True: 45}  # minutes of a test NEW-... that never ran here, on this PC / over several (guesses)
 # what a command says when something is not there. That is "skipped", not "failed"
-LACKS = re.compile(r"nothing to do:|no setting has that name|model not found|llama\.cpp is not built|is not built|is not set up|not set up for|no draft model|not there:|no start-tuned")
+LACKS = re.compile(r"nothing to do:|no setting has that name|model not found|llama\.cpp is not built|is not built|is not set up|not set up for|no draft model|not there:|no start-tuned|no model is downloaded")
 NEEDS = {"model": "the Qwen4 file UD-IQ3_XXS is not here", "rusting": "RustingStrata is not built (bin/bun-engine rusting build)",
          "strata": "Strata is not set up (bin/bun-engine strata setup)", "strata-own": "no own build of Strata (bin/bun-engine strata build)",
          "llama": "llama.cpp is not built (bin/bun-engine llama build)", "tuned": "\"rusting tune\" has found no settings yet", "strata-tuned": "ST-TUNE has no result yet"}
@@ -326,6 +326,11 @@ def figures(folder):
             out.append(fieldtest.figures({"figures": got["results"], "output": [], "state": "done"}))
         if got.get("switch"):  # switch_bench.py: one switch without and with
             out.append("%s: %s" % (got["switch"], got.get("verdict")))
+    try:
+        with open(folder + "/log.txt", errors="replace") as f:  # "embeddings bench" says its figures only there: a line for each model
+            out += [" ".join(x.split()) for x in f if "right text first" in x]
+    except OSError:
+        pass
     return " / ".join(x for x in out if x)
 
 

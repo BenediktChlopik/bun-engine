@@ -137,9 +137,9 @@ def bench(names, got, extra):
             failed.append(name)
             continue
         embed_work.keep_bench(r)
-        say("%-22s %-6s load %5.1f s  %7.2f texts/s%s  %s MiB RAM  right text first %d, in three %d of %d" % (
+        say("%-22s %-6s load %5.1f s  %7.2f texts/s%s  %s MiB RAM%s  right text first %d, in three %d of %d" % (
             name, r["where"], r["load_seconds"], r["texts_per_second"], "  %d tokens/s" % r["tokens_per_second"] if r["tokens_per_second"] else "",
-            r["ram_mib"] or "?", r["hit_first"], r["hit_three"], r["questions"]))
+            r["ram_mib"] or "?", ", %d MiB on the card" % r["vram_mib"] if r["vram_mib"] else "", r["hit_first"], r["hit_three"], r["questions"]))
     if failed:
         die("not measured: " + ", ".join(failed))
 

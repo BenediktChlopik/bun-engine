@@ -109,8 +109,8 @@ function paintCatalog() {
   choices($("embedtry").elements.model, models.filter(m => m.startable && m.running).map(m => m.name));
   const results = models.flatMap(m => m.bench);
   redraw($("embedresults"), results, () => results.length ? el("div", { style: "overflow-x:auto" }, el("table", {},
-    el("tr", {}, ...["Model", "On", "Load s", "Texts/s", "Tokens/s", "RAM MiB", "Right text first", "In the first three", "When"].map(t => el("th", { textContent: t }))),
-    ...results.map(r => el("tr", {}, ...[r.model, r.where, r.load_seconds, r.texts_per_second, r.tokens_per_second || "?", r.ram_mib || "?",
+    el("tr", {}, ...["Model", "On", "Load s", "Texts/s", "Tokens/s", "RAM MiB", "Card MiB", "Right text first", "In the first three", "When"].map(t => el("th", { textContent: t }))),
+    ...results.map(r => el("tr", {}, ...[r.model, r.where, r.load_seconds, r.texts_per_second, r.tokens_per_second || "?", r.ram_mib || "?", r.vram_mib || "-",
       r.hit_first + " of " + r.questions, r.hit_three + " of " + r.questions, r.at].map(t => el("td", { textContent: t })))))) : dim("Nothing measured yet."));
 }
 
