@@ -44,9 +44,13 @@ running program holds and compares them; the file keeps half precision, so nothi
 word), which are then compared in int8; that first pass is about 200 times faster per piece (1024 numbers, Python 3.13, one CPU), but it can
 miss a piece. How much is found less often with a real model, nobody has measured.
 
-**Another engine on a card** (`bin/bun-engine embed --engine st --setup --flash`, then `embed --engine st --gpu N`; off unless asked):
-Sentence Transformers with FlashAttention-2 for `qwen3-0.6b` and `qwen3-4b`, in place of llama.cpp. Setup puts PyTorch into `runs/embed-st`
-(several GB); the first start fetches the original weights from Hugging Face. **Never run on a card by us.**
+**The embeddings engine (Sentence Transformers or llama-server).** `bin/bun-engine embed`, `start embed` and the web page run Sentence Transformers (PyTorch)
+by default; `--engine llama` forces llama-server (the options above unchanged). ST serves the dense models, the reranker and the multi-vector model (not
+multimodal), on the processor by default and on a card with `--gpu N`. It needs its own environment once: `bin/bun-engine embed --engine st --setup`
+(PyTorch into `runs/embed-st`, several GB; `--flash` builds FlashAttention-2 for an RTX 30 or newer), and the first start fetches the original weights from
+Hugging Face. Where ST is not set up, the model is multimodal, or the category has no ST path, `embed` falls back to llama-server with a one-line note, so a
+fresh system never breaks. **Another engine makes other vectors** (different precision, pooling and normalizing): they are not bit-exact to the GGUF's, so the
+diet re-embeds its databases at its next start, as with a model change. **Never run on a card by us.**
 
 <a id="from-another-network"></a>
 ## From another network, over SSH

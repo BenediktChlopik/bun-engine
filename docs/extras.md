@@ -3,7 +3,7 @@
 ## Embeddings (for search in your own files)
 
 A small model beside the chat model, [Qwen3-Embedding-0.6B](https://huggingface.co/Qwen/Qwen3-Embedding-0.6B-GGUF) (Apache 2.0, many languages,
-1024 numbers per text), served by llama-server on the CPU, so the card stays with the chat model. Ask before downloading (640 MB). Tried on a CPU
+1024 numbers per text), on the processor so the card stays with the chat model. Ask before downloading (640 MB). Tried on a CPU
 with a small stand-in model only, not yet with this one.
 
 ```bash
@@ -16,6 +16,13 @@ curl -s http://127.0.0.1:8081/v1/embeddings -H 'Content-Type: application/json' 
 It takes about 1.5 GB of memory of its own ([measured](results.md#3-this-fork-cpu-only) with random weights of the same size); `-- -fa on -ctk q8_0 -ctv q8_0` saves 0.4 GB more
 and changes the numbers a little (then embed all files again). `--gpu N` puts it on card N instead, which then has that much less for the chat model; `--port` moves it. A text may have up to 8192 tokens. Queries work a
 little better with a one-line instruction in front, as the model page shows.
+
+**Which engine.** Sentence Transformers (PyTorch) is the default; `--engine llama` forces llama-server, with the options above unchanged. ST needs its own
+environment once (`bin/bun-engine embed --engine st --setup`, several GB in `runs/embed-st`; `--flash` builds FlashAttention-2 on an RTX 30 or newer) and runs
+on the processor, or on a card with `--gpu N`. Where ST is not set up, the model is multimodal, or the category has no ST path, `embed` (and `start embed`, the
+web page and the pool) falls back to llama-server with a one-line note, so a fresh system never breaks. The two engines do not give the same vectors (different
+precision, pooling and normalizing; not bit-exact), so after a switch the diet re-embeds its databases at its next start, as with a model change. None of this
+has run on a card by us. [More on the engine](vectors.md).
 
 ### Other models, and rerankers
 
