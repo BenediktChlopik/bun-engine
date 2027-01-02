@@ -3,9 +3,11 @@
 "mcp" is the server, on stdin and stdout; programs start it, not you. It opens no port. A sub-agent is a chat with an agent profile of the cluster (or a
 model of it): it gets the task and answers. It has NO tools of its own for files or commands. The cluster has to run ("start pool")."""
 import concurrent.futures
+import http.client
 import json
 import sys
 import threading
+import time
 import urllib.error
 import urllib.request
 
@@ -15,6 +17,8 @@ from cli_table import arg, command, opt
 VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
 AT_ONCE = 4  # sub-agents that run at the same time; the others wait
 KEPT = 50  # finished sub-agents that can still be asked again
+AGAIN = (429, 500, 502, 503, 504)  # the cluster is busy or away: asked again, without end
+PAUSE = 60  # seconds between two tries at most, unless the cluster asks for more
 SYSTEM = ("You are a sub-agent and work on one task. You cannot read files or run commands: what you need is in the task. "
           "Answer with the result itself, and say what you could not find out.")
 LOCAL = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -42,13 +46,35 @@ class Task:
     def __init__(self, ident, kind, messages):
         self.id, self.kind, self.messages = ident, kind, messages
         self.state, self.text, self.stop, self.future = "running", "", False, None
+        self.used = 0  # tokens of the chat after its last answer, as the engine counts them
 
 
 def chat(url, key, body, task):
-    """the answer, piece by piece, so that it can be stopped: closing the connection ends it at the engine"""
+    """the answer. A busy or absent cluster is asked again until it answers or the agent is stopped"""
+    wait = 2
+    while not task.stop:
+        pause = wait
+        try:
+            return once(url, key, body, task)
+        except urllib.error.HTTPError as e:
+            if e.code not in AGAIN:
+                raise
+            asked = e.headers.get("Retry-After", "")
+            pause = int(asked) if asked.isdigit() else wait
+        except (OSError, http.client.HTTPException):
+            pass
+        until = time.monotonic() + pause
+        while not task.stop and time.monotonic() < until:
+            time.sleep(min(0.5, pause))
+        wait = min(wait * 2, PAUSE)
+    return ""
+
+
+def once(url, key, body, task):
+    """one try, piece by piece, so that it can be stopped: closing the connection ends it at the engine"""
     head = {"Content-Type": "application/json", **({"Authorization": "Bearer " + key} if key else {})}
     out = []
-    with LOCAL.open(urllib.request.Request(url, json.dumps(dict(body, stream=True)).encode(), head), timeout=1800) as r:
+    with LOCAL.open(urllib.request.Request(url, json.dumps(dict(body, stream=True, stream_options={"include_usage": True})).encode(), head), timeout=None) as r:
         for line in r:
             if task.stop:
                 break
@@ -57,6 +83,7 @@ def chat(url, key, body, task):
             got = json.loads(line[5:])
             if got.get("error"):
                 raise ValueError(str(got["error"])[:300])
+            task.used = (got.get("usage") or {}).get("total_tokens") or task.used
             for choice in got.get("choices") or []:
                 out.append((choice.get("delta") or {}).get("content") or "")
     return "".join(out)
@@ -90,7 +117,8 @@ class Agents:
             task.future.result()
         if task.state == "running":
             return "agent %s still runs: TaskOutput with block, or TaskStop" % task.id, False
-        return "agent %s (%s), %s:\n%s" % (task.id, task.kind, task.state, task.text), task.state == "failed"
+        used = ", context %d tokens" % task.used if task.used else ""
+        return "agent %s (%s), %s%s:\n%s" % (task.id, task.kind, task.state, used, task.text), task.state == "failed"
 
     def call(self, name, given):
         """-> (text, whether it is an error)"""
