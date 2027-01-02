@@ -361,6 +361,35 @@ The web page and `bin/bun-engine status` read this, so they also know a pool tha
 
 Checked with made-up engines in one process (`python3 tests/checks/cluster_log_check.py`) and the page in Chrome with made-up figures; **not with real PCs.**
 
+### Where a request waits
+
+<a id="waits"></a>A check of every pause on a request's way through the pool ([#153](https://github.com/BenediktChlopik/bun-engine/issues/153), 2 January 2027). Read from the code, **nothing of it timed on real PCs**. None of the short sleeps
+slows an answer that is on its way: they are the beat at which a waiting request looks again.
+
+**A PC that hangs** (switched on, connections open, no answer). A server on another PC (`"url"`) is left out at its first `/health` that gets no answer within 5 s. A request that it had already taken waited up to an hour; now it is cut off
+when `/health` has given nothing **and** the request has received nothing for 60 s (`POOLS_GONE`), goes to another server of the name, or ends with the reason. A PC whose `/health` still answers while its engine is stuck is not noticed.
+**One model over several PCs cannot compute without each of them.** Its start goes on without a PC that is gone (if the rest can hold the model) and takes as long as a start; a request waits for that at most 900 s altogether
+(`POOLS_BACK_WAIT`; before 2 January 2027: up to twice that) and is then told so. A helper that SSH reaches but that computes nothing is the engine's to notice: it waits 120 s while computing and 600 s while loading (`STRATA_RPC_TIMEOUT`).
+Where PCs are often gone, [copies](#three-copies) keep answering; one model over them does not.
+
+| Where | Pause | Needed? |
+|---|---|---|
+| waiting for a place, or for a model that is loaded | looks every 0.2 s | yes; costs at most 0.2 s, could be a signal instead of a look |
+| waiting for a model over several PCs | every 1 s, at most 900 s | the wait yes (a start takes minutes); the limit is a guess |
+| comment line to a streamed request that waits | every 10 s (`POOLS_BEAT`) | yes: else the program gives up; it is no output, so a program may still call it stale |
+| "is the model ready?" (`pools.py`) | every 0.3 s (1 s without `bun-engine`) | yes |
+| other PCs' `/health` (`"url"`) | every 5 s after the last round, 5 s timeout, one PC after the other | yes; with several PCs gone a round takes 5 s for each: asking at once would help |
+| connection to another PC | 5 s, then 1 h for the answer | yes: a long prompt sends nothing while it is read; the hang is caught above |
+| `"remote"` PC (`share`) | `/health` every 1 s, 3 s timeout; cut after 3 failures; 5 s to connect | yes |
+| watching the client while the engine reads | 1 s (returns at once when the engine sends) | yes |
+| provider on the internet with `Retry-After` | what it names, at most the entry's `"wait"` (0 unless set) | yes, off unless set |
+| models on request | at most 600 s; 60 s before a failed start is tried again; a model makes room after 60 s without a question, never within 3 s | yes; the 60 s after a failed start can be what "wait a minute, then it works" is, if the pool starts models on request |
+| places for chats | close after 120 s with fewer chats | yes; delays nobody |
+| a helper that was left out | looked at every 30 s, taken back after 120 s free and while nobody asks | yes: else the model would start anew again and again |
+| `door` (quiet hours) | every 0.25 s until the engine is ready | yes |
+
+Not on a request's way: `READY_WAIT` (1800 s, how long `start` waits), `PAUSE` of `talk` (2 s, its own retry) and of `cluster tune` (10 s between two tries).
+
 ### Models on request
 
 A request for a model that does not run waits, and the pool starts that model as soon as there is room, beside the others if they all fit.

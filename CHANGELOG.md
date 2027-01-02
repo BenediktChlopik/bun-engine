@@ -5,6 +5,7 @@ One line per change; every single commit is in the [history](https://github.com/
 ## 2027-01-02
 
 - **The check of `cluster tune` has time to finish** (#145): it takes about 15 minutes on GitHub and was ended after 900 s, twice, until the job ran out of time, so nothing was released. It now has 1500 s and runs once. The check and the program are unchanged.
+- **[A PC that hangs no longer holds requests for an hour](docs/pools.md#waits)** (#153): after 60 s without `/health` and without a byte the request goes on elsewhere or ends with the reason; a model over several PCs is waited for 900 s in all, not twice that. The list of every pause on a request's way is there too. Checked with a stand-in that hangs, not on real PCs.
 - **[A pool on another PC is given more than one chat](docs/pools.md#places-elsewhere)** (#153): its `/health` names the places of each model; before, a second chat waited until the first was written. `"chats"` can be set for a `"url"` entry. Not run on two PCs.
 - **[`logs` shows what the cluster does right now](docs/pools.md#live-lines)** (#153): servers, each chat with its tokens and tok/s, chats waiting for a place, and why a server is away. Checked with made-up figures only.
 

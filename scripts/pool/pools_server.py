@@ -21,6 +21,7 @@ import pools_claude_chat as claude
 import pools_context
 import pools_loop
 from pools_limits import BUDGET, Clock, TOO_LONG
+from pools_members import connect, Flights, probe
 import preserve
 import pools_log
 from pools_chats import Places
@@ -242,44 +243,6 @@ class Stopwatch:
                 self.spread.learn(self.name, which, much / took[which])
 
 
-def connect(where, timeout=3600):
-    """an open connection to a server: a port of this PC, or an entry of servers_of()"""
-    if isinstance(where, int):
-        c = http.client.HTTPConnection("127.0.0.1", where, timeout=timeout)
-    else:
-        c = (http.client.HTTPSConnection if where[0] else http.client.HTTPConnection)(where[1], where[2], timeout=5)  # a PC that sleeps does not refuse
-    c.connect()
-    c.sock.settimeout(timeout)
-    return c
-
-
-def probe(where):
-    """(how many chats the server on another PC answers at once, why it is asked for none). A server that does not say how many: 1. A pool there says
-    it for each of its models (Desk.at_once); that of the model which is asked for there counts"""
-    c = None
-    try:
-        c = connect(where, 5)
-        c.request("GET", "/health")
-        r = c.getresponse()
-        try:
-            said = json.loads(r.read(65536))
-        except ValueError:
-            said = None
-        said = said if isinstance(said, dict) else {}
-        # "degraded" comes with 503: RustingStrata's last request failed, and only the next one that works ends that, so it has to be sent (door.py)
-        if r.status != 200 and said.get("status") != "degraded":
-            return 0, "is still loading" if said.get("status") == "loading" else "answers /health with HTTP %d" % r.status
-        slots, places = said.get("slots"), said.get("places")
-        if slots is None and isinstance(places, dict):
-            slots = places.get(where[4].split(":")[0])
-        return slots if isinstance(slots, int) and 0 < slots < 256 else 1, ""
-    except (OSError, http.client.HTTPException) as e:
-        return 0, "does not answer (%s)" % type(e).__name__
-    finally:
-        if c:
-            c.close()
-
-
 def answers(where):
     """probe() without the reason: 0 if it takes no request"""
     return probe(where)[0]
@@ -351,6 +314,7 @@ class Desk:
 
     def __init__(self, ports, alive, off, like, far, ready, running, among, speeds, spread=None, demand=None):
         self.demand = demand  # models on request (pools_demand.py), or None
+        self.flights = Flights()  # the requests that servers on other PCs have (pools_members.py)
         self.away = {}  # {server on another PC: why it does not answer}
         self.judge = None  # Claude Confidence (pools_judge_capture.py): only the pool that "up" starts has it
         self.agents = {}  # {name: settings}: names that answer with settings of their own (pools_agents.py)
@@ -807,7 +771,7 @@ class Handler(BaseHTTPRequestHandler):
             if more:  # the next one behind this name
                 return body, started
             if taken is None:
-                return self.fail(started, "the pool %s is not running" % name)
+                return self.fail(started, "the pool %s is not running%s" % (name, self.why_not(server)))
             started = self.wait_for_place([server], body, started)
             if started is None:
                 return None
@@ -826,25 +790,35 @@ class Handler(BaseHTTPRequestHandler):
         finally:
             desk.count(server, -1)
 
+    def why_not(self, server):
+        """' (SERVER: why)' for a server on another PC of which we know why it is not asked, else ''"""
+        why = self.desk.away.get(server)
+        return " (%s: %s)" % (server, why) if why else ""
+
     def over_pcs(self, server, where, data, started, name, body, more, watch):
         """as relay(), for a model over several PCs: it starts anew when a game takes one of them, and the answer goes on where it stopped"""
+        until = None  # BACK_WAIT is for the request, not for each of the tries
         for tries in (2, 1, 0):  # as if there was a next server: what it has answered is kept, to go on from there
             left = self.relay(server, where, data, started, name, body, more or tries > 0, watch)
             if not left or more or not tries:
                 return left
             body, started = left
             data, watch = json.dumps(body).encode(), None
-            started = self.wait_back(server, where, body, started)
+            until = until or time.monotonic() + BACK_WAIT
+            started = self.wait_back(server, where, body, started, until)
             if started is None:
                 return None
 
-    def wait_back(self, server, where, body, started):
+    def wait_back(self, server, where, body, started, until):
         """wait until the engine of this model answers again. As wait_for_model()"""
-        beat, began = Beat(self, body, server), time.monotonic()
+        beat = Beat(self, body, server)
         try:
-            while self.desk.alive.get(server) and not dual.healthy(where) and time.monotonic() - began < BACK_WAIT:
+            while self.desk.alive.get(server) and not dual.healthy(where):
                 if front.gone(self.connection):
                     return None
+                if time.monotonic() >= until:  # a model over several PCs cannot compute without each part of it
+                    return self.fail(started, "%s, one model over several PCs, did not come back within %d s: a PC of it is gone or it is still loading "
+                                              "(bin/bun-engine logs pool)" % (server, BACK_WAIT))
                 started = beat.now(started)
                 time.sleep(1)
             return started
@@ -882,7 +856,7 @@ class Handler(BaseHTTPRequestHandler):
         own = body.own(self.desk.native.get(server) if isinstance(where, int) else None) if isinstance(body, remote.Rest) else None
         plain = data
         headers, data = for_server(where, own or body, json.dumps(own).encode() if own else data)
-        path, upstream, record, why = self.path.split("?")[0], None, self.record, None
+        path, upstream, record, why, flight = self.path.split("?")[0], None, self.record, None, None
         record.goes(server)
         most, clock = self.agent and self.agent[1].get("max_seconds"), Clock(None, None)
         if most and self.deadline is None:  # from here on; a wait for a place or a model does not count
@@ -893,9 +867,7 @@ class Handler(BaseHTTPRequestHandler):
             return remote.Heard(path, body if isinstance(body, remote.Rest) and (own or body.text) else None)
         heard = listen(own)
         try:
-            upstream = connect(where)
-            upstream.request("POST", self.path, data, headers)
-            clock = Clock(self.deadline, getattr(upstream, "sock", None))
+            upstream, clock, flight = self.hand_over(server, where, data, headers)
             r = users.answer_for(self.connection, upstream)
             if r and own and r.status not in (200, 429, 502, 503):  # it does not take that: ask the other way
                 print("%-8s: refuses to go on in the unfinished reply (HTTP %d), it is asked for the rest instead" % (server, r.status), flush=True)
@@ -903,9 +875,7 @@ class Handler(BaseHTTPRequestHandler):
                 upstream.close()
                 heard = listen(None)
                 headers, data = for_server(where, body, plain)
-                upstream = connect(where)
-                upstream.request("POST", self.path, data, headers)
-                clock = Clock(self.deadline, getattr(upstream, "sock", None))
+                upstream, clock, flight = self.hand_over(server, where, data, headers, flight)
                 r = users.answer_for(self.connection, upstream)
             if not r:
                 why = "the client left"
@@ -927,17 +897,7 @@ class Handler(BaseHTTPRequestHandler):
                 except OSError:
                     raise remote.ClientGone
                 started = True
-            pieces = Pieces(heard)
-            while chunk := r.read1(65536):
-                chunk = pieces.add(chunk)
-                self.send(chunk)
-                record.add(chunk)
-                if watch:
-                    watch.add(chunk)
-            if last := pieces.end():
-                self.send(last)
-            if watch:
-                watch.end()
+            self.pour(r, heard, watch, flight)
             if clock.hit:
                 return self.too_long(started)
         except remote.ClientGone:
@@ -946,15 +906,47 @@ class Handler(BaseHTTPRequestHandler):
         except (OSError, http.client.HTTPException):
             if clock.hit:
                 return self.too_long(started)
-            why = None if heard and heard.done else "the server broke off" if record.status else "the server does not answer"
+            why = None if heard and heard.done else flight.cut if flight and flight.cut else "the server broke off" if record.status else "the server does not answer"
             record.done(why)
             return self.broke_off(server, where, name, body, more, started, heard)
         finally:
+            if flight:
+                self.desk.flights.drop(server, flight)
             clock.stop()
             record.done(why)
             if upstream:
                 upstream.close()
         return None
+
+    def hand_over(self, server, where, data, headers, flight=None):
+        """the request goes to that server: (the connection, the clock of the agent's time limit, and for a server on another PC what keeps an eye on
+        it, as it may hang without closing anything)"""
+        upstream = connect(where)
+        upstream.request("POST", self.path, data, headers)
+        sock = getattr(upstream, "sock", None)
+        if flight:
+            flight.sock = sock
+        elif sock and not isinstance(where, (int, External)):
+            flight = self.desk.flights.add(server, sock)
+        return upstream, Clock(self.deadline, sock), flight
+
+    def pour(self, r, heard, watch, flight):
+        """the answer goes to the client piece by piece. OSError: it is not complete"""
+        pieces = Pieces(heard)
+        while chunk := r.read1(65536):
+            if flight:
+                flight.heard()
+            chunk = pieces.add(chunk)
+            self.send(chunk)
+            self.record.add(chunk)
+            if watch:
+                watch.add(chunk)
+        if flight and flight.cut and not (heard and heard.done):  # a cut connection reads like an answer that ended
+            raise OSError(flight.cut)
+        if last := pieces.end():
+            self.send(last)
+        if watch:
+            watch.end()
 
     def sat_out(self, r, where, server, body, started, more):
         """a provider on the internet said 503 and when to come back (Retry-After): waited for, as far as its entry allows ("wait", 0 unless set) and no
@@ -999,7 +991,7 @@ class Handler(BaseHTTPRequestHandler):
         if more and not started:
             return body, False
         if not heard:
-            return self.fail(started, "the pool %s does not answer yet" % name)
+            return self.fail(started, "the pool %s does not answer yet%s" % (name, self.why_not(server)))
         rest = heard.rest(body)
         if rest is None:
             return self.fail(True, NO_REST)

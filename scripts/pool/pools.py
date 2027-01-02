@@ -73,7 +73,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import script_folders  # noqa: E402,F401  every folder of scripts/ is on the import path from here on (scripts/script_folders.py)
 
 # Its parts: pools_plan.py (the pool file, checked against this PC, and the commands), pools_server.py (the one address in front of the models),
-# pools_demand.py (models that are started when somebody asks for them), pools_agents.py (names with settings of their own) and pools_log.py (the log of the requests).
+# pools_members.py (the servers on other PCs), pools_demand.py (models that are started when somebody asks for them), pools_agents.py (names with settings of their own) and pools_log.py (the log of the requests).
 # Here: starting and ending the models' servers, and the words of the command line. Others take names from this file (pools.NAME); they are passed on below.
 
 import ports as standard
@@ -223,6 +223,8 @@ class Running:
                     if now != self.alive.get(name) or why and why != self.desk.away.get(name):  # also one that never answered
                         print("%s: %s on %s:%d%s" % ("ready   " if now else "away    ", name, where[1], where[2], ", it " + why if why else ""), flush=True)
                     self.alive[name], self.desk.away[name] = now, why
+                    if cut := self.desk.flights.asked(name, why):
+                        print("gone    : %s, %d waiting request%s taken from it" % (name, cut, "s" * (cut != 1)), flush=True)
             time.sleep(5)
 
     def publish(self):
