@@ -259,7 +259,21 @@ def tune(name, gpu=None, say=print):
     say("kept    : %d threads%s, %.2f texts/s on the CPU" % (best[1], ", batch %d" % best[2] if best[2] else "", best[0]))
     if gpu is not None:
         tune_card(name, entry, gpu, texts, say)
-    others = [n for n, m in embed_models.every().items() if n != name and (m.get("like") or n) == (entry.get("like") or name) and embed_models.here(n, m)]
-    if others:
-        say("quants  : another quantization gives other vectors, so none is taken by itself. Compare: bun-engine embeddings bench %s %s" % (name, " ".join(others)))
+    report_quants(name, entry, texts, say)
     return kept
+
+
+def report_quants(name, entry, texts, say):
+    """the speed of the other downloaded quantizations of this model. None is taken: their vectors are other ones"""
+    family = entry.get("like") or name
+    others = [n for n, m in embed_models.every().items() if n != name and (m.get("like") or n) == family and embed_models.here(n, m)]
+    for other in others:
+        try:
+            with server(other) as (url, _, _):
+                got = speed(url, embed_models.every()[other], texts)[0]
+        except (OSError, ValueError, KeyError, TypeError) as e:
+            say("quant %s: not measured (%s)" % (other, e))
+            continue
+        say("quant %s: %.2f texts/s on the CPU, not taken" % (other, got))
+    if others:
+        say("quants  : another quantization gives other vectors, so none is taken by itself. Their hits: bun-engine embeddings bench %s %s" % (name, " ".join(others)))

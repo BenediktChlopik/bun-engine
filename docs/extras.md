@@ -44,7 +44,7 @@ sparse and multi-vector outputs of BGE-M3 (llama.cpp has no layer for them) and 
   a request starts it and it is unloaded when idle. On another PC: start it there and `cluster add NAME --url http://PC:PORT`; `--among A,B` spreads requests.
 - **Try, measure, tune:** `embeddings compare` (standard input: a question, then texts), `embeddings bench` (texts/s, tokens/s, RAM, and how often the
   right text of [twelve questions](../benchmarks/embed_questions.json) is first; `--questions FILE` for yours), `embeddings tune NAME` (keeps threads and
-  batch size; a card and other quantizations are only reported), `embeddings check` (asks each running server). The night shift runs `bench` with its other
+  batch size; the speed on a card and of the other downloaded quantizations is only reported), `embeddings check` (asks each running server). The night shift runs `bench` with its other
   measurements.
 - **Delete** downloaded files: `embeddings delete NAME`.
 
