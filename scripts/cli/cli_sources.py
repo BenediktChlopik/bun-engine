@@ -21,7 +21,7 @@ def run(word, flags=()):
 
 def declare(words, help, **more):
     word = words.split()[1]
-    command(words, help, own=True, **more)(run(word, flags=("doc", "hits", "least", "tokens", "embed-port", "sparse")))
+    command(words, help, own=True, **more)(run(word, flags=("doc", "hits", "least", "tokens", "embed-port", "sparse", "vectors")))
 
 
 def chats(names, got, extra):
@@ -41,7 +41,7 @@ declare("sources drop", "removes one document of a source", args=NAME, options=[
 declare("sources search", "what a source has for a question", args=[arg("NAME", hint="code"), arg("WORDS", required=False, many=True)],
         options=[STDIN, JSON, opt("hits", "N", "Hits"), opt("embed-port", "PORT", "Embedding server", web=False)], reads=True)
 declare("sources set", "the settings of a source: how many hits, from which score on, at most how many tokens (\"default\" takes one back)", args=NAME,
-        options=[opt("kind", "KIND", "What goes in", hint="main or context"), opt("hits", "N", "Hits"), opt("least", "X", "From score"), opt("tokens", "N", "Tokens at most"), opt("sparse", "KIND", "Order by shared words", hint="bm25 or none")], label="Save settings")
+        options=[opt("kind", "KIND", "What goes in", hint="main or context"), opt("hits", "N", "Hits"), opt("least", "X", "From score"), opt("tokens", "N", "Tokens at most"), opt("sparse", "KIND", "Order by shared words", hint="bm25 or none"), opt("vectors", "FORM", "Vectors for the search", hint="int8, binary or full")], label="Save settings")
 declare("sources on", "the model gets what this source has", args=NAME, label="Switch on")
 declare("sources off", "the model no longer gets what this source has", args=NAME, label="Switch off")
 declare("sources key", "prints the key of a source", args=NAME, reads=True, label="Show key")

@@ -100,7 +100,7 @@ def embedded(sources, texts):
 def nearest(sources, name, spec, guess, k):
     """the pieces nearest to a vector; no threshold, that of the source is meant for questions"""
     rows = [r for r in sources.store.rows() if r.source == name and r.vector and len(r.vector) == len(guess)]
-    hits = [diet_sources.Hit(name, r.doc, r.text, r.key, diet_sources.dot(guess, r.vector)) for r in rows]
+    hits = [diet_sources.Hit(name, r.doc, r.text, r.key, diet_sources.near_to(guess, r.vector)) for r in rows]
     hits.sort(key=lambda h: -h.score)
     return diet_sources.limited(hits[:k or spec.get("k", diet_sources.K)], spec.get("tokens"))
 

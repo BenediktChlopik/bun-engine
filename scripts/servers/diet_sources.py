@@ -111,6 +111,48 @@ def floats(blob):
     return array.array("f", struct.unpack("<%de" % (len(blob) // 2), blob))
 
 
+FORMS = ("int8", "binary")  # "sources set NAME --vectors": how a database's vectors are held for the search. The file keeps them in half precision
+RESCORE = 100  # binary: at least this many of the nearest by signs are compared again in int8, and every piece that shares a word. A guess
+
+
+def signs(v):
+    return int("".join("1" if x > 0 else "0" for x in v), 2)
+
+
+class Small:
+    """a vector in one byte a number and one scale, a quarter of the RAM; "binary": also its signs, one bit a number, for a first fast pass"""
+
+    __slots__ = ("codes", "scale", "bits")
+
+    def __init__(self, v, binary):
+        top = max(map(abs, v), default=0.0) or 1.0
+        self.codes, self.scale = array.array("b", (round(x * 127 / top) for x in v)), top / 127
+        self.bits = signs(v) if binary else None
+
+    def __len__(self):
+        return len(self.codes)
+
+
+def near_to(asked, stored):
+    return dot(asked, stored.codes) * stored.scale if isinstance(stored, Small) else dot(asked, stored)
+
+
+def first_pass(asked, rows, found):
+    """for binary vectors: {place of a row: nearness guessed from the signs alone} of those that are NOT compared again"""
+    places = [i for i, r in enumerate(rows) if isinstance(r.vector, Small) and r.vector.bits is not None]
+    if not asked or len(places) <= RESCORE:
+        return {}
+    guessed = {}
+    for v in asked:
+        bits, size = signs(v), len(v)
+        for i in places:
+            if len(rows[i].vector) == size:
+                near = math.cos(math.pi * (bits ^ rows[i].vector.bits).bit_count() / size)
+                guessed[i] = max(near, guessed.get(i, -1.0))
+    best = set(sorted(guessed, key=guessed.get, reverse=True)[:RESCORE])
+    return {i: g for i, g in guessed.items() if i not in best and not found[i]}
+
+
 # ---- which sources there are
 
 def registry():
@@ -230,10 +272,18 @@ class Store:
         with self.lock:
             db = self.open()
             version = db.execute("SELECT value FROM meta WHERE name = 'version'").fetchone()
+            forms = {n: s["vectors"] for n, s in registry().items() if s.get("vectors") in FORMS}
+            version = (version, sorted(forms.items()))
             if version != self.cache[0]:
-                had, rows = {r.key: r.vector for r in self.cache[1] if r.vector}, []
+                old_forms = dict(self.cache[0][1]) if self.cache[0] else {}
+                had, rows = {(old_forms.get(r.source), r.key): r.vector for r in self.cache[1] if r.vector}, []
                 for source, doc, key, text, blob in db.execute("SELECT source, doc, key, text, vector FROM piece ORDER BY source, doc, n"):
-                    rows.append(Row(source, doc, key, text, None if blob is None else had.get(key) or floats(blob)))
+                    form, vector = forms.get(source), None
+                    if blob is not None:
+                        vector = had.get((form, key))
+                        if vector is None:
+                            vector = floats(blob) if form is None else Small(floats(blob), form == "binary")
+                    rows.append(Row(source, doc, key, text, vector))
                 self.cache = (version, rows)
             return self.cache[1]
 
@@ -456,15 +506,22 @@ class Sources:
         full, by = sum(weight.values()) or 1.0, collections.defaultdict(list)
         sparse = {n for n in names if specs.get(n, {}).get("sparse") == "bm25"}  # "sources set NAME --sparse bm25": hybrid order
         ranks = embed_work.bm25(words, [WORD.findall((r.doc + " " + r.text).lower()) for r in rows]) if sparse else []
+        rough = first_pass(asked, rows, found)
+        # a piece that the first pass left out never gets ahead of one that was compared
+        lowest = min((near_to(v, r.vector) for i, r in enumerate(rows) if rough and i not in rough and r.vector for v in asked
+                      if len(v) == len(r.vector)), default=0.0)
         for i, (r, f) in enumerate(zip(rows, found)):
-            near = max((dot(v, r.vector) for v in asked if r.vector and len(v) == len(r.vector)), default=None)
+            if i in rough:
+                near = min(rough[i], lowest)
+            else:
+                near = max((near_to(v, r.vector) for v in asked if r.vector and len(v) == len(r.vector)), default=None)
             share = sum(weight[w] for w in f) / full
             score, least = (share, WORDS_LEAST) if near is None else (near + 0.4 * share, self.least)
             if score >= specs.get(r.source, {}).get("least", least):
                 if r.source in sparse:  # what is found stays the same; BM25 in place of the share of words puts it in order
                     score = ranks[i] if near is None else near + 0.4 * ranks[i]
                 if guess and near is not None and len(guess) == len(r.vector):
-                    score += GUESSED * dot(guess, r.vector)
+                    score += GUESSED * near_to(guess, r.vector)
                 by[r.source].append(Hit(r.source, r.doc, r.text, r.key, score))
         return {n: limited(sorted(h, key=lambda x: -x.score)[:specs.get(n, {}).get("k", K)], specs.get(n, {}).get("tokens")) for n, h in by.items()}
 

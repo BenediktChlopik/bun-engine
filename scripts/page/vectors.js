@@ -39,7 +39,9 @@ function vectorSettings(name) {
     el("option", { value: "context", textContent: "Context: from chats, may be wrong" }));
   const sparse = el("select", { aria: { label: "Order of what is found in " + name } }, el("option", { value: "none", textContent: "Order: meaning and shared words" }),
     el("option", { value: "bm25", textContent: "Order: meaning and BM25" }));
-  const form = el("form", { className: "line" }, kind, sparse, hits, least, tokens, el("button", { type: "submit", textContent: "Save settings" }));
+  const vform = el("select", { aria: { label: "Vectors for the search in " + name } }, el("option", { value: "full", textContent: "Vectors: full" }),
+    el("option", { value: "int8", textContent: "Vectors: int8, a quarter of the RAM" }), el("option", { value: "binary", textContent: "Vectors: binary first, faster" }));
+  const form = el("form", { className: "line" }, kind, sparse, vform, hits, least, tokens, el("button", { type: "submit", textContent: "Save settings" }));
   const inputs = [hits, least, tokens].map(l => l.querySelector("input"));
   form.onsubmit = event => {
     event.preventDefault();
@@ -47,13 +49,14 @@ function vectorSettings(name) {
     if (kind.value === "context" && kind.dataset.saved !== "context" && !confirm(CONTEXT_WARN)) return;
     for (const i of inputs) i.blur();
     kind.blur();
-    vectorRun(cmd("sources set"), [name], { options: { kind: kind.value, hits: h, least: l, tokens: t, sparse: sparse.value } });
+    vectorRun(cmd("sources set"), [name], { options: { kind: kind.value, hits: h, least: l, tokens: t, sparse: sparse.value, vectors: vform.value } });
   };
   const update = s => {
     kind.dataset.saved = s.role;
     if (form.contains(document.activeElement)) return;
     kind.value = s.role;
     sparse.value = s.sparse || "none";
+    vform.value = s.vectors || "full";
     [s.hits, s.least, s.tokens].forEach((v, i) => { inputs[i].value = v === null ? "" : v; });
   };
   return { node: el("div", {}, el("h4", { textContent: "Settings" }), form, dim("Empty: as usual. The model gets at most what \"start diet --source-tokens\" allows for all sources together.")), update };

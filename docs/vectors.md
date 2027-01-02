@@ -38,6 +38,13 @@ bin/bun-engine sources remove code            # the database with its text
 ```
 
 <a id="from-home"></a>
+**Smaller and faster vectors** (`sources set code --vectors int8|binary|full`, also on the page; as usual: full). It changes only how the
+running program holds and compares them; the file keeps half precision, so nothing is embedded again and "full" takes it back.
+`int8`: a quarter of the RAM, a comparison is somewhat slower in Python. `binary`: the signs pick the 100 nearest (and every piece that shares a
+word), which are then compared in int8; that first pass is about 200 times faster per piece (1024 numbers, Python 3.13, one CPU), but it can
+miss a piece. How much is found less often with a real model, nobody has measured.
+
+<a id="from-another-network"></a>
 ## From another network, over SSH
 
 Your PC at home, the model on another one: SSH carries the ports over, and the servers there keep listening on that PC only. You need to reach it by SSH (a VPN such as WireGuard or Tailscale, or a port of its router; `--jump` goes through a PC in between).
