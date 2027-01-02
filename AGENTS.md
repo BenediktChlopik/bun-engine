@@ -142,6 +142,12 @@
 - Just edit the files in `third_party/<engine>`. A build or a commit saves the edits to `patches/<engine>/zz-local.patch` by itself (git hook),
   and patches anew after `git pull`. Nobody runs a save command. Before committing, give the change its own numbered patch with a preamble
   that says where it came from and what switches it on.
+- **Our code goes into new files; upstream files get only small hooks** (the owner's wish of 2 January 2027). A patch adds its
+  functions, types, kernels and tests in files of its own (in Rust a child module with its own `impl` block, in C or C++ a file of its
+  own that is included or added to the build). In a file that upstream has, it only adds the few lines that call them (a `mod`, an
+  `#include`, a call), ideally one line per place, and does not move, reformat or rename upstream code. Where a change has to alter the
+  middle of an upstream function, keep it as small as it can be and say why in the preamble. This holds for every new patch and for
+  every patch that is ported to a newer upstream.
 - A change that upstream behaviour does not need is off unless a switch names it.
 - **RustingStrata is held at 1.9.3 with our patches.** On 31 December 2026 the user gave the word to update it from 1.9.1. **The ported patches were tested only with a simulated card, the speed
   of 1.9.3 on the user's cards is not measured, and every PC needs `rusting build` again.** Before that 1.9.1 was held (the user's wish of 27 December 2026: use 1.9.1 at the speed
