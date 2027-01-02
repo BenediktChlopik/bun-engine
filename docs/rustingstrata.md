@@ -330,6 +330,19 @@ bin/bun-engine measure qwen --only =strata --fill 22500
   faster ([how](commands.md#which-engine-start-takes)).
 - **Remove it:** delete `runs/rusting`.
 
+## Qwen3.8-Flash-Next with RustingStrata
+
+[ISTA-DASLab's GSQ-RCO files](https://huggingface.co/ISTA-DASLab/Qwen3.8-Flash-Next-GSQ-RCO-GGUF) of Qwen3.8-Flash-Next, at a fixed revision and with checked sizes and checksums, beside DeepSeek;
+no default changes. Their window is 8,192 tokens unless `--ctx N` says more. **Never run, and no file was downloaded for it.**
+
+```bash
+bin/bun-engine download flash-next-iq2xs      # IQ2_XS, 68 GB, asks first; flash-next-iq3xxs: IQ3_XXS, 75.8 GB. FLASH_NEXT_DIR: another disk
+bin/bun-engine rusting build
+bin/bun-engine start other flash-next-iq2xs   # on the web page: Models
+```
+
+Over several PCs: `bin/bun-engine cluster --rusting OTHER_PC --other flash-next-iq2xs` (one chat, none of Qwen4's switches). Speed, the memory a long chat needs and pictures were not looked at.
+
 ## DeepSeek V4.1 Flash with RustingStrata
 
 RustingStrata runs [DeepSeek V4.1 Flash](https://huggingface.co/ISTA-DASLab/DeepSeek-V4.1-Flash-1214-GSQ-RCO-GGUF) with a backend of its own: the card holds the experts that fit,
