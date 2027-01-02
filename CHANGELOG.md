@@ -2,6 +2,10 @@
 
 One line per change; every single commit is in the [history](https://github.com/BenediktChlopik/bun-engine/commits/main). "Not run" means: not on a real card. After an update of RustingStrata's patches: `rusting build`.
 
+## 2027-01-02
+
+- **The check of `cluster tune` has time to finish** (#145): it takes about 15 minutes on GitHub and was ended after 900 s, twice, until the job ran out of time, so nothing was released. It now has 1500 s and runs once. The check and the program are unchanged.
+
 ## 2027-01-01
 
 - **[More embedding models and rerankers](docs/extras.md#other-models-and-rerankers)** (#149): Qwen3 4B and 8B, BGE-M3, EmbeddingGemma 300M and 2, a ColBERT model, the reranker as a server of its own; `embeddings` to choose, try, measure, tune and delete them; routing by `"model"` in the cluster with `/v1/rerank`; BM25 order for a database; the same on the web page **Embeddings**. `start embed` is as before. The new models were never run here.
