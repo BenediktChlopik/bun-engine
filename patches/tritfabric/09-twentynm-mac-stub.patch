@@ -1,0 +1,81 @@
+bun-engine: fpga/sim/twentynm_mac_stub.sv, a behavioural stand-in for Intel's encrypted atom twentynm_mac, only what tf_dsp_sumof2 uses
+(m18x18_sumof2, latency 2), so that Verilator can simulate it (#136, #62). A new file; nothing of the design changes, and no build takes it.
+Checked: Verilator 5.020 runs sim/tb_dsp_sumof2.sv with it, 1,066,308 compared, 0 mismatches. It says nothing about the real atom. Ours.
+
+diff --git a/fpga/sim/twentynm_mac_stub.sv b/fpga/sim/twentynm_mac_stub.sv
+new file mode 100644
+index 0000000..29c0045
+--- /dev/null
++++ b/fpga/sim/twentynm_mac_stub.sv
+@@ -0,0 +1,71 @@
++// bun-engine: a behavioural stand-in for Intel's encrypted Arria 10 atom twentynm_mac, so that Verilator (and other simulators without
++// Quartus' library) can elaborate and simulate the matrix core. Only what tf_dsp_sumof2 (rtl/core/tf_prims.sv) uses: mode
++// m18x18_sumof2, signed operands, no pre-adder, input registers and one output register on clk[0] (latency 2), no reset.
++// It is no model of the atom: Questa with the atom library (sim/run_sim.ps1) stays the reference. Never compile it for synthesis.
++`timescale 1ns / 1ps
++`default_nettype none
++
++module twentynm_mac #(
++  parameter operation_mode   = "m18x18_sumof2",
++  parameter ax_width         = 18,
++  parameter ay_scan_in_width = 19,
++  parameter az_width         = 1,
++  parameter bx_width         = 18,
++  parameter by_width         = 19,
++  parameter bz_width         = 1,
++  parameter result_a_width   = 37,
++  parameter signed_max       = "true",
++  parameter signed_may       = "true",
++  parameter signed_mbx       = "true",
++  parameter signed_mby       = "true",
++  parameter ax_clock         = "0",
++  parameter ay_scan_in_clock = "0",
++  parameter bx_clock         = "0",
++  parameter by_clock         = "0",
++  parameter output_clock     = "0"
++) (
++  input  wire logic [ax_width-1:0]         ax,
++  input  wire logic [ay_scan_in_width-1:0] ay,
++  input  wire logic [az_width-1:0]         az,
++  input  wire logic [bx_width-1:0]         bx,
++  input  wire logic [by_width-1:0]         by,
++  input  wire logic [bz_width-1:0]         bz,
++  input  wire logic [2:0]                  clk,
++  input  wire logic [2:0]                  ena,
++  input  wire logic [1:0]                  aclr,
++  input  wire logic [2:0]                  coefsela,
++  input  wire logic [2:0]                  coefselb,
++  input  wire logic [ay_scan_in_width-1:0] scanin,
++  input  wire logic [63:0]                 chainin,
++  input  wire logic                        loadconst,
++  input  wire logic                        accumulate,
++  input  wire logic                        negate,
++  input  wire logic                        sub,
++  output logic [result_a_width-1:0]        resulta,
++  output wire logic [63:0]                 resultb,
++  output wire logic [ay_scan_in_width-1:0] scanout,
++  output wire logic [63:0]                 chainout,
++  output wire logic                        dftout
++);
++  logic signed [ax_width-1:0]         axr, bxr;
++  logic signed [ay_scan_in_width-1:0] ayr;
++  logic signed [by_width-1:0]         byr;
++  always_ff @(posedge clk[0]) begin
++    if (ena[0]) begin
++      axr <= ax;
++      ayr <= ay;
++      bxr <= bx;
++      byr <= by;
++      resulta <= result_a_width'(64'(axr) * 64'(ayr) + 64'(bxr) * 64'(byr));
++    end
++  end
++  assign resultb  = '0;
++  assign scanout  = '0;
++  assign chainout = '0;
++  assign dftout   = 1'b0;
++  // what the atom has and this module does not do
++  wire logic unused = &{az, bz, clk[2:1], ena[2:1], aclr, coefsela, coefselb, scanin, chainin, loadconst, accumulate, negate, sub};
++  initial if (operation_mode != "m18x18_sumof2") $fatal(1, "%m: this stand-in knows m18x18_sumof2 only");
++endmodule
++
++`default_nettype wire

@@ -65,7 +65,13 @@ split for N cards and the GPU weight are model estimates. Step-by-step install f
 ## HDL simulation
 
 Installed: Icarus Verilog 12, Verilator 5.020, GHDL 4.1. The project's regression (`third_party/tritfabric/fpga/sim/run_sim.ps1`) is written for
-Questa and needs Intel's encrypted `twentynm_mac` model, so it does not run on these. Verilator lints the whole matrix
-core; its only error is the missing `twentynm_mac` (tf_prims.sv:182). Verilator cannot build `tb_fp32_units`
-(delayed assignment to an array inside a for loop, `fp32_assist_unit.sv:752`), and Icarus rejects the SystemVerilog
-used (break, packages). Next step: [#62](https://github.com/BenediktChlopik/bun-engine/issues/62).
+Questa and needs Intel's encrypted `twentynm_mac` model, so it does not run on these. Instead of that model Verilator can take
+`fpga/sim/twentynm_mac_stub.sv` (patch `tritfabric/09`, a behavioural stand-in, not the atom); with Verilator 5.020 the DSP test passes with it
+(1,066,308 compared, 0 mismatches), in `third_party/tritfabric/fpga`:
+
+```bash
+verilator --binary --timing -Wno-fatal --top-module tb_dsp_sumof2 rtl/core/tf_prims.sv sim/twentynm_mac_stub.sv sim/tb_dsp_sumof2.sv && obj_dir/Vtb_dsp_sumof2
+```
+
+The whole matrix core and `tb_fp32_units` still do not build: 5.020 does not support delayed assignment to an array inside a for loop
+(`tf_act_loader.sv`, `fp32_assist_unit.sv:752`). Icarus rejects the SystemVerilog used (break, packages). Next step: [#62](https://github.com/BenediktChlopik/bun-engine/issues/62).
