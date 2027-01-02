@@ -25,8 +25,8 @@
 [submodule "third_party/rustingstrata"]
 	path = third_party/rustingstrata
 	url = https://github.com/RustingStudio/RustingStrata
-	# held at 1.9.3, which our patches are written for (speed on a card not measured): a newer release comes as a pull request, main moves when it is merged
-	follow = releases
+	# follow every commit of main: the daily job (engines.yml) moves our patches onto the newest commit, tests it and pushes it to main; if a patch no longer applies or a test fails, main stays on the last working commit and a "blocked" issue opens (owner's wish 2027-01-02)
+	branch = main
 	shallow = true
 	ignore = dirty
 [submodule "third_party/freellm-proxy"]
