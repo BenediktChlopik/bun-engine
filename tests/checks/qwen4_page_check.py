@@ -72,7 +72,8 @@ def patch_switches(every):
     """every switch of our patches for RustingStrata is on the page, by its name or by the option that sets it"""
     by_option = {"BOARDS": "--boards", "COUNT_TERM": "--count-term", "DRAFTBRIDGE": "--bridge", "DRAFT_MIN_P": "--draft-min-p", "DRAFT_SKIP": "--draft-skip", "RPC_HANDOVER": "--hand-over",
                  "ENDLESS": "--endless", "LOOP_GUARD": "--loop-guard", "SHELF": "--shelf", "SPECFIT": "--specfit", "TRIM_LOOPS": "--trim-loops", "TOOL_CHECK": "--tool-check", "PF_PARK_MB": "--set",
-                 "CHAT_MODES": "--chat-modes", "SHELF_ONLY_DAILY": "--chat-modes"}  # the second: the pool sets it beside the first, not a person
+                 "CHAT_MODES": "--chat-modes", "SHELF_ONLY_DAILY": "--chat-modes",  # the second: the pool sets it beside the first, not a person
+                 "EXPERT_MAP": "--plain"}  # only counts, for the page "Inside" (121): on with Qwen4 by itself, off with --plain
     with open(rusting.ROOT + "/patches/rustingstrata/README.md") as f:
         names = set(re.findall(r"STRATA_([A-Z0-9_]+[A-Z0-9])", f.read()))
     words = [w for _, _, row in every.values() for w in row]
