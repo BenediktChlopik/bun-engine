@@ -1,16 +1,18 @@
-// ---- the Settings page for one profile: "Global" is how Qwen4 starts and the default, as it always was. An agent has all of the same settings of its own;
-// until it is saved with its own, it has those of Global. The page is the one of qwen4.js: its values (chosen, model, further) are swapped in place.
-// Beside them an agent has sub-tabs of its own (instructions, sampling, limits, rights, context, JEPA and J-Space), drawn from the fields of scripts/pool/pools_agents.py.
-let profile = "";  // "" is Global, else the name of an agent
-let kept = null;   // Global's values while an agent is shown
+// ---- the Settings page for one profile: "Engine start (shared)" is how Qwen4 starts, the same for everything that asks it. "Defaults for agents" is what every
+// agent gets ("pool defaults"), and an agent has what it says itself. Both have the sub-tabs of the fields of scripts/pool/pools_agents.py; Qwen4's own
+// settings are only on the engine's page, as a whole model has them.
+const DEFAULTS = " defaults";  // no agent's name has a space
+let profile = "";  // "" is the engine, DEFAULTS, else the name of an agent
 const AGENT_TABS = [["behaviour", "Behaviour"], ["sampling", "Sampling"], ["limits", "Limits"], ["rights", "Rights"], ["context", "Context"], ["jepa", "JEPA & J-Space"]];
 const drafts = {};  // {agent: {setting: what was typed here and is not saved}}
 
-const agentFields = () => spec.agents.fields.filter(f => f.group);
+const agentFields = () => spec.agents.fields.filter(f => f.group && (profile !== DEFAULTS || inherits(f)));
+// what is saved for the profile that is shown
+const savedSet = () => profile === DEFAULTS ? state.pool.defaults : agentNamed(profile).set;
 
 // can the defaults of the agents ("pool defaults") give this setting?
 const inherits = f => !spec.agents.own_only.includes(f.name);
-const byDefault = name => state.pool.defaults[name];
+const byDefault = name => profile === DEFAULTS ? undefined : state.pool.defaults[name];
 
 // a saved value as the input holds it; "" is "as the defaults say", a flag is then "on" or "off"
 function shownValue(f, value) {
@@ -35,6 +37,7 @@ function effective(values) {
 
 // why a switch cannot be used with what the agent has now, or ""
 function unavailable(f, now) {
+  if (profile === DEFAULTS) return "";  // each agent has a model and sources of its own
   if (f.name === "route") return state.pool.models.some(m => m.name === now.model && m.engine === "external") ? "" : "Only for an agent whose model is FreeLLM.";
   if (f.name === "jepa") return state.pool.no_jepa || (now.sources ? "" : "Needs a source: tick one under Context.");
   if (f.name !== "jlens") return "";
@@ -43,7 +46,7 @@ function unavailable(f, now) {
 }
 
 // a switch that the defaults can give has three states
-const threeWay = f => el("select", {}, ...[["", "Default (" + (byDefault(f.name) ? "on" : "off") + ")"], ["on", "On"], ["off", "Off"]].map(([v, text]) => el("option", { value: v, textContent: text })));
+const threeWay = f => el("select", {}, ...[["", profile === DEFAULTS ? "Not set (off)" : "Default (" + (byDefault(f.name) ? "on" : "off") + ")"], ["on", "On"], ["off", "Off"]].map(([v, text]) => el("option", { value: v, textContent: text })));
 
 function agentField(f, now) {
   const value = now[f.name], id = "agent-" + f.name, usual = inherits(f) ? byDefault(f.name) : undefined;
@@ -100,7 +103,7 @@ function sourceTicks(f, input, help) {
 // what differs from the saved agent is kept until it is saved, also while another agent is looked at
 function draft(f, input) {
   const mine = drafts[profile] || (drafts[profile] = {}), value = typedValue(f, input);
-  if (value === shownValue(f, agentNamed(profile).set[f.name])) delete mine[f.name];
+  if (value === shownValue(f, savedSet()[f.name])) delete mine[f.name];
   else mine[f.name] = value;
   if (!Object.keys(mine).length) delete drafts[profile];
   paintProfile();
@@ -110,19 +113,19 @@ function buildAgentTabs() {
   const tabs = AGENT_TABS.map(([group, label], n) => {
     const at = drawnSettings.length, box = el("div", { className: "features" }), now = el("span");
     const tab = el("button", { type: "button", onclick: () => pickGroup(at), hidden: true }, el("span", { textContent: label }), now);
-    const card = el("section", { className: "card group agentset", hidden: true }, el("h3", { textContent: "Agent: " + label }), box);
-    const caption = n ? null : el("span", { className: "setname", textContent: "This agent", hidden: true });
+    const card = el("section", { className: "card group agentset", hidden: true }, el("h3", { textContent: "Agents: " + label }), box);
+    const caption = n ? null : el("span", { className: "setname agentcaption", textContent: "Agent settings", hidden: true });
     drawnSettings.push({ agent: true, group, all: [], now, tab, card, box, caption });
     $("settings").append(card);
     return [caption, tab];
   });
-  $("cats").prepend(...tabs.flat().filter(Boolean), el("span", { className: "setname", id: "qwencaption", textContent: "Qwen4: for the model, not per agent", hidden: true }));
+  $("cats").prepend(...tabs.flat().filter(Boolean));
 }
 
 // the fields of the shown agent; drawn anew only when it is another one or was changed elsewhere, so that typing is not lost
 function paintAgentTabs() {
   if (!profile) return;
-  const set = agentNamed(profile).set, values = {};
+  const set = savedSet(), values = {};
   for (const f of agentFields()) values[f.name] = (drafts[profile] || {})[f.name] ?? shownValue(f, set[f.name]);
   for (const d of drawnSettings.filter(d => d.agent)) {
     const fields = agentFields().filter(f => f.group === d.group);
@@ -133,7 +136,7 @@ function paintAgentTabs() {
       d.box.dataset.from = sign;
       d.box.replaceChildren(...fields.map(f => agentField(f, values)));
     }
-    if (d.group === "behaviour") {
+    if (d.group === "behaviour" && profile !== DEFAULTS) {
       d.box.querySelector(".elsewhere")?.remove();
       d.box.append(elsewhere(profile));
     }
@@ -150,27 +153,13 @@ function paintAgentFind(wanted) {
   if (found.length) $("agenthint").textContent = "Settings of agents, too: " + found.map(f => f.label).slice(0, 4).join(", ") + (found.length > 4 ? ", …" : "") + ". Pick an agent under Profile.";
 }
 
-const startOf = () => ({ chosen: Object.fromEntries(Object.entries(chosen).filter(([, v]) => v)), model, further: further.trim() });
-
-function swapIn(to) {
-  for (const k of Object.keys(chosen)) delete chosen[k];
-  Object.assign(chosen, to.chosen || {});
-  model = to.model || "";
-  further = to.further || "";
-  $("further").value = further;
-}
-
 function showProfile(next) {
   if (next === profile) return;
-  if (!profile) kept = startOf();
-  const own = next && agentNamed(next) && agentNamed(next).set.start, was = profile;
+  const was = profile;
   profile = next;
-  seenStart = null;
-  swapIn(profile ? own || kept : kept);
   if (!profile && drawnSettings[groupAt].agent) pickGroup(0);
   else if (profile && !was) pickGroup(drawnSettings.findIndex(d => d.agent));
   else findSettings();
-  save();
   paint();
 }
 
@@ -180,41 +169,65 @@ function editAgent(name) {
   showProfile(name);
 }
 
-const savedStart = () => ((agentNamed(profile) || { set: {} }).set.start || null);
-let seenStart = null;  // the shown agent's own settings as last looked at, as text
-const sorted = (k, x) => x && typeof x === "object" && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort()) : x;
-const whole = s => ({ chosen: s.chosen || {}, model: s.model || "", further: s.further || "" });  // the tool leaves out what is empty
-const samePlace = (a, b) => JSON.stringify(whole(a), sorted) === JSON.stringify(whole(b), sorted);
+// Qwen4's settings that a request can carry, as the fields of an agent: {name: value}
+function asFields(picked) {
+  const got = {}, thinking = { none: "off", low: "low", medium: "medium", high: "high" }[picked.effort];
+  if (thinking) got.thinking = thinking;
+  if (/^\d+$/.test(picked.budget || "")) got.thinking_budget = picked.budget;
+  if (picked.earlier) got.preserve = picked.earlier === "keep" ? "on" : "off";
+  if (picked.guard) got.loop = picked.guard;
+  if (/^[0-5](\.\d+)?$/.test(picked.countterm || "")) got.count_multiplier = picked.countterm;
+  return got;
+}
+
+// what can be taken over, once: into the defaults, what this browser has picked for Qwen4; into an agent, what was kept with it ("start", which did
+// nothing). Never over a setting that is there already
+const TAKEN = "bun-engine-defaults-taken";
+function takeOver() {
+  if (!profile) return null;
+  const defaults = profile === DEFAULTS;
+  try { if (defaults && localStorage.getItem(TAKEN)) return null; } catch (e) { /* no storage */ }
+  const picked = defaults ? chosen : (savedSet().start || {}).chosen || {}, set = savedSet();
+  const found = Object.entries(asFields(picked)).filter(([name]) => set[name] === undefined);
+  if (!found.length) return null;
+  return { text: (defaults ? "Take over this browser's values: " : "Take over the values kept for Qwen4: ") + found.map(([n, v]) => n.replaceAll("_", " ") + " " + v).join(", "),
+    options: Object.fromEntries(found.map(([n, v]) => [option(n), v])), defaults };
+}
+
+async function doTakeOver() {
+  const got = takeOver();
+  if (!got || !await run(cmd(got.defaults ? "pool defaults" : "pool agent"), got.defaults ? [] : [profile], { options: got.options })) return;
+  try { if (got.defaults) localStorage.setItem(TAKEN, "1"); } catch (e) { /* asked again next time */ }
+}
+
+const PROFILE_NOTES = {
+  "": "How Qwen4 starts. It holds for the whole model and everything that asks it; a change counts after a restart. What each agent does differently is under its own name.",
+  [DEFAULTS]: "What every agent gets that says nothing of its own. Nothing restarts.",
+};
 
 function paintProfile() {
   const { agents } = state.pool, pick = $("profilepick");
-  if (profile && !agentNamed(profile)) showProfile("");
-  if (profile) {  // saved anew, in a terminal or from another device: shown, unless there are unsaved changes here
-    const now = JSON.stringify(savedStart(), sorted);
-    if (seenStart !== null && seenStart !== now && samePlace(startOf(), JSON.parse(seenStart) || kept)) {
-      swapIn(savedStart() || kept);
-      setTimeout(paint);  // the settings above were drawn already
-    }
-    seenStart = now;
-  }
+  if (profile && profile !== DEFAULTS && !agentNamed(profile)) showProfile("");
   paintAgentTabs();
-  $("qwencaption").hidden = !profile;
-  redraw(pick, [agents.map(a => [a.name, a.set.user])], () => [el("option", { value: "", textContent: "Global (how Qwen4 starts, and the default)" }), ...agents.map(a => el("option", { value: a.name, textContent: a.name + (a.set.user ? " (" + a.set.user + ")" : "") }))]);
+  redraw(pick, [agents.map(a => [a.name, a.set.user])], () => [el("option", { value: "", textContent: "Engine start (shared)" }), el("option", { value: DEFAULTS, textContent: "Defaults for agents" }),
+    ...agents.map(a => el("option", { value: a.name, textContent: a.name + (a.set.user ? " (" + a.set.user + ")" : "") }))]);
   pick.value = profile;
-  pick.closest(".line").hidden = !agents.length;
-  $("whatruns").hidden = Boolean(drawnSettings[groupAt] && drawnSettings[groupAt].agent) && !$("find").value;
-  const own = profile ? savedStart() : null, differs = profile && (Boolean(drafts[profile]) || !samePlace(startOf(), own || kept));
-  $("profilesave").hidden = $("profilecopy").hidden = !profile;
+  pick.closest(".line").hidden = false;
+  $("whatruns").hidden = Boolean(profile) && !$("find").value;
+  const offer = takeOver(), differs = Boolean(drafts[profile]);
+  $("profilesave").hidden = !profile;
+  $("profilesave").textContent = profile === DEFAULTS ? "Save the defaults" : "Save for this agent";
   $("profilesave").disabled = busy || !differs;
-  $("profilecopy").disabled = busy || !profile || samePlace(startOf(), kept) && !own;
-  $("profilenote").textContent = profile ? (own ? "These are the settings of the agent " + profile : "The agent " + profile + " has the settings of Global for Qwen4" + (differs ? "" : " until you save its own"))
-    + (differs ? ", with changes that are not saved." : ".") + " Starting Qwen4 is on Global. The Qwen4 settings are only kept with the agent and change nothing in the cluster: they hold for a whole model, as Fast mode, the precision of the chat memory, guessing words ahead and the window do. What an agent has of its own is in the tabs under \"This agent\"." : "";
+  $("profilecopy").hidden = !offer;
+  $("profilecopy").textContent = offer ? offer.text : "";
+  $("profilecopy").disabled = busy;
+  $("profilenote").textContent = (PROFILE_NOTES[profile] || "The settings of the agent " + profile + ". What is not set here comes from \"Defaults for agents\".") + (differs ? " There are changes that are not saved." : "");
 }
 
-// all of the agent goes to the tool: what is empty is gone
+// all of the profile goes to the tool: what is empty is gone
 async function saveAgent() {
-  const name = profile, set = agentNamed(name).set, mine = drafts[name] || {}, options = { anew: true }, off = [];
-  for (const f of spec.agents.fields.filter(f => f.name !== "start")) {
+  const name = profile, defaults = name === DEFAULTS, set = savedSet(), mine = drafts[name] || {}, options = { anew: true }, off = [];
+  for (const f of spec.agents.fields.filter(f => f.name !== "start" && (!defaults || inherits(f)))) {
     let value = mine[f.name] ?? shownValue(f, set[f.name]);
     const none = Array.isArray(set[f.name]) && !set[f.name].length && mine[f.name] === undefined;  // switched off in a terminal: it stays
     if (value === "off" && f.kind === "flag" || value === "-" && f.kind === "sources" || none) { off.push(option(f.name)); continue; }
@@ -225,11 +238,12 @@ async function saveAgent() {
     options[option(f.name)] = value;
   }
   if (off.length) options.disable = off.join(",");
-  const start = set.start || !samePlace(startOf(), kept) ? startOf() : null;  // an agent without its own keeps following Global
+  const start = set.start;  // not shown any more, and not lost
   if (start) options.start = JSON.stringify(start);
   const sure = mine.chat_mode === undefined || confirm("A new chat mode can start the model anew, which ends running answers. Save?");
-  if (await run(cmd("pool agent"), [name], { options, sure })) { delete drafts[name]; paintProfile(); }
+  const saved = defaults ? await run(cmd("pool defaults"), [], { options, sure }) : await run(cmd("pool agent"), [name], { options, sure });
+  if (saved) { delete drafts[name]; paintProfile(); }
 }
 $("profilepick").onchange = () => showProfile($("profilepick").value);
 $("profilesave").onclick = saveAgent;
-$("profilecopy").onclick = () => { swapIn(kept); save(); paint(); };
+$("profilecopy").onclick = doTakeOver;

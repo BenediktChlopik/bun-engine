@@ -126,7 +126,6 @@ function remembered() {
 }
 
 function save() {
-  if (profile) return;  // an agent's settings are saved with the agent (agentset.js)
   try { localStorage.setItem(SAVED, JSON.stringify({ chosen, model, wanted, further, base })); } catch (e) { /* no storage */ }
 }
 
@@ -138,9 +137,18 @@ function changed() {
 // is what runs started with something else than what is picked?
 function pending() {
   const name = running();
-  if (profile || !name || !lastWords()) return false;
+  if (!name || !lastWords()) return false;
   const now = command(), was = fromWords(lastWords()), tidy = o => JSON.stringify(Object.entries(o).filter(([, v]) => v).sort());
   return now.server !== name && !(name === "rusting" && now.server === "qwen") || tidy(was.chosen) !== tidy(chosen) || (was.model || state.qwen4.usual) !== modelNow() || was.further.trim() !== further.trim();
+}
+
+// what is picked is exactly this
+function swapIn(to) {
+  for (const k of Object.keys(chosen)) delete chosen[k];
+  Object.assign(chosen, to.chosen || {});
+  model = to.model || "";
+  further = to.further || "";
+  $("further").value = further;
 }
 
 // ---- one setting: a list, a switch or a value. It is built once, so what is typed stays; update() follows the rest
@@ -234,12 +242,12 @@ function pickGroup(at) {
 
 function findSettings() {
   const wanted = $("find").value.trim().toLowerCase();
-  drawnSettings.forEach(({ tab, card, agent, caption }, at) => {
-    if (agent) {  // only while an agent is the profile
-      tab.hidden = !profile;
-      if (caption) caption.hidden = !profile;
-      if (!profile) { card.hidden = true; return; }
-    }
+  // the engine's settings and those of agents are never shown together (agentset.js)
+  for (const name of $("cats").querySelectorAll(".setname")) name.hidden = name.classList.contains("agentcaption") !== Boolean(profile);
+  drawnSettings.forEach(({ tab, card, agent }, at) => {
+    const other = Boolean(agent) !== Boolean(profile);
+    tab.hidden = other;
+    if (other) { card.hidden = true; return; }
     let found = 0;
     for (const node of card.querySelectorAll(".feature")) {
       const hit = !wanted || node.textContent.toLowerCase().includes(wanted);
@@ -378,7 +386,6 @@ function paintTune() {
 
 // ---- the top: state, and the one next step
 function nextStep() {
-  if (profile) return { text: "These are the settings of the agent " + profile + ". Qwen4 starts with those of Global.", label: "" };
   const q = state.qwen4, name = running(), s = state.services[name], jobs = state.jobs, now = command();
   const card = Object.values(jobs).find(j => j.state === "running" && j.card);
   if (name) return pending() ? { text: "Your changes count after a restart.", label: "Restart with the changes", kind: "main", act: restart, bar: true } : { text: "", label: "" };
@@ -488,11 +495,7 @@ function paintQwen() {
   if (base !== last) {  // started anew, in a terminal or from another device: its settings count, unless they are what is picked here
     if (lastWords() && running()) {
       const fresh = fromWords(lastWords());
-      if (!profile) swapIn(fresh);
-      else {  // they are Global's: an agent without settings of its own shows them, too
-        if (!savedStart() && samePlace(startOf(), kept)) swapIn(fresh);
-        kept = fresh;
-      }
+      swapIn(fresh);
     }
     base = last;
     save();

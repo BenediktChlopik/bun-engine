@@ -52,7 +52,7 @@ function claudeSettings(d) {
       claudeField("Calls a day", c.per_day, v => judgeRun("set", "per_day", v)),
       api ? claudeField("Check every Nth answer", c.every, v => judgeRun("set", "every", v)) : null,
       api ? claudeField("Check also on", c.also, v => judgeRun("also", v || "off"), "length, tool, loop, by commas") : null,
-      claudeField("Agents never looked at", c.not_agents, v => judgeRun("skip", v || "off"), "names by commas"),
+      el("p", { className: "dim" }, "Agents never looked at: " + (c.not_agents.replaceAll(",", ", ") || "none") + ". Set it for an agent on ", el("a", { href: "#/settings", textContent: "Settings" }), ", picked as the profile."),
       api ? claudeField("Dollars a month", c.usd_month, v => judgeRun("set", "usd_month", v)) : null,
       claudeField("Tokens a day", c.day_tokens, v => judgeRun("set", "day_tokens", v), "0: no limit"),
       claudeField("Tokens a month", c.month_tokens, v => judgeRun("set", "month_tokens", v), "0: no limit")));
