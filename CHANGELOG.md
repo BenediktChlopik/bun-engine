@@ -15,6 +15,7 @@ One line per change; every single commit is in the [history](https://github.com/
 - **`embeddings tune` also measures the other downloaded quantizations** (#149) and reports their speed; none is taken. Not run with a model.
 - **A download of a further embedding model shows how far it is** (#149), also on the web page. Only tried without a network.
 - **[Realtime voice for other programs](docs/extras.md#realtime-voice-for-other-programs-duplex)** (#152): `start duplex`, a WebSocket in OpenAI's Realtime protocol at `ws://127.0.0.1:8084/v1/realtime` over the parts of `voice`, with barge-in; this PC only, off until started. Tried with stand-ins only, not with real models or a client program.
+- **`STRATA_PLE_RAW` with an F16 n-gram table** (#136; patch 59): such a table has no kernel on the card, a prompt ended in a panic; it is now read as without the switch. Type-checked, never run. `rusting build` again.
 - **A worker that fails no longer leaves the main machine waiting** (#136; patch 110): a failed `PARK`, `STATE_GET` or `TIMES` is answered with the error, as a failed `GIVE` is. Type-checked, never run. `rusting build` again.
 
 ## 2027-01-01

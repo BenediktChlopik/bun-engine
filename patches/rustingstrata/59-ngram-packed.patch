@@ -2,7 +2,8 @@ bun-engine: STRATA_PLE_RAW=1, NVIDIA, prompts: the n-gram rows go to the card as
 
 1.9.3 unpacks the 16 rows of every token on the CPU and copies 8,192 bytes a token; packed (Q5_0) they are 1,408. The card
 unpacks them with 1.9.3's own dequant_* kernel. Not with --rpc, several cards, pictures or layer by layer reading (patch 20): there
-others need the rows as floats. The same bits. The counterpart of Strata's PLE_COMPACT (MIT licence).
+others need the rows as floats. Nor with an F16 table, which has no dequant_* kernel (without that test the switch
+ended such a prompt in a panic). The same bits. The counterpart of Strata's PLE_COMPACT (MIT licence).
 An estimate: 0.1 to 0.3 % of a prompt's time, more where the CPU is busy. Off without the switch.
 The idea is Strata's where named; the code is ours, on RustingStrata's functions. Speed: not measured, on no card.
 Checked: the same logits and replies on the stand-in for the card (tests/standin_cuda), whose model has a filled n-gram table.
@@ -41,7 +42,7 @@ diff --git a/src/gpu_model/prefill.rs b/src/gpu_model/prefill.rs
 index 8fba10a..92517cd 100644
 --- a/src/gpu_model/prefill.rs
 +++ b/src/gpu_model/prefill.rs
-@@ -1227,12 +1227,19 @@ impl GpuModel<'_> {
+@@ -1227,12 +1227,20 @@ impl GpuModel<'_> {
          let anon = pre.as_ref().map(|_| self.m.w.g.anon_spans()).unwrap_or_default();
          let tl1 = std::time::Instant::now();
          let mut owned: (Vec<f32>, Vec<f32>);
@@ -55,7 +56,8 @@ index 8fba10a..92517cd 100644
              None => {
                  // bun-engine: with workers the rows come from them, and they may be there already (`rpc_feed`).
 -                let (e, pe) = if self.rpc.is_empty() {
-+                let (e, pe) = if *RAW && self.rpc.is_empty() && self.next.is_none() && wave.is_none() && self.ple_ring.is_some() && self.gpu.name() == "cuda" {
++                let (e, pe) = if *RAW && self.rpc.is_empty() && self.next.is_none() && wave.is_none() && self.ple_ring.is_some() && self.gpu.name() == "cuda"
++                    && self.m.w.get("per_layer_token_embd.weight").is_ok_and(|t| t.ty != crate::quant::GgmlType::F16) {  // no dequant kernel for F16
 +                    raw = self.m.ple_batch_raw(&mut self.ple_prev, toks);
 +                    (self.embed_rows(toks, true), Vec::new())
 +                } else if self.rpc.is_empty() {
