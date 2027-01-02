@@ -181,7 +181,7 @@ new file mode 100644
 index 0000000000000000000000000000000000000000..4a32815ac8ae076854afb1e8a1e177a390f94a96
 --- /dev/null
 +++ b/engine/src/spec/draft_store.cpp
-@@ -0,0 +1,454 @@
+@@ -0,0 +1,463 @@
 +// src/spec/draft_store.cpp - see include/strata/spec/draft_store.hpp.
 +#include "strata/spec/draft_store.hpp"
 +
@@ -503,7 +503,9 @@ index 0000000000000000000000000000000000000000..4a32815ac8ae076854afb1e8a1e177a3
 +        if (encode_(encode_ctx_, form.data(), form.size(), ids) && ids.size() >= 3) file.forms.push_back(std::move(ids));
 +    };
 +    auto add = [&](const std::vector<int32_t>& ids) {
-+        if (into.size() + ids.size() < cfg_.file_tokens) into.add(ids.data(), ids.size());
++        const bool fits = into.size() + ids.size() < cfg_.file_tokens;
++        if (fits) into.add(ids.data(), ids.size());
++        return fits;
 +    };
 +    // every file as it is first ...
 +    for (const auto& [path, stamp] : found) {
@@ -518,7 +520,8 @@ index 0000000000000000000000000000000000000000..4a32815ac8ae076854afb1e8a1e177a3
 +            encode(text, file);
 +        }
 +        if (file.forms.empty()) continue;
-+        add(file.forms[0]);
++        // only what the corpus took stays in the cache: the ids of all the files that do not fit would hold gigabytes
++        if (!add(file.forms[0])) continue;
 +        next.emplace(path, std::move(file));
 +    }
 +    // ... then as it looks inside a diff or a JSON string, while there is room
@@ -533,7 +536,13 @@ index 0000000000000000000000000000000000000000..4a32815ac8ae076854afb1e8a1e177a3
 +            encode(prefixed(text, '-'), file);                    // a removed one
 +            encode(shadow_json_escape(text), file);               // inside a JSON string
 +        }
-+        for (size_t i = 1; i < file.forms.size(); ++i) add(file.forms[i]);
++        size_t kept = 1;
++        for (size_t i = 1; i < file.forms.size(); ++i)
++            if (add(file.forms[i])) {
++                if (kept != i) file.forms[kept] = std::move(file.forms[i]);
++                ++kept;
++            }
++        file.forms.resize(kept);
 +    }
 +    cache = std::move(next);
 +}
