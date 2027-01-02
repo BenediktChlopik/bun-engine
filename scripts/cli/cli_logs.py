@@ -162,8 +162,8 @@ def live_lines(got):
 
 
 def cluster_now():
-    """live_lines() of the cluster that runs; [] without one"""
-    return live_lines(ask(pool_address()[0], "/v1/cluster"))
+    """live_lines() of the cluster that runs; [] without one. A model's name is partly what a client sent: it must not steer the terminal"""
+    return [ESCAPES.sub("", line).replace("\n", " ") for line in live_lines(ask(pool_address()[0], "/v1/cluster"))]
 
 
 def show_all(lines, follow=False, only=None):
