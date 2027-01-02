@@ -78,6 +78,9 @@ def main():
               and st_argv(r) == "serve qwen3-0.6b 127.0.0.1 8081 --pooling last --category dense --context 8192", st_argv(r) or r.stdout + r.stderr)
         r = embed("--engine", "st", "--model", "embeddinggemma-2")
         check("--engine st: multimodal has no ST path, so llama-server with a note", "multimodal" in r.stdout and "on llama-server instead" in r.stdout and "st:" not in r.stdout, r.stdout + r.stderr)
+        r = embed("--model", "qwen3-0.6b-f16")
+        check("fallback: a GGUF-only quant variant has no ST weights, so llama-server with a note (not a hard ST failure)",
+              "has no Sentence Transformers weights" in r.stdout and "on llama-server instead" in r.stdout and "st:" not in r.stdout, r.stdout + r.stderr)
         for bad in (["--engine", "st", "--batch", "8"], ["--engine", "x"]):
             r = embed(*bad)
             check("refused: " + " ".join(bad), r.returncode != 0 and "bun-engine:" in r.stderr and "st:" not in r.stdout, r.stdout + r.stderr)

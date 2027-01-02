@@ -298,6 +298,9 @@ def embed_st_fallback(entry, name):
         return "%s is multimodal, which has no Sentence Transformers path" % name
     if entry["category"] not in ("dense", "rerank", "multi"):
         return "%s has no Sentence Transformers path" % name
+    import embed_st
+    if entry.get("own") or name not in embed_st.REPOS:
+        return "%s has no Sentence Transformers weights (only a GGUF file)" % name  # quant variants and own files: llama-server
     venv = os.environ.get("EMBED_ST_VENV", ROOT + "/runs/embed-st/venv")
     if not os.path.isfile(venv + "/bin/python"):
         return "the Sentence Transformers engine is not set up (once: bun-engine embed --engine st --setup)"
