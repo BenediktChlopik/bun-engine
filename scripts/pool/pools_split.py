@@ -33,17 +33,10 @@ class Job:
 
     def one(self, server, where, start, texts):
         """this part at this server; False: it does not take parts any more"""
-        while not (taken := self.desk.take(server, self.urgent)):
-            if taken is None:
-                self.failed[server] = "not running"
-                return False
-            time.sleep(0.2)
         try:
-            status, data = self.ask(where, self.path, dict(self.body, input=texts))
+            status, data = self.ask(server, where, self.path, dict(self.body, input=texts))
         except (OSError, http.client.HTTPException, ValueError):
             status, data = 0, b""
-        finally:
-            self.desk.count(server, -1)
         if 400 <= status < 500 and status != 429:  # the request itself: no other one takes it either
             self.refused = status, data
             return False
@@ -59,17 +52,27 @@ class Job:
         return True
 
     def work(self, server, where):
-        while not (self.refused or self.left):
+        while self.parts and not (self.refused or self.left):
             if self.gone():
                 self.left = True
                 return
+            taken = self.desk.take(server, self.urgent)
+            if taken is None:
+                self.failed[server] = "not running"
+                return
+            if not taken:  # full: the part stays where another server can take it
+                time.sleep(0.2)
+                continue
             try:
-                start, texts = self.parts.popleft()
-            except IndexError:
-                return
-            if not self.one(server, where, start, texts):
-                self.parts.appendleft((start, texts))
-                return
+                try:
+                    start, texts = self.parts.popleft()
+                except IndexError:
+                    return
+                if not self.one(server, where, start, texts):
+                    self.parts.appendleft((start, texts))
+                    return
+            finally:
+                self.desk.count(server, -1)
 
     def run(self, servers):
         """True: every part has its answer"""
@@ -80,7 +83,7 @@ class Job:
             for t in threads:
                 t.join()
             servers = [x for x in servers if x[0] not in self.failed]
-        return not (self.parts or self.refused or self.left)
+        return not (self.parts or self.refused or self.left) and sum(self.did.values()) == len(self.body["input"])  # never a short answer
 
     def merged(self):
         """one answer for all; "usage" in front, where the pool's log looks"""
@@ -92,23 +95,27 @@ class Job:
         return json.dumps({"object": "list", "model": first.get("model"), "usage": dict(usage), "data": data}).encode()
 
 
-def asking(connect, for_server):
-    """-> ask(where, path, body): (status, the whole answer) of one server; connect and for_server are the pool's (pools_server.py)"""
-    def ask(where, path, body):
+def asking(connect, for_server, flights):
+    """-> ask(server, where, path, body): (status, the whole answer) of one server; connect and for_server are the pool's (pools_server.py).
+    flights: the pool's, so that a part at a PC that hangs is taken from it as every request is (pools_members.py)"""
+    def ask(server, where, path, body):
         headers, data = for_server(where, body, json.dumps(body).encode())
         c = connect(where, timeout=600)
+        flight = None if isinstance(where, int) else flights.add(server, c.sock)
         try:
             c.request("POST", path, data, headers)
             r = c.getresponse()
             return r.status, r.read()
         finally:
+            if flight:
+                flights.drop(server, flight)
             c.close()
     return ask
 
 
 def answer(handler, name, body, servers, connect, for_server):
     """the whole request: asks, and gives the client one answer"""
-    ask = asking(connect, for_server)
+    ask = asking(connect, for_server, handler.desk.flights)
     job = Job(handler.desk, handler.path, body, ask, lambda: front.gone(handler.connection), handler.urgent)
     record = handler.record
     record.goes(servers[0][0])
