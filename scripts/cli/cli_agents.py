@@ -6,6 +6,7 @@ import secrets
 import shlex
 from urllib.parse import urlsplit
 
+import pools_judge
 import ports
 from cli_base import ROOT, die, pools_module, say
 from cli_pool import apply, base_of, checked, config, mode_of, pool_info, url_of
@@ -84,6 +85,13 @@ SETTINGS = [
     opt("without", "A,B", "Settings to remove", hint="temperature,fixed"), opt("disable", "A,B", "Switch off though the defaults have it on", hint="diet,sources"), opt("anew", label="forget its earlier settings")]
 
 
+def forget(name):
+    """a removed agent is also taken off the list of those that Claude never looks at ("cluster judge skip"): a new one of the name starts like any other"""
+    listed = pools_judge.config()["not_agents"].split(",")
+    if name in listed:
+        pools_judge.save_config(not_agents=",".join(n for n in listed if n != name))
+
+
 @command("pool agent", "an agent: a name at the pool's address that answers with settings of its own (instructions, thinking, sampling), also at an address of its own. Adds it or changes what is named",
          args=[arg("NAME", hint="anna-coder")],
          options=[opt("model", "NAME", "Model", hint="qwen"), opt("kind", "KIND", "Start from", hint="coder, chat or translator"), opt("user", "PERSON", "Belongs to", hint="everybody"), opt("about", "TEXT", "What it is for"),
@@ -95,6 +103,7 @@ def pool_agent(names, got, extra):
         if not there:
             die("no agent \"%s\" (there: %s)" % (name, ", ".join(agents) or "none"))
         del agents[name]
+        forget(name)
         say("removed : agent %s" % name)
         return apply(cfg, waits=False)
     a = {} if "anew" in got else dict(agents.get(name, {}))

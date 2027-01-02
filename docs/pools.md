@@ -305,6 +305,7 @@ A program reaches an agent in two ways:
   `--without temperature,fixed` to take settings back, `--remove`. All of it is under `"agents"` in the pool file.
 - <a id="agent-defaults"></a>**Defaults for all agents:** `bin/bun-engine cluster defaults --diet --thinking low` (`"agent_defaults"` in the pool file; without options it shows them) gives every agent these settings. What an agent says itself wins, and
   `cluster agent NAME --disable diet,sources` switches off what the defaults have on; `--without` takes the agent's own setting away, so the default counts again. `--model`, `--user`, `--usual` and `--off` are never defaults. How the settings go together is checked for each agent with the defaults in it.
+- **Voice:** "Use for Voice" of an agent on the page **Settings** saves its address and name for the voice assistant (`voice save --engine URL --model NAME`). One agent answers all that is said; there is no voice per agent.
 - An agent is settings, not a program that acts by itself: tools are still run by the program that you use.
 - Checked with a made-up model behind the pool's own code (`python3 tests/checks/agents_check.py`) and the page in Chrome; **not run with a real model, nor with Claude Code or opencode against it.**
 
@@ -765,7 +766,7 @@ Two ways, and only you switch between them (`cluster judge route abo|api`); noth
 **More occasions and exceptions** (both empty unless set). `cluster judge also length,tool,loop` (or a part; `off`): with automatic checks on, an answer is
 checked besides every Nth one when it was cut at its length limit (`length`), holds a tool call that cannot be run (`tool`: arguments that are no JSON object,
 or a tool that the request did not offer) or ends in the same text over and over (`loop`, a plain rule, not the engine's loop guard). Each such check counts
-for the limits and is paid. `cluster judge skip NAME,NAME` (`off`): answers of these agents are never looked at: not kept, not for the button, not sent.
+for the limits and is paid. `cluster judge skip NAME,NAME` (`off`): answers of these agents are never looked at: not kept, not for the button, not sent. A removed agent is taken off this list; on the page it is a tick of the agent.
 
 Check: `claude-haiku-5-5`, at most 150 tokens of reply. "Claude's answer" (a button on a check): `claude-sonnet-5-6`. Models and their list prices (dollars per million tokens in / out,
 read on 2027-01-01): `claude-haiku-5-5` 0.10 / 0.50 (prompts over 100,000 tokens: 0.50 / 2.50), `claude-sonnet-5-6` 2 / 10, `claude-opus-5-6` 4 / 20, `claude-fable-5-2` 8 / 40. Choose with

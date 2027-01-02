@@ -116,7 +116,7 @@ def set_value(action, values):
         judge.save_config(also="" if value == "off" else value)
         if value != "off":
             say("also    : with automatic checks on (API only), an answer with this is checked too: %s. The limits of the day and month stay." % value)
-    elif action == "skip" and re.fullmatch(r"[\w.-]+(,[\w.-]+)*", value):
+    elif action == "skip" and re.fullmatch(r"[^\s/:?#%,]{1,64}(,[^\s/:?#%,]{1,64})*", value):  # any name that an agent can have (pools_agents.py)
         judge.save_config(not_agents="" if value == "off" else value)
     elif action == "route" and value in judge.ROUTES:
         judge.save_config(route=value, auto=False)  # a new way starts without automatic checks

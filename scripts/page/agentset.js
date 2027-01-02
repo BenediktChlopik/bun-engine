@@ -68,6 +68,20 @@ function agentField(f, now) {
   return el("div", { className: "feature agentfield" }, el("label", { htmlFor: id }, f.label + (f.unit ? " (" + f.unit + ")" : "")), input, help, need);
 }
 
+// what is kept outside the pool file, for one agent: whether Claude never looks at its answers ("cluster judge skip"), and whether Voice asks it
+function elsewhere(name) {
+  const skipped = state.pool.judge_skip, box = el("input", { type: "checkbox", checked: skipped.includes(name), disabled: busy });
+  box.onchange = async () => {
+    const next = box.checked ? [...skipped, name] : skipped.filter(n => n !== name);
+    if (!await run(cmd("pool judge"), ["skip", next.join(",") || "off"])) box.checked = skipped.includes(name);
+  };
+  const voice = state.voice.settings, used = voice.model === name && voice.engine === agentNamed(name).url;
+  const use = button(used ? "Voice asks this agent" : "Use for Voice", () => run(cmd("voice save"), [], { options: { engine: agentNamed(name).url, model: name } }), "small", used);
+  return el("div", { className: "elsewhere" },
+    el("div", { className: "feature agentfield" }, el("label", { className: "check" }, box, "Claude never looks at this agent"), dim("Its answers are not kept for Claude Confidence and not sent. Saved at once.")),
+    el("div", { className: "feature agentfield" }, el("div", { className: "line" }, use), dim("One agent answers all that is said; there is no voice per agent. A running voice takes it after a restart. With keys, voice needs VOICE_ENGINE_KEY.")));
+}
+
 // one tick for each source of "bun-engine sources"; the hidden input holds the names that are ticked
 function sourceTicks(f, input, help) {
   const picked = input.value.split(",").map(x => x.trim()).filter(x => x && x !== "-"), known = state.pool.sources, usual = byDefault(f.name);
@@ -117,6 +131,10 @@ function paintAgentTabs() {
     if (d.box.dataset.from !== sign) {
       d.box.dataset.from = sign;
       d.box.replaceChildren(...fields.map(f => agentField(f, values)));
+    }
+    if (d.group === "behaviour") {
+      d.box.querySelector(".elsewhere")?.remove();
+      d.box.append(elsewhere(profile));
     }
     const n = fields.filter(f => !["model", "user", "about"].includes(f.name) && values[f.name]).length;
     d.now.textContent = n ? plural(n, "setting") : "";
