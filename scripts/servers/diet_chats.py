@@ -238,17 +238,20 @@ class Memory:
         self.always = False  # diet: the best ones, without a threshold
         self.renew = False  # diet --vector-share: one window on the newest question, filled anew
 
-    def source(self, owner, window):
+    def source(self, owner, window, how=None):
+        """how: {"tokens", "always", "renew"} of one request, in place of those of the memory"""
         erased = self.store.erased()
         if erased != self.erased:  # what was removed must not come back out of RAM
             self.people, self.erased = {}, erased
         if owner not in self.people:
             self.people[owner] = Source(self.store, owner, self.tokens, window)
         got = self.people[owner]
-        got.tokens, got.least, got.renew = self.tokens, None if self.always else diet_sources.LEAST, self.renew
+        how = how or {}
+        got.tokens, got.renew = how.get("tokens", self.tokens), how.get("renew", self.renew)
+        got.least = None if how.get("always", self.always) else diet_sources.LEAST
         return got
 
-    def apply(self, path, body, owner, local, window=14000, whole=0, keep_only=False):
+    def apply(self, path, body, owner, local, window=14000, whole=0, keep_only=False, how=None):
         """keeps what the request's chat says and returns the request with what fits from other chats; body itself if there is nothing, if this is
         not allowed (enabled) or if it fails: a chat goes on without. path: of any of the three APIs. owner: the person of the key, None without"""
         if not enabled(local) or path not in ("/v1/chat/completions", "/v1/messages", "/v1/responses"):
@@ -260,7 +263,7 @@ class Memory:
                 return body
             owner = owner or ""
             with self.lock:  # one at a time: "without" of the rows belongs to one request
-                source = self.source(owner, window)
+                source = self.source(owner, window, how)
                 self.store.keep(owner, turns(messages))
                 source.whole = whole
                 return body if keep_only else source.into(path, body)

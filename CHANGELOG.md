@@ -5,6 +5,7 @@ One line per change; every single commit is in the [history](https://github.com/
 ## 2027-01-02
 
 - **[A page "Statistics"](docs/commands.md#statistics)** on the web page, and `bun-engine stats`: every figure of the engines, the pool and the other servers, grouped, with units and curves; new fields show by themselves, chat text and keys do not. Only tried with a stand-in, not with a running engine.
+- **An agent sets what is found for it:** `--only-near`, `--passage-share`, `--passage-least`, `--source-tokens`, `--source-least`, `--vector-share`, `--context-window`, `--no-embed`. Unset, as before. Only tried with stand-ins.
 - **More request fields per agent:** thinking "medium", `--penalty-last-n`, `--logit-bias`, `--grammar`, `--parallel-tool-calls`. Not run with a model.
 - **An agent's page ticks "Claude never looks at this agent"** and has **"Use for Voice"**; `cluster judge skip` takes every name an agent can have, and a removed agent leaves the list. Not run in a browser.
 - **[Defaults for all agents](docs/pools.md#agent-defaults)** (`cluster defaults`, `"agent_defaults"`): every agent gets them unless it says otherwise; a switch is then default, on or off (`--disable`). Not run with a model.
