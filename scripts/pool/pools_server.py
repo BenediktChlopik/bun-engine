@@ -584,7 +584,7 @@ class Handler(BaseHTTPRequestHandler):
             if a.get("preserve") == "off" and isinstance(body.get("messages"), list) and (body.get("chat_template_kwargs") or {}).get("preserve_thinking") is not True:
                 body["messages"] = preserve.without_thinking(body["messages"])  # the engine does not take the switch over the Messages API
             if any(a.get(k) for k in pools_context.SETTINGS):
-                body = pools_context.CONTEXT.apply(a, path, body, front.from_this_pc(self), self.person, self.loop)
+                body = pools_context.CONTEXT.apply(a, path, body, front.from_this_pc(self), self.person, self.loop, agent)
         except (TypeError, ValueError, AttributeError):
             return self.refuse(400, "not a chat")
         return model, body, json.dumps(body).encode()

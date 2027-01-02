@@ -161,6 +161,7 @@ class Store:
         for who, chat, at, text in self.read("SELECT owner, chat, at, text FROM turn%s ORDER BY at, rowid" % where, values):
             c = got.setdefault((who, chat), {"id": chat, "owner": who, "first": int(at), "last": 0, "turns": 0, "characters": 0,
                                              "title": " ".join(text[3:].split("\nA: ")[0].split())[:60]})
+            c["owner"], _, c["agent"] = who.partition("/")  # "PERSON/AGENT": the memory of an agent of its own ("memory_own")
             c["last"], c["turns"], c["characters"] = int(at), c["turns"] + 1, c["characters"] + len(text)
         return sorted(got.values(), key=lambda c: -c["last"])
 
@@ -294,7 +295,8 @@ def main(argv):
         if argv[1:] == ["--json"]:
             return print(json.dumps(got))
         for c in got:
-            print("%s  %s  %-10s %3d questions  %s" % (c["id"], time.strftime("%Y-%m-%d %H:%M", time.localtime(c["last"])), c["owner"] or "-", c["turns"],
+            who = (c["owner"] or "-") + (" (agent %s)" % c["agent"] if c["agent"] else "")
+            print("%s  %s  %-10s %3d questions  %s" % (c["id"], time.strftime("%Y-%m-%d %H:%M", time.localtime(c["last"])), who, c["turns"],
                                                       c["title"].encode("unicode_escape").decode() if not c["title"].isprintable() else c["title"]))
         return print("kept    : %d chats in %s, not encrypted" % (len(got), store.file))
     if len(argv) == 2 and argv[0] == "show":

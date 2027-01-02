@@ -71,7 +71,7 @@ async function loadChats() {
   const show = async id => view("Chat " + id, await read("sources chats", ["show", id]));
   $("chatrows").replaceChildren(...got.slice(0, 200).map(c => el("div", { className: "line" },
     el("span", { className: "grow", textContent: c.title || "(no title)" }),
-    el("span", { className: "dim", textContent: new Date(c.last * 1000).toLocaleString() + " · " + plural(c.turns, "question") + (c.owner ? " · " + c.owner : "") }),
+    el("span", { className: "dim", textContent: new Date(c.last * 1000).toLocaleString() + " · " + plural(c.turns, "question") + (c.owner ? " · " + c.owner : "") + (c.agent ? " · only agent " + c.agent : "") }),
     button("View", () => show(c.id).catch(e => tell(e.message, true)), "small"),
     button("Delete", () => act("delete", c.id, "Delete this chat from the memory? This cannot be undone."), "small danger"))));
   $("chatsnone").textContent = got.length > 200 ? "and " + (got.length - 200) + " more: bin/bun-engine sources chats list" : got.length ? "" : "Nothing is kept.";

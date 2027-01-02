@@ -25,6 +25,7 @@ import rerank
 
 BUDGET = 16384  # tokens of a chat, as "diet" has it
 SHARE = 25
+LIMITS = (("share", "source_share"), ("hits", "source_hits"), ("rerank", "source_rerank"), ("least", "source_least"))  # what diet_sources calls them: the agent's settings
 SETTINGS = ("diet", "sources", "trim", "memory", "math")  # an agent with one of these gets apply(); "recall" and "rerank" go with them
 def sizes(a):
     """(tokens of the chat's budget, of them for passages, for the databases (None: as usual), for the memory (None: as usual)): by the agent's settings,
@@ -102,12 +103,14 @@ class Context:
         names, jepa, ordered = tuple(sorted(a["sources"])), bool(a.get("jepa")), bool(a.get("rerank"))
         renew, no_embed = bool(a.get("source_window") or a.get("vector_share")), bool(a.get("no_embed"))
         least = a.get("source_least", None if a.get("only_near") == "off" else diet_sources.LEAST)
-        key = names, jepa, budget, ordered, tokens, renew, no_embed, least, a.get("context_window")
+        limits = tuple((word, a[key]) for word, key in LIMITS if key in a)  # as a connection has them (diet_access.py): at most so much of each database
+        window_of = a.get("context_window") or (budget if "source_share" in a else 0)  # the window is not asked of the model: the budget stands in
+        key = names, jepa, budget, ordered, tokens, renew, no_embed, least, window_of, limits
         with self.lock:
             if key not in self.sources:
                 memory = self.memory_now(no_embed)
                 got = diet_sources.Sources(memory.embed if memory.url else None, tokens or min(diet_sources.TOKENS, budget // 4), least, chain=diet.chain, window=int(budget / 4 * 3.5), only=set(names))
-                got.reranker, got.renew, got.model_window = self.reranker_now() if ordered else None, renew, a.get("context_window", 0)
+                got.reranker, got.renew, got.model_window, got.fixed = self.reranker_now() if ordered else None, renew, window_of, dict(limits)
                 if jepa and got.embed:
                     self.with_jepa(got)
                 self.sources[key] = got
@@ -142,9 +145,9 @@ class Context:
             self.once("math is not there: %s" % e)
             return False
 
-    def apply(self, a, path, body, local, person=None, loop=None):
+    def apply(self, a, path, body, local, person=None, loop=None, agent=""):
         """the request with what the agent's settings add and leave out; body itself if that is nothing or fails: a chat goes on without.
-        local: it comes from a program on this PC (front.from_this_pc) - only those get sources and memory. person: the name of its key.
+        local: it comes from a program on this PC (front.from_this_pc) - only those get sources and memory. person: the name of its key. agent: its name.
         loop: a dict that gets {name of a tool: what answers its calls} for the tools that were added here"""
         try:
             original, chat = body, path == "/v1/chat/completions"
@@ -161,7 +164,8 @@ class Context:
                 if not later:
                     body = sources.into(path, body)
             if a.get("memory"):
-                body = self.with_memory(a, path, body, person, local, budget, recalled)
+                owner = "%s/%s" % (person or "", agent) if a.get("memory_own") and agent else person
+                body = self.with_memory(a, path, body, owner, local, budget, recalled)
             body = self.shorten(a, budget - (window if sources and not a.get("vector_share") else 0), path, original, body, recall, loop, sources if later else None)
             if loop is not None and chat and a.get("math") and diet_recall.offered(original, "math") and self.math_there():
                 body = dict(body, tools=list(body.get("tools") or []) + [MATH])

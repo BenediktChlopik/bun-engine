@@ -479,6 +479,7 @@ class Sources:
         self.kept = set()  # (database, document) of the exchanges that were written since the start
         self.renew = False  # diet --source-window: one window on the newest question, filled anew; else every question keeps its own
         self.limit = threading.local()  # of the connection that asks (diet_access.py). .names: its databases, None: not limited; .settings: its own
+        self.fixed = {}  # the same settings for every request, where no connection asks: an agent of the pool (pools_context.py)
         self.model_window = 0  # tokens of the model's context window, for "share" of a database or connection; 0: not known, no such limit
         self.whole = 0  # characters of a chat that reaches the model whole (the diet's budget), 0: not known
 
@@ -526,7 +527,7 @@ class Sources:
             return []
 
     def connection(self):
-        return getattr(self.limit, "settings", None) or {}
+        return getattr(self.limit, "settings", None) or self.fixed
 
     def cap(self, spec, tokens=None):
         """the tokens that SPEC (a database or a connection) may take: its "tokens" and its "share" of the window, the smaller one"""

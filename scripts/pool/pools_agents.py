@@ -21,17 +21,17 @@ NUMBERS = {  # name: (least, most, whole numbers only)
     "max_seconds": (1, 86400, True), "day_tokens": (1, 10**9, True), "diet_budget": (2048, 262144, True), "trim_limit": (1000, 1000000, True),
     "source_window": (5, 60, True), "penalty_last_n": (-1, 262144, True),
     "passage_share": (0, 75, True), "passage_least": (0, 2, False), "source_tokens": (200, 4096, True), "source_least": (0, 2, False), "vector_share": (1, 60, True),
-    "context_window": (2048, 10**7, True)}
+    "context_window": (2048, 10**7, True), "source_share": (1, 100, True), "source_hits": (1, 50, True)}
 NOT_SAMPLING = ("max_tokens", "thinking_budget", "max_seconds", "day_tokens", "diet_budget", "trim_limit", "source_window", "passage_share", "passage_least", "source_tokens", "source_least",
-                "vector_share", "context_window")
+                "vector_share", "context_window", "source_share", "source_hits")
 SAMPLING = [n for n in NUMBERS if n not in NOT_SAMPLING]  # these go to the engine under their names
 CHAT_MODES = ("normal", "endless", "daily")
 RUSTING_ONLY = ("chat_mode", "think_temperature", "answer_temperature", "count_multiplier", "dry_multiplier", "dry_base", "dry_allowed_length")  # and "loop": "redraw"
-CHOICES = {"chat_mode": CHAT_MODES, "parallel_tool_calls": ("on", "off"), "only_near": ("on", "off"), "format": ("text", "json"), "loop": ("off", "log", "act", "redraw", "note", "end"), "images": ("off",)}
+CHOICES = {"chat_mode": CHAT_MODES, "parallel_tool_calls": ("on", "off"), "only_near": ("on", "off"), "source_rerank": ("on", "off"), "format": ("text", "json"), "loop": ("off", "log", "act", "redraw", "note", "end"), "images": ("off",)}
 LENS = {"layers": 8, "top": 50}  # "jlens" of the API (docs/rustingstrata.md, rusting-jlens): at most so many layers, and tokens of each
 LOOPS = {"off": False, "log": "log", "act": "act", "redraw": "redraw", "note": "act,note", "end": "act,note,end"}  # what the engine gets as "loop_guard"
 NO_PICTURE = "[a picture was left out: this agent takes no pictures]"
-FLAGS = ("no_tools", "fixed", "usual", "off", "priority", "diet", "jepa", "trim", "recall", "tool_repair", "memory", "rerank", "math", "no_embed")
+FLAGS = ("no_tools", "fixed", "usual", "off", "priority", "diet", "jepa", "trim", "recall", "tool_repair", "memory", "rerank", "math", "no_embed", "memory_own")
 LONGEST = 20000  # characters of the instructions, and of a grammar
 OWN_ONLY = ("model", "user", "usual", "off", "about", "start")  # never from "agent_defaults": each agent's own
 DISABLE = FLAGS + ("stop", "allowed_tools", "sources")  # what an agent can switch off though "agent_defaults" has it: false, or an empty list
@@ -102,6 +102,7 @@ FIELDS = [
     {"name": "trim", "group": "context", "label": "Shorten long tool results", "kind": "flag", "help": "Repeats and the middle go, lines with errors stay. With recall the model can ask for the whole result. Only tried with stand-ins."},
     {"name": "trim_limit", "group": "context", "label": "Tool results go whole up to", "kind": "number", "unit": "characters", "help": "Empty: 8000."},
     {"name": "memory", "group": "context", "label": "Memory across chats", "kind": "flag", "help": "What fits a question from earlier chats goes in front of it. The text of questions and answers is kept on this PC, NOT ENCRYPTED (bun-engine sources chats). Only for programs on this PC; off while the cluster is open to the network. Only tried with stand-ins."},
+    {"name": "memory_own", "group": "context", "label": "A memory of its own", "kind": "flag", "help": "Needs the memory. Its chats are kept and found apart from the person's other chats. Off: one memory for each person."},
     {"name": "rerank", "group": "context", "label": "Rerank what was found", "kind": "flag", "help": "A small model on the processor puts the best passages and source pieces first. Once: bun-engine download rerank. Needs the diet or sources. Only tried with stand-ins."},
     {"name": "passage_share", "group": "context", "label": "Part of the budget for passages of the older chat", "kind": "number", "unit": "per cent", "help": "0 to 75, needs the diet. Empty: 25."},
     {"name": "passage_least", "group": "context", "label": "Passage of the chat from score", "kind": "number", "unit": "0 to 2", "help": "For passages added to later questions of a shortened chat. Empty: 0.55 (by words only 0.2)."},
@@ -112,7 +113,10 @@ FIELDS = [
     {"name": "sources", "group": "context", "label": "Sources", "kind": "sources", "help": "Your tools' text (bun-engine sources): what fits a question goes in front of it. None ticked: none. Only for programs on this PC; off while the cluster is open to the network. Only tried with stand-ins."},
     {"name": "source_window", "group": "context", "label": "Part of the budget kept for the sources", "kind": "number", "unit": "per cent", "help": "5 to 60, needs sources ticked: one window of that size, filled anew with every question from what was asked and answered; old pieces drop out. Of \"Budget of the diet\". Empty: pieces add up in front of each question. Never run with a real model."},
     {"name": "source_tokens", "group": "context", "label": "Database text per question, at most", "kind": "number", "unit": "tokens", "help": "200 to 4096. Empty: 1000, or a quarter of the budget if that is less. Not with a part of the budget kept for the sources."},
-    {"name": "source_least", "group": "context", "label": "Database text from score", "kind": "number", "unit": "0 to 2", "help": "Empty: 0.55 where only what is near enough goes along, else none. A database's own setting goes first."},
+    {"name": "source_least", "group": "context", "label": "Database text from score", "kind": "number", "unit": "0 to 2", "help": "Filled: no database gives a piece below it; a database's own higher score still holds. Empty: 0.55 where only what is near enough goes along, else none."},
+    {"name": "source_share", "group": "context", "label": "Of the window, per database at most", "kind": "number", "unit": "per cent", "help": "1 to 100, of \"Context window of the model\", else of the budget."},
+    {"name": "source_hits", "group": "context", "label": "Hits per database at most", "kind": "number", "unit": "", "help": "1 to 50. A database with fewer keeps its own number."},
+    {"name": "source_rerank", "group": "context", "label": "Rerank the database hits", "kind": "choice", "choices": [["", "Where reranking is on"], ["on", "Where reranking is on"], ["off", "No"]], "help": "Off: their order stays as found, also with \"Rerank what was found\"."},
     {"name": "jepa", "group": "jepa", "label": "JEPA orders the sources", "kind": "flag", "help": "A small predictor guesses what your next question is about and moves the found pieces by it. A heuristic, not a trained JEPA; silent until it has learned from your chats; needs numpy. Only tried with stand-ins: better answers are not measured."},
     {"name": "jlens", "group": "jepa", "label": "J-Space: layers to read", "kind": "jlens", "help": "Such as 20,30 top 5. The log gets numbers on what a J-Lens read there. It only shows, and is slow. OpenAI chat requests. Never run with a real model or lens."},
     {"name": "start", "label": "Settings of the Settings page", "kind": "json", "hidden": True, "help": "Set on the page Settings: pick the agent as the profile."},
