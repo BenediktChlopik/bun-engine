@@ -155,6 +155,7 @@ Several models behind one address.
 | [`pools_members.py`](pool/pools_members.py) | its part: asking a server on another PC whether it answers, and cutting off requests to one that hangs |
 | [`pools_chats.py`](pool/pools_chats.py) | its part: how many chats a Qwen4 answers at once, and how many of these places are open (`pool chats`) |
 | [`pools_demand.py`](pool/pools_demand.py) | its part: models that are started when somebody asks for them, or as soon as there is room (`pool auto`) |
+| [`pools_split.py`](pool/pools_split.py) | its part: the texts of a large embedding request to an `among`, divided among its servers |
 | [`pools_limits.py`](pool/pools_limits.py) | its part: an agent's time limit per answer and its tokens a day |
 | [`pools_agents.py`](pool/pools_agents.py) | its part: agents, names that answer with settings of their own, for several people (`pool agent`) |
 | [`pools_context.py`](pool/pools_context.py) | its part: "diet", "sources", "jepa", "trim", "recall", "memory", "rerank" and "math" as settings of an agent |

@@ -24,6 +24,7 @@ from pools_limits import BUDGET, Clock, TOO_LONG
 from pools_members import connect, Flights, probe
 import preserve
 import pools_log
+import pools_split
 from pools_chats import Places
 from pools_plan import External, GENERATE
 import freellm
@@ -680,6 +681,8 @@ class Handler(BaseHTTPRequestHandler):
         if marks and len(servers) > 1:  # before the first begin(), which counts this request
             self.record.why = spread.words([s for s, _ in servers], marks)
         self.marks = marks
+        if pools_split.wanted(self.path, body, servers):  # many texts for an "among": all of it at once, in parts
+            return pools_split.answer(self, name, body, servers, connect, for_server)
         if len(servers) > 1 and not any(self.desk.far.get(s) or self.desk.may_go(s, self.urgent) for s, _ in servers):  # all full: the first place that frees
             started = self.wait_for_place([s for s, _ in servers], body, started)
             if started is None:

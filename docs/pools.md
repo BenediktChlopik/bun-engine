@@ -83,6 +83,7 @@ bin/bun-engine start pool                                  # "model": "all"
 ```
 
 - With `"model": "all"` a chat goes to the PC where it will be done first by the pool's estimate, which counts what that PC has already read of the chat: a next turn is not read again elsewhere. This holds for chats the running pool has seen under this name; a request that names one PC (`"model": "laptop"`) is not counted.
+- A request to `/v1/embeddings` with 64 texts or more is divided among the names of the `among`, in parts of 32; one that fails gives its part to the others. All of them have to run the same embedding model (`cluster add embeds --among embed,laptop-embed`). Tried with stand-ins only.
 - One chat writes as fast as its card alone; several chats use several cards. A long prompt is read by one card, not by all of them: reading on all and writing on one is `--hand-over` of [one model](two-pcs.md#hand-over), not of copies.
 - **Back to one model:** `cluster remove all`, then `cluster remove laptop` and `cluster remove gaming`, then `cluster pcs me@laptop me@gaming` again. What `cluster tune` had found for it holds again.
 - More: [one server on each PC](two-pcs.md#rusting-three-pcs), [`cluster tune --copies`](#tune-copies) for how many chats each takes. The commands that write the pool file were tried here; the servers were not started.
