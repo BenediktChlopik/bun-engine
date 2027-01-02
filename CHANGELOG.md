@@ -4,6 +4,7 @@ One line per change; every single commit is in the [history](https://github.com/
 
 ## 2027-01-02
 
+- **Experts on the CPU compute their SwiGLU input 8 values at a time** (patch 122, no switch): the same bits, that step 2.4 times as fast on a server CPU; a whole reply not measured. After jepa.cpp's SIMD activation.
 - **`rusting_check` knows `STRATA_EXPERT_MAP`** (#145): the case of the 24 GB card failed on `main` since patch 121; no change to the program.
 - **A release every night** (#145): when checks or the build fail or run out of time, the last release is published again, and the issue "nightly release failed" is opened or gets a comment, also for a night that GitHub dropped. Not run yet.
 - **The check of the page's switches knows `STRATA_EXPERT_MAP`** (#145): it failed on `main` since patch 121; no change to the program.

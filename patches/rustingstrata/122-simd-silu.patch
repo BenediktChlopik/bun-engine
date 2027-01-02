@@ -1,0 +1,153 @@
+Experts that run on the CPU work out the SwiGLU input of the down projection, silu(gate) * up, with AVX2 and FMA,
+8 values a step, instead of one expf a value (jepa.cpp computes its activation with SIMD too). The same bits as before:
+checked on all 2^32 f32 gates against glibc 2.39. Elsewhere than x86-64 glibc with AVX2 and FMA the scalar code runs.
+No switch. Measured for this step alone on a server CPU: 2.4 times as fast; not measured for a whole reply.
+License: RustingStrata License 1.0, like the code it changes; method and constants of expf from Arm Optimized Routines (MIT or Apache-2.0).
+
+diff --git a/src/cpu_moe.rs b/src/cpu_moe.rs
+index 54a4d5a..37ce58a 100644
+--- a/src/cpu_moe.rs
++++ b/src/cpu_moe.rs
+@@ -5699,14 +5699,14 @@ impl DecodeExpertScratch {
+                         let act = unsafe { std::slice::from_raw_parts_mut(aq8o.0.add(j * q8o_blocks), q8o_blocks) };
+                         for ((gate, up), dst) in gate.chunks_exact(32).zip(up.chunks_exact(32)).zip(act) {
+                             let mut values = [0.0; 32];
+-                            for ((v, &g), &u) in values.iter_mut().zip(gate).zip(up) { *v = ops::silu(g) * u; }
++                            ops::silu_mul(gate, up, &mut values);
+                             *dst = q8o::quantize_q8o_block(&values);
+                         }
+                     } else {
+                         let act = unsafe { std::slice::from_raw_parts_mut(aq.0.add(j * blocks), blocks) };
+                         for ((gate, up), dst) in gate.chunks(256).zip(up.chunks(256)).zip(act) {
+                             let mut values = [0.0; 256];
+-                            for ((v, &g), &u) in values.iter_mut().zip(gate).zip(up) { *v = ops::silu(g) * u; }
++                            ops::silu_mul(gate, up, &mut values);
+                             *dst = quantize_q8k_block(&values[..gate.len()]);
+                         }
+                     }
+@@ -6241,11 +6241,10 @@ impl MultiExpertScratch {
+                             let dst_act = unsafe { std::slice::from_raw_parts_mut(aq8o.0.add((at + j) * q8o_blocks), q8o_blocks) };
+                             for (bi, dst) in dst_act.iter_mut().enumerate() {
+                                 let i0 = bi * 32;
++                                let gate: [f32; 32] = std::array::from_fn(|ii| b[(i0 + ii) * gl + j]);
++                                let up: [f32; 32] = std::array::from_fn(|ii| b[(ff + i0 + ii) * gl + j]);
+                                 let mut values = [0.0f32; 32];
+-                                for ii in 0..32 {
+-                                    let row_i = i0 + ii;
+-                                    values[ii] = ops::silu(b[row_i * gl + j]) * b[(ff + row_i) * gl + j];
+-                                }
++                                ops::silu_mul(&gate, &up, &mut values);
+                                 *dst = q8o::quantize_q8o_block(&values);
+                             }
+                         }
+@@ -6255,11 +6254,13 @@ impl MultiExpertScratch {
+                             for (bi, dst) in dst_act.iter_mut().enumerate() {
+                                 let i0 = bi * 256;
+                                 let len = (ff - i0).min(256);
+-                                let mut values = [0.0f32; 256];
++                                let (mut gate, mut up) = ([0.0f32; 256], [0.0f32; 256]);
+                                 for ii in 0..len {
+                                     let row_i = i0 + ii;
+-                                    values[ii] = ops::silu(b[row_i * gl + j]) * b[(ff + row_i) * gl + j];
++                                    (gate[ii], up[ii]) = (b[row_i * gl + j], b[(ff + row_i) * gl + j]);
+                                 }
++                                let mut values = [0.0f32; 256];
++                                ops::silu_mul(&gate[..len], &up[..len], &mut values[..len]);
+                                 *dst = quantize_q8k_block(&values[..len]);
+                             }
+                         }
+diff --git a/src/ops.rs b/src/ops.rs
+index d5882b0..6ccc2a2 100644
+--- a/src/ops.rs
++++ b/src/ops.rs
+@@ -2,6 +2,8 @@
+ 
+ pub mod reductions;
+ pub use reductions::{ReductionPolicy, ReductionPrecision};
++mod swiglu;
++pub use swiglu::silu_mul;
+ 
+ pub fn rms_norm(x: &[f32], w: &[f32], eps: f32, out: &mut [f32]) {
+     let ms = x.iter().map(|v| v * v).sum::<f32>() / x.len() as f32;
+diff --git a/src/ops/swiglu.rs b/src/ops/swiglu.rs
+new file mode 100644
+index 0000000..4e1950a
+--- /dev/null
++++ b/src/ops/swiglu.rs
+@@ -0,0 +1,76 @@
++//! `silu(gate) * up`, the input of an expert's down projection, over a whole slice.
++//!
++//! bun-engine: jepa.cpp computes its activation with SIMD (`src/graph/gelu.cpp`); here SiLU, the same bits as
++//! the scalar `silu`. The lanes work out glibc's `expf` (method and constants of Arm Optimized Routines, MIT or
++//! Apache-2.0), so this is for x86-64 with AVX2 and FMA on glibc only; elsewhere the scalar one runs.
++
++/// `out[i] = silu(gate[i]) * up[i]`.
++pub fn silu_mul(gate: &[f32], up: &[f32], out: &mut [f32]) {
++    for ((out, gate), up) in out.chunks_mut(8).zip(gate.chunks(8)).zip(up.chunks(8)) {
++        #[cfg(all(target_arch = "x86_64", target_feature = "avx2", target_feature = "fma", target_os = "linux", target_env = "gnu"))]
++        if let (Ok(o), Ok(g), Ok(u)) = (<&mut [f32; 8]>::try_from(&mut *out), gate.try_into(), up.try_into()) {
++            // SAFETY: the cfg above gives AVX2 and FMA
++            if unsafe { avx2::silu_mul8(g, u, o) } { continue; }
++        }
++        for ((o, &g), &u) in out.iter_mut().zip(gate).zip(up) { *o = super::silu(g) * u; }
++    }
++}
++
++#[cfg(all(target_arch = "x86_64", target_feature = "avx2", target_feature = "fma", target_os = "linux", target_env = "gnu"))]
++mod avx2 {
++    use std::arch::x86_64::*;
++
++    /// The bits of 2^(i/32) as f64, less `i << 47`.
++    static TAB: [i64; 32] = [
++        0x3ff0000000000000, 0x3fefd9b0d3158574, 0x3fefb5586cf9890f, 0x3fef9301d0125b51,
++        0x3fef72b83c7d517b, 0x3fef54873168b9aa, 0x3fef387a6e756238, 0x3fef1e9df51fdee1,
++        0x3fef06fe0a31b715, 0x3feef1a7373aa9cb, 0x3feedea64c123422, 0x3feece086061892d,
++        0x3feebfdad5362a27, 0x3feeb42b569d4f82, 0x3feeab07dd485429, 0x3feea47eb03a5585,
++        0x3feea09e667f3bcd, 0x3fee9f75e8ec5f74, 0x3feea11473eb0187, 0x3feea589994cce13,
++        0x3feeace5422aa0db, 0x3feeb737b0cdc5e5, 0x3feec49182a3f090, 0x3feed503b23e255d,
++        0x3feee89f995ad3ad, 0x3feeff76f2fb5e47, 0x3fef199bdd85529c, 0x3fef3720dcef9069,
++        0x3fef5818dcfba487, 0x3fef7c97337b9b5f, 0x3fefa4afa2a490da, 0x3fefd0765b6e4540,
++    ];
++
++    /// `expf` of four values with |x| < 88.
++    #[inline]
++    #[target_feature(enable = "avx2,fma")]
++    fn expf4(x: __m128) -> __m128 {
++        // 32 / ln 2, and 1.5 * 2^52, which leaves the rounded k in the low bits
++        let invln2n = _mm256_set1_pd(f64::from_bits(0x3ff71547652b82fe) * 32.0);
++        let shift = _mm256_set1_pd(f64::from_bits(0x4338000000000000));
++        let c0 = _mm256_set1_pd(f64::from_bits(0x3fac6af84b912394) / 32768.0);
++        let c1 = _mm256_set1_pd(f64::from_bits(0x3fcebfce50fac4f3) / 1024.0);
++        let c2 = _mm256_set1_pd(f64::from_bits(0x3fe62e42ff0c52d6) / 32.0);
++        // both fused, as in glibc's FMA build: without that one f32 of 2^32 comes out a bit apart
++        let x = _mm256_cvtps_pd(x);
++        let kd = _mm256_fmadd_pd(invln2n, x, shift);
++        let k = _mm256_castpd_si256(kd);
++        let r = _mm256_fmsub_pd(invln2n, x, _mm256_sub_pd(kd, shift));
++        let i = _mm256_and_si256(k, _mm256_set1_epi64x(31));
++        // SAFETY: every index is below 32
++        let t = unsafe { _mm256_i64gather_epi64::<8>(TAB.as_ptr(), i) };
++        let s = _mm256_castsi256_pd(_mm256_add_epi64(t, _mm256_slli_epi64::<47>(k)));
++        let high = _mm256_fmadd_pd(c0, r, c1);
++        let low = _mm256_fmadd_pd(c2, r, _mm256_set1_pd(1.0));
++        let y = _mm256_fmadd_pd(high, _mm256_mul_pd(r, r), low);
++        _mm256_cvtpd_ps(_mm256_mul_pd(y, s))
++    }
++
++    /// Eight values; false (nothing written) where a gate is 88 or more away from 0, or NaN.
++    #[inline]
++    #[target_feature(enable = "avx2,fma")]
++    pub(super) fn silu_mul8(gate: &[f32; 8], up: &[f32; 8], out: &mut [f32; 8]) -> bool {
++        // SAFETY: eight floats each
++        let (g, u) = unsafe { (_mm256_loadu_ps(gate.as_ptr()), _mm256_loadu_ps(up.as_ptr())) };
++        let sign = _mm256_set1_ps(-0.0);
++        let near = _mm256_cmp_ps::<_CMP_LT_OQ>(_mm256_andnot_ps(sign, g), _mm256_set1_ps(88.0));
++        if _mm256_movemask_ps(near) != 0xff { return false; }
++        let neg = _mm256_xor_ps(g, sign);
++        let e = _mm256_set_m128(expf4(_mm256_extractf128_ps::<1>(neg)), expf4(_mm256_castps256_ps128(neg)));
++        let silu = _mm256_div_ps(g, _mm256_add_ps(_mm256_set1_ps(1.0), e));
++        // SAFETY: eight floats
++        unsafe { _mm256_storeu_ps(out.as_mut_ptr(), _mm256_mul_ps(silu, u)) };
++        true
++    }
++}

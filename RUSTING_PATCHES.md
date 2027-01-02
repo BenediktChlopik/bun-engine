@@ -71,6 +71,7 @@ Whether patch 06 computes right on the RTX 2060 needs no card: `python3 tests/ch
 
 | Patch | Switch | What changes | Answers |
 |---|---|---|---|
+| 122 | none; x86-64 with AVX2 and FMA, glibc | experts on the CPU work out silu(gate) × up 8 values at a time: that step 2.4 times as fast on a server CPU, a whole reply not measured | same bits |
 | 12 | `STRATA_ROW_PF=1568` and `STRATA_IQ3_FAST=1`, set | experts are fetched from RAM ahead and unpacked faster on a CPU without AVX-512: 3.8 → 7.3 GB/s, measured on two cores of an Intel Xeon | same bits |
 | 14 | `STRATA_KV_STEPS=1`, set | a window in RAM takes its RAM as the chat grows: 170 MB at first instead of 2,720 | same |
 | 04 | `STRATA_CPU_PREFETCH=1` | the thread that asks the SSD for experts does not share a core with a computing one | same |
@@ -292,6 +293,8 @@ A second patch for the RTX 2060's integers was left out, because 06 does the sam
 ## What was checked
 
 **80 to 83** (on 1.9.3): their unit tests, and [the simulated card](tests/standin_cuda/run.py) (`run.py experts`). There every expert is in RAM, so 83 never read from a drive, and its tiny model says nothing about how good the guess is. Never run on a card or a real model; no speed is known.
+
+**122** (on 1.9.3): all 2³² f32 gates give the same bits as one by one (glibc 2.39), and `cargo check`. Not run on the simulated card or with a model.
 
 **All of this was done with RustingStrata 1.9.1, before the patches were ported to 1.9.3.** The port was tested only with a simulated card; 64 and 65 were only compiled (`cargo check`), not tested.
 
