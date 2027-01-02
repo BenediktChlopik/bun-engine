@@ -6,8 +6,10 @@ It only reads, sends no key, and shows no text of a chat and no key: a number or
 if its name is in TEXTS. A new field of an engine shows by itself; a new text field shows with its name, without its text."""
 
 import concurrent.futures
+import http.client
 import json
 import re
+import time
 import urllib.error
 import urllib.request
 
@@ -87,6 +89,8 @@ def row(path, value, where, unit=None, label=None, group=None):
 
 
 def shown_text(name, value):
+    if name == "at" and re.fullmatch(r"\d{4}-\d\d-\d\d \d\d:\d\d", value):  # when something was measured
+        return value
     if name not in TEXTS:
         return "(text, not shown)"
     if name in ("model_path", "file", "model", "model_alias"):
@@ -173,6 +177,8 @@ def ask(url, page):
     except (OSError, urllib.error.URLError) as e:
         late = isinstance(e, TimeoutError) or isinstance(getattr(e, "reason", None), TimeoutError)
         return ("busy" if late else "gone"), None
+    except http.client.HTTPException:  # something listens, but what it sends is no whole HTTP answer
+        return "not ready", None
 
 
 def source(target):
@@ -227,6 +233,16 @@ def targets():
     return found
 
 
+def card_figures(card):
+    """one line of nvidia-smi ("123 MiB", "5 %") as numbers; what the driver does not say is left out"""
+    out = {"name": card.get("name", "")}
+    for key, name in (("used", "memory_used_mib"), ("total", "memory_total_mib"), ("util", "load_pct")):
+        number = card.get(key, "").split(" ")[0]
+        if number.isdigit():
+            out[name] = int(number)
+    return out
+
+
 def records():
     """the numbers that the tool keeps itself, also while no server runs"""
     import cli_pool
@@ -241,11 +257,14 @@ def records():
             r["group"] = title
         out.append({"id": key, "title": title, "rows": got})
 
-    add("cards", "Graphics cards of this PC", cli_pool.gpu_cards())
+    add("cards", "Graphics cards of this PC", [card_figures(c) for c in cli_pool.gpu_cards()])
     try:
         with open(diet_area.file()) as f:
-            add("diet", "Context diet: put into the last request", json.load(f))
-    except (OSError, ValueError):
+            last = json.load(f)
+        if isinstance(last.get("at"), int):
+            last["at"] = time.strftime("%Y-%m-%d %H:%M", time.localtime(last["at"]))
+        add("diet", "Context diet: put into the last request", last)
+    except (OSError, ValueError, AttributeError):
         add("diet", "Context diet: put into the last request", None)
     try:
         got = pools_judge.sums()
