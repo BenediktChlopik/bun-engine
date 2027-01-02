@@ -10,8 +10,23 @@ function dietForm(fields) {
     const need = el("span", {});
     return { f, input, need, node: el("div", { className: "feature" }, label, dim(f.help), need) };
   });
+  const inserted = el("p", { className: "dim" });
+  let readAt = 0;
   const node = el("details", {}, el("summary", { className: "quiet", textContent: "Switches" }),
-    el("label", {}, "The model's address", url), el("div", { className: "features" }, ...rows.map(r => r.node)));
+    el("label", {}, "The model's address", url), el("div", { className: "features" }, ...rows.map(r => r.node)),
+    el("h4", { textContent: "Put into the last request" }), inserted);
+  // numbers only, read while the switches are open
+  const showInserted = async () => {
+    if (!node.open || Date.now() - readAt < 5000) return;
+    readAt = Date.now();
+    try {
+      const got = JSON.parse(await read("sources inserted", [], { json: true }));
+      const part = (name, x) => name + ": " + x.pieces + " pieces, about " + x.tokens + " tokens";
+      inserted.textContent = !got ? "Nothing yet." : new Date(got.at * 1000).toLocaleString() + " · " + [part("databases", got.databases), part("memory", got.memory), part("passages of the chat", got.passages)].join(" · ")
+        + (got.share ? " · area " + got.share + " % of " + got.window + " tokens" + (got.window_known ? "" : " (window not known: assumed)") : "");
+    } catch (e) { inserted.textContent = e.message; }
+  };
+  node.addEventListener("toggle", () => { readAt = 0; showInserted(); });
   const address = () => {
     const s = state.services[running()] || pooled(), found = (s && s.url) || (runs(state.services.pool) && state.services.pool.url) || "";
     return url.value.trim() || (found ? found.replace(/\/(v1)?\/?$/, "") + "/v1" : "");
@@ -28,7 +43,10 @@ function dietForm(fields) {
     return out;
   };
   // a file that a switch needs and that is not here yet: a button fetches it
-  const update = () => rows.filter(r => r.f.needs).forEach(r => redraw(r.need, state.qwen4.extras[r.f.needs], () => state.qwen4.extras[r.f.needs] ? null : getExtra(spec.qwen4.extras[r.f.needs])));
+  const update = () => {
+    showInserted();
+    rows.filter(r => r.f.needs).forEach(r => redraw(r.need, state.qwen4.extras[r.f.needs], () => state.qwen4.extras[r.f.needs] ? null : getExtra(spec.qwen4.extras[r.f.needs])));
+  };
   return { node, words, update };
 }
 

@@ -27,9 +27,19 @@ the latest messages word for word. The program keeps its whole chat and notices 
   --no-embed    find passages by their words only, without the embedding model
   --no-ahead    prepare nothing ahead (below)
   --no-sources  without the sources of your tools ("bin/bun-engine sources"). With sources that are on, what fits a question goes in front of it,
-                also in short chats, and /v1/messages and /v1/responses get it too
+                also in short chats, and /v1/messages and /v1/responses get it too.
+                "bin/bun-engine sources inserted": how much the last request got
   --source-tokens N  at most so much of it in front of one question (1000)
-  --source-least X   how near a pushed piece has to be (0.55)
+  --source-least X   how near a pushed piece has to be (0.55; without --only-near there is no such threshold unless you give one)
+  --only-near   what was found goes along only if it is near enough. Usual: the best hits of your databases and of --memory go along with every
+                question, also in short chats, near or not (by words only, one word has to be shared). A database's own --least always holds.
+                Never what stands in the chat word for word already
+  --passage-least X  how near a passage of a shortened chat has to be to go along with a later question (with --only-near: 0.55, by words 0.2)
+  --vector-share PCT  1 to 60: the vector area, as a part of the model's context window (asked from its /props; else --budget stands in, and it
+                says so). Databases, passages and memory share it 2:2:1; parts that are not there leave theirs to the others. Databases and memory
+                then have one window each on the newest question, on top of --budget; the passages' part takes the place of --share in the budget.
+                --share, --source-tokens and --source-window keep their part as you set it
+  --context-window N  the context window in tokens, if the model's server does not tell it
   --source-window PCT  this part of the budget (5 to 60) is reserved for your databases: one window in front of the newest question, filled anew with
                 each question from what was asked and answered; --source-tokens then has no say. The engine reads the last exchange again each time
   --jepa        a small predictor guesses from the earlier questions what the next one is about and moves the found pieces by it (diet_jepa.py).
@@ -72,6 +82,7 @@ import script_folders  # noqa: E402,F401  every folder of scripts/ is on the imp
 import users  # noqa: E402  keys, hung-up clients
 import front  # noqa: E402  what the servers in front of an engine share
 import ports  # noqa: E402  every standard port, in one place
+import diet_area  # noqa: E402  --vector-share, and what was put in
 import diet_extras  # noqa: E402  --trim, --memory, --tool-repair
 import diet_recall  # noqa: E402  --recall
 import diet_sources  # noqa: E402  "bun-engine sources"
@@ -251,6 +262,7 @@ class Diet:
         self.layouts, self.lock, self.ratio = collections.OrderedDict(), threading.Lock(), 3.5  # characters per token, learned from the answers
         self.ready = collections.OrderedDict()  # {checksum of the chat's beginning: the next layout, which the model has read}
         self.reranker = self.parameters = None  # rerank.Reranker; more parameters of recall (diet_trim.PARAMETER)
+        self.always, self.least = False, None  # the best passages without a threshold; --passage-least
 
     def cost(self, text):
         return len(text) / self.ratio + 8
@@ -290,6 +302,18 @@ class Diet:
         if said and (not asks or messages[-1].get("role") != "user"):  # in the middle of its work: what it does now counts too
             out.append(said[-1500:])
         return out
+
+    def near_enough(self):
+        """the score from which a passage is added to a later question"""
+        if self.least is not None:
+            return self.least
+        return 1e-9 if self.always else 0.55 if self.memory.url else 0.2
+
+    @staticmethod
+    def new_pieces(pieces, messages, lead, cut):
+        """without those that stand word for word in what goes to the model anyway"""
+        have = "\n".join(map(text_of, messages[:lead] + messages[cut:]))
+        return [p for p in pieces if p.text not in have]
 
     def store(self, where, mark, layout):
         with self.lock:
@@ -344,7 +368,8 @@ class Diet:
             if messages[new].get("role") == "user" and new > layout["cut"] and new not in layout["added"]:
                 there = {p.key for ps in [layout["front"], *layout["added"].values()] for p in ps}
                 old = [p for p in pieces_of(messages[:layout["cut"]], lead) if p.key not in there]
-                layout["added"][new] = self.pick(old, [q[-600:] for q in questions], self.share / 4, least=0.55 if self.memory.url else 0.2)
+                old = self.new_pieces(old, messages, lead, layout["cut"])
+                layout["added"][new] = self.pick(old, [q[-600:] for q in questions], self.share / 4, least=self.near_enough())
         if not layout or self.size(messages, texts, lead, layout) > self.budget:
             layout, done = self.cut(messages, texts, lead, questions, asks), "put together anew"
         if not layout:
@@ -411,7 +436,7 @@ class Diet:
         if at == len(messages):
             at = starts[-1]
         ask = self.asked(messages, lead, at)
-        old = [p for p in pieces_of(messages[:at], lead) if p.at != ask]
+        old = self.new_pieces([p for p in pieces_of(messages[:at], lead) if p.at != ask], messages, lead, at)
         layout = {"cut": at, "front": [], "added": {}}
         layout["front"] = self.pick(old, questions, self.share, patience=patience)
         return layout
@@ -619,12 +644,8 @@ class Handler(BaseHTTPRequestHandler):
             chat.body = diet_extras.prepared(self, path, original, chat.recall)
             chat.messages = messages = chat.body["messages"]
             less, what, layout = self.model.diet.shorten(messages, chat.recall)
-            cut, shown = less is not messages, less
-            if self.for_sources() and self.model.sources.renew:
-                try:
-                    shown = self.model.sources.window_into(messages, less)
-                except diet_extras.ERRORS as e:  # a chat goes on without
-                    print("sources : not used this time (%s)" % type(e).__name__, flush=True)
+            cut, shown = less is not messages, diet_extras.windows(self, messages, less)
+            diet_extras.noted(self, shown, layout)
             onward = chat.body if shown is messages else dict(chat.body, messages=shown)
             if chat.recall and (cut or self.model.extras.trim):  # with --trim at once and every time: the engine keeps what it read
                 onward = diet_recall.with_tool(onward, self.model.diet.parameters)
@@ -643,6 +664,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             body = json.loads(data)
             got = diet_extras.prepared(self, path, body)
+            diet_extras.noted(self, got.get("input" if path == "/v1/responses" else "messages"))
             return data if got is body else json.dumps(got).encode()
         except diet_extras.ERRORS:
             return data
@@ -729,12 +751,16 @@ def elsewhere(a):
     if to.scheme != "http" or not to.hostname:
         die("--on needs an --url like http://127.0.0.1:8000/v1")
     there = a.port + 10000  # the model's address, as seen from there
-    words = ["bin/bun-engine", "diet", "--url", "http://127.0.0.1:%d%s" % (there, to.path), "--port", str(a.port), "--budget", str(a.budget), "--share", str(a.share),
+    words = ["bin/bun-engine", "diet", "--url", "http://127.0.0.1:%d%s" % (there, to.path), "--port", str(a.port), "--budget", str(a.budget),
              "--embed-port", str(a.embed_port)] + (["--db", a.db] if a.db else []) + (["--no-embed"] if a.no_embed else []) + (["--no-ahead"] if a.no_ahead else []) \
         + (["--recall"] if a.recall else []) + (["--no-sources"] if a.no_sources else []) + (["--jepa"] if a.jepa else []) \
         + (["--trim", str(a.trim)] if a.trim else []) + (["--memory"] if a.memory else []) + (["--tool-repair"] if a.tool_repair else []) \
         + (["--rerank", "--rerank-port", str(a.rerank_port)] if a.rerank else []) \
         + (["--source-window", str(a.source_window)] if a.source_window else []) + ([] if a.source_tokens is None else ["--source-tokens", str(a.source_tokens)]) + ([] if a.source_least is None else ["--source-least", str(a.source_least)])
+    for flag, value in (("--share", a.share), ("--passage-least", a.passage_least), ("--vector-share", a.vector_share or None),
+                        ("--context-window", a.context_window or None)):
+        words += [] if value is None else [flag, str(value)]
+    words += ["--only-near"] if a.only_near else []
     line = " ".join(map(shlex.quote, words))
     script = "cd %s && if [ -e /etc/NIXOS ] && [ -z \"$IN_NIX_SHELL\" ]; then exec nix-shell --run %s; else exec %s; fi" % (shlex.quote(folder or "bun-engine"), shlex.quote("exec " + line), line)
     listen = os.environ.get("Q4_HOST") or "127.0.0.1"
@@ -749,9 +775,9 @@ def own_sources(a, memory, this_pc_only):
     if a.no_sources or not this_pc_only:
         return None
     tokens = a.budget * a.source_window // 100 or a.source_tokens or min(diet_sources.TOKENS, a.budget // 4)
-    least = diet_sources.LEAST if a.source_least is None else a.source_least
+    least = a.source_least if a.source_least is not None else diet_sources.LEAST if a.only_near else None
     got = diet_sources.Sources(memory.embed if memory.url else None, tokens, least, makes=True, chain=chain, window=int(a.budget / 4 * 3.5))
-    got.renew = bool(a.source_window)
+    got.renew, got.whole = bool(a.source_window or a.vector_share), int(a.budget * 3.5)
     if got.embed:
         threading.Thread(target=got.work, daemon=True).start()
     if on := got.on():
@@ -768,7 +794,11 @@ def main(argv):
     ap.add_argument("--on")
     ap.add_argument("--url", default="http://127.0.0.1:8000/v1")
     ap.add_argument("--budget", type=int, default=16384)
-    ap.add_argument("--share", type=int, default=25)
+    ap.add_argument("--share", type=int)
+    ap.add_argument("--vector-share", type=int, default=0)
+    ap.add_argument("--context-window", type=int, default=0)
+    ap.add_argument("--only-near", action="store_true")
+    ap.add_argument("--passage-least", type=float)
     ap.add_argument("--port", type=int, default=ports.DIET)
     ap.add_argument("--db")
     ap.add_argument("--no-embed", action="store_true")
@@ -789,8 +819,10 @@ def main(argv):
     a = ap.parse_args(argv)
     if a.trim and a.trim < diet_trim.LEAST:
         die("--trim from %d characters on" % diet_trim.LEAST)
-    if a.budget < 2048 or not 0 <= a.share <= 75:
+    if a.budget < 2048 or not 0 <= (a.share or 0) <= 75:
         die("--budget from 2048 on, --share 0 to 75")
+    if not 0 <= a.vector_share <= 60 or (a.context_window and a.context_window < 2048):
+        die("--vector-share is 1 to 60 per cent of the context window, --context-window from 2048 tokens on")
     if a.source_tokens is not None and not 200 <= a.source_tokens <= a.budget // 4:
         die("--source-tokens from 200 to a quarter of --budget")
     if a.source_window and (not 5 <= a.source_window <= 60 or a.no_sources):
@@ -805,7 +837,11 @@ def main(argv):
     open_door = address in ("127.0.0.1", "localhost", "::1")
     if not open_door and not users.load_keys():
         die("open to the network only with keys: bin/bun-engine users add NAME")
-    print("model   : %s\nbudget  : %d tokens of a chat, %d of them for found passages\ndatabase: %s" % (a.url, a.budget, a.budget * a.share // 100, db), flush=True)
+    passages = a.budget * (25 if a.share is None else a.share) // 100
+    print("model   : %s\nbudget  : %d tokens of a chat, %d of them for found passages\ndatabase: %s" % (a.url, a.budget, passages, db), flush=True)
+    print("found   : %s" % ("only what is near enough" if a.only_near else "the best hits go along with every question"), flush=True)
+    if a.vector_share:
+        print("vectors : %d %% of the context window, %s" % (a.vector_share, "%d tokens" % a.context_window if a.context_window else "asked of the model at the first question"), flush=True)
     if a.dry_run:
         return 0
     for sig in (signal.SIGTERM, signal.SIGHUP):  # "stop", and an SSH connection that ends
@@ -822,7 +858,11 @@ def switches(a, open_door):
         chats = diet_chats.MEMORY
         print("memory  : %s" % ("questions and answers are kept on this PC, NOT ENCRYPTED, in %s (bin/bun-engine sources chats list)" % chats.store.folder
                                 if diet_chats.enabled(open_door) else "off while the diet is open to the network"), flush=True)
-    return diet_extras.Extras(a.trim, chats, a.tool_repair, int(a.budget / 4 * 3.5))
+    if chats:
+        chats.always, chats.renew = not a.only_near, bool(a.vector_share)
+    databases = a.budget * a.source_window // 100 or a.source_tokens or None
+    area = diet_area.Area(a.vector_share, a.budget, a.share, a.context_window, databases)
+    return diet_extras.Extras(a.trim, chats, a.tool_repair, int(a.budget / 4 * 3.5), area, not a.only_near)
 
 
 def serve(a, address, db, open_door):
@@ -832,8 +872,9 @@ def serve(a, address, db, open_door):
     try:
         memory = Memory(db, None if a.no_embed else "http://127.0.0.1:%d/v1/embeddings" % a.embed_port)
         sources = own_sources(a, memory, open_door)
-        window = a.budget * a.source_window // 100 if sources else 0  # reserved: the chat gets the rest
-        diet = Diet(memory, a.budget - window, a.share, a.recall)
+        window = a.budget * a.source_window // 100 if sources and not a.vector_share else 0  # reserved: the chat gets the rest
+        diet = Diet(memory, a.budget - window, 25 if a.share is None else a.share, a.recall)
+        diet.always, diet.least = not a.only_near, a.passage_least
         if window:
             print("window  : %d tokens of the budget for your databases, filled anew with every question" % window, flush=True)
         diet.parameters = diet_trim.PARAMETER if a.trim else None

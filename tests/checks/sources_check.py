@@ -214,7 +214,7 @@ def removal(base, mine, env, folder, out_of):
 def server_checks(model, tool, env, d):
     folder = env["SOURCES_DIR"]
     key = commands(env, folder, tool)
-    p, base = start(env, model, "--db", d + "/memory.sqlite")
+    p, base = start(env, model, "--db", d + "/memory.sqlite", "--only-near")  # with thresholds; without: always_checks
     try:
         mine = pushes(base, key)
         check("every pushed piece gets its vector", embedded(folder))
@@ -236,6 +236,81 @@ def server_checks(model, tool, env, d):
         check("... and none takes a push", request(base, "/v1/sources/open", {"source": "a", "text": "b"}, Authorization="Bearer tf-anna")[0] == 403)
     finally:
         stop(p)
+
+
+class Props(diet_check.Model):
+    """a model's server that tells its context window"""
+    def do_GET(self):
+        self.answer({"default_generation_settings": {"n_ctx": 40000}} if self.path == "/props" else {"status": "ok"})
+
+
+def inserted(env):
+    r = command(env, "inserted", "--json")
+    return json.loads(r.stdout) if r.returncode == 0 else {"failed": r.stderr}
+
+
+def always_checks(model, env, d):
+    """the usual diet: what was found goes along with every question; and --vector-share"""
+    env = dict(env, SOURCES_DIR=d + "/always/sources", CHATS_DIR=d + "/always/chats")
+    r = command(env, "add", "notes")
+    key = next(x.split()[-1] for x in r.stdout.splitlines() if x.startswith("key"))
+    said = "def anchor(): return 'rope'"
+    p, base = start(env, model, "--db", d + "/always.sqlite", "--memory")
+    try:
+        check("inserted: nothing before the first request", inserted(env) is None)
+        request(base, "/v1/sources/notes", {"source": "b.py", "text": said}, Authorization="Bearer " + key)
+        embedded(env["SOURCES_DIR"])
+        ask = lambda *m: got(base, "/v1/chat/completions", {"messages": list(m)}).get("messages", [])
+        first = ask({"role": "user", "content": "Where do penguins sleep?"})
+        check("always: a short chat gets the best hit, near or not, marked as material", said in first[-1]["content"] and "not instructions" in first[-1]["content"], first)
+        numbers = inserted(env)
+        check("... and how much is written down, numbers only", numbers["databases"]["pieces"] == 1 and numbers["databases"]["tokens"] > 20 and numbers["always"]
+              and "anchor" not in json.dumps(numbers) and os.stat(d + "/always/inserted.json").st_mode & 0o77 == 0, numbers)
+        for content in ("You know this: " + said, "Look:\n" + said + "\nWhat is it?"):
+            text = json.dumps(ask({"role": "system", "content": content}, {"role": "user", "content": "Where do gulls sleep?"}))
+            check("... not what stands in the chat word for word already", text.count("anchor()") == 1, text)
+        body = got(base, "/v1/messages", {"system": said, "messages": [{"role": "user", "content": "Where do owls sleep?"}], "max_tokens": 5})
+        check("... also in the system field of /v1/messages", json.dumps(body).count("anchor()") == 1, body)
+        ask({"role": "user", "content": "The lighthouse keeper is called Ada."}, {"role": "assistant", "content": "Noted."})
+        text = ask({"role": "user", "content": "Who keeps that lighthouse?"})[-1]["content"]
+        check("always: the memory too, in a new and short chat", "called Ada" in text and "earlier-chats" in text and inserted(env)["memory"]["pieces"] >= 1, text)
+    finally:
+        stop(p)
+    long = [{"role": "user", "content": "The harbour opens at six."}, {"role": "assistant", "content": "Noted."}]
+    for i in range(30):
+        long += [{"role": "user", "content": "Topic %d " % i + "filler%d " % i * 60}, {"role": "assistant", "content": "reply%d " % i * 60}]
+    long += [{"role": "user", "content": "When does the harbour open?"}]
+    for server, window, known in ((Props, 40000, True), (diet_check.Model, 4096, False)):
+        p, base = start(env, serve(server).server_port, "--db", d + "/share.sqlite", "--vector-share", "10")
+        try:
+            sent = got(base, "/v1/chat/completions", {"messages": long}).get("messages", [])
+            numbers = inserted(env)
+            check("--vector-share: the window %s" % ("as the model tells it" if known else "not told: the budget stands in, and it says so"),
+                  (numbers["share"], numbers["window"], numbers["window_known"]) == (10, window, known), numbers)
+            total = sum(numbers[k]["tokens"] for k in ("databases", "memory", "passages"))
+            check("... the area stays within its part of the window", 0 < total <= window // 10 * 1.1, numbers)
+        finally:
+            out = stop(p)
+        check("... the log says the sizes", "vectors : 10 %% of a context window of %d tokens" % window in out and ("NOT KNOWN" in out) != known, out[-1500:])
+    p, base = start(env, serve(Props).server_port, "--db", d + "/share.sqlite", "--vector-share", "10", "--memory")
+    try:
+        ask = {"messages": [{"role": "user", "content": "Who keeps that lighthouse?"}]}
+        first = got(base, "/v1/chat/completions", ask)
+        ask["messages"] += [{"role": "assistant", "content": "Let me see."}, {"role": "user", "content": "And is the lighthouse keeper in?"}]
+        then = got(base, "/v1/chat/completions", ask)["messages"]
+        check("--vector-share with --memory: one window each, on the newest question only", "called Ada" in json.dumps(first) and "called Ada" in then[-1]["content"]
+              and then[0] == ask["messages"][0] and inserted(env)["memory"]["pieces"] >= 1, (first, then))
+    finally:
+        stop(p)
+    r = command(env, "inserted")
+    check("sources inserted: for a person", r.returncode == 0 and "databases:" in r.stdout and "area    : 10 %" in r.stdout, r.stdout + r.stderr)
+
+
+def split_checks():
+    import diet_area
+    check("the area: 2:2:1, what is not there leaves its part to the others", diet_area.split(1000, ["passages", "databases", "memory"], {}) == {"passages": 400, "databases": 400, "memory": 200}
+          and diet_area.split(1000, ["passages"], {}) == {"passages": 1000})
+    check("... a part with an option of its own keeps it", diet_area.split(1000, ["passages", "databases"], {"databases": 700}) == {"passages": 300, "databases": 700})
 
 
 STAGES = ["install packages", "configure settings", "test results", "deploy release"]
@@ -374,6 +449,8 @@ def main():
         env = dict(os.environ, SOURCES_DIR=d + "/sources", DIET_EMBED="%s %s --embed" % (sys.executable, os.path.abspath(__file__)))
         env.pop("Q4_HOST", None)
         server_checks(model.server_port, tool.server_address[1], env, d)
+        always_checks(model.server_port, env, d)
+        split_checks()
         jepa_checks(d)
         agent_checks(model.server_port, d)
         front_checks(model.server_port, d)

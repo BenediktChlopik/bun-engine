@@ -62,8 +62,9 @@ def page_checks(env):
     fields = next(b["fields"] for b in beside if b.get("server") == "diet")
     words = ["--url", "http://127.0.0.1:8000/v1"]
     for f in fields:
-        if f["flag"] != "--no-sources" and not f.get("of"):
-            words += [f["flag"]] if f["type"] == "flag" else [f["flag"], {"--source-tokens": "600", "--source-window": "25"}.get(f["flag"], "0.4")]
+        if f["flag"] not in ("--no-sources", "--no-embed") and not f.get("of"):
+            words += [f["flag"]] if f["type"] == "flag" else [f["flag"], {"--source-tokens": "600", "--source-window": "25", "--vector-share": "10", "--context-window": "32000",
+                                                                  "--budget": "16384", "--share": "20"}.get(f["flag"], "0.4")]
     words = ["--trim=4000" if w == "--trim" else w for w in words]
     got = argv("start", ["diet"], extra=" ".join(words))
     check("web: \"start diet\" takes the switches", got[0] and got[0][-len(words):] == words, got)
@@ -71,6 +72,9 @@ def page_checks(env):
     check("... and the diet knows each of them", r.returncode == 0, r.stdout + r.stderr)
     r = tool(env, "start", "diet", "--dry-run", "--url", words[1], "--no-sources")
     check("... --no-sources too", r.returncode == 0, r.stdout + r.stderr)
+    r = tool(env, "start", "diet", "--dry-run", "--url", words[1], "--no-embed")
+    check("... and --no-embed", r.returncode == 0, r.stdout + r.stderr)
+    check("web: the page may read how much was put in, and nothing else runs for it", argv("sources inserted", options={"json": True})[:2] == (["sources", "inserted", "--json"], True))
     tuners = [b for b in beside if b.get("lossy")]
     check("web: each tuning job with and without --lossy", sorted(b["job"] for b in tuners) == ["llamatune", "pooltune", "stratatune"]
           and all(argv("job start", [b["job"]], extra=x)[0] for b in tuners for x in ("", "--lossy"))

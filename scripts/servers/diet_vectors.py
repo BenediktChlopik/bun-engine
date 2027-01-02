@@ -37,7 +37,8 @@ def find(sources, name, spec, query, k=None, guess=None):
     if spec.get("url"):
         return "tool", diet_sources.asked_tool(name, spec, query) if diet_sources.local_url(spec["url"]) else []  # as lookup(): this PC only
     asked = sources.vectors([diet_sources.embed_models.instruct(diet_sources.INSTRUCT) + query[-2000:]])
-    hits = sources.stored([name], query, asked, guess, {name: spec}).get(name, [])
+    least = diet_sources.LEAST if sources.least is None else sources.least  # a tool's search keeps the threshold, also when the model gets the best ones
+    hits = sources.stored([name], query, asked, guess, {name: spec}, least).get(name, [])
     if sources.reranker:  # "diet --rerank": the order is the one the model gets
         hits = sources.reranker.order(query[-2000:], hits, lambda h: h.text)
     return "meaning" if asked else "words", hits

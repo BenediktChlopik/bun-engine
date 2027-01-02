@@ -98,6 +98,8 @@ the CPU, OpenAI /v1/audio/speech on this PC only (bun-engine speak -h; first: "s
 mathematics that is checked: SymPy calculates, Func-JEPA proposes where SymPy is stuck, SymPy checks the proposal; on the CPU, for you and as a
 tool for Qwen4 ("math connect"; bun-engine math -h; docs/extras.md)""",
     "diet": """bun-engine diet [--on [USER@]PC[:DIR]] [--url http://127.0.0.1:8000/v1] [--budget 16384] [--share 25] [--port 8088]
+What a search found goes along with every question, also in short chats (--only-near: only what is near enough); --vector-share PCT sizes all of it as a
+part of the model's context window ("bun-engine sources inserted": how much the last request got).
 A server between a program and its model: of a chat longer than --budget tokens the model gets the latest messages, and older passages that the
 embedding model finds, which always fill --share per cent. --on: embedding model and database on that PC. --recall: the model can ask for text that was
 left out, and the diet answers it itself. Each off unless asked for: --trim [N] shortens long tool results, --memory keeps your chats on this PC (NOT

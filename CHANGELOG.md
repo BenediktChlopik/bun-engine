@@ -24,6 +24,7 @@ One line per change; every single commit is in the [history](https://github.com/
 - **The draft store holds to its limit with many files** (#136; Strata patch 04, llama.cpp patch 06): the token ids of files that did not fit the corpus were all kept, up to gigabytes; now only what the corpus took stays. The store's own test passes with Strata's file; never run in an engine. `strata build`, `llama build` again.
 - **`STRATA_PLE_RAW` with an F16 n-gram table** (#136; patch 59): such a table has no kernel on the card, a prompt ended in a panic; it is now read as without the switch. Type-checked, never run. `rusting build` again.
 - **A worker that fails no longer leaves the main machine waiting** (#136; patch 110): a failed `PARK`, `STATE_GET` or `TIMES` is answered with the error, as a failed `GIVE` is. Type-checked, never run. `rusting build` again.
+- **[What a search found goes with every request](docs/long-chats.md#vector-context)** (`start diet`): the best pieces of your databases and of `--memory`, also in short chats, near or not (`--only-near`: as before); nothing that stands in the chat already. `--vector-share PCT` sizes it as a part of the context window. Its settings and the size of the last request are on the web page. Only tried with stand-ins.
 
 ## 2027-01-01
 

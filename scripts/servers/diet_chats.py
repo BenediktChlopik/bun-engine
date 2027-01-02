@@ -196,14 +196,14 @@ class Store:
 class Source(diet_sources.Sources):
     """the memory of one person, plugged in where diet_sources.Sources is: into(), add() and what earlier questions got are inherited"""
 
-    def __init__(self, store, owner, tokens=TOKENS, window=14000):
-        super().__init__(None, tokens, chain=chain, window=window)
+    def __init__(self, store, owner, tokens=TOKENS, window=14000, least=diet_sources.LEAST):
+        super().__init__(None, tokens, least, chain=chain, window=window)
         self.store, self.owner = Rows(store, owner), owner
 
     def on(self):
         return {NAME}
 
-    def found(self, messages, recent):
+    def found(self, messages, recent, said_before="", have=""):
         """what the newest question gets from other chats, or None"""
         said = [{"role": m.get("role"), "content": words_of(m)} for m in messages if m.get("role") in ("user", "assistant") and diet_sources.plain(m).strip()]
         said = [m for m in said if m["content"]]
@@ -212,7 +212,7 @@ class Source(diet_sources.Sources):
         self.store.without = {id_ for _, id_, _ in turns(messages)}  # what is in the request already
         query = " ".join(w for w in diet_sources.WORD.findall(diet_sources.searched(said).lower()) if w not in FILLER)
         hits = self.stored([NAME], query, [], specs={})  # no settings of a source of yours that is named alike
-        hits = diet_sources.fit([h for h in hits.get(NAME, []) if h.key not in recent], self.tokens)
+        hits = diet_sources.fit(diet_sources.new_to([h for h in hits.get(NAME, []) if h.key not in recent], have), self.tokens)
         return diet_sources.Had(diet_sources.block(hits), {h.key for h in hits}, {NAME}) if hits else None
 
 
@@ -235,6 +235,8 @@ class Memory:
     def __init__(self, folder=None, tokens=TOKENS):
         self.store, self.tokens = Store(folder), tokens
         self.lock, self.people, self.erased = threading.RLock(), {}, None
+        self.always = False  # diet: the best ones, without a threshold
+        self.renew = False  # diet --vector-share: one window on the newest question, filled anew
 
     def source(self, owner, window):
         erased = self.store.erased()
@@ -242,9 +244,11 @@ class Memory:
             self.people, self.erased = {}, erased
         if owner not in self.people:
             self.people[owner] = Source(self.store, owner, self.tokens, window)
-        return self.people[owner]
+        got = self.people[owner]
+        got.tokens, got.least, got.renew = self.tokens, None if self.always else diet_sources.LEAST, self.renew
+        return got
 
-    def apply(self, path, body, owner, local, window=14000):
+    def apply(self, path, body, owner, local, window=14000, whole=0, keep_only=False):
         """keeps what the request's chat says and returns the request with what fits from other chats; body itself if there is nothing, if this is
         not allowed (enabled) or if it fails: a chat goes on without. path: of any of the three APIs. owner: the person of the key, None without"""
         if not enabled(local) or path not in ("/v1/chat/completions", "/v1/messages", "/v1/responses"):
@@ -258,10 +262,23 @@ class Memory:
             with self.lock:  # one at a time: "without" of the rows belongs to one request
                 source = self.source(owner, window)
                 self.store.keep(owner, turns(messages))
-                return source.into(path, body)
+                source.whole = whole
+                return body if keep_only else source.into(path, body)
         except ERRORS as e:  # the type only: a message may hold text of a chat
             print("chats   : not used this time (%s)" % type(e).__name__, flush=True)
             return body
+
+
+    def window_into(self, messages, shown, owner, local, window=14000):
+        """renew: SHOWN, the chat of MESSAGES as the model gets it, with the memory's window; SHOWN itself if not allowed or if it fails"""
+        if not enabled(local):
+            return shown
+        try:
+            with self.lock:
+                return self.source(owner or "", window).window_into(messages, shown)
+        except ERRORS as e:
+            print("chats   : not used this time (%s)" % type(e).__name__, flush=True)
+            return shown
 
 
 MEMORY = Memory()

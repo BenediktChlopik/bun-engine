@@ -133,7 +133,8 @@ A program such as SolveSpace can use the same database and the same connector as
 | `--tokens` | at most so many tokens of this database in one answer (100 to 8,000, about 3.5 characters each) | no limit of its own |
 | `--multi colbert` | the found pieces in the order of [token vectors](#token-vectors) | off |
 
-The model gets at most `start diet --source-tokens` (1,000) from all databases together. For a tool that is asked (`--url`), `--least` is on the tool's own score.
+`start diet` takes the best hits without the general threshold, with every question (`--only-near`: with it; [details](long-chats.md#vector-context)); `--least` of a database holds either way, and `search` keeps the threshold.
+The model gets at most `start diet --source-tokens` (1,000, or its part of `--vector-share`) from all databases together. For a tool that is asked (`--url`), `--least` is on the tool's own score.
 
 <a id="token-vectors"></a>
 **Token vectors (late interaction).** `download colbert`, `start embed-colbert`, `sources set code --multi colbert`: the running diet makes a vector for every token

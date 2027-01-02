@@ -6,6 +6,7 @@
                                                    "main" (usual) gets only what is put in. Change: sources set NAME --kind main|context
   bin/bun-engine sources add NAME --url http://127.0.0.1:9000/search [--least X]     your tool is asked
   bin/bun-engine sources list | on NAME | off NAME | key NAME | remove NAME
+  bin/bun-engine sources inserted [--json]         how much the running diet put into its last request (numbers only)
   bin/bun-engine sources forget                    removes the vectors of your questions that "diet --jepa" keeps
   bin/bun-engine sources chats list | show ID | delete ID | forget     the earlier chats that "diet --memory" and agents with "memory" keep on this PC,
                                                    NOT ENCRYPTED, in runs/diet/chats/ (diet_chats.py)
@@ -442,6 +443,20 @@ def a_question(message):
     return message.get("role") == "user" and not tool and bool(plain(message).strip())
 
 
+def all_text(value):
+    """every text in a message, a list of them or a part of one, with tool calls and results: what stands in a request word for word"""
+    if isinstance(value, str):
+        return value
+    if isinstance(value, dict):
+        value = [value.get(k) for k in ("content", "text", "output", "tool_calls", "function", "arguments", "input")]
+    return "\n".join(filter(None, map(all_text, value))) if isinstance(value, list) else ""
+
+
+def new_to(hits, have):
+    """without what stands word for word in HAVE already"""
+    return [h for h in hits if not have or h.text.removesuffix("\n[cut]").strip() not in have]
+
+
 def searched(messages):
     """what the newest question is searched with: itself, a short one together with the question before it"""
     asks = [plain(m) for m in messages if a_question(m)]
@@ -461,6 +476,7 @@ class Sources:
         self.multi = sources_multi.Multi(self.store)  # the order of the databases with "--multi colbert"
         self.kept = set()  # (database, document) of the exchanges that were written since the start
         self.renew = False  # diet --source-window: one window on the newest question, filled anew; else every question keeps its own
+        self.whole = 0  # characters of a chat that reaches the model whole (the diet's budget), 0: not known
 
     def on(self):
         return switched_on(self.only)
@@ -504,9 +520,12 @@ class Sources:
         except (OSError, ValueError, KeyError, RuntimeError, sqlite3.Error, http.client.HTTPException):
             return []
 
-    def stored(self, names, query, asked, guess=None, specs=None):
+    def stored(self, names, query, asked, guess=None, specs=None, least=...):
         """{name: hits, best first} of the pushed pieces. asked: the vectors of the query; guess: a vector that was guessed before the query was
-        seen. It finds nothing by itself, it only moves what the query found up or down. specs: the settings of the sources (registry())"""
+        seen. It finds nothing by itself, it only moves what the query found up or down. specs: the settings of the sources (registry()).
+        least: the general threshold, self.least if not given. None: no threshold, the best ones count (by words only: one word has to be shared);
+        a source's own "least" holds all the same"""
+        general = self.least if least is ... else least
         specs = registry() if specs is None else specs
         rows = [r for r in self.store.rows() if r.source in names]
         words = set(WORD.findall(query[-2000:].lower()))
@@ -527,7 +546,10 @@ class Sources:
             else:
                 near = max((near_to(v, r.vector) for v in asked if r.vector and len(v) == len(r.vector)), default=None)
             share = sum(weight[w] for w in f) / full
-            score, least = (share, WORDS_LEAST) if near is None else (near + 0.4 * share, self.least)
+            if near is None:
+                score, least = share, 1e-9 if general is None else WORDS_LEAST
+            else:
+                score, least = near + 0.4 * share, -math.inf if general is None else general
             if score >= specs.get(r.source, {}).get("least", least):
                 if r.source in sparse:  # what is found stays the same; BM25 in place of the share of words puts it in order
                     score = ranks[i] if near is None else near + 0.4 * ranks[i]
@@ -544,7 +566,7 @@ class Sources:
             out[n] = limited(h[:specs.get(n, {}).get("k", K)], specs.get(n, {}).get("tokens"))
         return out
 
-    def lookup(self, query, guess=None, skip=()):
+    def lookup(self, query, guess=None, skip=(), have=""):
         """the hits for a question; the sources take turns, the best of each first"""
         on, known = self.on(), registry()
         sources = {n: s for n, s in known.items() if n in on}
@@ -556,19 +578,31 @@ class Sources:
             with concurrent.futures.ThreadPoolExecutor(len(tools)) as pool:
                 lists += pool.map(lambda t: asked_tool(*t, query), tools)
         turns = [hits[i] for i in range(max(map(len, lists), default=0)) for hits in lists if i < len(hits)]
-        turns = [h for h in turns if h.key not in skip]
+        turns = new_to([h for h in turns if h.key not in skip], have)
         if self.reranker:  # only what was above the threshold gets here
             turns = self.reranker.order(query[-2000:], turns, lambda h: h.text)
         return fit(main_first(turns), self.tokens)
 
-    def add(self, messages, part="text"):
+    def seen(self, messages, system=""):
+        """the text that the model surely has in front of it: a whole chat if it goes whole, else the system prompt and the latest messages"""
+        texts = [all_text(m) for m in messages]
+        if sum(map(len, texts)) > self.whole:
+            lead = next((i for i, m in enumerate(messages) if m.get("role") not in ("system", "developer")), len(messages))
+            at, size = len(texts), 0
+            while at > lead and size + len(texts[at - 1]) <= self.window:
+                at -= 1
+                size += len(texts[at])
+            texts = texts[:lead] + texts[at:]
+        return "\n".join(filter(None, [all_text(system)] + texts))
+
+    def add(self, messages, part="text", system=""):
         """MESSAGES with found material in front of the newest question, and in front of earlier ones what they had, so that the engine finds them
         as it read them. MESSAGES itself if there is nothing to add"""
         on = self.on()
         if not messages or not on:
             return messages
         if self.renew:
-            return self.window_into(messages, messages, part)
+            return self.window_into(messages, messages, part, system)
         marks = self.chain([{"role": m.get("role"), "content": plain(m), "tool_calls": m.get("tool_calls")} for m in messages])
         with self.lock:
             had = [self.added.get(h) for h in marks]
@@ -579,7 +613,7 @@ class Sources:
                 out[i], changed = in_front(messages[i], had[i].block, part), True
                 if back <= self.window:
                     recent |= had[i].keys
-        if had[-1] is None and a_question(messages[-1]) and (got := self.found(messages, recent)):
+        if had[-1] is None and a_question(messages[-1]) and (got := self.found(messages, recent, have=self.seen(out, system))):
             with self.lock:
                 self.added[marks[-1]] = got
                 while len(self.added) > 2000:
@@ -588,7 +622,7 @@ class Sources:
             print("sources : %d pieces of %s, about %d tokens" % (len(got.keys), ", ".join(sorted(got.names)), len(got.block) / 3.5), flush=True)
         return out if changed else messages
 
-    def window_into(self, messages, shown, part="text"):
+    def window_into(self, messages, shown, part="text", system=""):
         """diet --source-window: SHOWN, the chat of MESSAGES as the model gets it, with what fits that chat now in front of its newest question.
         Earlier questions keep nothing: the window is replaced and never grows. A tool loop has the same question, so it keeps the same window"""
         on = self.on()
@@ -600,7 +634,8 @@ class Sources:
             had = self.added.get(mark)
         if had is None or not had.names <= on:
             said = next((plain(m) for m in reversed(messages[:at]) if m.get("role") == "assistant" and plain(m).strip()), "")
-            had = self.found(messages[:at + 1], set(), said) or Had("", set(), set())
+            have = "\n".join(filter(None, [all_text(system), all_text(shown)]))
+            had = self.found(messages[:at + 1], set(), said, have) or Had("", set(), set())
             with self.lock:
                 self.added[mark] = had
                 while len(self.added) > 2000:
@@ -613,15 +648,15 @@ class Sources:
         out[to] = in_front(shown[to], had.block, part)
         return out
 
-    def found(self, messages, recent, said=""):
+    def found(self, messages, recent, said="", have=""):
         """what the newest question gets, or None"""
         guess = self.jepa.guess(messages) if self.jepa else None
         # what this chat itself said is not given back to it
         recent = recent | {key_of(part) for _, text in exchanges(messages) for part in split(text)}
         # with an answer before it the question is searched alone: what it refers to is in the answer, which is searched below
-        hits = self.lookup(plain(messages[-1]) if said else searched(messages), guess, skip=recent)
+        hits = self.lookup(plain(messages[-1]) if said else searched(messages), guess, skip=recent, have=have)
         if said:  # the window follows what was answered, too: a hit for the question, one for the answer, and so on
-            both = [hits, self.lookup(said[-1500:], guess, skip=recent | {h.key for h in hits})]
+            both = [hits, self.lookup(said[-1500:], guess, skip=recent | {h.key for h in hits}, have=have)]
             hits = fit(main_first([hs[i] for i in range(max(map(len, both))) for hs in both if i < len(hs)]), self.tokens)
         return Had(block(hits), {h.key for h in hits}, {h.source for h in hits}) if hits else None
 
@@ -632,7 +667,7 @@ class Sources:
         messages = [{"role": "user", "content": given}] if isinstance(given, str) else given
         if not isinstance(messages, list):
             return body
-        got = self.add(messages, part)
+        got = self.add(messages, part, body.get("instructions" if path == "/v1/responses" else "system") or "")
         if got is messages:
             return body
         return dict(body, **{field: got[0]["content"] if isinstance(given, str) else got})
@@ -732,6 +767,9 @@ def add(sources, name, options):
 
 
 def main(argv):
+    if argv[:1] == ["inserted"]:
+        import diet_area
+        return diet_area.show(argv[1:])
     if argv[:1] == ["chats"]:
         import diet_chats
         return diet_chats.main(argv[1:])

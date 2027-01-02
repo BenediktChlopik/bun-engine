@@ -2,6 +2,7 @@
 (tool_repair.py), and the answers of recall with --trim. The handler is diet.py's; the pool has its own way in pools_context.py."""
 import sqlite3
 
+import diet_area
 import diet_recall
 import diet_trim
 import front
@@ -15,14 +16,16 @@ class Extras:
     """trim: characters of a tool result that go whole (0: all do); memory: a diet_chats.Memory or None; repair: check the model's tool calls;
     window: characters of a chat in which the memory does not give the same piece twice"""
 
-    def __init__(self, trim=0, memory=None, repair=False, window=14000):
+    def __init__(self, trim=0, memory=None, repair=False, window=14000, area=None, always=False):
         self.trim, self.memory, self.repair, self.window = trim, memory, repair, window
+        self.area, self.always = area or diet_area.Area(), always
 
 
 def prepared(handler, path, body, offered=False):
     """the request with what the switches add and leave out, before it is shortened: --trim, your sources, --memory. BODY itself if nothing.
     offered: it gets the tool recall, so the note of a shortened result names it"""
     extras = handler.model.extras
+    extras.area.apply(handler.model, handler.headers)
     if extras.trim:
         body, done = diet_trim.trim_body(body, diet_trim.api_of(path), extras.trim, diet_trim.RECALL if offered else diet_trim.AGAIN)
         if done["results"]:
@@ -40,8 +43,32 @@ def prepared(handler, path, body, offered=False):
             print("sources : not used this time (%s)" % type(e).__name__, flush=True)
     if extras.memory:  # apply() catches its own errors, and refuses what is not local
         owner = front.key_name(handler.headers, users.load_keys())
-        body = extras.memory.apply(path, body, owner, handler.open_door and front.from_this_pc(handler), extras.window)
+        # a renewed window of the memory goes into a chat after it was shortened, as that of the sources (windows())
+        body = extras.memory.apply(path, body, owner, handler.open_door and front.from_this_pc(handler), extras.window, int(handler.model.diet.budget * 3.5),
+                                   extras.memory.renew and path.endswith("/chat/completions"))
     return body
+
+
+def windows(handler, messages, less):
+    """LESS, what the model gets of the chat MESSAGES, with the renewed windows of your sources and of the memory"""
+    extras, shown = handler.model.extras, less
+    if handler.for_sources() and handler.model.sources.renew:
+        try:
+            shown = handler.model.sources.window_into(messages, shown)
+        except ERRORS as e:  # a chat goes on without
+            print("sources : not used this time (%s)" % type(e).__name__, flush=True)
+    if extras.memory and extras.memory.renew:
+        owner = front.key_name(handler.headers, users.load_keys())
+        shown = extras.memory.window_into(messages, shown, owner, handler.open_door and front.from_this_pc(handler), extras.window)
+    return shown
+
+
+def noted(handler, messages, layout=None):
+    """how much of what was found this request holds: numbers only (diet_area.py)"""
+    diet, extras = handler.model.diet, handler.model.extras
+    if isinstance(messages, list):
+        pieces = [p for ps in [layout["front"], *layout["added"].values()] for p in ps] if layout else []
+        diet_area.note(extras.area, extras.always, messages, [diet.cost(p.text) + 6 for p in pieces])
 
 
 def offers(handler, path, body):

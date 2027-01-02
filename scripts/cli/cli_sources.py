@@ -29,6 +29,12 @@ def chats(names, got, extra):
     diet_sources.main(["chats"] + (names or ["list"]) + (["--json"] if "json" in got else []))
 
 
+def inserted(names, got, extra):
+    import diet_sources
+    diet_sources.main(["inserted"] + (["--json"] if "json" in got else []))
+
+
+command("sources inserted", "how much the running diet put into its last request: pieces and tokens, no text", options=[JSON], own=True, reads=True, label="Inserted")(inserted)
 command("sources chats", "the chats that \"diet --memory\" and agents with \"memory\" keep on this PC, NOT ENCRYPTED: list | show ID | delete ID | forget",
         args=[arg("WHAT", hint="list", required=False), arg("ID", required=False)], options=[JSON], own=True, label="Chats")(chats)
 NAME = [arg("NAME", hint="code")]

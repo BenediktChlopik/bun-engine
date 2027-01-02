@@ -107,7 +107,7 @@ bin/bun-engine start diet --url http://127.0.0.1:8080/v1             # in front 
 bin/bun-engine start diet --on me@laptop --url http://127.0.0.1:8080/v1   # the same, but embedding model and database are on the laptop
 ```
 
-Your program then talks to `http://127.0.0.1:8088/v1`. A chat of up to `--budget` tokens (16,384) goes through unchanged. Of a longer one the model gets, in this order:
+Your program then talks to `http://127.0.0.1:8088/v1`. A chat of up to `--budget` tokens (16,384) is not shortened; [what a search found](#vector-context) still goes along. Of a longer one the model gets, in this order:
 
 1. the system prompt and the tools, always whole;
 2. **passages of the older chat that fit the question. They always get `--share` per cent of the budget (25)**, filled with the best ones there are;
@@ -122,7 +122,18 @@ Your program then talks to `http://127.0.0.1:8088/v1`. A chat of up to `--budget
 - **The database** (`runs/diet/memory.sqlite`, or `--db FILE`) holds vectors and checksums, no text. New passages get their vector while the model answers; one without a vector yet is found by its words. The oldest unused ones go beyond 200,000 vectors, about 400 MB.
 - **`--on PC`** needs an SSH key (`ssh me@laptop true` asks for nothing) and this repository there, in `~/bun-engine` or `--on me@laptop:DIR`. The chat goes through SSH, encrypted.
 - `/v1/messages` and `/v1/responses` are not shortened; only `/v1/chat/completions` is.
-- **[Your own sources](extras.md#your-own-sources)** of your tools go in front of the question they fit, in all three, also in short chats. Without a source nothing is added.
+- **[Your own sources](extras.md#your-own-sources)** of your tools go in front of a question, in all three APIs, also in short chats. Without a source nothing of them is added.
+
+<a id="vector-context"></a>
+#### What a search found, in every request
+
+Your databases and, with `--memory`, earlier chats go along with **every question, however short the chat is**: the best hits, near or not (by words only, without a vector, one word has to be shared). It is marked as material that was not checked, and what stands in the chat word for word already is not put in again. A database of yours is still only used for programs on this PC. `--only-near` brings back the thresholds (`--source-least` 0.55, `--passage-least` 0.55); a database's own `--least` and a `--source-least` you give hold either way. Agents of the pool keep their thresholds.
+
+**Prompt cache:** without the options below every question keeps what it got, so the engine reads only what is new; with the best hits always going along, a chat grows by up to `--source-tokens` (1,000) a question and is shortened sooner.
+
+**`--vector-share PCT`** (1 to 60, off) sizes the vector area as a part of the model's **context window**. The window is asked from the model's server (`/props`: llama-server and RustingStrata). Where it does not tell (the pool), `--budget` stands in and the log says so; `--context-window N` sets it. Databases, passages of the chat and memory share the area 2:2:1, what is not there leaves its part to the others; `--share`, `--source-tokens` and `--source-window` keep their part as you set it. The passages take the place of `--share` inside the budget (at most 75 per cent of it). Databases and memory then have **one window each on the newest question**, on top of `--budget`, filled anew with every question: the chat does not grow, and the engine reads the last exchange again each time. Whether the window has room for both the budget and the area is not checked.
+
+`bin/bun-engine sources inserted` and the switches of "Context diet" on the web page show what the last request got: pieces and about how many tokens (3.5 characters each), no text. None of this has run with a real model.
 
 **`--recall`** (off; `bin/bun-engine start diet --recall ...`): the model can ask for what was left out. A shortened request gets one more tool, `recall`: `query` searches the left-out messages, `message` (and `part`)
 reads one of them. The diet answers the call itself and lets the model go on; your program sees one answer, streamed or not, and nothing of the call. The text comes from the chat that the request brought, so no program reaches another one's.
