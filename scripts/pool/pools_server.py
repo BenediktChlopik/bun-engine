@@ -254,7 +254,8 @@ def connect(where, timeout=3600):
 
 
 def probe(where):
-    """(how many chats the server on another PC answers at once, why it is asked for none). A server that does not say how many: 1"""
+    """(how many chats the server on another PC answers at once, why it is asked for none). A server that does not say how many: 1. A pool there says
+    it for each of its models (Desk.at_once); that of the model which is asked for there counts"""
     c = None
     try:
         c = connect(where, 5)
@@ -268,7 +269,10 @@ def probe(where):
         # "degraded" comes with 503: RustingStrata's last request failed, and only the next one that works ends that, so it has to be sent (door.py)
         if r.status != 200 and said.get("status") != "degraded":
             return 0, "is still loading" if said.get("status") == "loading" else "answers /health with HTTP %d" % r.status
-        slots = said.get("slots")
+        slots, places = said.get("slots"), said.get("places")
+        if slots is None and isinstance(places, dict):
+            model = where[4].split(":")[0]
+            slots = places.get(model) if model else next(iter(places.values())) if len(places) == 1 else None
         return slots if isinstance(slots, int) and 0 < slots < 256 else 1, ""
     except (OSError, http.client.HTTPException) as e:
         return 0, "does not answer (%s)" % type(e).__name__
@@ -487,6 +491,15 @@ class Desk:
         state = "ready" if loaded.get(behind) or self.there(behind) else "loading" if runs.get(behind) else "on request"
         return {"id": name, "object": "model", "owned_by": "pool", **more, "state": state}
 
+    def at_once(self, ready):
+        """{ready name: places for chats}; a name for several has those of all that are ready"""
+        most, like, among = dict(self.places.most), dict(self.like), dict(self.among)
+        out = {n: most[like.get(n, n)] for n, on in ready.items() if on and like.get(n, n) in most}
+        for n, names in among.items():
+            if got := sum(most.get(s, 0) for s in {like.get(x, x) for x in names if ready.get(x)}):
+                out[n] = got
+        return out
+
     def here(self, name):
         """is the model of this name loaded and ready?"""
         return name not in self.off and dict(self.like).get(name, name) in self.ready
@@ -614,11 +627,11 @@ class Handler(BaseHTTPRequestHandler):
         return "%s\t%s" % (self.agent[0], self.person or "")
 
     def pools_health(self):
-        """the part of /health about the models: "pools" {name: ready?} and "loading" [names that run, but cannot answer yet]. A gate for one model
-        (share.py) runs only once that model is loaded"""
+        """the part of /health about the models: "pools" {name: ready?}, "loading" [names that run, but cannot answer yet] and "places" {name: how
+        many chats it answers at once}, which a pool on another PC asks for. A gate for one model (share.py) runs only once that model is loaded"""
         runs = self.desk.answering()
         ready = runs if self.only else self.desk.loaded()
-        return {"pools": ready, "loading": sorted(n for n, on in runs.items() if on and not ready.get(n))}
+        return {"pools": ready, "loading": sorted(n for n, on in runs.items() if on and not ready.get(n)), "places": self.desk.at_once(ready)}
 
     def do_GET(self):
         path = self.address()

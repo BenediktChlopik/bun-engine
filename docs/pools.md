@@ -202,6 +202,9 @@ bin/bun-engine cluster chats 6 qwen     # a number (1 to 8) for one model
 - **On 6 GB** 3 chats fit at most. 2 places leave 1,367 instead of 1,681 experts on the card, so **a chat that is alone probably gets a little slower.** How much is not measured. `pool chats 1` turns it back.
 - **More than 4 at once gain nothing in total** on an RTX 3060 ([figures](rusting-research.md#several-users-at-once-and-faster-prompts-the-switches)); they only wait less. So 6 is for whoever asks for it.
 - **Your own options win:** `--parallel N` in `args`. Options that only one chat can use (`--specfit`, `--bridge`, `--dflash`), Muse, and the vectors of `pool talk` stay with one chat. Of what `rusting tune` found for one chat, the drafts are changed, the rest stays.
+- <a id="places-elsewhere"></a>**A server on another PC (`"url"`)** is given as many chats at once as its `/health` names: `share` says it, and a pool there for each of its models (since 2 January 2027, [#153](https://github.com/BenediktChlopik/bun-engine/issues/153);
+  that PC needs this version too). A server that names none is given **one**, so a second chat waits until the first is written: then set `"chats": 2` in its entry of `runs/pools.json`. Here a chat that is read and one that is written each take a place
+  and do not wait for each other; inside one engine, how much reading one slows writing the other is not measured.
 - **Changing the number starts a model again,** and its chats are read anew once.
 - Checked with stand-ins (`python3 tests/checks/chats_check.py`) and on the simulated card, **never on a real one.**
 

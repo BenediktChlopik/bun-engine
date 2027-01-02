@@ -349,8 +349,8 @@ def servers_of(cfg):
         if "external" in p:
             out[name] = external_of(name, p)
             continue
-        if set(p) - {"url", "key", "model", "off"}:
-            die('%s: a server on another PC has only "url", "key", "model" and "off"' % name)
+        if set(p) - {"url", "key", "model", "off", "chats"}:
+            die('%s: a server on another PC has only "url", "key", "model", "chats" and "off"' % name)
         found = re.fullmatch(r"(https?)://(\[[0-9A-Fa-f:]+\]|[^/:\s]+)(?::(\d+))?(?:/v1)?/?", str(p.get("url", "")))
         if not found:
             die('%s: "url" is the address of the server there, like http://192.168.1.20:8080' % name)
