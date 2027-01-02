@@ -4,6 +4,7 @@ The page "Embeddings" does the same with these words. Downloading is "download N
 import json
 import os
 import sys
+import time
 
 import embed_models
 import embed_work
@@ -88,6 +89,22 @@ def delete(names, got, extra):
     for file in gone:
         os.remove(file)
     say("deleted : %s" % ", ".join(gone) if gone else "nothing to delete: %s is not downloaded" % name)
+
+
+def vector(names, got, extra):
+    """standard input: one text; what it becomes"""
+    text = sys.stdin.read().strip()
+    name = got.get("model") or embed_models.chosen()
+    entry = embed_models.every().get(name)
+    if not text or not entry or not embed_models.startable(entry) or entry["category"] not in ("dense", "multimodal"):
+        die("a text on standard input, and a dense model")
+    try:
+        start = time.time()
+        found, tokens = embed_work.vectors(url_for(name, entry), [text])
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        die("no answer from %s: %s" % (name, e))
+    got_ = {"model": name, "tokens": tokens, "ms": round(1000 * (time.time() - start)), "vector": [round(x, 5) for x in found[0]]}
+    say(json.dumps(got_) if "json" in got else "%s: %d numbers, %d tokens, %d ms\n%s ..." % (name, len(found[0]), tokens, got_["ms"], got_["vector"][:8]))
 
 
 def compare(names, got, extra):
@@ -208,6 +225,8 @@ command("embeddings delete", "removes a downloaded model's files", args=NAME, ow
         confirm="Delete the downloaded files of \"{0}\"?")(delete)
 command("embeddings compare", "similarity of two texts, or texts put in order for a question (standard input, one a line); the model's server has to run",
         options=[opt("stdin", label="text from standard input"), opt("model", "NAME", "Model"), JSON], own=True, reads=True, label="Compare")(compare)
+command("embeddings vector", "the vector a text becomes (standard input); the model's server has to run",
+        options=[opt("stdin", label="text from standard input"), opt("model", "NAME", "Model"), JSON], own=True, reads=True, label="Vector")(vector)
 command("embeddings bench", "texts/s, tokens/s, memory and hit rate of downloaded models, each with a server of its own",
         args=[arg("NAME", required=False, many=True)], options=[GPU, opt("questions", "FILE", "Your questions", web=False)], web=False)(bench)
 command("embeddings tune", "the fastest threads and batch size for a model; what changes vectors is only reported", args=[arg("NAME", required=False)],

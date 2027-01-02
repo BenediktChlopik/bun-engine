@@ -1,0 +1,92 @@
+Counts which experts were picked at every MoE layer and serves the counts in /api/stats as "expert_map", for the page "Inside" of bun-engine's web UI.
+Off unless STRATA_EXPERT_MAP=1. It counts the routing after_experts reads anyway, so a layer that is not read has no counts; answers are unchanged.
+License: RustingStrata License 1.0, like the code it changes.
+
+diff --git a/src/gpu_model.rs b/src/gpu_model.rs
+index 593afe1..2161a29 100644
+--- a/src/gpu_model.rs
++++ b/src/gpu_model.rs
+@@ -185,6 +185,8 @@ use crate::gpu_arena::weights as arena;
+ mod dense_stream;
+ mod dense_stream_runtime;
+ mod draft_watch;
++mod expert_map;
++pub use expert_map::{ExpertMap, expert_map};
+ mod host_share;
+ mod prefill;
+ mod ahead;
+@@ -9582,6 +9584,8 @@ impl<'a> GpuModel<'a> {
+                 debug_assert!(misses == 0 || !cache.fully_resident(), "a missed expert in a fully resident cache");
+                 cache.record(il, &r.iter().map(|x| x.0).collect::<Vec<_>>());
+                 if let Some(d) = self.watch.as_mut() { d.layer(il, &r); }
++                let c = &self.m.cfg;
++                expert_map::note(il, self.first + self.layers.len(), c.n_expert, c.n_expert_used, c.n_embd, c.n_ff_exp, &r);
+             }
+             self.ahead_log = None;
+             self.cpu_time = w.busy();
+diff --git a/src/gpu_model/expert_map.rs b/src/gpu_model/expert_map.rs
+new file mode 100644
+index 0000000..4737c64
+--- /dev/null
++++ b/src/gpu_model/expert_map.rs
+@@ -0,0 +1,29 @@
++/// bun-engine: `STRATA_EXPERT_MAP=1`: how often every expert of every layer was picked since the start, for the picture on bun-engine's web
++/// page (`GET /api/stats`, "expert_map"). It counts the routing that `after_experts` reads anyway: a layer whose routing is not read (every
++/// expert on the card) or that a worker computes (`--rpc`) has no counts. Nothing else changes, answers included.
++#[derive(Clone, Default, serde::Serialize)]
++pub struct ExpertMap {
++    pub n_expert: usize,
++    pub k: usize,
++    pub n_embd: usize,
++    pub n_ff: usize,
++    /// one row per MoE layer the engine has read so far; empty: never read
++    pub layers: Vec<Vec<u64>>,
++}
++
++static EXPERT_MAP_ON: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| std::env::var_os("STRATA_EXPERT_MAP").is_some_and(|v| v == "1"));
++static EXPERT_MAP: std::sync::LazyLock<std::sync::Mutex<ExpertMap>> = std::sync::LazyLock::new(Default::default);
++
++pub(super) fn note(il: usize, n_layer: usize, n_expert: usize, k: usize, n_embd: usize, n_ff: usize, routing: &[(i32, f32, i32)]) {
++    if !*EXPERT_MAP_ON { return; }
++    let Ok(mut m) = EXPERT_MAP.lock() else { return };
++    if m.n_expert != n_expert || m.n_embd != n_embd || m.n_ff != n_ff { *m = ExpertMap { n_expert, k, n_embd, n_ff, layers: Vec::new() }; }
++    if m.layers.len() < n_layer.max(il + 1) { m.layers.resize(n_layer.max(il + 1), Vec::new()); }
++    let row = &mut m.layers[il];
++    row.resize(n_expert, 0);
++    for x in routing { if let Some(c) = usize::try_from(x.0).ok().and_then(|e| row.get_mut(e)) { *c += 1; } }
++}
++
++pub fn expert_map() -> Option<ExpertMap> {
++    EXPERT_MAP.lock().ok().filter(|m| !m.layers.is_empty()).map(|m| m.clone())
++}
+diff --git a/src/serve.rs b/src/serve.rs
+index fb5e787..2c21178 100644
+--- a/src/serve.rs
++++ b/src/serve.rs
+@@ -1238,6 +1238,9 @@ pub struct Stats {
+     /// it computed experts of prompts (`--prefill-cpu`). `None` without the switch and outside the main engine.
+     #[serde(skip_serializing_if = "Option::is_none")]
+     pub cpu_secs: Option<f64>,
++    /// bun-engine: `STRATA_EXPERT_MAP=1`: which experts were picked at which layer, since the start.
++    #[serde(skip_serializing_if = "Option::is_none")]
++    pub expert_map: Option<crate::gpu_model::ExpertMap>,
+     #[serde(skip_serializing_if = "Option::is_none")]
+     pub cpu_prefill_secs: Option<f64>,
+     /// Replies being generated, and their tokens so far.
+@@ -1473,7 +1476,7 @@ impl Default for Stats {
+         Stats {
+             notes: vec![], last_error: None, model: None, file: String::new(), loading: false, unloaded: false, backend: String::new(),
+             device: String::new(), ctx: 0, ctx_train: None, slots: 0, own: false, efforts: Vec::new(),
+-            vram: None, ram_cap: None, experts: None, cycles: Default::default(), drafts: None, draft_kind: None, cpu_secs: None, cpu_prefill_secs: None, busy: 0, live_tokens: 0,
++            vram: None, ram_cap: None, experts: None, cycles: Default::default(), drafts: None, draft_kind: None, cpu_secs: None, expert_map: None, cpu_prefill_secs: None, busy: 0, live_tokens: 0,
+             slot_list: Vec::new(),
+             state: "idle", live_prompt: 0, live_prompt_read: 0, live_prefill_tok_s: 0.0,
+             prefill_base: 0, prefill_started: None,
+@@ -1519,6 +1522,7 @@ impl Stats {
+     /// (`GET /api/stats`) while a prompt prefills. The request loop itself blocks in that call, so this is where the
+     /// progress the engine already reports (`term::prefilled`) becomes visible.
+     pub fn refresh_live(&mut self) {
++        self.expert_map = crate::gpu_model::expert_map();
+         if self.busy > 0 && self.vram.is_some() && let Some(vram) = crate::deepseek::mat::dev::live_vram() {
+             self.vram = Some(vram);
+         }

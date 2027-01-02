@@ -14,6 +14,7 @@ function show() {
   document.title = (at === "start" ? "" : name + " · ") + "bun-engine";
   if ($("side").matches(":popover-open")) $("side").hidePopover();
   scrollTo(0, 0);
+  if (at === "inside" && spec && state) paintBrain();
   if (spec && state) { if (at !== "settings") showProfile(""); paintBar(); }  // an agent's settings are looked at on the Settings page only
 }
 

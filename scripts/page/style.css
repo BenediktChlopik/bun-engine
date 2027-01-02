@@ -77,7 +77,7 @@ main { display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr); align-co
 body[data-at=start] main > [data-page]:not([data-page~=start]), body[data-at=models] main > [data-page]:not([data-page~=models]), body[data-at=settings] main > [data-page]:not([data-page~=settings]),
 body[data-at=tasks] main > [data-page]:not([data-page~=tasks]), body[data-at=pool] main > [data-page]:not([data-page~=pool]),
 body[data-at=agents] main > [data-page]:not([data-page~=agents]), body[data-at=voice] main > [data-page]:not([data-page~=voice]),
-body[data-at=embeddings] main > [data-page]:not([data-page~=embeddings]), body[data-at=freellm] main > [data-page]:not([data-page~=freellm]), body[data-at=claude] main > [data-page]:not([data-page~=claude]) { display: none !important; }
+body[data-at=inside] main > [data-page]:not([data-page~=inside]), body[data-at=embeddings] main > [data-page]:not([data-page~=embeddings]), body[data-at=freellm] main > [data-page]:not([data-page~=freellm]), body[data-at=claude] main > [data-page]:not([data-page~=claude]) { display: none !important; }
 .note { color: var(--dim); font-size: .87rem; }
 .note:empty { display: none; }
 
@@ -310,3 +310,14 @@ dialog pre { margin-top: 8px; max-height: 70vh; }
 #vectorlist summary { overflow-wrap: anywhere; }
 #chatrows .line { flex-wrap: wrap; }
 #chatrows .line > .grow, #chatrows .line > .dim { flex-basis: 100%; overflow-wrap: anywhere; }
+
+/* "Inside": dense pictures of what the models compute, dark in both looks */
+.brain canvas { display: block; width: 100%; height: auto; background: #0e111c; border-radius: 8px; image-rendering: pixelated; }
+.gauges { display: grid; gap: 8px; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); margin-bottom: 8px; }
+.gauges > div { border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; display: grid; }
+.gauges b { font: 650 1.15rem ui-monospace, "DejaVu Sans Mono", monospace; overflow-wrap: anywhere; }
+.gauges span { color: var(--dim); font-size: .75rem; }
+.panels { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); margin-top: 8px; }
+.panel { min-width: 0; }
+.hot { margin: 0; padding: 0; list-style: none; font: .8rem ui-monospace, "DejaVu Sans Mono", monospace; }
+.hot li { padding: 1px 6px; background: linear-gradient(90deg, rgba(232, 96, 50, .45) var(--share), transparent var(--share)); border-radius: 4px; }

@@ -10,6 +10,7 @@ function paint() {
   paintOverview();
   paintPcs();
   paintQwen();
+  paintBrain();
   paintClaude();
   paintVectors();
   paintEmbeddings();
@@ -58,6 +59,7 @@ async function refresh() {
     if (updated(next.version)) return location.reload();
     state = next;
     sample((state.services[running()] || pooled() || {}).live);
+    sampleBrain((state.services[running()] || pooled() || {}).live);
     if (first) { buildQwen(); buildMore(); buildCluster(); }
     paint();
   } catch (e) {

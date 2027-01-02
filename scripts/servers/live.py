@@ -66,6 +66,8 @@ def rusting(url):
     got = {"state": {"reading": "reading", "generating": "writing", "loading": "loading"}.get(s.get("state"), "idle"), "ctx": number(s.get("ctx")), "chats": number(s.get("busy"))}
     if s.get("device"):
         got["card"] = str(s["device"])[:80]
+    if isinstance(s.get("expert_map"), dict):  # STRATA_EXPERT_MAP (patch 121): for the page "Inside"
+        got["experts"] = s["expert_map"]
     if last:
         new = number(last.get("prompt_tokens")) - number(last.get("cached_tokens"))
         got["last"] = {"read": new, "written": number(last.get("completion_tokens")), "read_rate": rate(new, number(last.get("prefill_ms"))),

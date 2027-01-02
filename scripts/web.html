@@ -14,6 +14,7 @@
 <nav id="side" popover aria-label="Pages">
   <div class="brand"><h1>bun-engine</h1><button type="button" popovertarget="side" popovertargetaction="hide" aria-label="Close the menu">✕</button></div>
   <a href="#/start" data-to="start"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M6 4l10 6-10 6z"/></svg><span>Start</span></a>
+  <a href="#/inside" data-to="inside"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 3h4v4H3zM8 3h4v4H8zM13 3h4v4h-4zM3 8h4v4H3zM8 8h4v4H8zM13 8h4v4h-4zM3 13h4v4H3zM8 13h4v4H8zM13 13h4v4h-4z"/></svg><span>Inside</span></a>
   <a href="#/models" data-to="models"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2l7 4v8l-7 4-7-4V6zM3 6l7 4 7-4M10 10v8"/></svg><span>Models</span></a>
   <a href="#/voice" data-to="voice"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2a3 3 0 013 3v4a3 3 0 01-6 0V5a3 3 0 013-3zM4.5 9a5.5 5.5 0 0011 0M10 14.5V18M7 18h6"/></svg><span>Voice</span></a>
   <a href="#/settings" data-to="settings"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 6h8M15 6h2M3 14h2M9 14h8M13 4v4M7 12v4"/></svg><span>Settings</span></a>
@@ -92,6 +93,21 @@
 
   <div id="jobs" data-page="start tasks voice" aria-live="polite"></div>
   <p id="nojobs" class="card dim" data-page="tasks">Nothing is running in the background. A download, a build or a tuning shows here.</p>
+
+  <section id="insideexperts" class="card brain" data-page="inside" aria-labelledby="expertsname">
+    <h3 id="expertsname">Inside Qwen4: its experts at work</h3>
+    <p class="dim">A mixture of experts wakes only a few of its parts for every token. This is which ones, layer by layer, as the engine chose them.</p>
+    <div id="experts"></div>
+  </section>
+
+  <section id="insidevector" class="card brain" data-page="inside" aria-labelledby="vectorname">
+    <h3 id="vectorname">Inside the embedding model: what a text becomes</h3>
+    <form id="vectorform">
+      <textarea name="text" rows="3" aria-label="A text" placeholder="a text: see the vector it becomes" required></textarea>
+      <div class="line"><input name="model" aria-label="Model (empty: the chosen one)" placeholder="model (empty: the chosen one)"><button type="submit" class="main">Show its vector</button></div>
+    </form>
+    <div id="vectorview"></div>
+  </section>
 
   <section data-page="models">
     <div id="files" class="rows card" role="radiogroup" aria-label="Model"></div>
@@ -353,6 +369,7 @@
 "use strict";
 /* file: base.js */
 /* file: live.js */
+/* file: brain.js */
 /* file: qwen4.js */
 /* file: cluster.js */
 /* file: clusterstart.js */
