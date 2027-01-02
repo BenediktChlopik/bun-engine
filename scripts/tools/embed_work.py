@@ -30,8 +30,16 @@ def post(url, body, timeout=120):
         raise ValueError("the server refuses it (status %d): %s" % (e.code, e.read(300).decode(errors="replace"))) from None
 
 
+BROKEN = ("the model gave a broken vector (NaN): not used. Known for some models in half precision; "
+          "try the server with -- -fa off, or another quantization")
+
+
 def unit(v):
+    if None in v:  # llama-server writes a NaN as null
+        raise ValueError(BROKEN)
     size = math.sqrt(sum(x * x for x in v)) or 1.0
+    if not math.isfinite(size):
+        raise ValueError(BROKEN)
     return [x / size for x in v]
 
 

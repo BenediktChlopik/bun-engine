@@ -158,8 +158,12 @@ class Memory:
             data = sorted(json.load(r)["data"], key=lambda x: x.get("index", 0))
         out = []
         for d in data:
+            if None in d["embedding"]:  # llama-server writes a NaN as null
+                raise ValueError("the embedding model gave a broken vector (NaN): none of these is stored")
             v = array.array("f", d["embedding"])
             size = math.sqrt(sum(x * x for x in v)) or 1.0
+            if not math.isfinite(size):
+                raise ValueError("the embedding model gave a broken vector (NaN): none of these is stored")
             out.append(array.array("f", (x / size for x in v)))
         if len(out) != len(texts):
             raise ValueError("%d vectors for %d texts" % (len(out), len(texts)))
