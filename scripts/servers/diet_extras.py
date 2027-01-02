@@ -51,12 +51,9 @@ def prepared(handler, path, body, offered=False):
 
 
 def limited(handler):
-    """limits this request's databases to those of the connection whose key it carries; -> the headers with such a key"""
-    if not handler.model.sources:
-        return ()
-    names, settings, headers = diet_access.of_chat(handler.headers)
-    handler.model.sources.limit.names, handler.model.sources.limit.settings = names, settings
-    return headers
+    """limits this request's databases to those of the connection whose key it carries"""
+    if handler.model.sources:
+        handler.model.sources.limit.names, handler.model.sources.limit.settings = diet_access.of_chat(handler.headers)
 
 
 def windows(handler, messages, less):

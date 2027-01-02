@@ -58,15 +58,20 @@ def may(headers, name):
     return any(name in c.get("sources", []) and front.key_name(headers, {c["key"]: n}) is not None for n, c in registry().items())
 
 
+def connection_keys(headers):
+    """{name of the header: key} of the headers that hold a connection's key, as front.given_key reads them. They are never for the model's server"""
+    keys = {k: re.sub(r"^Bearer\s+", "", v, flags=re.I).strip() for k, v in headers.items() if k.lower() in ("authorization", "x-api-key")}
+    return {k: v for k, v in keys.items() if v.startswith(PREFIX)}
+
+
 def of_chat(headers):
-    """(the databases this chat request is limited to, or None: not limited; the connection's settings; the names of the headers with its key)"""
-    keys = {k: v.strip().removeprefix("Bearer ").strip() for k, v in headers.items() if k.lower() in ("authorization", "x-api-key")}
-    keys = {k: v for k, v in keys.items() if v.startswith(PREFIX)}
+    """(the databases this chat request is limited to, or None: not limited; the connection's settings)"""
+    keys = connection_keys(headers)
     if not keys:
-        return None, {}, ()
+        return None, {}
     known = {c["key"]: c for c in registry().values()}
     found = [known[v] for v in keys.values() if v in known]
-    return {s for c in found for s in c.get("sources", [])}, found[0] if found else {}, tuple(keys)
+    return {s for c in found for s in c.get("sources", [])}, found[0] if found else {}
 
 
 def forget(database):

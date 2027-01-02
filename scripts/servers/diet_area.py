@@ -27,7 +27,8 @@ def told(model, headers):
     up = model.connect()
     try:
         up.timeout = 5
-        up.request("GET", model.base + "/props", None, {k: v for k, v in headers.items() if k.lower() in ("authorization", "x-api-key")})
+        up.request("GET", model.base + "/props", None, {k: v for k, v in headers.items()
+                    if k.lower() in ("authorization", "x-api-key") and k not in diet_access.connection_keys(headers)})
         r = up.getresponse()
         got = json.loads(r.read())["default_generation_settings"]["n_ctx"] if r.status == 200 else None
         return got if type(got) is int and got > 0 else None
@@ -76,6 +77,8 @@ class Area:
             fixed["databases"] = self.databases
         parts = split(window * self.share // 100, present, fixed)
         if self.passages is None:
+            if self.known:  # chat and area together never more than the window
+                base = min(base, window - window * self.share // 100)
             parts["passages"] = min(parts["passages"], 3 * base)  # as --share: at most 75 per cent of the chat's budget
             diet.budget, diet.share = base + parts["passages"], parts["passages"]
         if sources:
@@ -99,9 +102,9 @@ def file():
 def counted(messages, passages=()):
     """numbers of what stands in the messages of a request as the model gets it; passages: the tokens of each passage of the older chat"""
     out = {"databases": [0, 0], "memory": [0, 0], "passages": [len(passages), int(sum(passages))]}
-    by = {}
+    by, known = {}, {*diet_sources.registry(), diet_chats.NAME}
     for block in BLOCK.findall(diet_sources.all_text(messages)):
-        names = PIECES.findall(block)
+        names = [n for n in PIECES.findall(block) if n in known]  # any other "name" would be text of a chat
         for n in names:
             by[n] = by.get(n, 0) + 1
         of = "memory" if names and all(n == diet_chats.NAME for n in names) else "databases"

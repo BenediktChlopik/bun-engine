@@ -82,6 +82,7 @@ import script_folders  # noqa: E402,F401  every folder of scripts/ is on the imp
 import users  # noqa: E402  keys, hung-up clients
 import front  # noqa: E402  what the servers in front of an engine share
 import ports  # noqa: E402  every standard port, in one place
+import diet_access  # noqa: E402  connections with a key of their own
 import diet_area  # noqa: E402  --vector-share, and what was put in
 import diet_extras  # noqa: E402  --trim, --memory, --tool-repair
 import diet_recall  # noqa: E402  --recall
@@ -534,7 +535,6 @@ class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.0"  # the answer ends with the connection, so a stream needs no chunk framing
     timeout = 600
     model, open_door = None, False
-    own_keys = ()  # headers that hold a connection's key: not for the model's server
 
     def setup(self):
         users.watch_peer(self.request)
@@ -608,7 +608,7 @@ class Handler(BaseHTTPRequestHandler):
         if not n.isdigit() or int(n) > users.MAX_BODY:
             return self.refuse(413, "a Content-Length of at most %d bytes is needed" % users.MAX_BODY)
         data, path = self.rfile.read(int(n)), self.path.split("?")[0]
-        self.own_keys = diet_extras.limited(self)
+        diet_extras.limited(self)
         chat, onward, again, sent = None, None, None, 0
         if path.endswith("/chat/completions"):
             chat = Chat()
@@ -680,7 +680,7 @@ class Handler(BaseHTTPRequestHandler):
             pass
 
     def passed_on(self):
-        return {k: v for k, v in self.headers.items() if k.lower() in ("content-type", "accept", "authorization", "x-api-key", "anthropic-version", "anthropic-beta") and k not in self.own_keys} \
+        return {k: v for k, v in self.headers.items() if k.lower() in ("content-type", "accept", "authorization", "x-api-key", "anthropic-version", "anthropic-beta") and k not in diet_access.connection_keys(self.headers)} \
             | front.forwarded(self.client_address[0], self.headers)
 
     def converse(self, body, answer, sent):
