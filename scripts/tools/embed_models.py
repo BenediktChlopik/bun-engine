@@ -69,7 +69,7 @@ model("embeddinggemma-2", "multimodal", "EmbeddingGemma 2, Q8_0", "Apache 2.0", 
 model("colbert", "multi", "LFM2.5-ColBERT-350M, Q8_0", LFM, "LiquidAI/LFM2.5-ColBERT-350M-GGUF", "bc240003aba07253e261a8aaf0d2c9683318a967",
       "LFM2.5-ColBERT-350M-Q8_0.gguf", 378097248, "5765e4987f1e63e6c52572198abd65fe9616416edf523c0fa95a077a3e501d47", server="embed-colbert",
       port=ports.EMBED_COLBERT, pooling="none", context=512, ubatch=512,
-      note="one vector per token, compared by MaxSim in \"embeddings compare\"; not in the databases. Never run here")
+      note="one vector per token, compared by MaxSim in \"embeddings compare\" and in databases with \"sources set NAME --multi colbert\". Never run here")
 quants("colbert", [("q4", "Q4_K_M", 228407552, "1f783c71a42dd367cf296496c23e0f53c6a2685f2d5bd10e062878346844b5b7")])
 model("rerank", "rerank", "Qwen3-Reranker-0.6B, Q8_0", "Apache 2.0", "ggml-org/Qwen3-Reranker-0.6B-Q8_0-GGUF", "a02f48bb4f057028298c21fa033da2b30d7742d5",
       "qwen3-reranker-0.6b-q8_0.gguf", 640e6, "22c9979ce4fbcdc5acdc310c6641c32797eff1aa980b8f7a2db8a8ea23429a48", server="rerank", port=ports.RERANK,

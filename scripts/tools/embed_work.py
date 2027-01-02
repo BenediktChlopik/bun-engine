@@ -56,9 +56,9 @@ def vectors(url, texts):
     return [unit(d["embedding"]) for d in rows], int((got.get("usage") or {}).get("prompt_tokens") or 0)
 
 
-def token_vectors(url, texts):
+def token_vectors(url, texts, timeout=120):
     """for every text the unit vector of each of its tokens, from llama-server's /embedding with pooling "none" """
-    got = post(url + "/embedding", {"content": texts})
+    got = post(url + "/embedding", {"content": texts}, timeout)
     rows = sorted(got if isinstance(got, list) else [got], key=lambda x: x.get("index", 0))
     if len(rows) != len(texts) or not all(r["embedding"] and isinstance(r["embedding"][0], list) for r in rows):
         raise ValueError("no vectors per token: the server has to run with --pooling none")

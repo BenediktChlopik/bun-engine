@@ -7,6 +7,7 @@
   sources drop NAME --doc DOC                     removes one document
   sources search NAME WORDS... | --stdin [--json] what the database has for a question
   sources set NAME [--hits N] [--least X] [--tokens N] [--vectors int8|binary|full]   its own settings; "default" takes one back
+  sources set NAME --sparse bm25|none | --multi colbert|none   how what is found is put in order (BM25; MaxSim over token vectors, sources_multi.py)
   sources renew NAME                              a new key; the old one stops working
 
 By meaning, "search" needs the embedding model ("start embed", or the running diet's; --embed-port N) and vectors that the diet has made; else it goes by words."""
@@ -22,6 +23,7 @@ import sys
 import diet_sources
 import diet_vectors
 import ports
+import sources_multi
 
 FILE_MOST = 2 * 2**20  # bytes of one file
 SETTINGS = {"--hits": ("k", int, 1, diet_sources.HITS_MOST), "--least": ("least", float, -1.0, 2.0), "--tokens": ("tokens", int, 100, 8000)}
@@ -77,7 +79,8 @@ def overview(store):
     out = []
     for name, spec in sorted(diet_sources.registry().items()):
         documents, pieces, pending = counts.get(name, (0, 0, 0))
-        out.append({"name": name, "on": bool(spec.get("on")), "kind": "asked" if spec.get("url") else "pushed", "role": spec.get("kind", "main"), "url": spec.get("url"), "documents": documents,
+        done, size = sources_multi.sizes(store, name) if spec.get("multi") and os.path.isfile(store.file) else (0, 0)
+        out.append({"multi": spec.get("multi"), "token_pieces": done, "token_bytes": size, "name": name, "on": bool(spec.get("on")), "kind": "asked" if spec.get("url") else "pushed", "role": spec.get("kind", "main"), "url": spec.get("url"), "documents": documents,
                     "pieces": pieces, "pending": pending, "hits": spec.get("k"), "least": spec.get("least"), "tokens": spec.get("tokens"), "sparse": spec.get("sparse"), "vectors": spec.get("vectors")})
     return {"port": ports.DIET, "defaults": {"hits": diet_sources.K, "least": diet_sources.LEAST}, "sources": out}
 
@@ -155,9 +158,9 @@ def drop(words, store):
 
 
 def change(words, store):
-    rest, got = split_words(words, tuple(SETTINGS) + ("--kind", "--sparse", "--vectors"), ())
+    rest, got = split_words(words, tuple(SETTINGS) + ("--kind", "--sparse", "--vectors", "--multi"), ())
     if len(rest) != 1 or not got:
-        die("set NAME [--hits N] [--least X] [--tokens N] [--sparse bm25|none] [--vectors int8|binary|full]; \"default\" takes one back")
+        die("set NAME [--hits N] [--least X] [--tokens N] [--sparse bm25|none] [--vectors int8|binary|full] [--multi colbert|none]; \"default\" takes one back")
     name = rest[0]
     source(name)
     sources = diet_sources.registry()
@@ -185,6 +188,14 @@ def change(words, store):
             sources[name]["vectors"] = form
         else:
             sources[name].pop("vectors", None)
+    multi = got.pop("--multi", None)
+    if multi is not None:
+        if multi not in ("colbert", "none", "default") or (multi == "colbert" and sources[name].get("url")):
+            die("--multi is colbert or none; colbert only for a database that holds text here")
+        if multi == "colbert":
+            sources[name]["multi"] = multi
+        else:
+            sources[name].pop("multi", None)
     for option, value in got.items():
         key, kind, low, high = SETTINGS[option]
         if value == "default":
@@ -198,7 +209,10 @@ def change(words, store):
             die("%s is a number from %g to %g, or \"default\"" % (option, low, high))
         sources[name][key] = number
     diet_sources.save_registry(sources)
-    print("%s: kind %s, %s%s" % (name, sources[name].get("kind", "main"), ", ".join("%s %s" % (o[2:], sources[name].get(SETTINGS[o][0], "default")) for o in SETTINGS), (", sparse bm25" if "sparse" in sources[name] else "") + (", vectors %s" % sources[name]["vectors"] if "vectors" in sources[name] else "")))
+    if multi is not None and os.path.isfile(store.file):
+        sources_multi.forget(store, sources)  # switched off: its token vectors go
+    order = (", sparse bm25" if "sparse" in sources[name] else "") + (", vectors %s" % sources[name]["vectors"] if "vectors" in sources[name] else "") + (", multi colbert (the running diet makes the token vectors; it needs \"start embed-colbert\")" if "multi" in sources[name] else "")
+    print("%s: kind %s, %s%s" % (name, sources[name].get("kind", "main"), ", ".join("%s %s" % (o[2:], sources[name].get(SETTINGS[o][0], "default")) for o in SETTINGS), order))
 
 
 def renew(words, store):

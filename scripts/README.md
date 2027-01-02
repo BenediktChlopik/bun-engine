@@ -134,6 +134,7 @@ What stands in front of an engine or beside it.
 | [`rerank.py`](servers/rerank.py) | `diet --rerank`: a small reranker on the CPU orders what was found |
 | [`diet_vectors.py`](servers/diet_vectors.py) | search and the JEPA connector of a source over HTTP, served by the diet ([guide](../docs/vectors.md)) |
 | [`sources_more.py`](servers/sources_more.py) | the words of `sources` that treat one as a database: `show`, `put`, `drop`, `search`, `set`, `renew` |
+| [`sources_multi.py`](servers/sources_multi.py) | token vectors of a database and its order by MaxSim (`sources set NAME --multi colbert`) |
 | [`front.py`](servers/front.py) | what the servers in front of an engine share (`users.py`, `pools.py`, `diet.py`, `read_ahead.py`, `door.py`): who may ask, what goes on, refusals, passing an answer back |
 | [`harness.py`](servers/harness.py) | a second web interface, CPM-o Desktop: fetches, compiles and starts it with our model ([guide](../docs/harness.md)) |
 | [`share.py`](servers/share.py) | a gaming PC's card for the pool of another PC while nobody plays: the watcher on that PC |

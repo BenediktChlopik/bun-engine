@@ -10,6 +10,7 @@
   bin/bun-engine sources chats list | show ID | delete ID | forget     the earlier chats that "diet --memory" and agents with "memory" keep on this PC,
                                                    NOT ENCRYPTED, in runs/diet/chats/ (diet_chats.py)
   As a database of embeddings for your own tools (sources_more.py): show | put | drop | search | set | renew.
+  "set NAME --multi colbert": found pieces in the order of a multi-vector model (sources_multi.py; needs "start embed-colbert").
 
 Push, to a running diet, with the header "Authorization: Bearer KEY":
   POST   http://127.0.0.1:8088/v1/sources/NAME   {"source": "a.py", "text": "..."} or {"documents": [{"source": .., "text": ..}, ..]}
@@ -48,6 +49,7 @@ import embed_models  # noqa: E402  the chosen embedding model
 import embed_work  # noqa: E402  BM25
 import front  # noqa: E402  keys, what is a program of this PC
 import ports  # noqa: E402  every standard port, in one place
+import sources_multi  # noqa: E402  token vectors and MaxSim
 
 FOLDER = os.environ.get("SOURCES_DIR") or ROOT + "/runs/diet/sources"
 PIECE = 1200  # characters of a piece, about 300 tokens
@@ -232,11 +234,13 @@ class Store:
             self.db.execute("PRAGMA secure_delete = ON")  # removed text does not stay in the file
             self.db.execute("CREATE TABLE IF NOT EXISTS piece (source TEXT, doc TEXT, n INTEGER, key BLOB, text TEXT, vector BLOB, PRIMARY KEY (source, doc, n))")
             self.db.execute("CREATE TABLE IF NOT EXISTS meta (name TEXT PRIMARY KEY, value BLOB)")
+            self.db.execute(sources_multi.TABLE)
             self.db.execute("CREATE TABLE IF NOT EXISTS question (chat BLOB, n INTEGER, key BLOB, vector BLOB, at INTEGER, PRIMARY KEY (chat, n))")
         return self.db
 
     @staticmethod
     def changed(db):
+        db.execute("DELETE FROM tokens WHERE key NOT IN (SELECT key FROM piece)")  # removed text leaves no token vectors behind
         db.execute("INSERT INTO meta VALUES ('version', 1) ON CONFLICT(name) DO UPDATE SET value = value + 1")
 
     def put(self, source, documents):
@@ -448,6 +452,7 @@ class Sources:
         self.chain, self.window, self.lock, self.more, self.jepa = chain, window, threading.Lock(), threading.Event(), None
         self.added, self.checked = collections.OrderedDict(), None  # {mark of a question: Had}; is the model that of the stored vectors
         self.reranker = None  # rerank.Reranker, or None: the order as found
+        self.multi = sources_multi.Multi(self.store)  # the order of the databases with "--multi colbert"
         self.kept = set()  # (database, document) of the exchanges that were written since the start
         self.renew = False  # diet --source-window: one window on the newest question, filled anew; else every question keeps its own
 
@@ -523,7 +528,15 @@ class Sources:
                 if guess and near is not None and len(guess) == len(r.vector):
                     score += GUESSED * near_to(guess, r.vector)
                 by[r.source].append(Hit(r.source, r.doc, r.text, r.key, score))
-        return {n: limited(sorted(h, key=lambda x: -x.score)[:specs.get(n, {}).get("k", K)], specs.get(n, {}).get("tokens")) for n, h in by.items()}
+        multi = sources_multi.names_of(specs) & set(by)
+        tokens = self.multi.asked(query, PATIENCE) if multi else None
+        out = {}
+        for n, h in by.items():
+            h = sorted(h, key=lambda x: -x.score)
+            if n in multi:  # "sources set NAME --multi colbert": what is found stays the same, MaxSim puts it in order
+                h = self.multi.order(tokens, h)
+            out[n] = limited(h[:specs.get(n, {}).get("k", K)], specs.get(n, {}).get("tokens"))
+        return out
 
     def lookup(self, query, guess=None, skip=()):
         """the hits for a question; the sources take turns, the best of each first"""
@@ -668,6 +681,7 @@ class Sources:
             except (OSError, ValueError, KeyError, sqlite3.Error, http.client.HTTPException) as e:
                 print("sources : no vectors now (%s); again in 10 s" % type(e).__name__, flush=True)
                 time.sleep(10)
+            self.multi.index(registry())  # token vectors, for the databases that have them
             self.more.wait(5)
             self.more.clear()
 
@@ -727,7 +741,11 @@ def main(argv):
     if argv == ["list"] or not argv:
         count = collections.Counter(r.source for r in store.rows())
         for n, s in sorted(sources.items()):
-            print("%-20s %-3s  %-7s  %s" % (n, "on" if s.get("on") else "off", s.get("kind", "main"), s["url"] if s.get("url") else "pushed, %d pieces" % count[n]))
+            about = s["url"] if s.get("url") else "pushed, %d pieces" % count[n]
+            if s.get("multi") and os.path.isfile(store.file):
+                done, size = sources_multi.sizes(store, n)
+                about += ", token vectors of %d (%.1f MB)" % (done, size / 1e6)
+            print("%-20s %-3s  %-7s  %s" % (n, "on" if s.get("on") else "off", s.get("kind", "main"), about))
         if not sources:
             print("no source yet: bin/bun-engine sources add NAME [--url http://127.0.0.1:PORT/search]")
         return

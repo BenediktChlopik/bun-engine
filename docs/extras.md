@@ -35,7 +35,8 @@ Apart from Qwen3-Embedding-0.6B and the reranker, **none was run here**, and `be
 
 Not usable, and listed as such: Harrier-OSS-v1 (no GGUF from its maker), SPLADE v3 (PyTorch only, not for commercial use, its terms to accept), the
 sparse and multi-vector outputs of BGE-M3 (llama.cpp has no layer for them) and ColPali (no GGUF). A `.gguf` file of your own in `models/embed/`,
-`models/rerank/` or `models/multivector/` is a model under its file name: `start embed --model NAME`.
+`models/rerank/` or `models/multivector/` is a model under its file name: `start embed --model NAME`. A database of sources can put what it finds in the order
+of the ColBERT model's [token vectors](vectors.md#token-vectors).
 
 - **Which one is used** by the pool, the diet and the databases: `embeddings use NAME` (nothing changes it by itself). Another dense model makes other vectors:
   the diet embeds the databases again after its next start and keeps the chat vectors in a file of their own. The score thresholds are guesses made for Qwen3.
