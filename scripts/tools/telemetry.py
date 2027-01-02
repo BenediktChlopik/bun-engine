@@ -220,7 +220,9 @@ def bun_state():
     from rusting_tune_tries import newest_patch, tuned_options
     from rusting_tuned import settings_of
     tuned = settings_of(tuned_options())
+    import known_good
     return {"commit": output(["git", "-C", ROOT, "rev-parse", "--short=12", "HEAD"]) or None, "engine": engine_commit(), "patches": newest_patch(),
+            "release": known_good.release_for(known_good.current_commit()),
             "model": model_name(R.model()), "tuned": {k: v for k, v in tuned.items() if tune_values.allowed(k, v)}}
 
 
@@ -266,8 +268,10 @@ def package(names):
     metrics, logs = None, {}
     digests = {label: digest(tail(file)) for label, file in logs_of(names)}
     if on("metrics"):
+        import known_good
         metrics = {"format": 1, "created": time.strftime("%Y-%m-%d %H:%M"), "id": settings()["id"], "hardware": machine(), "state": bun_state(),
                    "logs": {label: numbers for label, (numbers, _) in digests.items() if any(numbers.values())},
+                   "known_good": known_good.summary(),
                    "earlier_starts": json_lines(HISTORY), "updates": updates()}
     if on("logs"):
         logs = {label: lines for label, (_, lines) in digests.items() if lines}

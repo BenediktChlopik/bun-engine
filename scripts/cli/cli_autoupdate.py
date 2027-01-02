@@ -138,6 +138,26 @@ def due():
     return commit, ""
 
 
+def recovery_commit():
+    """when no newer checked release can be taken and the last update failed: the newest version known to have run on this card (someone else's
+    first, then this machine's), even an older one; "" if none fits or one would bring another engine version (that still waits for
+    "update --new-engine"). The switch itself (take -> restart -> go_back) is unchanged and still undoes a bad start"""
+    if not notes().get("failed"):
+        return ""
+    import known_good
+    git = cli_update.git
+    if git("rev-parse", "--abbrev-ref", "HEAD")[1] != "main" or cli_update.own_changes():
+        return ""
+    head = git("rev-parse", "HEAD")[1]
+    for commit in known_good.candidates(avoid={notes().get("failed"), head}):
+        if git("cat-file", "-e", commit + "^{commit}")[0] or git("merge-base", "--is-ancestor", commit, "origin/main")[0]:
+            continue
+        if new_engine(commit):  # another engine version never comes by itself; "update --new-engine" is the deliberate step
+            continue
+        return commit
+    return ""
+
+
 # ---- the servers around the switch
 
 def started_as(name, s):
@@ -334,6 +354,7 @@ def auto():
 def watch():
     """runs while a server does: sees when it is in use, and asks for an update every minute. Where "telemetry send" is on, it also asks for that when a log
     was written, so that a PC without the web page sends too. One at a time: a further one ends at once"""
+    import known_good
     import telemetry
     import telemetry_send
     os.makedirs(STATE, exist_ok=True)
@@ -345,7 +366,7 @@ def watch():
         sources = [__file__, cli_idle.__file__, telemetry_send.__file__]
         sender = telemetry_send.Asker([sys.executable, TOOL, "telemetry", "send", "auto"])
         stamp = [os.stat(f).st_mtime_ns for f in sources]
-        used, asked, alone, job = time.time(), 0, 0, None
+        used, asked, alone, job, marked = time.time(), 0, 0, None, 0.0
         while (on() or telemetry.on("send")) and alone < 4:
             found = cli_idle.running()
             alone = 0 if found or alive(job_name("update")) else alone + 1  # a restart takes a moment
@@ -355,6 +376,10 @@ def watch():
             if time.time() - asked >= MINUTE and (job is None or job.poll() is not None):  # beside, not in between: the looks go on
                 asked, job = time.time(), subprocess.Popen([sys.executable, TOOL, "autoupdate", "auto"], stdin=subprocess.DEVNULL)
             sender.look()
+            if found and time.time() - marked >= MINUTE:  # has the running version served long enough, on the card, with no fault?
+                marked = time.time()
+                with contextlib.suppress(Exception):
+                    known_good.mark_if_healthy(list(found))
             time.sleep(min(4, MINUTE))
             if [os.stat(f).st_mtime_ns for f in sources if os.path.exists(f)] != stamp:  # updated: start again with the new code
                 os.execv(sys.executable, [sys.executable, TOOL, "autoupdate", "watch"])
@@ -377,6 +402,10 @@ def run():
     keep(restarting=False)  # from a job that was killed
     why = cli_idle.busy()
     commit, said = (None, "waits: " + why) if why else due()
+    if not commit and not why:
+        back = recovery_commit()
+        if back:
+            commit, said = back, "a version that ran on this card is tried after the last failure: %s" % back[:10]
     if not commit:
         keep(note=said)
         if not why and notes().get("others"):  # a PC was busy or away the last time

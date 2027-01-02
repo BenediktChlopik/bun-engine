@@ -168,7 +168,8 @@ def fingerprint(data):
 def stamp(names):
     """what the file is made from, without reading it: the switches, and size and time of the logs and of the notes of builds and updates"""
     files = [file for _, file in telemetry.logs_of(names)]
-    files += [telemetry.HISTORY, os.environ.get("BUN_ENGINE_BUILD_TIMES") or telemetry.ROOT + "/runs/build-times.jsonl", telemetry.STATE + "/autoupdate.json"]
+    files += [telemetry.HISTORY, os.environ.get("BUN_ENGINE_BUILD_TIMES") or telemetry.ROOT + "/runs/build-times.jsonl", telemetry.STATE + "/autoupdate.json",
+              os.environ.get("BUN_ENGINE_KNOWN_GOOD") or telemetry.ROOT + "/runs/known-good.jsonl"]
     got = [json.dumps(telemetry.settings(), sort_keys=True)]
     for file in files:
         with contextlib.suppress(OSError):
