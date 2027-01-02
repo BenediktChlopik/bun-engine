@@ -282,20 +282,18 @@ def small_caches():
     os.environ.setdefault("LLAMA_ARG_CTX_CHECKPOINTS", "8")
 
 
-def embed(args):
-    """an embedding model or reranker beside the chat model: llama-server, on the CPU so that the card stays with the chat model
-    (scripts/tools/embed_models.py; without --model the one that "embeddings use" chose, at first Qwen3-Embedding-0.6B)"""
-    script = ROOT + "/scripts/servers/embed_st.py"
-    if "--engine" in args:  # "--engine st": Sentence Transformers in place of llama-server (scripts/servers/embed_st.py); off unless asked
-        i = args.index("--engine")
-        if args[i + 1:i + 2] not in (["st"], ["llama"]):
-            die("--engine is llama or st")
-        st, args = args[i + 1] == "st", args[:i] + args[i + 2:]
-        if st and "--setup" in args:
-            become([sys.executable, script, "--setup", *[x for x in args if x == "--flash"]])
-    else:
-        st = False
-    cards()
+def embed_engine(args):
+    """--engine st|llama of "embed"; llama stays the default for now. Returns (st, whether --engine was given, args without it)"""
+    if "--engine" not in args:
+        return False, False, args
+    i = args.index("--engine")
+    if args[i + 1:i + 2] not in (["st"], ["llama"]):
+        die("--engine is llama or st")
+    return args[i + 1] == "st", True, args[:i] + args[i + 2:]
+
+
+def embed_options(args):
+    """the options of "embed" before "--": (card, port, model, threads, batch, requests at once, llama-server's own options)"""
     gpu, port, name, count, batch, parallel, more, i = None, None, None, None, None, None, [], 0
     while i < len(args):
         word, value = args[i], args[i + 1] if i + 1 < len(args) else ""
@@ -314,22 +312,44 @@ def embed(args):
             break
         else:
             die("embed: unknown option %s (llama-server's options go behind \"--\")" % word)
+    return gpu, port, name, count, batch, parallel, more
+
+
+def embed_st_flags(entry, gpu):
+    """the flags of scripts/servers/embed_st.py: pooling and category from embed_models.py, the context, and --cpu without a card"""
+    flags = (["--pooling", entry["pooling"]] if entry["pooling"] else []) + ["--category", entry["category"], "--context", str(entry["context"])]
+    return flags + (["--cpu"] if gpu is None else [])
+
+
+def embed(args):
+    """an embedding model or reranker beside the chat model. --engine st: Sentence Transformers (scripts/servers/embed_st.py); else llama-server, on the
+    CPU so that the card stays with the chat model (scripts/tools/embed_models.py; without --model the one that "embeddings use" chose, first Qwen3-Embedding-0.6B)"""
+    script = os.environ.get("EMBED_ST_SCRIPT") or ROOT + "/scripts/servers/embed_st.py"
+    st, engine_given, args = embed_engine(args)
+    if st and "--setup" in args:  # once: torch in runs/embed-st; --flash builds FlashAttention-2
+        become([sys.executable, script, "--setup", *[x for x in args if x == "--flash"]])
+    cards()
+    gpu, port, name, count, batch, parallel, more = embed_options(args)
     known, named = embed_models.every(), name
     name = name or embed_models.chosen()
     entry = known.get(name)
     if not entry or not embed_models.startable(entry):
         die("%s: %s" % (name, "cannot be started: %s" % entry["missing"] if entry and "missing" in entry else
                         "no such model: %s" % ", ".join(n for n, m in known.items() if embed_models.startable(m))))
-    if st:
-        if name not in ("qwen3-0.6b", "qwen3-4b"):
-            die("--engine st runs qwen3-0.6b and qwen3-4b")
-        if gpu is None:
-            die("--engine st wants a card: --gpu N")
+    # without --model it is the server "embed", whatever was chosen: the pool, the diet and "status" look for it on that port
+    own_port = named and (entry.get("port") or embed_models.MODELS.get(entry.get("like"), {}).get("port"))
+    port = port or str(own_port or ports.EMBED)
+    host = env("Q4_HOST", "127.0.0.1")
+    if st:  # Sentence Transformers: dense/rerank/multi; multimodal has no ST path and stays on llama-server
+        if entry["category"] not in ("dense", "rerank", "multi"):
+            die("--engine st cannot serve %s (%s): use --engine llama" % (name, entry["category"]))
         if count or batch or parallel or more:
             die("--engine st takes --gpu, --model and --port only")
-        os.environ.update(CUDA_DEVICE_ORDER="PCI_BUS_ID", CUDA_VISIBLE_DEVICES=gpu)
-        port = port or str((entry.get("port") if named else None) or ports.EMBED)
-        become([sys.executable, script, "serve", name, env("Q4_HOST", "127.0.0.1"), port])
+        if gpu is not None:
+            os.environ.update(CUDA_DEVICE_ORDER="PCI_BUS_ID", CUDA_VISIBLE_DEVICES=gpu)
+        say("%s on http://%s:%s%s (%s, %s, Sentence Transformers)" % ("reranker" if entry["category"] == "rerank" else "embeddings", host, port,
+            embed_models.path_of(entry), name, "card " + gpu if gpu is not None else "CPU"))
+        become([sys.executable, script, "serve", name, host, port, *embed_st_flags(entry, gpu)])
     model = embed_models.file_of(name, entry)
     for file in [model] + [x for x in [embed_models.mmproj_of(entry)] if x]:
         if not os.path.isfile(file):
@@ -347,10 +367,6 @@ def embed(args):
     tuned = embed_models.read("tune.json").get(name, {})  # "embeddings tune": only what leaves the vectors as they are
     card = tuned.get("cards", {}).get(gpu, {}) if gpu is not None else {}  # "embeddings tune NAME --gpu N"
     batch, parallel = batch or card.get("batch") or tuned.get("batch"), parallel or card.get("parallel") or 1
-    # without --model it is the server "embed", whatever was chosen: the pool, the diet and "status" look for it on that port
-    own_port = named and (entry.get("port") or embed_models.MODELS.get(entry.get("like"), {}).get("port"))
-    port = port or str(own_port or ports.EMBED)
-    host = env("Q4_HOST", "127.0.0.1")
     say("%s on http://%s:%s%s (%s, %s)" % ("reranker" if entry["category"] == "rerank" else "embeddings", host, port, embed_models.path_of(entry), name,
                                           "card " + gpu if gpu is not None else "CPU"))
     # Qwen3: one request at a time, a text of up to 8192 tokens, computed 512 at a time: the same vectors as in one pass, with 0.4 GB less RAM

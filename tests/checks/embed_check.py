@@ -14,6 +14,11 @@ STUB = """#!/bin/sh
 echo "args: $*"
 echo "cards: [${CUDA_VISIBLE_DEVICES-unset}] ${CUDA_DEVICE_ORDER-unset}"
 """
+# the Sentence Transformers server (scripts/servers/embed_st.py) is stubbed through EMBED_ST_SCRIPT, as llama-server is through Q4_BIN: it writes down its argv
+ST_STUB = """import os, sys
+print("st:", *sys.argv[1:])
+print("cards: [%s] %s" % (os.environ.get("CUDA_VISIBLE_DEVICES", "unset"), os.environ.get("CUDA_DEVICE_ORDER", "unset")))
+"""
 
 
 def main():
@@ -29,11 +34,18 @@ def main():
             f.write(STUB)
         os.chmod(d + "/llama-server", 0o755)
         open(d + "/model.gguf", "w").close()
+        with open(d + "/embed_st_stub.py", "w") as f:
+            f.write(ST_STUB)
+        os.makedirs(d + "/st-venv/bin")
+        open(d + "/st-venv/bin/python", "w").close()  # a set-up Sentence Transformers environment, so "--engine st" is not refused
         env = {k: v for k, v in os.environ.items() if k not in ("CUDA_VISIBLE_DEVICES", "CUDA_DEVICE_ORDER", "Q4_HOST")}
-        env.update(Q4_BIN=d, EMBED_MODEL=d + "/model.gguf", CARDS="0", THREADS="3")
+        env.update(Q4_BIN=d, EMBED_MODEL=d + "/model.gguf", CARDS="0", THREADS="3", EMBED_ST_SCRIPT=d + "/embed_st_stub.py", EMBED_ST_VENV=d + "/st-venv")
 
         def embed(*args, **more):
             return subprocess.run([sys.executable, ROOT + "/bin/bun-engine", "embed", *args], env=dict(env, **more), capture_output=True, text=True, timeout=60)
+
+        def st_argv(r):
+            return next((line[len("st: "):] for line in r.stdout.splitlines() if line.startswith("st: ")), "")
 
         r = embed()
         check("the CPU by default, and the card stays untouched", r.returncode == 0 and "--device none -ngl 0" in r.stdout and "cards: []" in r.stdout, r.stdout + r.stderr)
@@ -42,6 +54,24 @@ def main():
         r = embed("--gpu", "1", "--port", "9000", "--", "--no-webui")
         check("--gpu: that card, counted as nvidia-smi counts", r.returncode == 0 and "cards: [1] PCI_BUS_ID" in r.stdout and "-ngl 99" in r.stdout
               and "--device none" not in r.stdout and r.stdout.rstrip().split("\n")[-2].endswith("--port 9000 --no-webui"), r.stdout + r.stderr)
+        # --engine st: Sentence Transformers (scripts/servers/embed_st.py) with the contract flags from embed_models.py, on the CPU without --gpu
+        r = embed("--engine", "st")
+        check("--engine st: the dense default on the CPU, with its pooling, category and context", r.returncode == 0
+              and st_argv(r) == "serve qwen3-0.6b 127.0.0.1 8081 --pooling last --category dense --context 8192 --cpu", st_argv(r) or r.stdout + r.stderr)
+        r = embed("--engine", "st", "--model", "rerank")
+        check("--engine st: the reranker too (category rerank)", r.returncode == 0
+              and st_argv(r) == "serve rerank 127.0.0.1 8094 --pooling rank --category rerank --context 4096 --cpu", st_argv(r) or r.stdout + r.stderr)
+        r = embed("--engine", "st", "--model", "colbert")
+        check("--engine st: a multi-vector model too (category multi)", r.returncode == 0
+              and st_argv(r) == "serve colbert 127.0.0.1 8102 --pooling none --category multi --context 512 --cpu", st_argv(r) or r.stdout + r.stderr)
+        r = embed("--engine", "st", "--gpu", "0")
+        check("--engine st --gpu N: on that card, counted as nvidia-smi counts, no --cpu", r.returncode == 0 and "cards: [0] PCI_BUS_ID" in r.stdout
+              and st_argv(r) == "serve qwen3-0.6b 127.0.0.1 8081 --pooling last --category dense --context 8192", st_argv(r) or r.stdout + r.stderr)
+        r = embed("--engine", "st", "--model", "embeddinggemma-2")
+        check("--engine st: multimodal has no ST path and is refused with a pointer to llama", r.returncode != 0 and "--engine llama" in r.stderr and "st:" not in r.stdout, r.stdout + r.stderr)
+        for bad in (["--engine", "st", "--batch", "8"], ["--engine", "x"]):
+            r = embed(*bad)
+            check("refused: " + " ".join(bad), r.returncode != 0 and "bun-engine:" in r.stderr and "st:" not in r.stdout, r.stdout + r.stderr)
         for bad in (["--gpu", "x"], ["--port"], ["--ctx", "1"]):
             r = embed(*bad)
             check("refused: " + " ".join(bad), r.returncode != 0 and "bun-engine:" in r.stderr and "args:" not in r.stdout, r.stdout + r.stderr)

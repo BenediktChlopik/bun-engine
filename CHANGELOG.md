@@ -4,6 +4,7 @@ One line per change; every single commit is in the [history](https://github.com/
 
 ## 2027-01-02
 
+- **[The Sentence Transformers embeddings engine matches llama.cpp's reach](docs/extras.md#embeddings-for-search-in-your-own-files)** (#156): `embed --engine st` now serves every startable dense, reranker or multi-vector model (not only Qwen3), runs on the processor without `--gpu`, and passes each model's pooling, category and context to `embed_st.py`; multimodal has no ST path and stays on llama-server. Only tried with stand-ins.
 - **[A page "Statistics"](docs/commands.md#statistics)** on the web page, and `bun-engine stats`: every figure of the engines, the pool and the other servers, grouped, with units and curves; new fields show by themselves, chat text and keys do not. Only tried with a stand-in, not with a running engine.
 - **Settings page split** into "Engine start (shared)", "Defaults for agents" and one profile per agent; Qwen4's settings are no longer kept with an agent (`--start` stays stored), and what a request can carry is taken over by a button. The page Claude points to an agent's tick. Looked at once in headless Chrome with a made-up pool file.
 - **Per agent: Claude's checks and the FreeLLM route** (`--judge-also`, `--judge-every`, `--route`). Only tried with stand-ins.
