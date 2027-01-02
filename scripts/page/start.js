@@ -14,6 +14,7 @@ function paint() {
   paintClaude();
   paintVectors();
   paintEmbeddings();
+  paintStats();
   paintChats();
   paintMore();
   paintClusterStart();

@@ -15,6 +15,7 @@
   <div class="brand"><h1>bun-engine</h1><button type="button" popovertarget="side" popovertargetaction="hide" aria-label="Close the menu">✕</button></div>
   <a href="#/start" data-to="start"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M6 4l10 6-10 6z"/></svg><span>Start</span></a>
   <a href="#/inside" data-to="inside"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 3h4v4H3zM8 3h4v4H8zM13 3h4v4h-4zM3 8h4v4H3zM8 8h4v4H8zM13 8h4v4h-4zM3 13h4v4H3zM8 13h4v4H8zM13 13h4v4h-4z"/></svg><span>Inside</span></a>
+  <a href="#/stats" data-to="stats"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 17V9M8 17V3M13 17v-6M18 17V7"/></svg><span>Statistics</span></a>
   <a href="#/models" data-to="models"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2l7 4v8l-7 4-7-4V6zM3 6l7 4 7-4M10 10v8"/></svg><span>Models</span></a>
   <a href="#/voice" data-to="voice"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2a3 3 0 013 3v4a3 3 0 01-6 0V5a3 3 0 013-3zM4.5 9a5.5 5.5 0 0011 0M10 14.5V18M7 18h6"/></svg><span>Voice</span></a>
   <a href="#/settings" data-to="settings"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 6h8M15 6h2M3 14h2M9 14h8M13 4v4M7 12v4"/></svg><span>Settings</span></a>
@@ -108,6 +109,11 @@
     </form>
     <div id="vectorview"></div>
   </section>
+
+  <div class="tools" data-page="stats">
+    <p id="statsnote" class="dim" aria-live="polite">Reading the figures …</p>
+    <div id="statsbody" class="tools"></div>
+  </div>
 
   <section data-page="models">
     <div id="files" class="rows card" role="radiogroup" aria-label="Model"></div>
@@ -382,6 +388,7 @@
 /* file: claude.js */
 /* file: vectors.js */
 /* file: embeddings.js */
+/* file: stats.js */
 /* file: extras.js */
 /* file: hflogin.js */
 /* file: freellm.js */

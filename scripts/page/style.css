@@ -77,7 +77,7 @@ main { display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr); align-co
 body[data-at=start] main > [data-page]:not([data-page~=start]), body[data-at=models] main > [data-page]:not([data-page~=models]), body[data-at=settings] main > [data-page]:not([data-page~=settings]),
 body[data-at=tasks] main > [data-page]:not([data-page~=tasks]), body[data-at=pool] main > [data-page]:not([data-page~=pool]),
 body[data-at=agents] main > [data-page]:not([data-page~=agents]), body[data-at=voice] main > [data-page]:not([data-page~=voice]),
-body[data-at=inside] main > [data-page]:not([data-page~=inside]), body[data-at=embeddings] main > [data-page]:not([data-page~=embeddings]), body[data-at=freellm] main > [data-page]:not([data-page~=freellm]), body[data-at=claude] main > [data-page]:not([data-page~=claude]) { display: none !important; }
+body[data-at=inside] main > [data-page]:not([data-page~=inside]), body[data-at=embeddings] main > [data-page]:not([data-page~=embeddings]), body[data-at=freellm] main > [data-page]:not([data-page~=freellm]), body[data-at=claude] main > [data-page]:not([data-page~=claude]), body[data-at=stats] main > [data-page]:not([data-page~=stats]) { display: none !important; }
 .note { color: var(--dim); font-size: .87rem; }
 .note:empty { display: none; }
 
@@ -321,3 +321,14 @@ dialog pre { margin-top: 8px; max-height: 70vh; }
 .panel { min-width: 0; }
 .hot { margin: 0; padding: 0; list-style: none; font: .8rem ui-monospace, "DejaVu Sans Mono", monospace; }
 .hot li { padding: 1px 6px; background: linear-gradient(90deg, rgba(232, 96, 50, .45) var(--share), transparent var(--share)); border-radius: 4px; }
+
+/* ---- the page "Statistics" */
+#statsbody summary { font-weight: 600; min-height: 34px; display: list-item; padding: 6px 0; }
+.stat { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; padding: 3px 0; border-bottom: 1px solid var(--line); font-size: .87rem; }
+.stat span { color: var(--dim); min-width: 0; overflow-wrap: anywhere; }
+.stat b { font-weight: 600; text-align: right; max-width: 60%; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.sparks { display: grid; gap: 10px; grid-template-columns: repeat(auto-fill, minmax(min(15rem, 100%), 1fr)); padding-bottom: 8px; }
+.spark { min-width: 0; font-size: .87rem; }
+.spark svg { display: block; width: 100%; height: 40px; fill: none; stroke: var(--accent); stroke-width: 1.5; border-bottom: 1px solid var(--line); }
+.wide { overflow-x: auto; font-size: .8rem; white-space: nowrap; }
+.wide td, .wide th { padding: 2px 8px; text-align: right; }

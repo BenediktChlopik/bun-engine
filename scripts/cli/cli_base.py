@@ -26,6 +26,7 @@ The parts, in the order in which they build on each other (each one only uses th
   cli_jobs.py           work in the background: downloads, building, tuning, measuring
   cli_idle.py           whether this PC may be updated now: which servers are unused
   cli_autoupdate.py     updates by themselves while this PC is unused
+  cli_stats.py          "stats": every figure of the engines and servers, for the web page "Statistics"
   cli_commands.py       start, stop, status, autostart, hardware, logs, web
   cli_agents.py         pool agent, pool agents
   cli_pool_commands.py  pool, pool add | load | use | swap | remote | talk | ...

@@ -14,6 +14,7 @@ import cli_embeddings  # noqa: F401
 import cli_freellm  # noqa: F401
 import cli_checks  # noqa: F401
 import cli_tunnel  # noqa: F401
+import cli_stats  # noqa: F401
 import cli_subagents  # noqa: F401
 import cli_terminal  # noqa: F401
 import cli_short  # noqa: F401

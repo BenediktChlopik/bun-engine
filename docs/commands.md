@@ -308,6 +308,11 @@ Read from the real RustingStrata (a tiny model, simulated card) and the real lla
 
 [More about it](#bun-engine-start-stop-status-and-a-web-page)
 
+### Statistics
+
+The page **Statistics** and `bin/bun-engine stats` show every figure that the running servers give: RustingStrata `/api/stats`, `/metrics`, `/slots`, `/props`; llama.cpp `/slots`, `/props`, `/metrics` (only if it was started with `--metrics`); Strata `/status`, `/v1/status`; the pool `/v1/cluster`; the front door `/door`; and the numbers the tool keeps (graphics cards, context diet, Claude calls, embedding measurements). The page asks every 5 s while it is open and draws curves of what it saw since then.
+No chat text and no key is shown: a new number shows by itself, a new text field only with its name. The page sends no key to a server, so one that wants a key says so and gives no figures. Tried with a stand-in only, not with a running engine.
+
 ## bun-engine: start, stop, status and a web page
 [`bin/bun-engine`](../bin/bun-engine) is the one command line of the repo. `start` runs a server of the sections above in the background; build and
 download first, as described there. It took over from `scripts/bantam.sh`, which is gone: the commands have the same names (only `model` is now
