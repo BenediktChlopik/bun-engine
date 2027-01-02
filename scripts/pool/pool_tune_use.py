@@ -8,6 +8,7 @@ import subprocess
 import threading
 import time
 
+import cli_times
 import pool_tune_load as load
 
 EVERY = 2  # seconds between two looks
@@ -115,7 +116,7 @@ def words(use):
     """one PC, for a person"""
     parts = []
     if "card" in use:
-        parts.append("card %d %% busy" % use["card"] + (", %d W" % use["watts"] if "watts" in use else ""))
+        parts.append("card %d %% busy" % use["card"] + (", %d W" % use["watts"] if "watts" in use else "") + (", %d MB of it free" % use["free"] if "free" in use else ""))
     if "mhz" in use:
         parts.append("%d MHz (lowest %d)" % (use["mhz"], use["low"]) + (", %d C" % use["temp"] if "temp" in use else "") + (", " + use["pstate"] if "pstate" in use else ""))
     if "cpu" in use:
@@ -153,9 +154,12 @@ def token_times(lines, names, writer):
             add(names.get(found[1], found[1]), values, found[5])
     if not tokens:
         return []
-    said = ["per token: %.1f ms over %d written tokens (ms a token; prompts are not counted)" % (total / tokens, tokens)]
-    for pc, values in sums.items():
-        said.append("  %-10s %s" % (pc, ", ".join("%s %.1f" % (k, v[0] / v[1]) for k, v in values.items())))
+    means = {pc: {k: v[0] / v[1] for k, v in values.items()} for pc, values in sums.items()}
+    longest = cli_times.most([{"pc": pc, "computes": v.get("computes", v.get("itself")), "network": v.get("network"), "swapped": v.get("pages swapped in"),
+                               "drive": v.get("drive")} for pc, v in means.items()], total / tokens)  # the same words as on the web page
+    said = ["per token: %.1f ms over %d written tokens (ms a token; prompts are not counted)%s" % (total / tokens, tokens, "; longest: " + longest if longest else "")]
+    for pc, values in means.items():
+        said.append("  %-10s %s" % (pc, ", ".join("%s %.1f" % x for x in values.items())))
     return said
 
 
