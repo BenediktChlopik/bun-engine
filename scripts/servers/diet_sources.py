@@ -239,8 +239,12 @@ class Store:
         return self.db
 
     @staticmethod
+    def orphans(db):
+        """removed text leaves no token vectors behind"""
+        db.execute("DELETE FROM tokens WHERE key NOT IN (SELECT key FROM piece)")
+
+    @staticmethod
     def changed(db):
-        db.execute("DELETE FROM tokens WHERE key NOT IN (SELECT key FROM piece)")  # removed text leaves no token vectors behind
         db.execute("INSERT INTO meta VALUES ('version', 1) ON CONFLICT(name) DO UPDATE SET value = value + 1")
 
     def put(self, source, documents):
@@ -254,6 +258,7 @@ class Store:
             count = db.execute("SELECT count(*) FROM piece WHERE source = ?", (source,)).fetchone()[0]
             if count > MOST:
                 raise ValueError("more than %d pieces of %d characters in one source: nothing was changed" % (MOST, PIECE))
+            self.orphans(db)
             self.changed(db)
         return count
 
@@ -267,6 +272,7 @@ class Store:
             return 0
         with self.lock, self.open() as db:
             gone = db.execute("DELETE FROM piece WHERE source = ?" + ("" if doc is None else " AND doc = ?"), (source,) if doc is None else (source, doc)).rowcount
+            self.orphans(db)
             self.changed(db)
         return gone
 
