@@ -21,9 +21,9 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: release
-  cancel-in-progress: ${{ github.event_name == 'push' }}  # a newer push ends the older run; the night and "Run workflow" wait
+concurrency:  # pushes have their own group: a push ends the older run of a push, never the night's or "Run workflow"
+  group: release-${{ github.event_name == 'push' && 'push' || 'night' }}
+  cancel-in-progress: ${{ github.event_name == 'push' }}
 
 jobs:
   changed:
@@ -118,6 +118,7 @@ jobs:
             echo
             if [ -n "$LAST" ]; then git log --format='- %s' "$LAST..$GITHUB_SHA"; else git log --format='- %s' -20 "$GITHUB_SHA"; fi
           } > "$RUNNER_TEMP/notes.md"
+          if gh release view "$tag" > /dev/null 2>&1; then echo "$tag is there already"; exit 0; fi  # a run of the other group was first
           gh release create "$tag" --target "$GITHUB_SHA" --prerelease --title "$tag" --notes-file "$RUNNER_TEMP/notes.md" "$RUNNER_TEMP"/dist/*
       # only what this workflow published itself: a release that somebody made by hand stays
       - name: keep the 14 newest nightly releases
