@@ -13,7 +13,7 @@ from cli_pool import apply, base_of, checked, config, mode_of, pool_info, url_of
 from cli_table import arg, command, NO_WAIT, opt
 
 CODE = {"system-place": "system_place", "thinking-budget": "thinking_budget", "max-tokens": "max_tokens", "top-p": "top_p", "top-k": "top_k", "min-p": "min_p", "repeat-penalty": "repeat_penalty",
-        "presence-penalty": "presence_penalty", "frequency-penalty": "frequency_penalty", "no-tools": "no_tools", "allowed-tools": "allowed_tools", "max-seconds": "max_seconds", "day-tokens": "day_tokens", "source-window": "source_window", "diet-budget": "diet_budget", "trim-limit": "trim_limit", "tool-repair": "tool_repair", "chat-mode": "chat_mode",
+        "presence-penalty": "presence_penalty", "frequency-penalty": "frequency_penalty", "no-tools": "no_tools", "allowed-tools": "allowed_tools", "penalty-last-n": "penalty_last_n", "logit-bias": "logit_bias", "parallel-tool-calls": "parallel_tool_calls", "max-seconds": "max_seconds", "day-tokens": "day_tokens", "source-window": "source_window", "diet-budget": "diet_budget", "trim-limit": "trim_limit", "tool-repair": "tool_repair", "chat-mode": "chat_mode",
         "think-temperature": "think_temperature", "answer-temperature": "answer_temperature", "count-multiplier": "count_multiplier", "dry-multiplier": "dry_multiplier", "dry-base": "dry_base", "dry-allowed-length": "dry_allowed_length"}  # option: setting, where they differ
 
 
@@ -71,9 +71,9 @@ def changed(a, got):
 
 SETTINGS = [
     opt("system", "TEXT", "Instructions", long=True), opt("system-file", "FILE", "Instructions from a file", web=False), opt("system-place", "WHERE", "If the program sends its own", hint="before, instead or missing"),
-    opt("thinking", "HOW", "Thinking", hint="off, on, low, high or xhigh"), opt("thinking-budget", "TOKENS", "Thinking at most"), opt("preserve", "HOW", "Preserve thinking", hint="on or off"), opt("max-tokens", "TOKENS", "Answer at most"),
+    opt("thinking", "HOW", "Thinking", hint="off, on, low, medium, high or xhigh"), opt("thinking-budget", "TOKENS", "Thinking at most"), opt("preserve", "HOW", "Preserve thinking", hint="on or off"), opt("max-tokens", "TOKENS", "Answer at most"),
     opt("temperature", "X", "Temperature"), opt("top-p", "X", "Top P"), opt("top-k", "N", "Top K"), opt("min-p", "X", "Min P"), opt("repeat-penalty", "X", "Repeat penalty"),
-    opt("presence-penalty", "X", "Presence penalty"), opt("frequency-penalty", "X", "Frequency penalty"), opt("seed", "N", "Seed"), opt("more", "JSON", "Further request fields", long=True),
+    opt("presence-penalty", "X", "Presence penalty"), opt("frequency-penalty", "X", "Frequency penalty"), opt("seed", "N", "Seed"), opt("penalty-last-n", "N", "Window of the penalties"), opt("logit-bias", "JSON", "Token bias", long=True), opt("grammar", "GBNF", "Grammar of the reply", long=True), opt("parallel-tool-calls", "HOW", "Several tool calls at once", hint="on or off"), opt("more", "JSON", "Further request fields", long=True),
     opt("language", "NAME", "Answer in", hint="German"), opt("format", "HOW", "Form of the answer", hint="text or json"), opt("stop", "WORDS", "Stop words, one per line", long=True), opt("loop", "HOW", "When it goes in circles", hint="off, log, act, redraw, note or end"),
     opt("allowed-tools", "A,B", "Only these tools", long=True), opt("images", "HOW", "Pictures", hint="off"), opt("max-seconds", "N", "Time for one answer at most"), opt("day-tokens", "N", "Tokens a day at most"), opt("start", "JSON", "Settings of the page Settings, for this agent", long=True), opt("chat-mode", "MODE", "Chat mode", hint="normal, endless or daily"),
     opt("think-temperature", "X", "Temperature while thinking"), opt("answer-temperature", "X", "Temperature of the answer"), opt("count-multiplier", "X", "Against loops of short lines"),

@@ -11,7 +11,7 @@ import json
 import re
 
 TEXT = ("/v1/chat/completions", "/v1/completions", "/v1/messages", "/v1/responses")  # an agent writes text
-THINKING = ("off", "on", "low", "high", "xhigh")
+THINKING = ("off", "on", "low", "medium", "high", "xhigh")
 PLACES = ("before", "instead", "missing")
 PRESERVE = ("on", "off")
 NUMBERS = {  # name: (least, most, whole numbers only)
@@ -19,16 +19,16 @@ NUMBERS = {  # name: (least, most, whole numbers only)
     "repeat_penalty": (0.5, 2, False), "count_multiplier": (0, 5, False), "dry_multiplier": (0, 5, False), "dry_base": (1.01, 4, False), "dry_allowed_length": (1, 1000, True),
     "think_temperature": (0, 2, False), "answer_temperature": (0, 2, False), "max_tokens": (1, 262144, True), "thinking_budget": (0, 262144, True), "seed": (0, 2**31 - 1, True),
     "max_seconds": (1, 86400, True), "day_tokens": (1, 10**9, True), "diet_budget": (2048, 262144, True), "trim_limit": (1000, 1000000, True),
-    "source_window": (5, 60, True)}
+    "source_window": (5, 60, True), "penalty_last_n": (-1, 262144, True)}
 SAMPLING = [n for n in NUMBERS if n not in ("max_tokens", "thinking_budget", "max_seconds", "day_tokens", "diet_budget", "trim_limit", "source_window")]  # these go to the engine under their names
 CHAT_MODES = ("normal", "endless", "daily")
 RUSTING_ONLY = ("chat_mode", "think_temperature", "answer_temperature", "count_multiplier", "dry_multiplier", "dry_base", "dry_allowed_length")  # and "loop": "redraw"
-CHOICES = {"chat_mode": CHAT_MODES, "format": ("text", "json"), "loop": ("off", "log", "act", "redraw", "note", "end"), "images": ("off",)}
+CHOICES = {"chat_mode": CHAT_MODES, "parallel_tool_calls": ("on", "off"), "format": ("text", "json"), "loop": ("off", "log", "act", "redraw", "note", "end"), "images": ("off",)}
 LENS = {"layers": 8, "top": 50}  # "jlens" of the API (docs/rustingstrata.md, rusting-jlens): at most so many layers, and tokens of each
 LOOPS = {"off": False, "log": "log", "act": "act", "redraw": "redraw", "note": "act,note", "end": "act,note,end"}  # what the engine gets as "loop_guard"
 NO_PICTURE = "[a picture was left out: this agent takes no pictures]"
 FLAGS = ("no_tools", "fixed", "usual", "off", "priority", "diet", "jepa", "trim", "recall", "tool_repair", "memory", "rerank", "math")
-LONGEST = 20000  # characters of the instructions
+LONGEST = 20000  # characters of the instructions, and of a grammar
 OWN_ONLY = ("model", "user", "usual", "off", "about", "start")  # never from "agent_defaults": each agent's own
 DISABLE = FLAGS + ("stop", "allowed_tools", "sources")  # what an agent can switch off though "agent_defaults" has it: false, or an empty list
 OWN = ("model", "messages", "input", "prompt", "system", "instructions", "stream", "tools")  # what "more" may not touch
@@ -52,7 +52,7 @@ FIELDS = [
     {"name": "priority", "group": "limits", "label": "Priority connection", "kind": "flag", "help": "Its requests go first: when every place of the model is taken, the others wait and this one gets the next free place. A running answer is never cut off."},
     {"name": "system", "group": "behaviour", "label": "Instructions", "kind": "long", "help": "What the model is told before every chat (the system prompt)."},
     {"name": "system_place", "group": "behaviour", "label": "If the program sends its own", "kind": "choice", "choices": [["", "Both, these first"], ["instead", "Only these"], ["missing", "Only the program's"]], "help": ""},
-    {"name": "thinking", "group": "behaviour", "label": "Thinking", "kind": "choice", "choices": [["", "As the program asks"], ["off", "Off"], ["on", "On"], ["low", "Low"], ["high", "High"], ["xhigh", "Highest"]], "help": ""},
+    {"name": "thinking", "group": "behaviour", "label": "Thinking", "kind": "choice", "choices": [["", "As the program asks"], ["off", "Off"], ["on", "On"], ["low", "Low"], ["medium", "Medium"], ["high", "High"], ["xhigh", "Highest"]], "help": ""},
     {"name": "chat_mode", "group": "behaviour", "label": "Chat mode", "kind": "choice", "choices": [["", "As the model"], ["normal", "Normal"], ["endless", "Endless"], ["daily", "Daily (all day)"]],
      "help": "Qwen4 on RustingStrata. Normal: a chat ends when the window is full. Endless: the least used passages are dropped. Daily: endless, and the chat is also kept on the SSD, unencrypted (not over several PCs). The first mode, and the first \"daily\", start the model anew. Never run on a card."},
     {"name": "thinking_budget", "group": "behaviour", "label": "Thinking at most", "kind": "number", "unit": "tokens", "help": ""},
@@ -79,6 +79,9 @@ FIELDS = [
     {"name": "dry_multiplier", "group": "sampling", "label": "Against repeated passages (DRY)", "kind": "number", "unit": "0 to 5", "more": True, "help": "0: off. " + ENGINE_ONLY},
     {"name": "dry_base", "group": "sampling", "label": "DRY: how fast the penalty grows", "kind": "number", "unit": "above 1, to 4", "more": True, "help": ""},
     {"name": "dry_allowed_length", "group": "sampling", "label": "DRY: repeats that stay free", "kind": "number", "unit": "tokens", "more": True, "help": ""},
+    {"name": "penalty_last_n", "group": "sampling", "label": "Window of the penalties", "kind": "number", "unit": "tokens", "more": True, "help": "How far back the repeat, presence and frequency penalties look. 0: they are off. -1: as far as the engine can. Empty: the model's own."},
+    {"name": "logit_bias", "group": "sampling", "label": "Token bias (logit_bias, JSON)", "kind": "json", "more": True, "help": "Such as {\"1234\": -100}, or [[\"text\", -5]] (llama.cpp's form). OpenAI chat and completion requests. The engine then writes without guessing ahead."},
+    {"name": "grammar", "group": "sampling", "label": "Grammar (GBNF)", "kind": "long", "more": True, "help": "The reply has to follow it. OpenAI chat and completion requests. The engine then writes without guessing ahead. Never run through an agent with a real model."},
     {"name": "seed", "group": "sampling", "label": "Seed", "kind": "number", "unit": "", "more": True, "help": ""},
     {"name": "more", "group": "sampling", "label": "Further request fields (JSON)", "kind": "json", "more": True, "help": "Passed to the engine as they are, such as {\"dry_multiplier\": 0.5}."},
     {"name": "fixed", "group": "sampling", "label": "These settings win over the program's", "kind": "flag", "help": "Without it they count only where the program sets nothing. Many programs send a temperature of their own."},
@@ -86,6 +89,7 @@ FIELDS = [
     {"name": "allowed_tools", "group": "rights", "label": "Only these tools", "kind": "names", "help": "Names with commas. Other tools that the program offers are left out. Empty: all."},
     {"name": "math", "group": "rights", "label": "Checked mathematics", "kind": "flag", "help": "The model gets the tool math, and the cluster runs it on this PC (once: bun-engine math setup). OpenAI chat requests; not with a time limit. Only tried with stand-ins."},
     {"name": "tool_repair", "group": "rights", "label": "Check and mend tool calls", "kind": "flag", "help": "What can be mended without guessing is mended, else the model is asked once more. OpenAI chat requests; not with a time limit, and not for a request whose recall or math the cluster answers. Only tried with stand-ins."},
+    {"name": "parallel_tool_calls", "group": "rights", "label": "Several tool calls at once", "kind": "choice", "choices": [["", "As the program asks"], ["on", "Allowed"], ["off", "One at a time"]], "help": "OpenAI requests with tools. An engine that does not know the field passes over it; RustingStrata is one."},
     {"name": "images", "group": "rights", "label": "Pictures", "kind": "choice", "choices": [["", "Allowed"], ["off", "Left out"]], "help": "Left out: the model gets a note in place of each picture."},
     {"name": "usual", "group": "rights", "label": "For everything this person asks", "kind": "flag", "help": "Needs a person with a key: every request with that key gets these settings, unless it names another agent."},
     {"name": "diet", "group": "context", "label": "Shorten long chats (diet)", "kind": "flag", "help": "Of a chat longer than the budget the model gets the latest messages and older passages that fit the question; the rest it does not see. OpenAI chat requests. Nothing is read ahead. Only tried with stand-ins."},
@@ -158,6 +162,11 @@ def check_values(name, a):
     for key in FLAGS:
         if not isinstance(a.get(key, False), bool):
             no('"%s" is true or false' % key)
+    bias = a.get("logit_bias", {})
+    if not isinstance(bias, (dict, list)) or len(json.dumps(bias)) > LONGEST or not (all(number(v) for v in bias.values()) if isinstance(bias, dict) else all(isinstance(x, list) and len(x) == 2 for x in bias)):
+        no('"logit_bias" is {"token id": bias} or [[id or text, bias or false], ...]')
+    if not isinstance(a.get("grammar", ""), str) or len(a.get("grammar", "")) > LONGEST:
+        no('"grammar" is a text of at most %d characters' % LONGEST)
     if not isinstance(a.get("more", {}), dict) or set(a.get("more", {})) & set(OWN):
         no('"more" is an object of further request fields, without %s' % ", ".join(OWN))
     start = a.get("start", {})
@@ -401,6 +410,20 @@ def with_answer(a, path, body):
             body[key] = value
 
 
+def with_fields(a, path, body):
+    """further fields of OpenAI's and llama.cpp's requests"""
+    fixed, wanted = a.get("fixed"), {}
+    if path in ("/v1/chat/completions", "/v1/completions"):
+        wanted = {k: a[k] for k in ("logit_bias", "grammar") if a.get(k)}
+    if "penalty_last_n" in a:  # llama-server calls it repeat_last_n; each engine passes over the other's name
+        wanted["repeat_last_n"] = a["penalty_last_n"]
+    if "parallel_tool_calls" in a and body.get("tools") and path in ("/v1/chat/completions", "/v1/responses"):
+        wanted["parallel_tool_calls"] = a["parallel_tool_calls"] == "on"
+    for key, value in wanted.items():
+        if fixed or body.get(key) is None:
+            body[key] = value
+
+
 def tool_name(tool):
     """of a tool, or of a "tool_choice", in any of the three APIs; a built-in tool has only its type"""
     if not isinstance(tool, dict):
@@ -442,6 +465,7 @@ def settle(a, path, body, model):
     with_system(a, path, out)
     with_language(a, path, out)
     with_answer(a, path, out)
+    with_fields(a, path, out)
     with_thinking(a, path, out)
     with_preserve(a, path, out)
     for key, value in [(k, a[k]) for k in SAMPLING if k in a] + list(a.get("more", {}).items()):
@@ -492,11 +516,11 @@ def typed(key, text):
             return json.loads(text)
         except ValueError:
             raise Wrong('jlens: layers as 20,30 or 20,30 top 5, not "%s"' % text)
-    if key in ("more", "start"):
+    if key in ("more", "start", "logit_bias"):
         try:
             return json.loads(text)
         except ValueError as e:
-            raise Wrong("%s is JSON, such as %s: %s" % (key, "{\"dry_multiplier\": 0.5}" if key == "more" else "{\"chosen\": {\"effort\": \"low\"}}", e))
+            raise Wrong("%s is JSON, such as %s: %s" % (key, "{\"dry_multiplier\": 0.5}" if key == "more" else "{\"1234\": -100}" if key == "logit_bias" else "{\"chosen\": {\"effort\": \"low\"}}", e))
     return text
 
 
