@@ -1,7 +1,10 @@
 # A release every night at 00:00 German time, and after a push to main that changes RustingStrata or its patches, if main has changed since the last
-# one: all checks, then RustingStrata built for every CPU with AVX2, then a pre-release nightly-YYYY-MM-DD-COMMIT. No release if a check or the build
-# fails; an issue says so (issue #98). The runner has no GPU: a release is not tried on a card. The 14 newest nightly releases that this workflow
-# published are kept, older ones of them are deleted (their tags stay).
+# one: all checks, then RustingStrata built for every CPU with AVX2, then a pre-release nightly-YYYY-MM-DD-COMMIT. The runner has no GPU: a release
+# is not tried on a card.
+# If the night cannot make one (a check or the build fails or runs out of time), the last release is published again under the new date, so the night
+# still has a release: the earlier RustingStrata that passed and built. An issue says what happened, or the open one gets a comment (issue #98).
+# At 07:00 one more run only looks whether there is a release for the night, also when GitHub dropped the run. The 14 newest nightly releases that
+# this workflow published are kept, older ones of them are deleted (their tags stay).
 name: release
 
 on:
@@ -11,6 +14,8 @@ on:
   schedule:
     - cron: "0 0 * * *"
       timezone: "Europe/Berlin"  # GitHub may start late or drop a run, most often on the full hour
+    - cron: "0 7 * * *"  # only looks (job watch)
+      timezone: "Europe/Berlin"
   workflow_dispatch:
 
 permissions:
@@ -22,6 +27,7 @@ concurrency:
 
 jobs:
   changed:
+    if: github.event.schedule != '0 7 * * *'
     runs-on: ubuntu-24.04
     outputs:
       new: ${{ steps.last.outputs.new }}
@@ -125,18 +131,67 @@ jobs:
               gh release delete "$tag" --repo "$GITHUB_REPOSITORY" --yes
             done
 
-  report:
+  # no release from this night's run: publish the last one again. Downloads only what this workflow published itself and runs none of it
+  fallback:
     needs: [changed, check, build, publish]
-    if: failure()
+    if: ${{ !cancelled() && github.event_name != 'push' && github.ref == 'refs/heads/main' && needs.changed.outputs.new == 'true' && needs.changed.outputs.last != '' && needs.publish.result != 'success' }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      LAST: ${{ needs.changed.outputs.last }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - name: publish the last release again
+        shell: bash
+        run: |
+          sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/$LAST" -q .sha)
+          tag="nightly-$(TZ=Europe/Berlin date +%F)-${sha:0:10}"  # ends in its commit: scripts/tools/releases.py takes no other
+          # publish may fail after the release is made (deleting old ones): then the new release is there and must stay the newest
+          for t in "$tag" "nightly-$(TZ=Europe/Berlin date +%F)-${GITHUB_SHA:0:10}"; do
+            if gh release view "$t" > /dev/null 2>&1; then echo "$t is there already"; exit 0; fi
+          done
+          dist="$RUNNER_TEMP/dist"
+          gh release download "$LAST" --dir "$dist"
+          (cd "$dist" && sha256sum -c SHA256SUMS)
+          printf 'The same files as %s, built from %s: main at %s made no release this time (%s).\n' \
+            "$LAST" "${sha:0:10}" "${GITHUB_SHA:0:10}" "$RUN_URL" > "$RUNNER_TEMP/notes.md"
+          gh release create "$tag" --target "$sha" --prerelease --title "$tag" --notes-file "$RUNNER_TEMP/notes.md" "$dist"/*
+
+  watch:
+    if: github.event.schedule == '0 7 * * *'
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: is there a release for this night?
+        shell: bash
+        run: |
+          read -r last at < <(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+            -q '[.[] | select((.tag_name | startswith("nightly-")) and (.draft | not) and .author.login == "github-actions[bot]")] | sort_by(.published_at) | last | "\(.tag_name // "") \(.published_at // "")"')
+          [ -n "$last" ] || { echo "no release at all"; exit 1; }
+          [ "$(gh api "repos/$GITHUB_REPOSITORY/commits/$last" -q .sha)" != "$GITHUB_SHA" ] || { echo "$last is main"; exit 0; }
+          [ $(($(date +%s) - $(date -d "$at" +%s))) -lt 43200 ] || { echo "main is newer than $last of $at, and no release since 12 hours"; exit 1; }
+
+  # a job that runs out of time counts as cancelled, not as failed: both are told. A run that a newer push ended is not
+  report:
+    needs: [changed, check, build, publish, watch]
+    if: ${{ !cancelled() && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) }}
     runs-on: ubuntu-24.04
     permissions:
       issues: write
     env:
       GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
       RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      RESULTS: "checks ${{ needs.check.result }}, build ${{ needs.build.result }}, publish ${{ needs.publish.result }}, 07:00 look ${{ needs.watch.result }}"
     steps:
-      - name: one issue, not a second while it is open
+      - name: one issue, a comment on it while it is open
+        shell: bash
         run: |
           title="nightly release failed"
-          [ -n "$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "\"$title\" in:title" --json number -q '.[].number')" ] ||
-            gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body "No release: $RUN_URL"
+          text="No new release: $RUN_URL ($RESULTS)"
+          open=$(gh issue list --state open --search "\"$title\" in:title" --json number -q '.[0].number // ""')
+          if [ -n "$open" ]; then gh issue comment "$open" --body "$text"; else gh issue create --title "$title" --body "$text"; fi

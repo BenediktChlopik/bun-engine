@@ -4,6 +4,7 @@ One line per change; every single commit is in the [history](https://github.com/
 
 ## 2027-01-02
 
+- **A release every night** (#145): when checks or the build fail or run out of time, the last release is published again, and the issue "nightly release failed" is opened or gets a comment, also for a night that GitHub dropped. Not run yet.
 - **The check of the page's switches knows `STRATA_EXPERT_MAP`** (#145): it failed on `main` since patch 121; no change to the program.
 - **The check of `cluster tune` has time to finish** (#145): it takes about 15 minutes on GitHub and was ended after 900 s, twice, until the job ran out of time, so nothing was released. It now has 1500 s and runs once. The check and the program are unchanged.
 - **Divided embedding requests and PCs that hang** (#149, #153): a part at a PC that hangs is taken from it after 60 s as every request is, not after 600 s, and a server that is full no longer holds a part back from the others. Only tried with stand-ins.
