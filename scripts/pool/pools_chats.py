@@ -90,19 +90,24 @@ class Places:
     def __init__(self, free=ram.available, say=print):
         self.lock, self.free, self.say = threading.Lock(), free, say
         self.most, self.open, self.need, self.quiet = {}, {}, {}, {}
+        self.queue, self.burst, self.remote = {}, {}, set()  # per-model 429 queue/burst from the pool file (None: the default); remote PCs look after themselves
 
-    def follow(self, name, most, ctx=WINDOW, gib=None):
-        """a model starts with so many places"""
+    def follow(self, name, most, ctx=WINDOW, gib=None, queue=None, burst=None):
+        """a model starts with so many places. queue/burst: its 429 cap from the pool file (None: the default)"""
         with self.lock:
             self.most[name], self.open[name] = most, min(STEPS[0], most)
             self.need[name] = each(min(ctx, COUNTED), ram.total() if gib is None else gib)
             self.quiet[name] = time.monotonic()
+            self.queue[name], self.burst[name] = queue, burst
+            self.remote.discard(name)
 
     def there(self, name, slots):
         """a server on another PC says how many it answers at once: it looks after its places itself"""
         with self.lock:
             self.most[name] = self.open[name] = slots
             self.need[name], self.quiet[name] = 0, time.monotonic()
+            self.queue[name] = self.burst[name] = None
+            self.remote.add(name)
 
     def may(self, name, running):
         """does one more chat go to this model now, beside so many? Opens the next places if it takes them and there is RAM"""

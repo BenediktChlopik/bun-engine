@@ -260,7 +260,9 @@ class Running:
         if out:
             out.close()
         self.ports[name], self.alive[name] = free, True
-        self.desk.places.follow(name, job["chats"], pools_chats.window(job["cmd"]))
+        self.desk.places.follow(name, job["chats"], pools_chats.window(job["cmd"]),
+                                queue=(self.cfg.get("pools") or {}).get(name, {}).get("queue", self.cfg.get("queue")),
+                                burst=(self.cfg.get("pools") or {}).get(name, {}).get("burst", self.cfg.get("burst")))
         (self.desk.split.add if job.get("split") else self.desk.split.discard)(name)
         self.desk.pcs[name] = 1 + len(self.cfg["pcs"].get("helpers", [])) if job.get("split") else 1
         (self.desk.mute.add if job["engine"] in SMALL else self.desk.mute.discard)(name)

@@ -401,6 +401,9 @@ def check_chats(cfg):
     for name, p in [("the pool file", cfg), *cfg["pools"].items()]:
         if "chats" in p and (not number(p["chats"]) or not 0 < p["chats"] < 9):
             die('%s: "chats" is how many are answered at once, 1 to 8' % name)
+        for k in ("queue", "burst"):
+            if k in p and (type(p[k]) is not int or not 0 <= p[k] <= 64):
+                die('%s: "%s" is a whole number from 0 to 64' % (name, k))
 
 
 def good_name(name):
@@ -459,7 +462,7 @@ def check_settings(name, p):
     """die if the settings of a model do not fit its engine"""
     if not good_name(name):
         die('"%s": a pool name must not be empty or contain ":" or "/"' % name)
-    unknown = set(p) - {"engine", "gpus", "vram", "boards", "cores", "args", "model", "env", "off", "remote", "keep", "wanted", "chats", "rpc", "over_pcs"}
+    unknown = set(p) - {"engine", "gpus", "vram", "boards", "cores", "args", "model", "env", "off", "remote", "keep", "wanted", "chats", "rpc", "over_pcs", "queue", "burst"}
     if unknown:
         die("%s: unknown setting %s" % (name, ", ".join(sorted(unknown))))
     check_found(name, p)
@@ -472,6 +475,9 @@ def check_settings(name, p):
         die('%s: "args" is a list of strings' % name)
     if "chats" in p and (engine != "rusting" or is_muse(p)):
         die('%s: "chats" is for Qwen4 on RustingStrata; elsewhere: "args": ["--users", "2"]' % name)
+    for k in ("queue", "burst"):
+        if k in p and (type(p[k]) is not int or not 0 <= p[k] <= 64):
+            die('%s: "%s" is a whole number from 0 to 64 (requests the front server lets wait before 429; 0: off)' % (name, k))
     if not isinstance(p.get("rpc", True), bool):
         die('%s: "rpc" is true or false' % name)
     if "--port" in p.get("args", []):

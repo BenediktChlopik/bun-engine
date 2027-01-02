@@ -189,6 +189,9 @@ class Spread:
 BEAT = float(os.environ.get("POOLS_BEAT", 10))  # seconds between two comment lines to a request that waits; the tests take less
 NO_REST = "the answer broke off on the other PC and cannot be continued: ask again"
 BACK_WAIT = float(os.environ.get("POOLS_BACK_WAIT", 900))  # seconds a request waits for a model over several PCs that starts anew
+QUEUE_ENV = os.environ.get("POOLS_QUEUE")  # requests at one model at once beyond its places before a new one gets 429; None: the default (its places), "0": off
+BURST_ENV = os.environ.get("POOLS_BURST")  # extra requests allowed above that for a short burst; None: the default (its places), "0": no burst
+BURST_CALM = float(os.environ.get("POOLS_BURST_CALM", 30))  # seconds without needing the burst, then the cap settles back
 
 
 def cut_off(line):
@@ -327,6 +330,7 @@ class Desk:
         self.ports, self.alive, self.off, self.ready = ports, alive, off, ready
         self.split = set()  # the models that are computed by several PCs together
         self.pcs, self.queued = {}, 0  # {model of "split": how many PCs}; requests that wait for a place
+        self.burst_since = {}  # {model: when its POOLS_BURST allowance was last needed}
         self.mute = set()  # the models that write no text (embed, speak): /v1/models says so
         self.native = {}  # {model: how its engine goes on in an unfinished reply, remote.goes_on()}
         self.like, self.far, self.running, self.among = [{} if x is None else x for x in (like, far, running, among)]
@@ -368,6 +372,46 @@ class Desk:
         if self.demand:
             self.demand.used(server)
         return True
+
+    def limits(self, server):
+        """(queue, burst) in effect for this model: the pool file wins, then POOLS_QUEUE/POOLS_BURST, then a default that is on (its own places). A
+        server on another PC looks after itself: (0, 0)."""
+        most = self.places.most.get(server)
+        if most is None or server in self.places.remote:
+            return 0, 0
+        q = self.places.queue.get(server)
+        q = q if q is not None else int(QUEUE_ENV) if QUEUE_ENV is not None else most
+        b = self.places.burst.get(server)
+        b = b if b is not None else int(BURST_ENV) if BURST_ENV is not None else most
+        return max(q, 0), max(b, 0)
+
+    def cap_full(self, server, urgent):
+        """True if this model already holds as many requests at once as it takes (its places plus the queue, with a short burst on top): a new one
+        should get 429. Agents count here like any request. urgent (an agent with "priority") is never refused."""
+        if urgent:
+            return False
+        most = self.places.most.get(server)
+        if most is None:
+            return False
+        queue, burst = self.limits(server)
+        if queue <= 0:
+            return False
+        base = most + queue
+        with self.lock:
+            running = self.running.get(server, 0)
+            now = time.monotonic()
+            if running >= base:
+                self.burst_since[server] = now  # a burst began or goes on: the cap stays raised for a while
+            bursting = burst > 0 and now - self.burst_since.get(server, now - BURST_CALM - 1) < BURST_CALM
+            return running >= (base + burst if bursting else base)
+
+    def capacity(self, server):
+        """(limit, remaining) requests for this model, for the x-ratelimit headers. With the cap off its places are reported"""
+        most = self.places.most.get(server, 0)
+        running = self.running.get(server, 0)
+        queue, burst = self.limits(server)
+        limit = most if queue <= 0 else most + queue + burst
+        return limit, max(limit - running, 0)
 
     def crowded(self, name):
         """a name for several models, and every one that answers has all its places taken: with models on request the next of them is started, if there is room for it without
@@ -682,6 +726,9 @@ class Handler(BaseHTTPRequestHandler):
                                "\"bun-engine freellm cluster --for NAME\"" % name)
         self.desk.crowded(name)
         self.record.of, self.record.left = len(servers), self.desk.left_out(name, servers)
+        if not self.urgent and servers and all(self.desk.cap_full(s, self.urgent) for s, _ in servers):
+            self.record.refused("busy")
+            return self.busy(name, servers[0])
         if marks and len(servers) > 1:  # before the first begin(), which counts this request
             self.record.why = spread.words([s for s, _ in servers], marks)
         self.marks = marks
@@ -832,11 +879,28 @@ class Handler(BaseHTTPRequestHandler):
         except (OSError, remote.ClientGone):
             return None
 
-    def head(self, kind, code=200, wait=None):
+    def busy(self, name, server):
+        """a 429 when too many requests are at this model at once (POOLS_QUEUE): a short Retry-After and the rate-limit headers, so a client backs off"""
+        data = json.dumps({"error": {"message": "the pool %s is busy: too many requests at once, retry shortly" % name, "type": "rate_limit_error", "code": 429}}).encode()
+        self.send_response(429)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Retry-After", "2")
+        limit, left = self.desk.capacity(server)
+        self.send_header("x-ratelimit-limit-requests", str(limit))
+        self.send_header("x-ratelimit-remaining-requests", str(left))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def head(self, kind, code=200, wait=None, server=None):
         self.send_response(code)
         self.send_header("Content-Type", kind)
         if wait and wait.isdigit():
             self.send_header("Retry-After", wait)
+        if server is not None and not self.only and server in self.desk.places.most and self.desk.limits(server)[0] > 0:
+            limit, left = self.desk.capacity(server)
+            self.send_header("x-ratelimit-limit-requests", str(limit))
+            self.send_header("x-ratelimit-remaining-requests", str(left))
         self.end_headers()
 
     def fail(self, started, text):
@@ -900,7 +964,7 @@ class Handler(BaseHTTPRequestHandler):
                 heard = watch = None
             if not started:
                 try:
-                    self.head(r.getheader("Content-Type", "application/json"), r.status, r.getheader("Retry-After") if isinstance(where, External) else None)
+                    self.head(r.getheader("Content-Type", "application/json"), r.status, r.getheader("Retry-After") if isinstance(where, External) else None, server=server)
                 except OSError:
                     raise remote.ClientGone
                 started = True

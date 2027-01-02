@@ -209,6 +209,18 @@ bin/bun-engine cluster chats 6 qwen     # a number (1 to 8) for one model
 - **Changing the number starts a model again,** and its chats are read anew once.
 - Checked with stand-ins (`python3 tests/checks/chats_check.py`) and on the simulated card, **never on a real one.**
 
+### Too many at once: 429 and rate-limit headers
+
+Each model answers only so many chats at once (its **places**, above). Beyond that requests wait — on the engine's own queue (short ones first), and where the PC is short of RAM for another window, at the address. With many users at once that queue can grow without end, so the front server keeps an upper bound and refuses over it instead of letting everything pile up:
+
+- **The cap is its places plus a queue.** A model takes `places + queue` requests at once; one more gets **HTTP 429** with a short `Retry-After`, so a client backs off instead of waiting forever. `queue` is how many waiting requests are allowed beyond the places. The default is the model's places again (so twice its places in all); `0` turns the 429 off and keeps the old behaviour (they wait).
+- **A short burst is allowed on top.** While a burst lasts the cap rises by `burst` more and settles back after `POOLS_BURST_CALM` seconds (30) with no further need for it. The default `burst` is the places again. It lets a spike through; it does **not** make one card faster (more than four at once gain nothing in total), it only softens bursts.
+- **Agents count in the same budget.** A request to an agent profile counts against its model's cap like any other; an agent with `priority` is never refused.
+- **A server on another PC is never refused here:** it looks after its own places.
+- **Every answer carries** `x-ratelimit-limit-requests` and `x-ratelimit-remaining-requests` for its model, so a program can slow down before it is refused.
+
+Set it per model or for the whole pool in `runs/pools.json` (`"queue"` and `"burst"`, whole numbers 0 to 64), or in the environment of the pool start (`POOLS_QUEUE`, `POOLS_BURST`, `POOLS_BURST_CALM`); the pool file wins, then the environment, then the default. Only tried with stand-ins, never on a real card.
+
 ### Add, load, unload and swap models while the pool runs
 With [`bin/bun-engine`](commands.md#bun-engine-start-stop-status-and-a-web-page), which edits `runs/pools.json`, checks it and tells the running pool server.
 On one RTX 3060 one of the two big models fits at a time:
