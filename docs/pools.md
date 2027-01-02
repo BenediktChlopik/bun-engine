@@ -368,7 +368,7 @@ Checked with made-up engines in one process (`python3 tests/checks/cluster_log_c
 slows an answer that is on its way: they are the beat at which a waiting request looks again.
 
 **A PC that hangs** (switched on, connections open, no answer). A server on another PC (`"url"`) is left out at its first `/health` that gets no answer within 5 s. A request that it had already taken waited up to an hour; now it is cut off
-when `/health` has given nothing **and** the request has received nothing for 60 s (`POOLS_GONE`), goes to another server of the name, or ends with the reason. A PC whose `/health` still answers while its engine is stuck is not noticed.
+when `/health` has given nothing **and** the request has received nothing for 60 s (`POOLS_GONE`), goes to another server of the name, or ends with the reason. A PC whose `/health` still answers while its engine is stuck is not noticed. Nor cut off is a request whose tool calls the pool answers itself (an agent's context tools or tool repair): it still waits up to an hour.
 **One model over several PCs cannot compute without each of them.** Its start goes on without a PC that is gone (if the rest can hold the model) and takes as long as a start; a request waits for that at most 900 s altogether
 (`POOLS_BACK_WAIT`; before 2 January 2027: up to twice that) and is then told so. A helper that SSH reaches but that computes nothing is the engine's to notice: it waits 120 s while computing and 600 s while loading (`STRATA_RPC_TIMEOUT`).
 Where PCs are often gone, [copies](#three-copies) keep answering; one model over them does not.
