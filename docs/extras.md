@@ -314,7 +314,7 @@ bin/bun-engine start duplex      # stop duplex, status, logs duplex
 - **Tried with stand-ins only** for recognition, detector, voice and model: **not** with the real ones, a microphone, or any client program (also not
   hermes-talk or [CPM-o Desktop](harness.md)).
 - **This PC only:** 127.0.0.1, with no switch for the network. As the other servers without a key it refuses web pages of other sites (`Host` and `Origin`). At most 4 talks
-  at once, 24 MB a message, 5 minutes a turn. What is said is neither kept nor logged. From another PC: `ssh -L 8084:127.0.0.1:8084 user@this-pc`.
+  at once, 24 MB a message, 16 parts in a typed one, 5 minutes a turn. What is said is neither kept nor logged. From another PC: `ssh -L 8084:127.0.0.1:8084 user@this-pc`.
 - **Audio:** PCM, 16 bit, mono, 24000 Hz, both ways (`audio/pcm`).
 - **Turns and barge-in:** `server_vad` (the Silero detector of the recognition): `threshold`, `prefix_padding_ms`, `silence_duration_ms` (500; `--pause`), `create_response`,
   `interrupt_response`. Talking over the answer ends it (`response.done`, `cancelled`, `turn_detected`); `conversation.item.truncate` keeps the sentences that had begun.

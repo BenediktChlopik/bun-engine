@@ -42,6 +42,7 @@ BLOCK = 768 * 2                   # bytes the turn detector gets at once: 32 ms,
 MOST = 24 * 2**20                 # bytes of one message of a client
 MOST_AUDIO = 300 * RATE * 2       # bytes of one turn: 5 minutes
 MOST_ITEMS = 200                  # pieces of the talk that are kept
+MOST_PARTS = 16                   # parts of one typed message
 MOST_TEXT = 100_000               # characters of instructions or of one typed message
 MOST_JOBS = 16                    # work that waits in one session
 MOST_SESSIONS = 4
@@ -404,7 +405,10 @@ class Session:
         if not isinstance(given, dict) or given.get("type") != "message" or given.get("role") not in ("user", "assistant", "system"):
             raise ValueError("only items of type \"message\" with the role user, assistant or system")
         content, sound = [], None
-        for part in given.get("content") if isinstance(given.get("content"), list) else []:
+        parts = given.get("content") if isinstance(given.get("content"), list) else []
+        if len(parts) > MOST_PARTS:  # empty ones cost no characters, but RAM
+            raise ValueError("a message has up to %d parts" % MOST_PARTS)
+        for part in parts:
             kind = part.get("type") if isinstance(part, dict) else None
             if kind in ("input_text", "output_text", "text") and isinstance(part.get("text"), str) and len(part["text"]) <= MOST_TEXT:
                 content.append({"type": kind, "text": part["text"]})
