@@ -286,14 +286,15 @@ def embed(args):
     """an embedding model or reranker beside the chat model: llama-server, on the CPU so that the card stays with the chat model
     (scripts/tools/embed_models.py; without --model the one that "embeddings use" chose, at first Qwen3-Embedding-0.6B)"""
     cards()
-    gpu, port, name, count, batch, more, i = None, None, None, None, None, [], 0
+    gpu, port, name, count, batch, parallel, more, i = None, None, None, None, None, None, [], 0
     while i < len(args):
         word, value = args[i], args[i + 1] if i + 1 < len(args) else ""
-        if word in ("--gpu", "--port", "--threads", "--batch"):
+        if word in ("--gpu", "--port", "--threads", "--batch", "--parallel"):
             if not value.isdigit():
                 die("--gpu wants the card's number" if word == "--gpu" else word + " wants a number")
             gpu, port = value if word == "--gpu" else gpu, value if word == "--port" else port
             count, batch = value if word == "--threads" else count, int(value) if word == "--batch" else batch
+            parallel = int(value) if word == "--parallel" else parallel
             i += 2
         elif word == "--model" and value:
             name = value
@@ -324,6 +325,8 @@ def embed(args):
         os.environ["CUDA_VISIBLE_DEVICES"] = ""  # a CUDA program takes a few hundred MiB of a card just by looking at it
         place = ["--device", "none", "-ngl", "0"]
     tuned = embed_models.read("tune.json").get(name, {})  # "embeddings tune": only what leaves the vectors as they are
+    card = tuned.get("cards", {}).get(gpu, {}) if gpu is not None else {}  # "embeddings tune NAME --gpu N"
+    batch, parallel = batch or card.get("batch") or tuned.get("batch"), parallel or card.get("parallel") or 1
     # without --model it is the server "embed", whatever was chosen: the pool, the diet and "status" look for it on that port
     own_port = named and (entry.get("port") or embed_models.MODELS.get(entry.get("like"), {}).get("port"))
     port = port or str(own_port or ports.EMBED)
@@ -331,7 +334,7 @@ def embed(args):
     say("%s on http://%s:%s%s (%s, %s)" % ("reranker" if entry["category"] == "rerank" else "embeddings", host, port, embed_models.path_of(entry), name,
                                           "card " + gpu if gpu is not None else "CPU"))
     # Qwen3: one request at a time, a text of up to 8192 tokens, computed 512 at a time: the same vectors as in one pass, with 0.4 GB less RAM
-    become([binary + "/llama-server", "-m", model, *embed_models.server_options(name, entry, count or tuned.get("threads") or threads(), batch or tuned.get("batch")),
+    become([binary + "/llama-server", "-m", model, *embed_models.server_options(name, entry, count or tuned.get("threads") or threads(), batch, parallel),
             *place, "--host", host, "--port", port, *more])
 
 

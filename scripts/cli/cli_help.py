@@ -82,7 +82,7 @@ run --cards all: one model on every card, as "start rusting --gpu all"; one on e
     "embed": """bun-engine embed [--gpu N] [--port 8081]   embeddings (OpenAI /v1/embeddings) from a small model, on the CPU by default
 ("download embed" first; llama-server options go behind "--"; EMBED_MODEL = another file)
 --model NAME     another model of "bun-engine embeddings", or a .gguf file of yours in models/embed, models/rerank, models/multivector
---threads N, --batch N   as "embeddings tune" keeps them by itself""",
+--threads N, --batch N, --parallel N   as "embeddings tune" keeps them by itself (with --gpu N: what it kept for that card)""",
     "voice": """bun-engine voice setup | measure | save, start voice [--engine URL] [--voice auto|thorsten|neutts|neutts-mini] [--language de] [--lan] [--rest MINUTES]
 "voice save --tts neutts-mini ..." (or the web page "Voice") keeps settings; they are the standard from then on.
 talk with the model that runs: a page with the microphone at http://127.0.0.1:8083. Hearing (Parakeet) and speaking (Thorsten, or the voices of "speak") run on
@@ -99,7 +99,7 @@ left out, and the diet answers it itself. Each off unless asked for: --trim [N] 
 ENCRYPTED) and puts what fits in front of a question, --tool-repair mends tool calls, --rerank orders what was found (bun-engine diet -h; docs/long-chats.md)""",
     "sources": """bun-engine sources add NAME [--url http://127.0.0.1:PORT/search [--least X]] | list | on NAME | off NAME | key NAME | remove NAME | forget
 bun-engine sources chats list | show ID | delete ID | forget: the chats that "--memory" keeps on this PC, not encrypted
-bun-engine sources show NAME [--doc D] | put NAME FILE... | drop NAME --doc D | search NAME WORDS | set NAME --hits N --least X --tokens N | renew NAME
+bun-engine sources show NAME [--doc D] | put NAME FILE... | drop NAME --doc D | search NAME WORDS | set NAME --hits N --least X --tokens N --vectors int8|binary|full | renew NAME
 A database of embeddings for your tools: also the web page "Embeddings", and search and JEPA over HTTP (docs/vectors.md).
 Your own tools' text. A tool pushes it to the running diet (POST /v1/sources/NAME with the key that "add" prints), or it is asked at its URL.
 What fits a question goes in front of it: "bun-engine start diet --url http://127.0.0.1:8080/v1", and your program talks to port 8088. Also

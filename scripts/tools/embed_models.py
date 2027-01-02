@@ -190,8 +190,8 @@ def path_of(entry):
     return {"rerank": "/v1/rerank", "multi": "/embedding"}.get(entry["category"], "/v1/embeddings")
 
 
-def server_options(name, entry, threads, batch=None):
-    """llama-server's options for this model, without where it computes and listens. One request at a time"""
+def server_options(name, entry, threads, batch=None, parallel=1):
+    """llama-server's options for this model, without where it computes and listens. parallel: requests at once, each with the whole context"""
     if entry["category"] == "rerank":
         kind = ["--reranking"]
     else:
@@ -200,4 +200,4 @@ def server_options(name, entry, threads, batch=None):
     ubatch = batch if batch and entry["pooling"] in ("last", "rank") else entry["ubatch"]
     context = str(entry["context"])
     more = ["--mmproj", mmproj_of(entry)] if mmproj_of(entry) else []
-    return [*kind, "-c", context, "-b", context, "-ub", str(ubatch), "-np", "1", "--cache-ram", "0", *(["-t", str(threads)] if threads else []), *more]
+    return [*kind, "-c", str(entry["context"] * parallel), "-b", str(max(entry["context"], ubatch)), "-ub", str(ubatch), "-np", str(parallel), "--cache-ram", "0", *(["-t", str(threads)] if threads else []), *more]

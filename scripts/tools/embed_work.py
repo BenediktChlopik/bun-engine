@@ -127,11 +127,11 @@ def peak_mib(pid):
 
 
 @contextlib.contextmanager
-def server(name, gpu=None, threads=None, batch=None):
+def server(name, gpu=None, threads=None, batch=None, parallel=None):
     """an own server of this model; gives (address, process, seconds to load). Ended in any case"""
     port = free_port()
     words = [sys.executable, ROOT + "/bin/bun-engine", "embed", "--model", name, "--port", str(port)]
-    for flag, value in (("--gpu", gpu), ("--threads", threads), ("--batch", batch)):
+    for flag, value in (("--gpu", gpu), ("--threads", threads), ("--batch", batch), ("--parallel", parallel)):
         words += [flag, str(value)] if value is not None else []
     with tempfile.TemporaryFile("w+") as log:
         start = time.time()
@@ -206,6 +206,37 @@ def keep_bench(result):
     embed_models.write("bench.json", {**embed_models.read("bench.json"), "%s, %s" % (result["model"], result["where"]): result})
 
 
+def tune_card(name, entry, gpu, texts, say):
+    """on a card the batch and the requests at once (llama-server -np) make the speed; only what gives the same vectors is kept"""
+    batches = [512, 1024, 2048] if entry["pooling"] in ("last", "rank") else [None]
+    dense = entry["category"] in ("dense", "multimodal")
+    best, base = None, None
+    for parallel in (1, 4, 8):
+        for batch in batches:
+            try:
+                with server(name, gpu, None, batch, parallel) as (url, _, _):
+                    got = speed(url, entry, texts)[0]
+                    now = vectors(url, texts[:3])[0] if dense else None
+            except (OSError, ValueError) as e:  # often: the card's memory is too small for this many at once
+                say("card %s  : %d at once%s: not possible (%s)" % (gpu, parallel, ", batch %d" % batch if batch else "", str(e).splitlines()[0]))
+                continue
+            base = base or now
+            same = now is None or min(map(cosine, now, base)) > 0.999
+            say("card %s  : %d at once%s: %.2f texts/s%s" % (gpu, parallel, ", batch %d" % batch if batch else "", got,
+                                                          "" if same else ", other vectors: not taken"))
+            if same and (best is None or got > best[0]):
+                best = got, parallel, batch
+    if best is None:
+        say("card %s  : nothing ran there" % gpu)
+        return
+    kept = embed_models.read("tune.json")
+    mine = kept.setdefault(name, {})
+    mine.setdefault("cards", {})[str(gpu)] = {"parallel": best[1], **({"batch": best[2]} if best[2] else {}), "texts_per_second": round(best[0], 2)}
+    embed_models.write("tune.json", kept)
+    say("kept    : for card %s %d at once%s, used by: start %s --gpu %s. The card is not taken by itself, it is the chat model's"
+        % (gpu, best[1], ", batch %d" % best[2] if best[2] else "", entry.get("server", "embed"), gpu))
+
+
 def tune(name, gpu=None, say=print):
     """threads and batch size by texts a second; only what gives the same vectors is kept. The card and other quants are only reported"""
     entry, cores = embed_models.every()[name], os.cpu_count() or 2
@@ -223,12 +254,11 @@ def tune(name, gpu=None, say=print):
         if same and (best is None or got > best[0]):
             best = got, threads, batch
     kept = {"threads": best[1], **({"batch": best[2]} if best[2] else {}), "texts_per_second": round(best[0], 2)}
-    embed_models.write("tune.json", {**embed_models.read("tune.json"), name: kept})
+    cards = embed_models.read("tune.json").get(name, {}).get("cards")
+    embed_models.write("tune.json", {**embed_models.read("tune.json"), name: {**kept, **({"cards": cards} if cards else {})}})
     say("kept    : %d threads%s, %.2f texts/s on the CPU" % (best[1], ", batch %d" % best[2] if best[2] else "", best[0]))
     if gpu is not None:
-        with server(name, gpu) as (url, _, _):
-            on_card = speed(url, entry, texts)[0]
-        say("card %s  : %.2f texts/s. Not taken by itself, the card is the chat model's: start %s --gpu %s" % (gpu, on_card, entry.get("server", "embed"), gpu))
+        tune_card(name, entry, gpu, texts, say)
     others = [n for n, m in embed_models.every().items() if n != name and (m.get("like") or n) == (entry.get("like") or name) and embed_models.here(n, m)]
     if others:
         say("quants  : another quantization gives other vectors, so none is taken by itself. Compare: bun-engine embeddings bench %s %s" % (name, " ".join(others)))
