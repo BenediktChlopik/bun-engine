@@ -35,6 +35,7 @@ function effective(values) {
 
 // why a switch cannot be used with what the agent has now, or ""
 function unavailable(f, now) {
+  if (f.name === "route") return state.pool.models.some(m => m.name === now.model && m.engine === "external") ? "" : "Only for an agent whose model is FreeLLM.";
   if (f.name === "jepa") return state.pool.no_jepa || (now.sources ? "" : "Needs a source: tick one under Context.");
   if (f.name !== "jlens") return "";
   const m = state.pool.models.find(m => m.name === now.model);
@@ -126,7 +127,7 @@ function paintAgentTabs() {
   for (const d of drawnSettings.filter(d => d.agent)) {
     const fields = agentFields().filter(f => f.group === d.group);
     const got = effective(values);
-    const hangs = d.group === "jepa" ? [got.model, got.sources, state.pool.models.map(m => m.no_jlens), state.pool.no_jepa] : null;  // what greys a switch
+    const hangs = d.group === "jepa" ? [got.model, got.sources, state.pool.models.map(m => m.no_jlens), state.pool.no_jepa] : d.group === "behaviour" ? [got.model] : null;  // what greys a switch
     const sign = JSON.stringify([profile, fields.map(f => set[f.name]), state.pool.defaults, state.pool.models.map(m => m.name), state.pool.sources, hangs]);
     if (d.box.dataset.from !== sign) {
       d.box.dataset.from = sign;

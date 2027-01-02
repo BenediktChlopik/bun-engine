@@ -14,7 +14,7 @@ from cli_table import arg, command, NO_WAIT, opt
 
 CODE = {"system-place": "system_place", "thinking-budget": "thinking_budget", "max-tokens": "max_tokens", "top-p": "top_p", "top-k": "top_k", "min-p": "min_p", "repeat-penalty": "repeat_penalty",
         "presence-penalty": "presence_penalty", "frequency-penalty": "frequency_penalty", "no-tools": "no_tools", "allowed-tools": "allowed_tools", "penalty-last-n": "penalty_last_n", "passage-share": "passage_share", "passage-least": "passage_least", "source-tokens": "source_tokens", "source-least": "source_least",
-        "only-near": "only_near", "source-share": "source_share", "source-hits": "source_hits", "source-rerank": "source_rerank", "memory-own": "memory_own", "vector-share": "vector_share", "context-window": "context_window", "no-embed": "no_embed", "logit-bias": "logit_bias", "parallel-tool-calls": "parallel_tool_calls", "max-seconds": "max_seconds", "day-tokens": "day_tokens", "source-window": "source_window", "diet-budget": "diet_budget", "trim-limit": "trim_limit", "tool-repair": "tool_repair", "chat-mode": "chat_mode",
+        "only-near": "only_near", "source-share": "source_share", "source-hits": "source_hits", "source-rerank": "source_rerank", "memory-own": "memory_own", "judge-also": "judge_also", "judge-every": "judge_every", "vector-share": "vector_share", "context-window": "context_window", "no-embed": "no_embed", "logit-bias": "logit_bias", "parallel-tool-calls": "parallel_tool_calls", "max-seconds": "max_seconds", "day-tokens": "day_tokens", "source-window": "source_window", "diet-budget": "diet_budget", "trim-limit": "trim_limit", "tool-repair": "tool_repair", "chat-mode": "chat_mode",
         "think-temperature": "think_temperature", "answer-temperature": "answer_temperature", "count-multiplier": "count_multiplier", "dry-multiplier": "dry_multiplier", "dry-base": "dry_base", "dry-allowed-length": "dry_allowed_length"}  # option: setting, where they differ
 
 
@@ -80,6 +80,7 @@ SETTINGS = [
     opt("think-temperature", "X", "Temperature while thinking"), opt("answer-temperature", "X", "Temperature of the answer"), opt("count-multiplier", "X", "Against loops of short lines"),
     opt("dry-multiplier", "X", "Against repeated passages (DRY)"), opt("dry-base", "X", "DRY: how fast the penalty grows"), opt("dry-allowed-length", "N", "DRY: repeats that stay free"),
     opt("diet", label="shorten long chats"), opt("diet-budget", "TOKENS", "Budget of the diet"), opt("sources", "A,B", "Sources", long=True), opt("source-window", "PERCENT", "Part of the budget kept for the sources", hint="25"), opt("jepa", label="JEPA orders the sources"), opt("passage-share", "PERCENT", "Part of the budget for passages", hint="25"), opt("passage-least", "X", "Passage of the chat from score"), opt("source-tokens", "N", "Database text per question"), opt("source-least", "X", "Database text from score"), opt("source-share", "PERCENT", "Of the window, per database"), opt("source-hits", "N", "Hits per database"), opt("source-rerank", "HOW", "Rerank database hits", hint="on or off"), opt("memory-own", label="a memory of its own"),
+    opt("judge-also", "A,B", "Claude checks also on", hint="length,tool,loop"), opt("judge-every", "N", "Claude checks every Nth answer"),
     opt("only-near", "HOW", "Only what is near enough", hint="on or off"), opt("vector-share", "PERCENT", "Vector area of the context window"), opt("context-window", "N", "Context window of the model"), opt("no-embed", label="find by words only"), opt("jlens", "LAYERS", "J-Space: layers that a J-Lens reads", hint="20,30 top 5"),
     opt("recall", label="the model can ask for left-out text"), opt("trim", label="shorten long tool results"), opt("trim-limit", "CHARS", "Tool results go whole up to"),
     opt("memory", label="memory across chats, kept unencrypted on this PC"), opt("rerank", label="rerank what was found"), opt("math", label="checked mathematics"), opt("tool-repair", label="check and mend tool calls"),
@@ -94,9 +95,18 @@ def forget(name):
         pools_judge.save_config(not_agents=",".join(n for n in listed if n != name))
 
 
+def switched_on(route):
+    """a route that names a provider of FreeLLM: only one that the user has switched on"""
+    import freellm
+    provider = route.partition("/")[0]
+    if "/" in route and provider not in freellm.consented():
+        die("--route: the provider %s is not switched on (bin/bun-engine freellm on %s)" % (provider, provider) if provider in freellm.PROVIDERS else
+            "--route: no such provider; there are: %s" % ", ".join(freellm.PROVIDERS))
+
+
 @command("pool agent", "an agent: a name at the pool's address that answers with settings of its own (instructions, thinking, sampling), also at an address of its own. Adds it or changes what is named",
          args=[arg("NAME", hint="anna-coder")],
-         options=[opt("model", "NAME", "Model", hint="qwen"), opt("kind", "KIND", "Start from", hint="coder, chat or translator"), opt("user", "PERSON", "Belongs to", hint="everybody"), opt("about", "TEXT", "What it is for"),
+         options=[opt("model", "NAME", "Model", hint="qwen"), opt("kind", "KIND", "Start from", hint="coder, chat or translator"), opt("user", "PERSON", "Belongs to", hint="everybody"), opt("about", "TEXT", "What it is for"), opt("route", "WORD", "FreeLLM route", hint="coding or PROVIDER/MODEL"),
                   *SETTINGS, opt("usual", label="for everything this person asks"), opt("off", label="keep it, but nobody can use it"), opt("remove", label="remove the agent"), NO_WAIT], own=True)
 def pool_agent(names, got, extra):
     agents_module, cfg, name = pools_module().pools_agents, config(), names[0]
@@ -112,6 +122,8 @@ def pool_agent(names, got, extra):
     if "kind" in got:
         a.update(agents_module.KINDS.get(got["kind"]) or die("--kind is one of %s" % ", ".join(agents_module.KINDS)))
     a = changed(a, got)
+    if "route" in got:
+        switched_on(got["route"])
     a.setdefault("model", first_model(cfg))
     agents[name] = a
     checked(cfg)

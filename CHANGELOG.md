@@ -5,6 +5,7 @@ One line per change; every single commit is in the [history](https://github.com/
 ## 2027-01-02
 
 - **[A page "Statistics"](docs/commands.md#statistics)** on the web page, and `bun-engine stats`: every figure of the engines, the pool and the other servers, grouped, with units and curves; new fields show by themselves, chat text and keys do not. Only tried with a stand-in, not with a running engine.
+- **Per agent: Claude's checks and the FreeLLM route** (`--judge-also`, `--judge-every`, `--route`). Only tried with stand-ins.
 - **Databases and memory per agent:** `--source-share`, `--source-hits`, `--source-rerank`; `--memory-own` gives an agent a memory apart (`sources chats` names it). Only tried with stand-ins.
 - **An agent sets what is found for it:** `--only-near`, `--passage-share`, `--passage-least`, `--source-tokens`, `--source-least`, `--vector-share`, `--context-window`, `--no-embed`. Unset, as before. Only tried with stand-ins.
 - **More request fields per agent:** thinking "medium", `--penalty-last-n`, `--logit-bias`, `--grammar`, `--parallel-tool-calls`. Not run with a model.

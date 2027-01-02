@@ -21,20 +21,21 @@ NUMBERS = {  # name: (least, most, whole numbers only)
     "max_seconds": (1, 86400, True), "day_tokens": (1, 10**9, True), "diet_budget": (2048, 262144, True), "trim_limit": (1000, 1000000, True),
     "source_window": (5, 60, True), "penalty_last_n": (-1, 262144, True),
     "passage_share": (0, 75, True), "passage_least": (0, 2, False), "source_tokens": (200, 4096, True), "source_least": (0, 2, False), "vector_share": (1, 60, True),
-    "context_window": (2048, 10**7, True), "source_share": (1, 100, True), "source_hits": (1, 50, True)}
+    "context_window": (2048, 10**7, True), "source_share": (1, 100, True), "source_hits": (1, 50, True), "judge_every": (0, 100000, True)}
 NOT_SAMPLING = ("max_tokens", "thinking_budget", "max_seconds", "day_tokens", "diet_budget", "trim_limit", "source_window", "passage_share", "passage_least", "source_tokens", "source_least",
-                "vector_share", "context_window", "source_share", "source_hits")
+                "vector_share", "context_window", "source_share", "source_hits", "judge_every")
 SAMPLING = [n for n in NUMBERS if n not in NOT_SAMPLING]  # these go to the engine under their names
 CHAT_MODES = ("normal", "endless", "daily")
 RUSTING_ONLY = ("chat_mode", "think_temperature", "answer_temperature", "count_multiplier", "dry_multiplier", "dry_base", "dry_allowed_length")  # and "loop": "redraw"
 CHOICES = {"chat_mode": CHAT_MODES, "parallel_tool_calls": ("on", "off"), "only_near": ("on", "off"), "source_rerank": ("on", "off"), "format": ("text", "json"), "loop": ("off", "log", "act", "redraw", "note", "end"), "images": ("off",)}
+SIGNS = ("length", "tool", "loop")  # "judge_also": the signs of pools_judge.py
 LENS = {"layers": 8, "top": 50}  # "jlens" of the API (docs/rustingstrata.md, rusting-jlens): at most so many layers, and tokens of each
 LOOPS = {"off": False, "log": "log", "act": "act", "redraw": "redraw", "note": "act,note", "end": "act,note,end"}  # what the engine gets as "loop_guard"
 NO_PICTURE = "[a picture was left out: this agent takes no pictures]"
 FLAGS = ("no_tools", "fixed", "usual", "off", "priority", "diet", "jepa", "trim", "recall", "tool_repair", "memory", "rerank", "math", "no_embed", "memory_own")
 LONGEST = 20000  # characters of the instructions, and of a grammar
-OWN_ONLY = ("model", "user", "usual", "off", "about", "start")  # never from "agent_defaults": each agent's own
-DISABLE = FLAGS + ("stop", "allowed_tools", "sources")  # what an agent can switch off though "agent_defaults" has it: false, or an empty list
+OWN_ONLY = ("model", "user", "usual", "off", "about", "start", "route")  # never from "agent_defaults": each agent's own
+DISABLE = FLAGS + ("stop", "allowed_tools", "sources", "judge_also")  # what an agent can switch off though "agent_defaults" has it: false, or an empty list
 OWN = ("model", "messages", "input", "prompt", "system", "instructions", "stream", "tools")  # what "more" may not touch
 TOOLS = ("tools", "tool_choice", "parallel_tool_calls", "functions", "function_call")
 
@@ -52,7 +53,10 @@ ENGINE_ONLY = "Qwen4 on RustingStrata only. Changes answers; not measured here. 
 FIELDS = [
     {"name": "about", "group": "behaviour", "label": "What it is for", "kind": "text", "help": "Only for you; the model does not see it."},
     {"name": "model", "group": "behaviour", "label": "Model", "kind": "model", "help": "Which model of the cluster answers."},
+    {"name": "route", "group": "behaviour", "label": "FreeLLM route", "kind": "text", "help": "Only for an agent whose model is FreeLLM (the internet): the proxy's word, such as coding or PROVIDER/MODEL. Empty: as the program asks. Only providers that you switched on answer."},
     {"name": "user", "group": "behaviour", "label": "Belongs to", "kind": "user", "help": "Empty: everybody. With keys, only this person sees and uses it."},
+    {"name": "judge_also", "group": "behaviour", "label": "Claude checks it also on", "kind": "names", "help": "length, tool, loop, by commas. Instead of \"Check also on\" of the page Claude. Only with automatic checks on (API)."},
+    {"name": "judge_every", "group": "behaviour", "label": "Claude checks every Nth answer", "kind": "number", "unit": "", "help": "Instead of the number of the page Claude, counted for this agent alone. 0: none by number. Only with automatic checks on (API)."},
     {"name": "priority", "group": "limits", "label": "Priority connection", "kind": "flag", "help": "Its requests go first: when every place of the model is taken, the others wait and this one gets the next free place. A running answer is never cut off."},
     {"name": "system", "group": "behaviour", "label": "Instructions", "kind": "long", "help": "What the model is told before every chat (the system prompt)."},
     {"name": "system_place", "group": "behaviour", "label": "If the program sends its own", "kind": "choice", "choices": [["", "Both, these first"], ["instead", "Only these"], ["missing", "Only the program's"]], "help": ""},
@@ -166,10 +170,14 @@ def check_values(name, a):
     for key, allowed in CHOICES.items():
         if key in a and a[key] not in allowed:
             no('"%s" is one of %s' % (key, ", ".join(allowed)))
-    for key, many, long in (("stop", 16, 256), ("allowed_tools", 64, 200), ("sources", 100000, 40)):
+    for key, many, long in (("stop", 16, 256), ("allowed_tools", 64, 200), ("sources", 100000, 40), ("judge_also", 3, 10)):
         v = a.get(key, [])
         if not isinstance(v, list) or len(v) > many or not all(isinstance(x, str) and x and len(x.encode()) <= long for x in v):
             no('"%s" is a list of at most %d texts of 1 to %d bytes' % (key, many, long))
+    if set(a.get("judge_also", [])) - set(SIGNS):
+        no('"judge_also" is of %s' % ", ".join(SIGNS))
+    if not isinstance(a.get("route", ""), str) or a.get("route") and not re.fullmatch(r"[\w./:@-]{1,100}", a["route"]):
+        no('"route" is a word of the FreeLLM proxy, such as coding or PROVIDER/MODEL')
     if not isinstance(a.get("language", ""), str) or len(a.get("language", "")) > 60 or "\n" in a.get("language", ""):
         no('"language" is the name of a language')
     for key, (least, most, whole) in NUMBERS.items():
@@ -247,6 +255,8 @@ def check(cfg):
             if a["user"] in usual:
                 raise Wrong("%s and %s are both for everything that %s asks: only one can be" % (usual[a["user"]], name, a["user"]))
             usual[a["user"]] = name
+        if a.get("route") and "external" not in cfg["pools"].get(a["model"], {"external": 1}):
+            raise Wrong('%s: "route" is for an agent whose model is FreeLLM, and %s is none' % (name, a["model"]))
         note(cfg, name, a, notes)
     return notes
 
@@ -478,6 +488,8 @@ def settle(a, path, body, model):
     out, fixed = dict(body, model=model), a.get("fixed")
     if "chat_mode" in a:  # the engine reads it (patch 77); one without the patch, or without modes, does not look at it
         out["chat_mode"] = a["chat_mode"]
+    if a.get("route") and model.split(":")[0] == a["model"]:  # only where the agent's own model, FreeLLM, answers: "freellm:ROUTE" (pools_server.for_server)
+        out["model"] = "%s:%s" % (a["model"], a["route"])
     with_system(a, path, out)
     with_language(a, path, out)
     with_answer(a, path, out)
@@ -517,7 +529,7 @@ def typed(key, text):
         except ValueError:
             raise Wrong("%s: %s is no number" % (key, text))
         return int(value) if value == int(value) else value
-    if key in ("stop", "allowed_tools", "sources"):  # a list: as JSON, else one per line (tools and sources: with commas, too)
+    if key in ("stop", "allowed_tools", "sources", "judge_also"):  # a list: as JSON, else one per line (tools and sources: with commas, too)
         try:
             value = json.loads(text) if text.startswith("[") else None
         except ValueError:

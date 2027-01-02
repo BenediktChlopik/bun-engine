@@ -241,6 +241,7 @@ class Judge:
         if not record or not tee.copy or tee.size > MOST or handler.agent and handler.agent[0] in judge.config()["not_agents"].split(","):
             return
         who.update(request=record.number, agent=handler.agent[0] if handler.agent else None, model_local=str(record.asked or record.name)[:80])
+        who["own"] = {k: v for k, v in (handler.agent[1] if handler.agent else {}).items() if k in ("judge_also", "judge_every")}
         try:
             self.waiting.put_nowait((who, data, tee.copy))
         except queue.Full:
@@ -264,7 +265,8 @@ class Judge:
 
     def take(self, who, data, copy):
         """one finished answer: kept for the button, and every Nth one is checked, and one with a sign that is named in "also\""""
-        cfg = judge.config()
+        cfg, who = judge.config(), dict(who)
+        own = who.pop("own", {})
         answer = cfg["on"] and answered(b"".join(copy))
         if not answer:
             return
@@ -276,10 +278,7 @@ class Judge:
         item = dict(who, id=judge.new_id(), at=time.time(), parts=parts)
         judge.store("candidates", item)
         judge.drop("candidates", judge.CANDIDATES)
-        count = judge.state().get("count", 0) + 1
-        judge.save_state(count=count)
-        sign = sign_of(b"".join(copy), body) if cfg["auto"] and cfg["also"] else ""
-        why = sign if sign and sign in cfg["also"].split(",") else "sample" if cfg["every"] and count % int(cfg["every"]) == 0 else ""
+        why = occasion(cfg, own, who.get("agent"), b"".join(copy), body)
         if cfg["auto"] and why and self.checking.acquire(blocking=False):
             threading.Thread(target=self.check, args=(item, why), daemon=True).start()
 
@@ -289,6 +288,27 @@ class Judge:
             self.say("judge: #%s: %s" % (item["request"], line(record, why)), item.get("person"))
         finally:
             self.checking.release()
+
+
+def occasion(cfg, own, agent, reply, body):
+    """counts the answer, and says why it is checked automatically, "" if it is not. own: the agent's "judge_also" and "judge_every", which go before
+    "also" and "every" of the settings; an agent with an "every" of its own has a count of its own"""
+    state = judge.state()
+    if "judge_every" in own:
+        counts = dict(state.get("agent_counts", {}))
+        count = counts[agent] = counts.get(agent, 0) + 1
+        judge.save_state(agent_counts=counts)
+    else:
+        count = state.get("count", 0) + 1
+        judge.save_state(count=count)
+    if not cfg["auto"]:
+        return ""
+    also = own.get("judge_also", cfg["also"].split(","))
+    sign = sign_of(reply, body) if any(also) else ""
+    if sign and sign in also:
+        return sign
+    every = int(own.get("judge_every", cfg["every"]))
+    return "sample" if every and count % every == 0 else ""
 
 
 def line(record, why):
